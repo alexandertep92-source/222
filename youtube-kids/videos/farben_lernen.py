@@ -3,7 +3,7 @@
 Aufruf (im Ordner youtube-kids):
     python3 videos/farben_lernen.py            # ganzes Video + Vorschaubild
     python3 videos/farben_lernen.py --stills   # nur Standbilder zur Kontrolle
-    python3 videos/farben_lernen.py --stimme kerstin
+    python3 videos/farben_lernen.py --stimme css10
     python3 videos/farben_lernen.py --stimme google:de-DE-Chirp3-HD-Aoede
 """
 
@@ -292,7 +292,7 @@ def draw_outro(c, t, s):
 # Ablauf
 # ---------------------------------------------------------------------------
 
-STIMME = "css10"
+STIMME = "victoria"
 
 
 def build(stimme: str = STIMME) -> Video:
@@ -363,7 +363,7 @@ def build(stimme: str = STIMME) -> Video:
     s = v.scene(draw_outro)
     s.fx(tada_s, 0.4, 0.5)
     a = s.say("Super gemacht! Jetzt kennst du die Farben.", 0.9, style="Sehr stolz und begeistert lobend.")
-    b = s.say("Tschüss, bis zum nächsten Mal!", a[1] + 0.5, style="Liebevoll und herzlich zum Abschied winkend.")
+    b = s.say("Tschüss, bis bald!", a[1] + 0.5, style="Liebevoll und herzlich zum Abschied winkend.")
     s.m["tschuess"] = b[0] + 0.2
     s.fx(pop_s, s.m["tschuess"], 0.35)
     s.end(b[1] + 2.0)

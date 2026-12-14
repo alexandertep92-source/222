@@ -1,22 +1,22 @@
 0:01.80  Hallo! Das ist Klecks.
-0:04.31  Klecks kann seine Farbe ändern.
-0:08.61  Lass uns zusammen Farben lernen!
-0:12.71  Das ist Rot!
-0:14.39  Rot wie ein Apfel.
-0:17.66  Das ist Gelb!
-0:19.30  Gelb wie die Sonne.
-0:22.41  Das ist Blau!
-0:24.13  Blau wie ein Wassertropfen.
-0:27.80  Das ist Grün!
-0:29.44  Grün wie ein Blatt.
-0:32.61  Das ist Orange!
-0:34.39  Orange wie eine Karotte.
-0:38.00  Das ist Lila!
-0:39.80  Lila wie Trauben.
-0:43.28  Jetzt kommt ein Rätsel!
-0:46.18  Wo ist Gelb?
-0:51.06  Hier! Die Sonne ist gelb.
-0:55.82  Wo ist Grün?
-1:00.90  Hier! Das Blatt ist grün.
-1:05.16  Super gemacht! Jetzt kennst du die Farben.
-1:09.24  Tschüss, bis zum nächsten Mal!
+0:03.83  Klecks kann seine Farbe ändern.
+0:08.13  Lass uns zusammen Farben lernen!
+0:12.11  Das ist Rot!
+0:13.51  Rot wie ein Apfel.
+0:16.74  Das ist Gelb!
+0:18.24  Gelb wie die Sonne.
+0:21.41  Das ist Blau!
+0:23.01  Blau wie ein Wassertropfen.
+0:26.84  Das ist Grün!
+0:28.44  Grün wie ein Blatt.
+0:31.45  Das ist Orange!
+0:33.17  Orange wie eine Karotte.
+0:36.70  Das ist Lila!
+0:38.28  Lila wie Trauben.
+0:41.48  Jetzt kommt ein Rätsel!
+0:44.24  Wo ist Gelb?
+0:48.98  Hier! Die Sonne ist gelb.
+0:53.58  Wo ist Grün?
+0:58.40  Hier! Das Blatt ist grün.
+1:02.52  Super gemacht! Jetzt kennst du die Farben.
+1:05.88  Tschüss, bis bald!

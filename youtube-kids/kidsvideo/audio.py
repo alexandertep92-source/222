@@ -27,8 +27,17 @@ SR = 44100
 PIPER_URL = "https://github.com/rhasspy/piper/releases/download/v0.0.2/voice-{}.tar.gz"
 SHERPA_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/{}.tar.bz2"
 
+# Sprechanweisungen, bei denen die freie Stimme etwas begeisterter klingen soll
+EXCITED = re.compile(r"begeistert|stolz|strahlend|vorfreude|fröhlich", re.IGNORECASE)
+
+KOKORO_VICTORIA = "https://github.com/Benjamin-Wegener/kokoro-german-victoria-onnx-int8"
+
 # Freie deutsche Stimmen. "speed" < 1 spricht langsamer.
+# "lively": Satzmelodie lebendiger machen (Spannweite, Anhebung in Halbtoenen), siehe make_lively.
 VOICES = {
+    # Weiblich, 24 kHz, modernes Kokoro/StyleTTS2-Modell. Apache 2.0 (kikiri-tts, Kokoro-82M)
+    "victoria": dict(engine="kokoro", name="kokoro-de-victoria", speed=0.9, lively=(1.45, 0.5)),
+    "victoria-natur": dict(engine="kokoro", name="kokoro-de-victoria", speed=0.9),
     # Weibliche Hoerbuch-Stimme, 22 kHz. Datensatz CSS10 (Apache 2.0, Aufnahmen von LibriVox, gemeinfrei)
     "css10": dict(engine="vits", name="vits-coqui-de-css10", speed=0.78),
     # Weiblich, 16 kHz. Datensatz CC0
@@ -90,7 +99,20 @@ class Narrator:
             spec = VOICES[voice]
             self.engine = spec["engine"]
             self.speed = spec["speed"] if speed is None else speed
-            if self.engine == "piper":
+            self.lively = spec.get("lively")
+            if self.engine == "kokoro":
+                import sherpa_onnx
+                d = ensure_kokoro(voices, spec["name"])
+                cfg = sherpa_onnx.OfflineTtsConfig(
+                    model=sherpa_onnx.OfflineTtsModelConfig(
+                        kokoro=sherpa_onnx.OfflineTtsKokoroModelConfig(
+                            model=str(d / "model.int8.onnx"), voices=str(d / "voices.bin"),
+                            tokens=str(d / "tokens.txt"), data_dir=str(voices / "espeak-ng-data"),
+                            lang="de"),
+                        num_threads=4),
+                    max_num_sentences=1)
+                self.kokoro = sherpa_onnx.OfflineTts(cfg)
+            elif self.engine == "piper":
                 from piper_tts import PiperVoice, SynthesisConfig
                 model = voices / spec["name"] / f"{spec['name']}.onnx"
                 if not model.exists():
@@ -111,13 +133,24 @@ class Narrator:
                         num_threads=4),
                     max_num_sentences=1)
                 self.vits = sherpa_onnx.OfflineTts(cfg)
-        self.settings = f"{voice}|{self.speed}"
+        self.lively = getattr(self, "lively", None)
+        self.settings = f"{voice}|{self.speed}|{self.lively}"
 
     def _synthesize(self, text: str, path: Path, style: str | None = None):
         if self.engine == "gemini":
             prompt = KIDS_STYLE + (" " + style if style else "")
             path.write_bytes(google_tts(text, self.google_voice, self.speed, prompt=prompt,
                                         language="de-DE"))
+        elif self.engine == "kokoro":
+            a = self.kokoro.generate(text, sid=0, speed=self.speed)
+            x = np.array(a.samples, dtype=np.float64)
+            if self.lively:
+                spread, shift = self.lively
+                if style and EXCITED.search(style):
+                    # Begeisterte Saetze noch etwas froehlicher und heller
+                    spread, shift = spread + 0.15, shift + 0.7
+                x = make_lively(x, a.sample_rate, spread, shift)
+            _write_wav(path, x, a.sample_rate)
         elif self.engine == "piper":
             with wave.open(str(path), "wb") as wav:
                 self.piper.synthesize_wav(text, wav, syn_config=self.piper_config)
@@ -143,7 +176,12 @@ class Narrator:
 
     def say(self, text: str, style: str | None = None) -> np.ndarray:
         """style: zusaetzliche Sprechanweisung fuer diesen Satz (nur Gemini-Stimmen)."""
-        extra = f"|{style}|{KIDS_STYLE}" if self.engine == "gemini" else ""
+        if self.engine == "gemini":
+            extra = f"|{style}|{KIDS_STYLE}"
+        elif self.engine == "kokoro" and self.lively:
+            extra = f"|{bool(style and EXCITED.search(style))}"
+        else:
+            extra = ""
         key = hashlib.sha1(f"{text}|{self.settings}{extra}".encode()).hexdigest()[:16]
         raw = self.cache / f"{key}.wav"
         if not raw.exists():
@@ -160,6 +198,73 @@ class Narrator:
         rms = np.sqrt(np.mean(audio[np.abs(audio) > 0.02] ** 2) + 1e-9)
         audio *= 0.16 / rms
         return audio
+
+
+def _write_wav(path: Path, x: np.ndarray, sr: int):
+    pcm = (np.clip(x, -1, 1) * 32767).astype("<i2")
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes(pcm.tobytes())
+
+
+def ensure_kokoro(voices: Path, name: str) -> Path:
+    """Laedt die Kokoro-Stimme Victoria und die Aussprache-Daten von GitHub."""
+    d = voices / name
+    if not (d / "model.int8.onnx").exists():
+        d.mkdir(parents=True, exist_ok=True)
+        print("Lade Stimme Victoria herunter ...")
+        for f in ("model.int8.onnx", "voices.bin"):
+            (d / f).write_bytes(urllib.request.urlopen(f"{KOKORO_VICTORIA}/releases/latest/download/{f}").read())
+        raw = KOKORO_VICTORIA.replace("github.com", "raw.githubusercontent.com") + "/main/"
+        for f in ("tokens.txt", "LICENSE", "NOTICE"):
+            (d / f).write_bytes(urllib.request.urlopen(raw + f).read())
+    tokens = (d / "tokens.txt").read_text(encoding="utf-8")
+    if "\nʏ " not in tokens:
+        # Das kurze ue (wie in "Tschuess") fehlt im Vokabular: wie langes ue behandeln
+        y = next(line.split()[1] for line in tokens.splitlines() if line.startswith("y "))
+        (d / "tokens.txt").write_text(tokens.rstrip("\n") + f"\nʏ {y}\n", encoding="utf-8")
+    if not (voices / "espeak-ng-data").exists():
+        _download(SHERPA_URL.format("espeak-ng-data"), voices)
+    return d
+
+
+def make_lively(x: np.ndarray, sr: int, spread: float = 1.45, shift_semitones: float = 0.5) -> np.ndarray:
+    """Macht die Satzmelodie lebendiger, wie Erwachsene mit Kleinkindern sprechen.
+
+    Die Tonhoehenkurve wird um ihren Mittelwert gespreizt (spread) und leicht
+    angehoben. Umsetzung mit Praat (PSOLA), damit die Stimmfarbe erhalten bleibt.
+    """
+    import parselmouth
+    from parselmouth.praat import call
+
+    snd = parselmouth.Sound(x, sampling_frequency=sr)
+    pitch = snd.to_pitch(time_step=0.01, pitch_floor=110, pitch_ceiling=550)
+    f0 = pitch.selected_array["frequency"]
+    f0 = f0[f0 > 0]
+    if len(f0) < 5:
+        return x
+    med = float(np.median(f0))
+    target = med * 2 ** (shift_semitones / 12)
+    lo, hi = med * 0.62, med * 1.85
+    manip = call(snd, "To Manipulation", 0.01, 110, 550)
+    tier = call(manip, "Extract pitch tier")
+    call(tier, "Formula", f"min(max({target} * (self / {med}) ^ {spread}, {lo}), {hi})")
+    call([tier, manip], "Replace pitch tier")
+    out = call(manip, "Get resynthesis (overlap-add)")
+    return np.asarray(out.values[0], dtype=np.float64)
+
+
+def pitch_stats(x: np.ndarray, sr: int) -> tuple[float, float]:
+    """Median-Tonhoehe (Hz) und Spannweite 10-90 % in Halbtoenen (Praat)."""
+    import parselmouth
+    p = parselmouth.Sound(np.asarray(x, dtype=np.float64), sampling_frequency=sr).to_pitch(
+        time_step=0.01, pitch_floor=110, pitch_ceiling=550)
+    f0 = p.selected_array["frequency"]
+    f0 = f0[f0 > 0]
+    st = 12 * np.log2(f0 / np.median(f0))
+    return float(np.median(f0)), float(np.percentile(st, 90) - np.percentile(st, 10))
 
 
 def google_tts(text: str, voice: str, speed: float = 1.0, prompt: str | None = None,

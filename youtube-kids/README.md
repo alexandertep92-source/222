@@ -7,7 +7,7 @@ Hauptfigur ist **Klecks**, ein Farbklecks, der seine Farbe ändern kann.
 
 | Folge | Thema | Alter | Länge | Dateien |
 |---|---|---|---|---|
-| 1 | Farben lernen | 2–4 | 1:13 | `output/farben-lernen/` |
+| 1 | Farben lernen | 2–4 | 1:09 | `output/farben-lernen/` |
 
 Je Folge liegen in `output/<folge>/`:
 - das Video (`.mp4`, 1920×1080, 30 fps, Lautheit ca. −14 LUFS wie von YouTube empfohlen)
@@ -31,17 +31,23 @@ Eine neue Folge ist eine neue Datei in `videos/`, die den Baukasten nutzt.
 
 ## Stimmen
 
-Standard ist eine weibliche Stimme (`css10`). Mit `--stimme` lässt sich eine andere wählen:
+Standard ist die weibliche Stimme `victoria` mit „Kinder-Betonung“: Die Satzmelodie wird mit Praat
+lebendiger gemacht (mehr Auf und Ab, etwas heller), wie Erwachsene mit Kleinkindern sprechen.
+Begeisterte Sätze (Sprechanweisung mit „begeistert“, „stolz“ …) bekommen noch etwas mehr Schwung.
+Mit `--stimme` lässt sich eine andere wählen:
 
 | Name | Stimme | Qualität | Herkunft / Lizenz |
 |---|---|---|---|
+| `victoria` | weiblich, mit Kinder-Betonung | 24 kHz, Kokoro/StyleTTS2 | [kokoro-german-victoria](https://github.com/Benjamin-Wegener/kokoro-german-victoria-onnx-int8), Apache 2.0 |
+| `victoria-natur` | dieselbe Stimme ohne Kinder-Betonung | 24 kHz | wie oben |
 | `css10` | weiblich, Hörbuch-Sprecherin | 22 kHz | CSS10-Datensatz (Apache 2.0, LibriVox-Aufnahmen gemeinfrei) |
 | `kerstin` | weiblich | 16 kHz | Piper, Datensatz CC0 |
 | `ramona`, `eva` | weiblich | 16 kHz | Piper, Datensatz M-AILABS |
 | `thorsten` | männlich | 16 kHz | Piper, Datensatz CC0 |
 | `google:<Stimme>` | z. B. `google:de-DE-Chirp3-HD-Aoede` | sehr natürlich | Google Cloud Text-to-Speech, braucht API-Schlüssel |
+| `gemini:<Stimme>` | z. B. `gemini:Sulafat`, Betonung per Anweisung | sehr natürlich | Google Gemini-TTS, braucht API-Schlüssel |
 
-Hörproben der freien Stimmen: `output/stimmproben/stimmproben.mp4`.
+Hörproben (Victoria lebendig, Victoria natürlich, CSS10): `output/stimmproben/stimmproben.mp4`.
 
 Für Google: Schlüssel in der Umgebungsvariable `GOOGLE_TTS_API_KEY` (in der Claude-Cloud-Umgebung setzt ihn der Netzwerk-Proxy ein).
 

@@ -21,7 +21,7 @@ Tipp für Eltern: Schaut gemeinsam und zeigt danach auf Dinge in eurer Wohnung.
 
 0:00 Hallo Klecks!
 0:11 Sechs Farben
-0:42 Farben-Rätsel
+0:40 Farben-Rätsel
 
 #FarbenLernen #Kindervideo #Lernvideo
 ```
@@ -49,5 +49,5 @@ farben lernen, farben lernen für kinder, farben lernen deutsch, farben für kle
 ## Rechte (zur eigenen Dokumentation)
 
 - **Grafiken, Animation, Musik, Geräusche:** komplett selbst per Code erzeugt.
-- **Stimme:** weibliche Sprachmodell-Stimme „CSS10 Deutsch“ (VITS-Modell aus Coqui TTS). Trainiert auf dem CSS10-Datensatz (Apache 2.0), dessen Aufnahmen von LibriVox stammen und gemeinfrei sind. Es ist keine nachgeahmte Stimme einer bekannten Person.
+- **Stimme:** freie Sprachmodell-Stimme „Victoria“ (Kokoro/StyleTTS2, Modell kikiri-german-victoria, Lizenz Apache 2.0), Satzmelodie per Praat lebendiger gemacht. Keine Nachahmung einer bekannten Person.
 - **Schrift:** Fredoka, SIL Open Font License (darf in Videos verwendet werden).
