@@ -3,6 +3,8 @@
 Aufruf (im Ordner youtube-kids):
     python3 videos/farben_lernen.py            # ganzes Video + Vorschaubild
     python3 videos/farben_lernen.py --stills   # nur Standbilder zur Kontrolle
+    python3 videos/farben_lernen.py --stimme kerstin
+    python3 videos/farben_lernen.py --stimme google:de-DE-Chirp3-HD-Aoede
 """
 
 from __future__ import annotations
@@ -290,8 +292,11 @@ def draw_outro(c, t, s):
 # Ablauf
 # ---------------------------------------------------------------------------
 
-def build() -> Video:
-    narrator = A.Narrator(ROOT / ".cache")
+STIMME = "css10"
+
+
+def build(stimme: str = STIMME) -> Video:
+    narrator = A.Narrator(ROOT / ".cache", voice=stimme)
     v = Video(narrator, W, H, 30)
     pop_s, sparkle_s, ding_s, tada_s = A.sfx_pop(), A.sfx_sparkle(), A.sfx_ding(), A.sfx_tada()
 
@@ -410,7 +415,9 @@ def thumbnail(path: Path):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    v = build()
+    stimme = sys.argv[sys.argv.index("--stimme") + 1] if "--stimme" in sys.argv else STIMME
+    print(f"Stimme: {stimme}")
+    v = build(stimme)
     print(f"Laenge: {v.duration:.1f} Sekunden")
     if "--stills" in sys.argv:
         stills = OUT / "stills"

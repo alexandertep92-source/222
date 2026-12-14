@@ -1,13 +1,17 @@
-"""Ton fuer Kindervideos: Sprecherstimme (Piper), selbst erzeugte Musik und Geraeusche.
+"""Ton fuer Kindervideos: Sprecherstimme, selbst erzeugte Musik und Geraeusche.
 
-Alles wird per Code erzeugt, es gibt also keine fremden Musikrechte.
-Die Stimme "Thorsten" ist gemeinfrei (CC0).
+Musik und Geraeusche werden per Code erzeugt, es gibt also keine fremden Rechte.
+Stimmen: siehe VOICES (alle frei nutzbar) und optional Google Cloud Text-to-Speech.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
+import json
+import os
+import re
 import subprocess
 import tarfile
 import urllib.request
@@ -19,51 +23,113 @@ from scipy import signal
 
 SR = 44100
 
-VOICE_URL = "https://github.com/rhasspy/piper/releases/download/v0.0.2/voice-de-thorsten-low.tar.gz"
-VOICE_NAME = "de-thorsten-low.onnx"
+PIPER_URL = "https://github.com/rhasspy/piper/releases/download/v0.0.2/voice-{}.tar.gz"
+SHERPA_URL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/{}.tar.bz2"
+
+# Freie deutsche Stimmen. "speed" < 1 spricht langsamer.
+VOICES = {
+    # Weibliche Hoerbuch-Stimme, 22 kHz. Datensatz CSS10 (Apache 2.0, Aufnahmen von LibriVox, gemeinfrei)
+    "css10": dict(engine="vits", name="vits-coqui-de-css10", speed=0.78),
+    # Weiblich, 16 kHz. Datensatz CC0
+    "kerstin": dict(engine="piper", name="de-kerstin-low", speed=0.75),
+    # Weiblich, 16 kHz. Datensatz M-AILABS
+    "ramona": dict(engine="piper", name="de-ramona-low", speed=0.8),
+    "eva": dict(engine="piper", name="de-eva_k-x-low", speed=0.9),
+    # Maennlich, 16 kHz. Datensatz CC0
+    "thorsten": dict(engine="piper", name="de-thorsten-low", speed=0.65),
+}
+
+# Google Cloud Text-to-Speech (sehr natuerlich, braucht einen API-Schluessel).
+# Aufruf z. B. Narrator(cache, voice="google:de-DE-Chirp3-HD-Aoede")
+GOOGLE_TTS_URL = "https://texttospeech.googleapis.com/v1/text:synthesize"
 
 
 # ---------------------------------------------------------------------------
 # Sprecher
 # ---------------------------------------------------------------------------
 
-def ensure_voice(cache_dir: Path) -> Path:
-    """Laedt die deutsche Stimme herunter, falls sie noch nicht da ist."""
-    voices = cache_dir / "voices"
-    model = voices / VOICE_NAME
-    if model.exists():
-        return model
-    voices.mkdir(parents=True, exist_ok=True)
-    print("Lade Stimme herunter ...")
-    data = urllib.request.urlopen(VOICE_URL).read()
-    with tarfile.open(fileobj=io.BytesIO(data)) as tar:
-        tar.extractall(voices, filter="data")
-    return model
+def _download(url: str, dest: Path):
+    print(f"Lade Stimme herunter: {url}")
+    data = urllib.request.urlopen(url).read()
+    mode = "r:bz2" if url.endswith(".bz2") else "r:gz"
+    with tarfile.open(fileobj=io.BytesIO(data), mode=mode) as tar:
+        tar.extractall(dest, filter="data")
 
 
 class Narrator:
     """Spricht Saetze und liefert sie als Mono-Float-Array mit SR Hz."""
 
-    def __init__(self, cache_dir: Path, length_scale: float = 1.55, sentence_silence: float = 0.3):
-        from piper_tts import PiperVoice, SynthesisConfig
-
+    def __init__(self, cache_dir: Path, voice: str = "css10", speed: float | None = None):
         self.cache = cache_dir / "tts"
         self.cache.mkdir(parents=True, exist_ok=True)
-        self.voice = PiperVoice.load(str(ensure_voice(cache_dir)))
-        self.config = SynthesisConfig(length_scale=length_scale, noise_scale=0.6, noise_w_scale=0.7,
-                                      sentence_silence=sentence_silence)
-        self.settings = f"{length_scale}|{sentence_silence}"
+        self.voice_id = voice
+        voices = cache_dir / "voices"
+        voices.mkdir(parents=True, exist_ok=True)
+
+        if voice.startswith("google:"):
+            self.engine = "google"
+            self.google_voice = voice.split(":", 1)[1]
+            self.speed = 0.92 if speed is None else speed
+        else:
+            spec = VOICES[voice]
+            self.engine = spec["engine"]
+            self.speed = spec["speed"] if speed is None else speed
+            if self.engine == "piper":
+                from piper_tts import PiperVoice, SynthesisConfig
+                model = voices / spec["name"] / f"{spec['name']}.onnx"
+                if not model.exists():
+                    _download(PIPER_URL.format(spec["name"]), voices / spec["name"])
+                self.piper = PiperVoice.load(str(model))
+                self.piper_config = SynthesisConfig(length_scale=1 / self.speed, noise_scale=0.6,
+                                                    noise_w_scale=0.7, sentence_silence=0.3)
+            else:
+                import sherpa_onnx
+                d = voices / spec["name"]
+                if not d.exists():
+                    _download(SHERPA_URL.format(spec["name"]), voices)
+                cfg = sherpa_onnx.OfflineTtsConfig(
+                    model=sherpa_onnx.OfflineTtsModelConfig(
+                        vits=sherpa_onnx.OfflineTtsVitsModelConfig(
+                            model=str(d / "model.onnx"), tokens=str(d / "tokens.txt"),
+                            length_scale=1 / self.speed),
+                        num_threads=4),
+                    max_num_sentences=1)
+                self.vits = sherpa_onnx.OfflineTts(cfg)
+        self.settings = f"{voice}|{self.speed}"
+
+    def _synthesize(self, text: str, path: Path):
+        if self.engine == "piper":
+            with wave.open(str(path), "wb") as wav:
+                self.piper.synthesize_wav(text, wav, syn_config=self.piper_config)
+        elif self.engine == "vits":
+            # Dieses Modell kennt nur Kleinbuchstaben. Es haengt manchmal Gemurmel
+            # an das Satzende. Darum mehrere Versuche (auch mit abgesetzten
+            # Satzzeichen) und die kuerzeste, also sauberste Version nehmen.
+            plain = text.lower()
+            spaced = re.sub(r"\s*([!?.,])", r" \1", plain)
+            best = None
+            for variant in (plain, spaced) * 3:
+                a = self.vits.generate(variant, sid=0, speed=1.0)
+                if best is None or len(a.samples) < len(best.samples):
+                    best = a
+            pcm = (np.clip(np.array(best.samples), -1, 1) * 32767).astype("<i2")
+            with wave.open(str(path), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(best.sample_rate)
+                w.writeframes(pcm.tobytes())
+        else:
+            path.write_bytes(google_tts(text, self.google_voice, self.speed))
 
     def say(self, text: str) -> np.ndarray:
         key = hashlib.sha1(f"{text}|{self.settings}".encode()).hexdigest()[:16]
         raw = self.cache / f"{key}.wav"
         if not raw.exists():
-            with wave.open(str(raw), "wb") as wav:
-                self.voice.synthesize_wav(text, wav, syn_config=self.config)
+            self._synthesize(text, raw)
         # Auf 44,1 kHz bringen, Rumpeln entfernen, etwas Waerme und Praesenz
         out = subprocess.run(
             ["ffmpeg", "-v", "error", "-i", str(raw), "-af",
-             "highpass=f=90,equalizer=f=220:t=q:w=1:g=2,equalizer=f=3200:t=q:w=1.2:g=3,"
+             "highpass=f=90,equalizer=f=250:t=q:w=1:g=1.5,equalizer=f=3500:t=q:w=1.2:g=2.5,"
              "aresample=44100", "-f", "f32le", "-ac", "1", "-"],
             check=True, capture_output=True,
         ).stdout
@@ -74,14 +140,60 @@ class Narrator:
         return audio
 
 
-def trim_silence(x: np.ndarray, thresh: float = 0.012, pad: float = 0.03) -> np.ndarray:
-    idx = np.where(np.abs(x) > thresh)[0]
-    if len(idx) == 0:
+def google_tts(text: str, voice: str, speed: float = 1.0) -> bytes:
+    """Google Cloud Text-to-Speech, liefert eine WAV-Datei.
+
+    Der Schluessel kommt aus GOOGLE_TTS_API_KEY. In der Claude-Cloud-Umgebung setzt
+    ihn der Netzwerk-Proxy selbst ein, dann reicht ein Platzhalter.
+    """
+    lang = "-".join(voice.split("-")[:2])
+    body = {
+        "input": {"text": text},
+        "voice": {"languageCode": lang, "name": voice},
+        "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": 24000, "speakingRate": speed},
+    }
+    req = urllib.request.Request(
+        GOOGLE_TTS_URL, data=json.dumps(body).encode(), method="POST",
+        headers={"Content-Type": "application/json",
+                 "X-Goog-Api-Key": os.environ.get("GOOGLE_TTS_API_KEY", "proxy-setzt-den-schluessel")})
+    with urllib.request.urlopen(req) as resp:
+        return base64.b64decode(json.load(resp)["audioContent"])
+
+
+def trim_silence(x: np.ndarray, quiet_db: float = 24.0, pad: float = 0.06) -> np.ndarray:
+    """Schneidet Stille, Rauschen und Nachgemurmel am Anfang und Ende ab.
+
+    1. Kommt nach einer echten Pause (>= 0,2 s) am Ende nur noch etwas deutlich
+       Leiseres (Atmen, Gemurmel des Sprachmodells), wird es entfernt.
+    2. Danach werden leise Abschnitte (quiet_db unter dem lautesten) an den
+       Raendern abgeschnitten.
+    """
+    frame = int(0.02 * SR)
+    n = len(x) // frame
+    if n == 0:
         return x
-    a = max(0, idx[0] - int(pad * SR))
-    b = min(len(x), idx[-1] + int(pad * SR))
+    db = 20 * np.log10(np.sqrt(np.mean(x[: n * frame].reshape(n, frame) ** 2, axis=1)) + 1e-9)
+    peak = db.max()
+    end = n
+    silent = db < peak - 45
+    i = end - 1
+    while i > 0:
+        if silent[i]:
+            j = i
+            while j > 0 and silent[j - 1]:
+                j -= 1
+            if i - j + 1 >= 10 and j > 0 and db[i + 1:end].size and db[i + 1:end].max() < peak - 12:
+                end = j
+            i = j - 1
+        else:
+            i -= 1
+    loud = np.where(db[:end] > peak - quiet_db)[0]
+    if len(loud) == 0:
+        return x
+    a = max(0, loud[0] * frame - int(pad * SR))
+    b = min(len(x), (loud[-1] + 1) * frame + int(pad * SR))
     y = x[a:b].copy()
-    fade = int(0.01 * SR)
+    fade = int(0.015 * SR)
     y[:fade] *= np.linspace(0, 1, fade)
     y[-fade:] *= np.linspace(1, 0, fade)
     return y
