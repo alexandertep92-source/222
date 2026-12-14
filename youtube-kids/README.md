@@ -71,6 +71,9 @@ kein Problem. Danach prüft das Programm jeden Schnitt und meldet `PRUEFEN`, fal
 Wort fallen würde. Klappt die Spracherkennung nicht, wird an Pausen von 1–2 Sekunden geschnitten.
 Die Animation passt sich automatisch an die Länge der Sätze an.
 
+Das Video mit eigener Stimme heißt `output/<folge>/<folge>_eigene-stimme.mp4`. Es und der Ordner
+`aufnahmen/` stehen in `.gitignore`, weil das Repository öffentlich ist.
+
 ## Video erzeugen
 
 Voraussetzungen: Python 3.11+, `ffmpeg` und unter Linux die Bibliothek `libegl1`.

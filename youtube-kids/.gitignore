@@ -1,3 +1,6 @@
 .cache/
 output/*/stills/
 __pycache__/
+# eigene Sprachaufnahmen und Videos damit: privat, nicht ins oeffentliche Repository
+aufnahmen/
+output/*/*_eigene-stimme.mp4

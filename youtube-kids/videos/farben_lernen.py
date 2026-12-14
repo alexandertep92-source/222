@@ -451,7 +451,8 @@ def main():
         return
     thumbnail(OUT / "thumbnail.png")
     music = A.make_music(v.duration + 1)
-    v.render(OUT / "farben-lernen.mp4", music)
+    # Fassung mit eigener Stimme getrennt ablegen (per .gitignore nicht im oeffentlichen Repository)
+    v.render(OUT / ("farben-lernen_eigene-stimme.mp4" if paths else "farben-lernen.mp4"), music)
     with open(OUT / "sprechertext.txt", "w") as f:
         for t, text in v.script:
             m, sec = divmod(t, 60)
