@@ -51,6 +51,18 @@ Hörproben (Victoria lebendig, Victoria natürlich, CSS10): `output/stimmproben/
 
 Für Google: Schlüssel in der Umgebungsvariable `GOOGLE_TTS_API_KEY` (in der Claude-Cloud-Umgebung setzt ihn der Netzwerk-Proxy ein).
 
+## Eigene Stimme
+
+Statt einer Computerstimme kann die eigene Aufnahme verwendet werden:
+
+1. Sätze nach `output/<folge>/aufnahme-skript.md` der Reihe nach einsprechen, nach jedem Satz 2–3 Sekunden Pause.
+   Versprecher einfach direkt wiederholen, es zählt die letzte Version.
+2. `python3 videos/farben_lernen.py --aufnahme aufnahme.m4a` (auch mehrere Dateien nacheinander möglich).
+
+`kidsvideo/aufnahme.py` säubert den Ton (Rumpeln, Rauschen, Lautstärke), schneidet an den Pausen,
+entfernt wiederholte Sätze und ordnet alles den Sätzen des Drehbuchs zu. Die Animation passt sich
+automatisch an die Länge der Sätze an.
+
 ## Video erzeugen
 
 Voraussetzungen: Python 3.11+, `ffmpeg` und unter Linux die Bibliothek `libegl1`.

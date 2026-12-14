@@ -5,6 +5,7 @@ Aufruf (im Ordner youtube-kids):
     python3 videos/farben_lernen.py --stills   # nur Standbilder zur Kontrolle
     python3 videos/farben_lernen.py --stimme css10
     python3 videos/farben_lernen.py --stimme google:de-DE-Chirp3-HD-Aoede
+    python3 videos/farben_lernen.py --aufnahme meine-aufnahme.m4a   # eigene Stimme
 """
 
 from __future__ import annotations
@@ -295,8 +296,8 @@ def draw_outro(c, t, s):
 STIMME = "victoria"
 
 
-def build(stimme: str = STIMME) -> Video:
-    narrator = A.Narrator(ROOT / ".cache", voice=stimme)
+def build(stimme: str = STIMME, narrator=None) -> Video:
+    narrator = narrator or A.Narrator(ROOT / ".cache", voice=stimme)
     v = Video(narrator, W, H, 30)
     pop_s, sparkle_s, ding_s, tada_s = A.sfx_pop(), A.sfx_sparkle(), A.sfx_ding(), A.sfx_tada()
 
@@ -415,9 +416,18 @@ def thumbnail(path: Path):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    stimme = sys.argv[sys.argv.index("--stimme") + 1] if "--stimme" in sys.argv else STIMME
-    print(f"Stimme: {stimme}")
-    v = build(stimme)
+    if "--aufnahme" in sys.argv:
+        # Eigene Aufnahme(n): alle Saetze der Reihe nach, 2-3 s Pause dazwischen
+        from kidsvideo.aufnahme import LineCollector, RecordedNarrator
+        paths = [Path(a) for a in sys.argv[sys.argv.index("--aufnahme") + 1:] if not a.startswith("--")]
+        probe = LineCollector()
+        build(narrator=probe)
+        print(f"Eigene Aufnahme: {', '.join(p.name for p in paths)} ({len(probe.lines)} Saetze erwartet)")
+        v = build(narrator=RecordedNarrator(paths, probe.lines))
+    else:
+        stimme = sys.argv[sys.argv.index("--stimme") + 1] if "--stimme" in sys.argv else STIMME
+        print(f"Stimme: {stimme}")
+        v = build(stimme)
     print(f"Laenge: {v.duration:.1f} Sekunden")
     if "--stills" in sys.argv:
         stills = OUT / "stills"
