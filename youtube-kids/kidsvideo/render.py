@@ -29,9 +29,12 @@ class Scene:
         self.duration: float | None = None
         self.m: dict = {}   # Zeitmarken fuer die Zeichenfunktion
 
-    def say(self, text: str, at: float) -> tuple[float, float]:
-        """Sprecher sagt text ab lokaler Zeit at. Gibt (start, ende) zurueck."""
-        clip = self.video.narrator.say(text)
+    def say(self, text: str, at: float, style: str | None = None) -> tuple[float, float]:
+        """Sprecher sagt text ab lokaler Zeit at. Gibt (start, ende) zurueck.
+
+        style: Sprechanweisung fuer diesen Satz (z. B. "neugierig fragend"), nur Gemini.
+        """
+        clip = self.video.narrator.say(text, style)
         self.video.mixer_events.append(("voice", self.start + at, clip, 1.0, 0.0))
         self.video.script.append((self.start + at, text))
         return at, at + len(clip) / A.SR

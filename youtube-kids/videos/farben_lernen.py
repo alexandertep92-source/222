@@ -306,12 +306,12 @@ def build(stimme: str = STIMME) -> Video:
     s.fx(sparkle_s, 0.3, 0.3)
     s.m["klecks"] = 1.3
     s.fx(pop_s, 1.3, 0.45)
-    a = s.say("Hallo! Das ist Klecks.", 1.8)
-    b = s.say("Klecks kann seine Farbe ändern.", a[1] + 0.45)
+    a = s.say("Hallo! Das ist Klecks.", 1.8, style="Begrüße die Kinder strahlend und herzlich.")
+    b = s.say("Klecks kann seine Farbe ändern.", a[1] + 0.45, style="Staunend und geheimnisvoll, als würdest du ein kleines Wunder verraten.")
     s.m["cycle"] = (b[0] + 0.4, b[0] + 0.4 + 0.3 * 12)
     for i in range(12):
         s.fx(pop_s, b[0] + 0.4 + 0.3 * i, 0.12, pan=0.3 if i % 2 else -0.3)
-    c = s.say("Lass uns zusammen Farben lernen!", s.m["cycle"][1] + 0.3)
+    c = s.say("Lass uns zusammen Farben lernen!", s.m["cycle"][1] + 0.3, style="Voller Vorfreude und einladend.")
     s.end(c[1] + 0.9)
 
     # Die sechs Farben
@@ -320,10 +320,10 @@ def build(stimme: str = STIMME) -> Video:
         s = v.scene(draw_color, wipe_from=KLECKS[:2])
         s.m.update(farbe=farbe, objekt=objekt, index=i)
         s.fx(sparkle_s, 0.1, 0.32)
-        a = s.say(f"Das ist {farbe.name}!", 0.8)
+        a = s.say(f"Das ist {farbe.name}!", 0.8, style="Fröhlich und deutlich, betone das Farbwort.")
         s.m["word"] = max(a[0] + 0.35, a[1] - 0.5)
         s.fx(pop_s, s.m["word"], 0.4)
-        b = s.say(satz, a[1] + 0.6)
+        b = s.say(satz, a[1] + 0.6, style="Freundlich erklärend, mit einem Lächeln.")
         s.m["b"] = b
         s.m["obj"] = max(b[0] + 0.25, b[1] - 0.8)
         s.fx(pop_s, s.m["obj"], 0.4, pan=0.4)
@@ -337,14 +337,14 @@ def build(stimme: str = STIMME) -> Video:
         s.m.update(farbe=farbe, objekte=objekte, richtig=richtig)
         t0 = 0.7
         if qi == 0:
-            r = s.say("Jetzt kommt ein Rätsel!", 0.75)
+            r = s.say("Jetzt kommt ein Rätsel!", 0.75, style="Spannend und verschmitzt, mit leiser Vorfreude.")
             s.m["raetsel"] = (0.6, r[1])
             s.fx(pop_s, 0.6, 0.3)
             t0 = r[1] + 0.4
         s.m["cards"] = t0
         for i in range(3):
             s.fx(pop_s, t0 + 0.1 + i * 0.15, 0.25, pan=(i - 1) * 0.5)
-        q = s.say(f"Wo ist {farbe.name}?", t0 + 0.8)
+        q = s.say(f"Wo ist {farbe.name}?", t0 + 0.8, style="Neugierig fragend, lade die Kinder zum Suchen ein.")
         s.m["q"] = q
         th0, th1 = q[1] + 0.2, q[1] + 3.4
         s.m["think"] = (th0, th1)
@@ -356,14 +356,14 @@ def build(stimme: str = STIMME) -> Video:
             k += 1
         s.m["reveal"] = th1
         s.fx(ding_s, th1, 0.5)
-        r = s.say(antwort, th1 + 0.5)
+        r = s.say(antwort, th1 + 0.5, style="Begeistert und stolz, als hätte das Kind es gerade gefunden.")
         s.end(r[1] + 1.3)
 
     # Abschied
     s = v.scene(draw_outro)
     s.fx(tada_s, 0.4, 0.5)
-    a = s.say("Super gemacht! Jetzt kennst du die Farben.", 0.9)
-    b = s.say("Tschüss, bis zum nächsten Mal!", a[1] + 0.5)
+    a = s.say("Super gemacht! Jetzt kennst du die Farben.", 0.9, style="Sehr stolz und begeistert lobend.")
+    b = s.say("Tschüss, bis zum nächsten Mal!", a[1] + 0.5, style="Liebevoll und herzlich zum Abschied winkend.")
     s.m["tschuess"] = b[0] + 0.2
     s.fx(pop_s, s.m["tschuess"], 0.35)
     s.end(b[1] + 2.0)

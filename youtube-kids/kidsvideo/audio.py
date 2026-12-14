@@ -14,6 +14,7 @@ import os
 import re
 import subprocess
 import tarfile
+import urllib.error
 import urllib.request
 import wave
 from pathlib import Path
@@ -40,8 +41,19 @@ VOICES = {
 }
 
 # Google Cloud Text-to-Speech (sehr natuerlich, braucht einen API-Schluessel).
-# Aufruf z. B. Narrator(cache, voice="google:de-DE-Chirp3-HD-Aoede")
+#   voice="google:de-DE-Chirp3-HD-Aoede"  -> Chirp 3 HD, natuerlich, Betonung fest
+#   voice="gemini:Sulafat"                -> Gemini-TTS, Betonung per Anweisung steuerbar
+# Weibliche Gemini-Stimmen u. a.: Sulafat (warm), Laomedeia (froehlich), Leda (jugendlich),
+# Achernar (sanft), Aoede (leicht), Vindemiatrix (sanft), Zephyr (hell)
 GOOGLE_TTS_URL = "https://texttospeech.googleapis.com/v1/text:synthesize"
+GEMINI_TTS_MODELS = [m for m in [os.environ.get("GEMINI_TTS_MODEL"),
+                                 "gemini-2.5-pro-tts", "gemini-2.5-flash-tts"] if m]
+
+# Grundton fuer Kindervideos; einzelne Saetze koennen eine eigene Anweisung bekommen.
+KIDS_STYLE = ("Du bist eine liebevolle, fröhliche Erzieherin und sprichst mit Kleinkindern "
+              "von zwei bis vier Jahren. Sprich warm, herzlich und begeistert, mit einem "
+              "Lächeln in der Stimme, lebendiger Betonung und deutlicher Aussprache. "
+              "Sprich ruhig und etwas langsamer als normal.")
 
 
 # ---------------------------------------------------------------------------
@@ -70,6 +82,10 @@ class Narrator:
             self.engine = "google"
             self.google_voice = voice.split(":", 1)[1]
             self.speed = 0.92 if speed is None else speed
+        elif voice.startswith("gemini:"):
+            self.engine = "gemini"
+            self.google_voice = voice.split(":", 1)[1]
+            self.speed = 1.0 if speed is None else speed
         else:
             spec = VOICES[voice]
             self.engine = spec["engine"]
@@ -97,8 +113,12 @@ class Narrator:
                 self.vits = sherpa_onnx.OfflineTts(cfg)
         self.settings = f"{voice}|{self.speed}"
 
-    def _synthesize(self, text: str, path: Path):
-        if self.engine == "piper":
+    def _synthesize(self, text: str, path: Path, style: str | None = None):
+        if self.engine == "gemini":
+            prompt = KIDS_STYLE + (" " + style if style else "")
+            path.write_bytes(google_tts(text, self.google_voice, self.speed, prompt=prompt,
+                                        language="de-DE"))
+        elif self.engine == "piper":
             with wave.open(str(path), "wb") as wav:
                 self.piper.synthesize_wav(text, wav, syn_config=self.piper_config)
         elif self.engine == "vits":
@@ -121,11 +141,13 @@ class Narrator:
         else:
             path.write_bytes(google_tts(text, self.google_voice, self.speed))
 
-    def say(self, text: str) -> np.ndarray:
-        key = hashlib.sha1(f"{text}|{self.settings}".encode()).hexdigest()[:16]
+    def say(self, text: str, style: str | None = None) -> np.ndarray:
+        """style: zusaetzliche Sprechanweisung fuer diesen Satz (nur Gemini-Stimmen)."""
+        extra = f"|{style}|{KIDS_STYLE}" if self.engine == "gemini" else ""
+        key = hashlib.sha1(f"{text}|{self.settings}{extra}".encode()).hexdigest()[:16]
         raw = self.cache / f"{key}.wav"
         if not raw.exists():
-            self._synthesize(text, raw)
+            self._synthesize(text, raw, style)
         # Auf 44,1 kHz bringen, Rumpeln entfernen, etwas Waerme und Praesenz
         out = subprocess.run(
             ["ffmpeg", "-v", "error", "-i", str(raw), "-af",
@@ -140,24 +162,38 @@ class Narrator:
         return audio
 
 
-def google_tts(text: str, voice: str, speed: float = 1.0) -> bytes:
+def google_tts(text: str, voice: str, speed: float = 1.0, prompt: str | None = None,
+               language: str | None = None) -> bytes:
     """Google Cloud Text-to-Speech, liefert eine WAV-Datei.
 
+    Mit prompt wird ein Gemini-TTS-Modell genutzt (Betonung per Anweisung).
     Der Schluessel kommt aus GOOGLE_TTS_API_KEY. In der Claude-Cloud-Umgebung setzt
     ihn der Netzwerk-Proxy selbst ein, dann reicht ein Platzhalter.
     """
-    lang = "-".join(voice.split("-")[:2])
-    body = {
-        "input": {"text": text},
-        "voice": {"languageCode": lang, "name": voice},
-        "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": 24000, "speakingRate": speed},
-    }
-    req = urllib.request.Request(
-        GOOGLE_TTS_URL, data=json.dumps(body).encode(), method="POST",
-        headers={"Content-Type": "application/json",
-                 "X-Goog-Api-Key": os.environ.get("GOOGLE_TTS_API_KEY", "proxy-setzt-den-schluessel")})
-    with urllib.request.urlopen(req) as resp:
-        return base64.b64decode(json.load(resp)["audioContent"])
+    lang = language or "-".join(voice.split("-")[:2])
+    audio = {"audioEncoding": "LINEAR16", "sampleRateHertz": 24000}
+    if speed != 1.0:
+        audio["speakingRate"] = speed
+    models = GEMINI_TTS_MODELS if prompt else [None]
+    last_error = None
+    for model in models:
+        body = {"input": {"text": text}, "voice": {"languageCode": lang, "name": voice},
+                "audioConfig": audio}
+        if prompt:
+            body["input"]["prompt"] = prompt
+            body["voice"]["modelName"] = model
+        req = urllib.request.Request(
+            GOOGLE_TTS_URL, data=json.dumps(body).encode(), method="POST",
+            headers={"Content-Type": "application/json",
+                     "X-Goog-Api-Key": os.environ.get("GOOGLE_TTS_API_KEY", "proxy-setzt-den-schluessel")})
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                return base64.b64decode(json.load(resp)["audioContent"])
+        except urllib.error.HTTPError as e:
+            last_error = f"{e.code}: {e.read().decode(errors='replace')[:400]}"
+            if e.code not in (400, 404) or "API key" in last_error:
+                break
+    raise RuntimeError(f"Google Text-to-Speech fehlgeschlagen ({last_error})")
 
 
 def trim_silence(x: np.ndarray, quiet_db: float = 24.0, pad: float = 0.06) -> np.ndarray:
