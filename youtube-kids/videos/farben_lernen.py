@@ -1,9 +1,9 @@
 """Folge 1: Farben lernen mit Klecks (fuer 2-4 Jahre).
 
 Aufruf (im Ordner youtube-kids):
-    python3 videos/farben_lernen.py            # ganzes Video + Vorschaubild
+    python3 videos/farben_lernen.py            # ganzes Video + Vorschaubild (eigene Aufnahme, falls vorhanden)
     python3 videos/farben_lernen.py --stills   # nur Standbilder zur Kontrolle
-    python3 videos/farben_lernen.py --stimme css10
+    python3 videos/farben_lernen.py --stimme victoria   # Computerstimme statt Aufnahme
     python3 videos/farben_lernen.py --stimme google:de-DE-Chirp3-HD-Aoede
     python3 videos/farben_lernen.py --aufnahme meine-aufnahme.m4a   # eigene Stimme
 """
@@ -294,6 +294,7 @@ def draw_outro(c, t, s):
 # ---------------------------------------------------------------------------
 
 STIMME = "victoria"
+AUFNAHME = ROOT / "aufnahmen" / "farben-lernen_2026-12-14.m4a"  # eigene Stimme (Vorrang vor STIMME)
 
 
 def build(stimme: str = STIMME, narrator=None) -> Video:
@@ -416,10 +417,14 @@ def thumbnail(path: Path):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
+    paths = []
     if "--aufnahme" in sys.argv:
-        # Eigene Aufnahme(n): alle Saetze der Reihe nach, 2-3 s Pause dazwischen
-        from kidsvideo.aufnahme import LineCollector, RecordedNarrator
         paths = [Path(a) for a in sys.argv[sys.argv.index("--aufnahme") + 1:] if not a.startswith("--")]
+    elif "--stimme" not in sys.argv and AUFNAHME.exists():
+        paths = [AUFNAHME]
+    if paths:
+        # Eigene Aufnahme(n): alle Saetze der Reihe nach
+        from kidsvideo.aufnahme import LineCollector, RecordedNarrator
         probe = LineCollector()
         build(narrator=probe)
         print(f"Eigene Aufnahme: {', '.join(p.name for p in paths)} ({len(probe.lines)} Saetze erwartet)")

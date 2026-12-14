@@ -53,15 +53,23 @@ Für Google: Schlüssel in der Umgebungsvariable `GOOGLE_TTS_API_KEY` (in der Cl
 
 ## Eigene Stimme
 
-Statt einer Computerstimme kann die eigene Aufnahme verwendet werden:
+Statt einer Computerstimme kann die eigene Aufnahme verwendet werden (Folge 1 nutzt sie bereits:
+`aufnahmen/farben-lernen_2026-12-14.m4a`):
 
-1. Sätze nach `output/<folge>/aufnahme-skript.md` der Reihe nach einsprechen, nach jedem Satz 2–3 Sekunden Pause.
-   Versprecher einfach direkt wiederholen, es zählt die letzte Version.
-2. `python3 videos/farben_lernen.py --aufnahme aufnahme.m4a` (auch mehrere Dateien nacheinander möglich).
+1. Sätze nach `output/<folge>/aufnahme-skript.md` der Reihe nach einsprechen. Pausen zwischen den
+   Sätzen sind nicht nötig, schaden aber nicht.
+2. Aufnahme nach `aufnahmen/` legen und in der Folge als `AUFNAHME` eintragen, oder einmalig:
+   `python3 videos/farben_lernen.py --aufnahme aufnahme.m4a` (auch mehrere Dateien nacheinander möglich).
+   Mit `--stimme victoria` wird trotz Aufnahme die Computerstimme verwendet.
 
-`kidsvideo/aufnahme.py` säubert den Ton (Rumpeln, Rauschen, Lautstärke), schneidet an den Pausen,
-entfernt wiederholte Sätze und ordnet alles den Sätzen des Drehbuchs zu. Die Animation passt sich
-automatisch an die Länge der Sätze an.
+`kidsvideo/aufnahme.py` säubert den Ton (Rumpeln, Rauschen, Lautstärke) und findet die Satzgrenzen
+mit einer lokalen Spracherkennung, die jedes Wort mit Zeitstempel liefert
+([Parakeet TDT 0.6B v3](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models), CC-BY-4.0,
+ca. 490 MB, wird beim ersten Mal nach `.cache/asr/` geladen). Geschnitten wird jeweils im leisesten
+Moment zwischen zwei Sätzen; kleine Abweichungen vom Text („Lasst uns …“ statt „Lass uns …“) sind
+kein Problem. Danach prüft das Programm jeden Schnitt und meldet `PRUEFEN`, falls einer mitten in ein
+Wort fallen würde. Klappt die Spracherkennung nicht, wird an Pausen von 1–2 Sekunden geschnitten.
+Die Animation passt sich automatisch an die Länge der Sätze an.
 
 ## Video erzeugen
 
@@ -78,5 +86,5 @@ Beim ersten Lauf wird die gewählte Stimme (ca. 20–70 MB) automatisch nach `.c
 ## Rechte
 
 - Grafik, Animation, Musik und Geräusche: selbst per Code erzeugt, also keine fremden Rechte.
-- Stimmen: siehe Tabelle oben.
+- Stimmen: eigene Aufnahme bzw. siehe Tabelle oben.
 - Schrift Fredoka: SIL Open Font License, siehe `assets/fonts/OFL.txt`.

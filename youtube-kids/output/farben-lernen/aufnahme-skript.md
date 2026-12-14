@@ -4,8 +4,9 @@ So geht's:
 1. Handy: Sprachmemo-App öffnen, Handy 20–30 cm vor den Mund halten.
 2. Ruhiger Raum mit Teppich oder Vorhängen (kein Bad, keine Küche), Fenster zu.
 3. **Alle 22 Sätze in einer Aufnahme**, der Reihe nach.
-4. **Nach jedem Satz ca. 2–3 Sekunden Pause.** Daran erkennt das Programm, wo ein Satz endet.
-5. Versprochen? Kurz Pause machen und den Satz einfach noch mal sagen. Es wird automatisch die letzte Version genommen.
+4. Zwischen den Sätzen ist keine lange Pause nötig: Eine Spracherkennung findet die Satzgrenzen.
+   Eine kurze Atempause (ca. 1 Sekunde) macht das Video aber ruhiger.
+5. Versprochen? Einfach neu aufnehmen oder den Satz noch mal sagen und kurz Bescheid geben.
 6. Sprich so, wie du mit einem 3-jährigen Kind sprichst: langsam, fröhlich, mit Lächeln in der Stimme.
 7. Datei hier im Chat hochladen (m4a, mp3 oder wav).
 
@@ -34,4 +35,4 @@ So geht's:
 | 21 | Super gemacht! Jetzt kennst du die Farben. | sehr stolz lobend |
 | 22 | Tschüss, bis bald! | liebevoll, wie beim Winken |
 
-Dauer: etwa 2 Minuten inklusive Pausen.
+Dauer: etwa 1 Minute.
