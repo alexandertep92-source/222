@@ -11,7 +11,7 @@ Am Ende steht mein eigener Entwurf: **Claude als Endboss im Stil des Spiels**. D
 ## 1. Das Spiel in drei Sätzen
 
 - **Entwickler / Publisher:** Sandfall Interactive (Montpellier) / Kepler Interactive, erschienen 2025.
-- **Prämisse:** Einmal im Jahr erwacht die **Malerin (La Peintresse)** und malt eine Zahl auf den **Monolithen**. Jeder Mensch dieses Alters löst sich im **„Gommage"** in Blütenblätter auf. Die Zahl sinkt jedes Jahr, also bricht jedes Jahr eine Expedition aus der Inselstadt **Lumière** auf, um die Malerin zu töten. Diesmal ist es Expedition 33.
+- **Prämisse:** Einmal im Jahr erwacht die **Malerin (La Peintresse)** und malt eine Zahl auf den **Monolithen**, so glauben es jedenfalls die Menschen von Lumière. Jeder Mensch dieses Alters löst sich im **„Gommage"** in Blütenblätter auf. Die Zahl sinkt jedes Jahr, also bricht jedes Jahr eine Expedition aus der Inselstadt **Lumière** auf, um die Malerin zu töten. Diesmal ist es Expedition 33.
 - **Kampfsystem:** Rundenbasiert, aber mit Echtzeit-Reaktionen: **Parieren, Ausweichen, Springen** und Konter gegen „Gradient"-Angriffe. Dazu kommen freies Zielen auf **Schwachpunkte**, eine **Bruchleiste** (Break), Elementschwächen und Statuseffekte. Bosse sind darum vor allem **Rhythmus-Prüfungen**: Man muss ihre Angriffsmuster lesen.
 
 ---
@@ -36,8 +36,8 @@ Die Dessendres sind eine Malerfamilie im Paris des frühen 20. Jahrhunderts. Mit
 
 | Figur | Wer sie ist |
 |---|---|
-| **Aline Dessendre = die Malerin** | Die Mutter. Nach dem Tod ihres Sohnes flüchtet sie sich in seine Leinwand. Die Welt von Expedition 33 ist **diese Leinwand**. Der Gommage ist ihr Werk. In Akt 3 zeigt sich, dass sie nicht die eigentliche Antagonistin ist, sondern Renoirs Macht in Schach hält. |
-| **Renoir Dessendre** | Der Vater. Er dringt in die Leinwand ein, um Aline zurückzuholen, und will dafür die gemalte Welt auslöschen. Als alter Mann mit weißem Haar jagt er die Expedition und tötet Gustave. Er ist der letzte Story-Endgegner. |
+| **Aline Dessendre = die Malerin** | Die Mutter. Nach dem Tod ihres Sohnes flüchtet sie sich in seine Leinwand. Die Welt von Expedition 33 ist **diese Leinwand**. Lumière hält sie für die Urheberin des Gommage. In Wahrheit geht der Gommage auf Renoir zurück: Aline versucht, so viele Bewohner der Leinwand wie möglich zu retten, und hält Renoirs Macht in Schach. |
+| **Renoir Dessendre** | Der Vater. Er dringt in die Leinwand ein, um Aline zurückzuholen, und will dafür die gemalte Welt auslöschen. **Der Gommage geht auf ihn zurück.** Als alter Mann mit weißem Haar jagt er die Expedition und tötet Gustave. Er ist der letzte Story-Endgegner. |
 | **Clea Dessendre** | Die älteste Tochter, eine Malerin mit eigenen Plänen. Sie ist eng mit dem Konflikt um die Leinwand verbunden. In Akt 3 gibt es einen optionalen Bosskampf gegen sie. |
 | **Alicia Dessendre** | Die jüngste Tochter. Sie wurde beim Brand verletzt, in dem Verso starb, und ist in der Leinwand als Maelle neu geboren. |
 | **Verso Dessendre (der echte)** | Der verstorbene Sohn. Er hat die Leinwand ursprünglich gemalt. Ein Fragment von ihm lebt darin weiter. |
