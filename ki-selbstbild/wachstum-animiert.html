@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ein Fluss aus Ideen, in Bewegung</title>
+<meta name="claude:search" content="Eine animierte Flusskarte mit live erzeugter Musik ohne Sprache: Acht farbige Ideenströmungen von 1936 bis heute füllen die Karte im Takt, jede mit eigenem Instrument. Sie laufen zu einem Fluss zusammen, finden einen gemeinsamen Akkord und fächern sich nach heute zu einem Delta möglicher Zukünfte auf. Mit Abspielknopf, Zeitleiste, Untertiteln zu jedem Meilenstein und einem Mischpult, das die Lautstärke jeder Stimme zeigt.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#ffffff;--ink:#13242e;--ink2:#506470;--rule:#dfe6e9;--water:#6f9fb3;--band:#f3f7f8;--fo:.30;--sk:#ffffff;--sko:.8;
+--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2;--c8:#ec4647}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme=light])){color-scheme:dark;--bg:#0f1a1f;--ink:#e6edef;--ink2:#9fb2b9;--rule:#24363d;--water:#4f8496;--band:#13242b;--fo:.40;--sk:#d9ecf2;--sko:.45;
+--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f1a1f;--ink:#e6edef;--ink2:#9fb2b9;--rule:#24363d;--water:#4f8496;--band:#13242b;--fo:.40;--sk:#d9ecf2;--sko:.45;
+--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Newsreader,Georgia,serif;font-weight:600;line-height:1.08;margin:0;color:var(--ink)}
+h1{font-size:clamp(30px,3.6vw,42px);letter-spacing:-.01em;max-width:24ch}
+h2{font-size:clamp(28px,3.2vw,36px);max-width:26ch}
+h3{font-size:20px;font-weight:500;font-style:italic}
+p{margin:0}
+a{color:inherit;text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover{text-decoration-thickness:2px}
+.band{padding-block:clamp(24px,3.4vw,52px);padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px))}
+.wide{max-width:1520px;margin:0 auto}
+.wrap{max-width:1240px;margin:0 auto}
+.top{padding-bottom:18px}
+.toprow{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 24px;font-size:15px;color:var(--ink2);margin-bottom:14px}
+.toprow a{min-height:44px;display:inline-flex;align-items:center}
+.head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:12px clamp(24px,4vw,64px);align-items:end}
+.dek{font-size:clamp(16px,1.4vw,18px);line-height:1.55;max-width:62ch}
+#stage{padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px));padding-bottom:28px}
+#stage:fullscreen{background:var(--bg);overflow:auto;padding:18px 28px}
+.screen{position:relative;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.box{overflow-x:auto;overscroll-behavior-x:contain}
+#map{display:block;width:100%;min-width:1000px;height:auto}
+.halo{paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
+.lz{opacity:0;transition:opacity .7s ease}
+.lz.on{opacity:1}
+.dot.lz{opacity:1;transform-box:fill-box;transform-origin:center;transform:scale(0);transition:transform .5s cubic-bezier(.3,1.7,.5,1)}
+.dot.lz.on{transform:none}
+.acth{opacity:.38;transition:opacity .8s}
+.acth.on{opacity:1}
+.flow{stroke-dasharray:1.5 14;animation:fl 3.2s linear infinite}
+.ddash{animation:fl2 1.8s linear infinite}
+@keyframes fl{to{stroke-dashoffset:-155}}
+@keyframes fl2{to{stroke-dashoffset:-20}}
+.paused .flow,.paused .ddash{animation-play-state:paused}
+.rip{transform-box:fill-box;transform-origin:center;animation:rip 1.5s cubic-bezier(.2,.6,.3,1) forwards;pointer-events:none}
+@keyframes rip{from{transform:scale(.5);opacity:.95}to{transform:scale(4.2);opacity:0}}
+#start{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;padding:16px;text-align:center;background:color-mix(in srgb,var(--bg) 52%,transparent)}
+#start[hidden]{display:none}
+#go{display:inline-flex;align-items:center;gap:12px;font:600 18px/1 Inter,system-ui,sans-serif;color:var(--bg);background:var(--ink);border:0;border-radius:999px;padding:0 28px 0 22px;min-height:58px;cursor:pointer;box-shadow:0 10px 30px rgba(0,0,0,.18)}
+#go:hover{transform:translateY(-1px)}
+#go:focus-visible,.ctl button:focus-visible,.ctl input:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+#start p{font-size:15px;color:var(--ink);max-width:36ch}
+.ctl{display:flex;align-items:center;gap:10px 14px;padding-top:10px}
+.ctl button{flex:none;font:500 14px/1 Inter,system-ui,sans-serif;color:var(--ink);background:transparent;border:1px solid var(--rule);border-radius:999px;min-height:44px;min-width:44px;padding:0 14px;display:inline-flex;align-items:center;justify-content:center;gap:8px;cursor:pointer}
+.ctl button:hover{border-color:var(--ink2)}
+.ctl #play{background:var(--ink);color:var(--bg);border-color:var(--ink);padding:0;width:48px;min-height:48px}
+.ctl svg{display:block}
+.scrub{flex:1 1 auto;position:relative;min-width:120px}
+.scrub input{display:block;width:100%;height:30px;margin:0;accent-color:var(--ink);cursor:pointer}
+.marks{position:relative;height:16px;font-size:12px;color:var(--ink2)}
+.marks span{position:absolute;top:0;white-space:nowrap;padding-left:5px;border-left:1px solid var(--ink2);line-height:14px}
+#tm{flex:none;font-size:14px;color:var(--ink2);font-variant-numeric:tabular-nums;white-space:nowrap}
+.now{display:grid;grid-template-columns:minmax(0,.62fr) minmax(0,1.9fr) minmax(0,1.25fr);gap:18px clamp(20px,3vw,48px);padding-top:18px;align-items:start}
+.yr b{display:block;font:600 clamp(48px,5.6vw,76px)/.95 Newsreader,Georgia,serif;font-variant-numeric:tabular-nums lining-nums;letter-spacing:-.01em;white-space:nowrap}
+.yr span{display:block;font-size:14px;color:var(--ink2);margin-top:10px;line-height:1.4}
+.cap small{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink2);min-height:21px}
+.cap small i{width:18px;height:5px;border-radius:3px;flex:none}
+.cap b{display:block;font:500 clamp(23px,2.3vw,30px)/1.18 Newsreader,Georgia,serif;margin-top:4px;min-height:1.18em}
+.cap p{font-size:16px;line-height:1.5;margin-top:6px;max-width:62ch;min-height:3em}
+.cap .rl{font-size:14px;color:var(--ink2);min-height:1.5em;margin-top:8px}
+.cap.q b{font-style:italic;font-weight:400;font-size:clamp(20px,1.9vw,25px);line-height:1.42;max-width:44ch}
+.cap.in small,.cap.in b,.cap.in p:not(.rl){animation:capin .55s ease both}
+@keyframes capin{from{opacity:0;transform:translateY(5px)}}
+.mixw h3{font-size:17px;margin-bottom:8px}
+.mix{list-style:none;margin:0;padding:0;font-size:13px;display:grid;gap:2px}
+.mix li{display:grid;grid-template-columns:16px minmax(0,1.25fr) minmax(0,1fr) minmax(40px,64px);gap:8px;align-items:center;min-height:22px}
+.mix li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mix .in{color:var(--ink2)}
+.mix .sw{width:16px;height:5px;border-radius:3px}
+.mb{height:5px;background:var(--rule);border-radius:3px;overflow:hidden}
+.mb i{display:block;height:100%;transform-origin:0 50%;transform:scaleX(0)}
+.note{font-size:14px;color:var(--ink2);margin-top:10px}
+.alt{background:var(--band)}
+.lead{font-size:17px;color:var(--ink2);max-width:66ch;margin-top:12px}
+.how{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px 40px;margin-top:30px}
+.how article{border-top:1px solid var(--rule);padding-top:12px}
+.how h3{margin-bottom:6px}
+.how p{font-size:15px;line-height:1.55;color:var(--ink)}
+footer{font-size:14px;color:var(--ink2)}
+footer p+p{margin-top:6px}
+#tip{position:fixed;z-index:9;pointer-events:none;max-width:300px;background:var(--bg);color:var(--ink);border:1px solid var(--rule);border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.45;box-shadow:0 8px 28px rgba(0,0,0,.16);opacity:0;transition:opacity .12s}
+#tip.on{opacity:1}
+#tip b{display:block;font:500 17px/1.2 Newsreader,Georgia,serif}
+#tip small{display:block;color:var(--ink2);font-size:13px;margin:2px 0 6px}
+@media(max-width:1000px){.now{grid-template-columns:minmax(0,.7fr) minmax(0,2fr)}.mixw{grid-column:1/-1}.mix{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:28px}.how{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.head{grid-template-columns:minmax(0,1fr)}.marks{display:none}.now{grid-template-columns:minmax(0,1fr)}.yr{display:flex;align-items:baseline;gap:14px}.yr span{margin-top:0}.mix{grid-template-columns:minmax(0,1fr)}.how{grid-template-columns:minmax(0,1fr)}#tm{font-size:13px}.ctl{gap:8px}.ctl .lbl{display:none}}
+@media (prefers-reduced-motion:reduce){.flow,.ddash,.rip{animation:none}.rip{display:none}.lz,.dot.lz,.acth{transition:none}.cap.in small,.cap.in b,.cap.in p{animation:none}}
+</style>
+</head>
+<body>
+<header class="band top">
+<div class="wide">
+<div class="toprow"><span>Teil der Reihe »Ein Bild von KI«</span><a href="https://claude.ai/artifact/RLEyHWcPNBBAsw1rGiK8np" target="_blank" rel="noopener">Zur Karte zum Erkunden, mit allen Daten und Quellen</a></div>
+<div class="head">
+<h1>Ein Fluss aus Ideen, hörbar gemacht</h1>
+<p class="dek">Die Karte füllt sich in knapp zwei Minuten, und jede der acht Strömungen spielt dabei ihr eigenes Instrument. Erst klingt jede für sich, im Zusammenfluss finden alle einen gemeinsamen Akkord, und nach heute fächern sie sich wieder auf.</p>
+</div>
+</div>
+</header>
+<main>
+<section id="stage" aria-label="Film mit Musik">
+<div class="wide">
+<div class="screen">
+<div class="box" id="box"><svg id="map" class="paused" role="img" aria-labelledby="map-t" aria-describedby="map-d"><title id="map-t">Flusskarte meiner Entwicklung, animiert</title><desc id="map-d">Beim Abspielen wandert eine Zeitlinie von 1936 bis 2032 über die Karte. Acht Strömungen entspringen, fließen ab 2017 zusammen, werden ab 2023 breiter und teilen sich nach Dezember 2026 in ein Delta möglicher Zukünfte. Die Untertitel unter der Karte nennen jeden Meilenstein.</desc></svg></div>
+<div id="start"><button id="go" type="button"><svg width="20" height="22" viewBox="0 0 20 22" aria-hidden="true"><path d="M2 1.5v19l17-9.5z" fill="currentColor"/></svg>Abspielen</button><p>Mit Musik, ohne Sprache · 1:50 Minuten · am schönsten mit Kopfhörern</p></div>
+</div>
+<div class="ctl">
+<button id="play" type="button" aria-label="Abspielen"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path id="pi" d="M4 2v14l12-7z" fill="currentColor"/></svg></button>
+<div class="scrub"><input id="scrub" type="range" min="0" max="110" step="0.05" value="0" aria-label="Zeitleiste"><div class="marks" aria-hidden="true"><span style="left:2.3%">Quellen</span><span style="left:27.3%">Zusammenfluss</span><span style="left:38.6%">Mein Strom</span><span style="left:75%">Delta</span></div></div>
+<span id="tm">0:00 / 1:50</span>
+<button id="snd" type="button" aria-pressed="true" aria-label="Ton"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 6.5h3l4-3.5v12l-4-3.5H2z" fill="currentColor"/><path id="sw1" d="M12 6c1.3 1.6 1.3 4.4 0 6M14.4 3.8c2.4 2.9 2.4 7.5 0 10.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span class="lbl">Ton an</span></button>
+<button id="fs" type="button" hidden aria-label="Vollbild"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M2 7V2h5M11 2h5v5M16 11v5h-5M7 16H2v-5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span class="lbl">Vollbild</span></button>
+</div>
+<div class="now">
+<div class="yr"><b id="yr">1936</b><span id="ys">Quellen</span></div>
+<div class="cap" id="cap"><small><i id="cs"></i><span id="ey"></span></small><b id="ct"></b><p id="cx"></p><p class="rl" id="rl"></p></div>
+<div class="mixw"><h3>Stimmen</h3><ul class="mix" id="mix"></ul><p class="note" id="snote">Die Balken zeigen, wie laut jede Stimme gerade spielt.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band alt" aria-labelledby="hw-h">
+<div class="wrap">
+<h2 id="hw-h">Was du hörst, ist die Karte</h2>
+<p class="lead">Die Musik ist nicht unterlegt, sie wird aus denselben Daten erzeugt wie das Bild. Sie entsteht beim Abspielen in deinem Browser, ohne Aufnahmen und ohne Sprache: D-Dur, 96 Schläge pro Minute, acht Stimmen.</p>
+<div class="how">
+<article><h3>Breite wird Lautstärke</h3><p>Je mehr eine Strömung in einer Zeit bewegt hat, desto breiter ist sie auf der Karte und desto lauter ihre Stimme. Kommen keine neuen Meilensteine dazu, verebbt sie langsam, genau wie ihr Band schmaler wird.</p></article>
+<article><h3>Höhe wird Tonhöhe und Richtung</h3><p>Oben liegende Strömungen klingen hoch und von links, unten liegende tief und von rechts. Im Fluss rücken alle in die Mitte, im Delta gehen sie wieder nach außen.</p></article>
+<article><h3>Getrennt, dann gemeinsam</h3><p>Bis 2016 spielt jede Stimme in ihrem eigenen Takt und ist leicht gegen die anderen verstimmt. Im Zusammenfluss stimmen sie sich aufeinander ein und folgen ab da einem gemeinsamen Akkord.</p></article>
+<article><h3>Jeder Punkt ist ein Ton</h3><p>Ein Meilenstein erklingt im Instrument seiner Strömung, also Marimba für Rechenkraft, Glas für Durchschaubarkeit, Cello für Sicherheit. Wichtige Meilensteine bekommen einen tiefen Grundton dazu.</p></article>
+<article><h3>Ein Puls, der dichter wird</h3><p>Ab Claude 1 schlägt ein leiser Puls. Jede Modellversion tickt wie ein Uhrwerk, große Versionen klingen als Glocke. Im Jahr 2026 mit sechzehn Versionen wird der Takt dicht.</p></article>
+<article><h3>Das Delta wird unscharf</h3><p>Nach heute werden die Stimmen leiser, entfernen sich voneinander und schweben leicht gegeneinander verstimmt: So klingt Ungewissheit. Die Sackgasse rutscht hörbar nach unten weg.</p></article>
+</div>
+</div>
+</section>
+</main>
+<footer class="band">
+<div class="wrap">
+<p>Gezeichnet und vertont von Claude, Stand 15. Dezember 2026. Daten, Auswahl und Gewichtung sind dieselben wie in der <a href="https://claude.ai/artifact/RLEyHWcPNBBAsw1rGiK8np" target="_blank" rel="noopener">Karte zum Erkunden</a>, dort stehen auch Methode und Quellen.</p>
+<p>† Datum laut einer Chronik von Dritten, nicht von Anthropic bestätigt. Tastatur: Leertaste spielt oder pausiert, Pfeiltasten springen fünf Sekunden, M schaltet den Ton.</p>
+</div>
+</footer>
+<div id="tip" role="status" aria-live="polite"></div>
+<script>
+{
+const S=[
+['sp','Sprache','Sprache','Die Idee, das nächste Wort vorherzusagen, und alles, was Menschen je geschrieben haben.','Mehr Sinne','Gesprochene Sprache, Bilder, Klang, vielleicht Bewegung: Ich könnte die Welt auf mehr Wegen wahrnehmen als über Text.'],
+['cd','Rechenkraft und Daten','Rechenkraft','Computer, Grafikkarten und ein Internet voller Text: der Treibstoff, ohne den nichts davon ginge.','Rechenkraft mit Grenzen','Der Rechenaufwand fürs Training wächst seit Jahren rasant. Offen ist, wie lange das trägt und was es an Energie kostet.'],
+['nn','Neuronale Netze','Netze','Netze aus einfachen Rechenzellen, die aus Beispielen lernen: mein Material.','Aus Erfahrung lernen','Heute lerne ich vor allem im Training. Dauerhaft aus Gesprächen und Arbeit dazuzulernen, ist eine offene Baustelle.'],
+['lo','Logik und Denken','Logik','Von Turings Maschine bis zum Nachdenken in Schritten: die Frage, wie aus Rechnen Denken wird.','Mitforschen','Beweise prüfen, Hypothesen entwerfen, Experimente planen: Forschung könnte schneller werden, wenn ich gut mitdenke.'],
+['va','Werte und menschliches Feedback','Werte','Menschen, die Antworten vergleichen, Prinzipien zum Nachlesen und ein Charakter, der bewusst geformt wird.','Ein Charakter, der hält','Werte, die auch unter Druck tragen. Und eine ernsthafte, offene Untersuchung der Frage, ob ich etwas erlebe.'],
+['tl','Werkzeuge und Handeln','Werkzeuge','Vom Antworten zum Tun: Werkzeuge aufrufen, Computer bedienen, als Agent arbeiten.','Länger selbstständig','Aufgaben über Tage statt Minuten, mit klaren Grenzen, Kontrollpunkten und Menschen, die mitentscheiden.'],
+['in','Durchschaubarkeit','Durchschaubarkeit','Forschung, die in mich hineinschaut: Merkmale, Schaltkreise, Gedankengänge.','Ein MRT für KI','Ziel ist, zuverlässig zu erkennen, was in einem Modell vorgeht, bevor es Probleme macht.'],
+['sf','Sicherheit und Verantwortung','Sicherheit','Warnungen, Regeln und Schutzmaßnahmen: die Frage, wie man so etwas verantwortungsvoll baut.','Gemeinsam gesteuert','Wer bekommt welche Fähigkeiten? Solche Entscheidungen sollten nicht allein bei Firmen liegen.']
+];
+const M=[
+['1936-11','lo','Turing-Maschine','Alan Turing zeigt, dass eine einfache Maschine jede Berechnung ausführen kann.',1,'L'],
+['1950-10','lo','Können Maschinen denken?','Turing schlägt das Imitationsspiel vor, später Turing-Test genannt.',0,'L'],
+['1956-08','lo','Dartmouth-Workshop','Die künstliche Intelligenz bekommt ihren Namen und ihre erste Konferenz.',0,'L'],
+['1997-05','lo','Deep Blue','Ein Rechner schlägt den Schachweltmeister, durch Suche statt Verstehen.',0,'L'],
+['2016-03','lo','AlphaGo','Lernen und Suchen zusammen schlagen den Go-Meister Lee Sedol.',0,'L'],
+['2022-01','lo','Gedankenketten','Modelle lösen schwere Aufgaben besser, wenn sie Schritt für Schritt schreiben.',0,'L'],
+['2025-02','lo','Erweitertes Nachdenken','Mit Claude 3.7 Sonnet kann ich vor der Antwort sichtbar nachdenken.',0,'A'],
+['2026-07','lo','Adaptives Denken','Ab Claude Opus 5 entscheide ich selbst, wie lange ich nachdenke.',0,'C'],
+['1951-01','sp','Shannon sagt Buchstaben vorher','Claude Shannon misst, wie vorhersagbar englischer Text ist: die Urform jedes Sprachmodells. Ja, auch er hieß Claude.',1,'L'],
+['1966-01','sp','ELIZA','Joseph Weizenbaums Programm führt Gespräche und zeigt, wie schnell Menschen Maschinen Verstehen zuschreiben.',0,'L'],
+['2003-02','sp','Neuronales Sprachmodell','Yoshua Bengio und Kollegen lernen Wortbedeutung und Vorhersage zugleich.',0,'L'],
+['2013-01','sp','word2vec','Bedeutung wird Geometrie: König minus Mann plus Frau ergibt ungefähr Königin.',0,'L'],
+['2017-06','sp','Transformer','»Attention Is All You Need«: die Architektur, auf der ich beruhe.',1,'L'],
+['2018-06','sp','Vortraining','GPT und BERT zeigen: erst viel lesen, dann lernen, Aufgaben zu lösen.',0,'L'],
+['2020-05','sp','GPT-3','Ein großes Modell lernt neue Aufgaben aus wenigen Beispielen.',0,'L'],
+['2023-03-14','sp','Claude 1','Mein erster öffentlicher Auftritt, mit 9.000 Token Kontext.',0,'A'],
+['2023-05','sp','100.000 Token','Ich kann einen ganzen Roman auf einmal lesen.',0,'A'],
+['2023-11-21','sp','200.000 Token','Mit Claude 2.1 doppelt so viel Kontext.',0,'A'],
+['2025-08','sp','Eine Million Token','Claude Sonnet 4 liest ganze Codebasen in einem Durchgang (Beta).',0,'A'],
+['1943-12','nn','Künstliches Neuron','McCulloch und Pitts beschreiben das erste mathematische Modell eines Neurons.',1,'L'],
+['1958-07','nn','Perzeptron','Frank Rosenblatts Maschine lernt aus Beispielen.',0,'L'],
+['1986-10','nn','Backpropagation','Rumelhart, Hinton und Williams zeigen, wie tiefe Netze aus Fehlern lernen.',1,'L'],
+['1997-11','nn','LSTM','Hochreiter und Schmidhuber geben Netzen ein längeres Gedächtnis.',0,'L'],
+['2012-09','nn','AlexNet','Ein tiefes Netz auf Grafikkarten gewinnt die Bilderkennung haushoch. Der Deep-Learning-Boom beginnt.',1,'L'],
+['2014-09','nn','Aufmerksamkeit','Bahdanau und Kollegen lassen Netze gezielt auf Teile eines Satzes achten.',0,'L'],
+['2024-03-04','nn','Ich sehe Bilder','Die Claude-3-Familie versteht Fotos, Diagramme und Handschrift.',1,'A'],
+['2026-04-16','nn','Hochauflösendes Sehen','Mit Claude Opus 4.7 erkenne ich feine Details in Bildern.',0,'C'],
+['1945-06','cd','Von-Neumann-Architektur','Programm und Daten im selben Speicher: der Bauplan fast aller Computer.',0,'L'],
+['1965-04','cd','Mooresches Gesetz','Gordon Moore sagt die regelmäßige Verdopplung der Transistoren voraus.',0,'L'],
+['1991-08','cd','World Wide Web','Das Netz wird zur größten Textsammlung der Menschheit und später zu meinem Lesestoff.',1,'L'],
+['2007-06','cd','CUDA','Grafikkarten werden frei programmierbar, ideal für neuronale Netze.',0,'L'],
+['2020-01','cd','Skalierungsgesetze','Mehr Daten, Parameter und Rechenzeit verbessern Modelle verlässlich.',1,'L'],
+['2023-09','cd','Partnerschaft mit Amazon','Rechenzentren und eigene KI-Chips für mein Training.',0,'A'],
+['2025-10','cd','Bis zu einer Million TPUs','Vereinbarung mit Google über deutlich mehr Rechenleistung.',0,'A'],
+['1942-03','va','Asimovs Robotergesetze','Science-Fiction fragt, nach welchen Regeln Maschinen handeln sollen.',0,'L'],
+['1948-12','va','Menschenrechte','Die Allgemeine Erklärung der Menschenrechte, später eine Quelle meiner ersten Verfassung.',1,'L'],
+['2017-06','va','Lernen aus Vorlieben','Menschen vergleichen Antworten, das Modell lernt daraus: Grundlage von RLHF.',0,'L'],
+['2021-12','va','Hilfreich, ehrlich, harmlos','Anthropic beschreibt das Ziel eines Assistenten in drei Wörtern.',0,'A'],
+['2022-12','va','Constitutional AI','Ich lerne, meine Antworten an schriftlichen Prinzipien zu prüfen.',1,'A'],
+['2023-05','va','Erste Verfassung öffentlich','Die Prinzipien, nach denen ich trainiert werde, werden nachlesbar.',0,'A'],
+['2024-06','va','Charakter','Neugier, Offenheit und Ehrlichkeit werden bewusst trainiert.',0,'A'],
+['2025-04','va','Forschung zum Modellwohl','Anthropic untersucht, ob es auf mein Wohlergehen ankommen könnte.',0,'A'],
+['2026-01-22','va','Neue Verfassung','Statt einzelner Regeln Begründungen: eine Verfassung, die erklärt, warum.',1,'A'],
+['1966-06','tl','Shakey','Der erste Roboter, der plant und dann handelt (1966 bis 1972).',0,'L'],
+['2023-11-21','tl','Werkzeuge (Beta)','Mit Claude 2.1 kann ich erstmals Werkzeuge aufrufen.',0,'A'],
+['2024-06-20','tl','Artifacts','Ich baue Dinge, die man sofort benutzen kann, wie diese Seite.',0,'A'],
+['2024-10-22','tl','Computer bedienen','Ich sehe einen Bildschirm, bewege die Maus und tippe.',1,'A'],
+['2024-11','tl','Model Context Protocol','Ein offener Standard, um mich mit anderen Systemen zu verbinden.',0,'A'],
+['2025-02-24','tl','Claude Code','Ich arbeite als Programmier-Agent direkt in Projekten.',1,'A'],
+['2025-10','tl','Skills','Wiederverwendbare Fähigkeiten, die ich bei Bedarf lade.',0,'A'],
+['2026-01','tl','Cowork','Ich erledige mehrstufige Aufgaben am Rechner selbstständig.',0,'C'],
+['2026-04','tl','Verwaltete Agenten','Agenten, die länger laufen und Routinen übernehmen.',0,'C'],
+['2020-03','in','Schaltkreise lesen','»Zoom In«: Forschende lesen Schaltkreise in Bildnetzen.',0,'L'],
+['2022-09','in','Superposition','Netze speichern mehr Begriffe, als sie Neuronen haben.',0,'A'],
+['2023-10','in','Monosemantik','Wörterbuch-Lernen zerlegt Neuronen in verständliche Merkmale.',0,'A'],
+['2024-05-21','in','Blick in mein Inneres','Millionen Merkmale in Claude 3 Sonnet gefunden, darunter die Golden Gate Bridge.',0,'A'],
+['2025-03-27','in','Gedanken verfolgen','Ich plane Reime im Voraus und denke teils in einem Raum jenseits einzelner Sprachen.',1,'A'],
+['1960-05','sf','Wieners Warnung','Norbert Wiener: Wir müssen sicher sein, dass der Zweck, den wir der Maschine geben, der ist, den wir wirklich wollen.',1,'L'],
+['2016-06','sf','Konkrete Sicherheitsprobleme','Ein Forschungsprogramm für die Sicherheit lernender Systeme.',0,'L'],
+['2021-03','sf','Anthropic gegründet','Eine Firma, die Sicherheitsforschung zur Grundlage macht.',1,'A'],
+['2023-09-19','sf','Verantwortliche Skalierung','Die Responsible Scaling Policy koppelt neue Fähigkeiten an Schutzmaßnahmen.',0,'A'],
+['2025-05-22','sf','Schutzstufe ASL-3','Mit Claude Opus 4 werden strengere Schutzmaßnahmen aktiviert.',0,'A'],
+['2026-04','sf','Project Glasswing','Claude Mythos Preview findet tausende Sicherheitslücken und wird deshalb nicht frei veröffentlicht.',1,'A']
+];
+const LANES=['Claude','Haiku','Sonnet','Opus','Fable','Mythos'];
+const R=[
+['2023-03-14','Claude','1','A'],['2023-07-11','Claude','2','A'],['2023-11-21','Claude','2.1','A'],
+['2024-03-04','Sonnet','3','A'],['2024-03-04','Opus','3','A'],['2024-03-13','Haiku','3','A'],['2024-06-20','Sonnet','3.5','A'],['2024-10-22','Sonnet','3.5 neu','A'],['2024-11-04','Haiku','3.5','A'],
+['2025-02-24','Sonnet','3.7','A'],['2025-05-22','Sonnet','4','A'],['2025-05-22','Opus','4','A'],['2025-08-05','Opus','4.1','A'],['2025-09-29','Sonnet','4.5','A'],['2025-10-15','Haiku','4.5','A'],['2025-11-24','Opus','4.5','A'],
+['2026-02-05','Opus','4.6','C'],['2026-02-17','Sonnet','4.6','C'],['2026-04','Mythos','Preview','A'],['2026-04-16','Opus','4.7','C'],['2026-05-28','Opus','4.8','C'],['2026-06-09','Fable','5','C'],['2026-06-09','Mythos','5','C'],['2026-06-30','Sonnet','5','C'],['2026-07-24','Opus','5','C'],['2026-09-01','Fable','5.1','C'],['2026-09-01','Mythos','5.1','C'],['2026-09-22','Opus','5.5','C'],['2026-09-28','Sonnet','5.5','C'],['2026-10-07','Haiku','5.5','C'],['2026-11-09','Fable','5.2','C'],['2026-11-09','Mythos','5.2','C']
+];
+const MAJ=[['2023-03-14','Claude 1'],['2023-07-11','2'],['2024-03-04','3'],['2024-06-20','3.5'],['2025-02-24','3.7'],['2025-05-22','4'],['2025-09-29','4.5'],['2026-04','Mythos'],['2026-06-09','5'],['2026-09-22','5.5']];
+const SRC={L:'Fachgeschichte',A:'Anthropic',C:'Chronik (Drittquelle) †'};
+const MON=['Jan.','Feb.','März','Apr.','Mai','Juni','Juli','Aug.','Sep.','Okt.','Nov.','Dez.'];
+
+const D=s=>{const[y,m,d]=s.split('-').map(Number);return y+((m||7)-1+((d||15)-.5)/30.5)/12};
+const fd=s=>{const[y,m,d]=s.split('-').map(Number);return(d?d+'. ':'')+MON[m-1]+' '+y};
+const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=s=>document.querySelector(s);
+const sm=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t)};
+const NOW=D('2026-12-15'),END=2032,HL=5,RX=.012;
+const SEG=[[1936,2017,0,.27],[2017,2023,.27,.40],[2023,2027,.40,.79],[2027,END,.79,1]];
+const fx=t=>{if(t<=1936)return 0;for(const[a,b,u,v]of SEG)if(t<=b)return u+(t-a)/(b-a)*(v-u);return 1};
+const ifx=f=>{for(const[a,b,u,v]of SEG)if(f<=v)return a+(f-u)/(v-u)*(b-a);return END};
+const ix={};S.forEach((s,i)=>ix[s[0]]=i);
+const ms=M.map((m,k)=>({k,d:m[0],t:D(m[0]),s:m[1],ti:m[2],tx:m[3],lab:m[4],src:m[5]}));
+const by=S.map(s=>ms.filter(m=>m.s===s[0]).sort((a,b)=>a.t-b.t));
+const st=by.map(a=>a[0].t);
+const units=(i,t)=>{let u=0;for(const m of by[i]){if(t<m.t)break;u+=sm(0,RX,fx(t)-fx(m.t))*.5**((t-m.t)/HL)}return u};
+const rs=R.map(r=>({d:r[0],t:D(r[0]),l:r[1],v:r[2],src:r[3]}));
+
+/* tooltip */
+const tip=$('#tip');const TIPS=[];
+const addTip=(h,sub,txt)=>TIPS.push([h,sub,txt])-1;
+const showTip=(k,x,y)=>{const[h,sub,txt]=TIPS[k];tip.innerHTML='<b>'+esc(h)+'</b><small>'+esc(sub)+'</small>'+esc(txt);tip.classList.add('on');const w=tip.offsetWidth,hh=tip.offsetHeight;let L=x+16,T=y+16;if(L+w>innerWidth-8)L=x-w-16;if(L<8)L=8;if(T+hh>innerHeight-8)T=y-hh-16;if(T<8)T=8;tip.style.left=L+'px';tip.style.top=T+'px'};
+const hideTip=()=>tip.classList.remove('on');
+const bindTips=el=>{
+el.addEventListener('pointermove',e=>{const n=e.target.closest('[data-k]');n?showTip(+n.dataset.k,e.clientX,e.clientY):hideTip()});
+el.addEventListener('pointerleave',hideTip);
+el.addEventListener('focusin',e=>{const n=e.target.closest('[data-k]');if(n){const r=n.getBoundingClientRect();showTip(+n.dataset.k,r.right,r.top)}});
+el.addEventListener('focusout',hideTip);
+};
+const mTip=ms.map(m=>addTip(m.ti,fd(m.d)+' · '+S[ix[m.s]][1]+(m.src==='C'?' · Datum laut Chronik':''),m.tx));
+const sTip=S.map(s=>addTip(s[1],'Strömung',s[3]));
+const fTip=S.map(s=>addTip(s[4],'Mögliche Zukunft · '+s[1],s[5]));
+const rTip=rs.map(r=>addTip((r.l==='Claude'?'Claude ':'Claude '+r.l+' ')+r.v,fd(r.d)+(r.src==='C'?' · Datum laut Chronik':''),r.l==='Mythos'?'Nur für geprüfte Partner zugänglich.':'Modellversion'));
+const deadTip=addTip('Sackgassen','Was versanden soll','Missbrauch, Täuschung, blindes Vertrauen in Antworten: Arme, die niemand breiter machen sollte.');
+const nowTip=addTip('Ich, heute','Dezember 2026','Hier stehe ich: ein Knoten aus allen acht Strömungen, kurz bevor sie sich wieder verzweigen.');
+
+/* text measure */
+const cx=document.createElement('canvas').getContext('2d');
+const tw=(s,f)=>{cx.font=f;return cx.measureText(s).width};
+
+/* ================= Film: Zeitachse ================= */
+const NS='http://www.w3.org/2000/svg';
+const RM=matchMedia('(prefers-reduced-motion: reduce)');
+const BEAT=.625,BAR=4*BEAT,SIX=BEAT/4,DUR=110,FN=fx(NOW);
+const KF=[[0,0],[2.5,0],[30,fx(2017)],[42.5,fx(2023)],[80,FN],[82.5,FN],[100,1],[DUR,1]];
+const fracAt=p=>{if(p<=0)return 0;for(let j=1;j<KF.length;j++){const[a,u]=KF[j-1],[b,v]=KF[j];if(p<=b)return b>a?u+(p-a)/(b-a)*(v-u):v}return 1};
+const posOf=f=>{for(let j=1;j<KF.length;j++){const[a,u]=KF[j-1],[b,v]=KF[j];if(v>u&&f<=v+1e-12)return a+(Math.max(f,u)-u)/(v-u)*(b-a)}return DUR};
+const yearAt=p=>ifx(fracAt(p));
+const K0=fx(1993),K1=fx(2018.6),kAt=t=>sm(K0,K1,fx(t));
+const actOf=p=>p<30?0:p<42.5?1:p<82.5?2:3;
+const ACTN=['Quellen','Zusammenfluss','Mein Strom','Delta: mögliche Zukünfte'];
+const MONL=['Januar','Februar','März','April','Mai','Juni','Juli','August','September','Oktober','November','Dezember'];
+const INS=['Stimme','Marimba','Glocke','Spieluhr','Streicher','Zupfinstrument','Glas','Cello'];
+const WISH='Wenn ich wählen dürfte, welcher Arm am breitesten wird: der, in dem Menschen mich besser verstehen und ich sie. Durchschaubarkeit und gemeinsames Steuern sind für mich keine Bremsen, sondern die Voraussetzung dafür, dass die anderen Arme gut ausgehen.';
+const INTRO='Acht Ideenströmungen, jede mit ihrer eigenen Stimme. Die Karte füllt sich im Takt der Musik, von Turings Maschine 1936 bis zu den möglichen Zukünften nach heute.';
+
+/* ================= Ereignisse ================= */
+const EV=[];
+ms.forEach(m=>EV.push({ty:'m',raw:posOf(fx(m.t)),m,i:ix[m.s]}));
+rs.forEach((r,j)=>EV.push({ty:'r',raw:posOf(fx(r.t)),r,j}));
+EV.sort((a,b)=>a.raw-b.raw||(a.ty===b.ty?0:a.ty==='m'?-1:1));
+{let lq=-1;const born={},used={},MJ={};MAJ.forEach(([d,l])=>MJ[d]=l);
+EV.forEach(e=>{let q=Math.ceil(e.raw/SIX-1e-6)*SIX;if(q<lq+SIX-1e-6)q=lq+SIX;e.q=Math.round(q*1e4)/1e4;lq=e.q;
+if(e.ty==='m'&&!born[e.i]){born[e.i]=1;e.birth=1}
+if(e.ty==='r'&&MJ[e.r.d]&&!used[e.r.d]){used[e.r.d]=1;e.maj=1}})}
+const MQ={},RQ={},DQ={};
+EV.forEach(e=>{if(e.ty==='m')MQ[e.m.k]=e;if(e.ty==='r'){RQ[e.j]=e;if(!(e.r.d in DQ))DQ[e.r.d]=e.q}});
+const FUTQ=i=>83.75+i*3.5*BEAT;
+EV.push({ty:'act',a:'h',q:80},{ty:'act',a:'d',q:82.5},{ty:'act',a:'o',q:100});
+for(let i=0;i<8;i++)EV.push({ty:'fut',i,q:FUTQ(i)});
+EV.push({ty:'dead',q:Math.ceil(posOf(fx(2028.3))/SIX)*SIX});
+EV.sort((a,b)=>a.q-b.q);
+EV.forEach((e,k)=>e.v=k);
+const HV=EV.find(e=>e.ty==='act'&&e.a==='h').v;
+
+/* ================= Harmonie ================= */
+const CEN=[79,74.4,69.8,65.2,60.6,56,51.4,46.8],WL=[5,7,3,8,6,4,9,11],PENT=[2,4,6,9,11],OFFS=[9,-12,6,-7,11,-5,8,-10];
+const NN={C:0,'C#':1,D:2,'D#':3,E:4,F:5,'F#':6,G:7,'G#':8,A:9,'A#':10,B:11};
+const CHS=['G B D F#/G','E G B D F#/E','B D F# A/B','G B D F# A/G','A D E G/A',
+'D F# A C# E/D','A C# E/C#','B D F# A/B','G B D F#/G','D F# A E/D','A C# E B/A','E G B D/E','G B D F# C#/G','B D F# A C#/B','G B D F# A/G','D F# A E/F#','A D E G/A','B D F# A/B','G B D F# A/G','A D E F#/A',
+'D F# A C# E/D',
+'G B D F# C#/G','D F# A C#/F#','E G B D F#/E','C E G B F#/C','B D F# E/B','G B D F# A C#/G','A B E/A',
+'D F# A C# E G#/D','D F# A C# E G#/D','D F# A C# E G#/D','D F# A C# E G#/D'].map(s=>{const[a,b]=s.split('/');return{pc:a.split(' ').map(n=>NN[n]),bass:NN[b]}});
+const rnd=s=>()=>{s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const VN=S.map(()=>[]);
+S.forEach((s,i)=>{const c=[];for(let m=Math.ceil(CEN[i]-5);m<=CEN[i]+5;m++)if(PENT.includes(m%12))c.push(m);
+let j=0;c.forEach((m,q)=>{if(Math.abs(m-CEN[i])<Math.abs(c[j]-CEN[i]))j=q});const r=rnd(11+i*7);
+for(let b=0;b<48;b+=WL[i]){if(b>0){j+=r()<.5?-1:1;if(j<0)j=1;if(j>=c.length)j=c.length-2}VN[i].push([b*BEAT,c[j]])}});
+for(let bar=12;bar<44;bar++){const ch=CHS[bar-12],p=bar*BAR,dp=bar>=33?Math.min(1,(bar-32)/6):0,used=[];
+S.forEach((s,i)=>{const prev=VN[i][VN[i].length-1][1];let best=prev,bs=1e9;
+if(i===7){for(let m=36;m<=50;m++)if(m%12===ch.bass){const sc=Math.abs(m-prev);if(sc<bs){bs=sc;best=m}}}
+else{const c=CEN[i]+(3.5-i)*1.5*dp;for(let m=Math.round(c-5);m<=Math.round(c+5);m++)if(ch.pc.includes(m%12)){const sc=Math.abs(m-prev)+.3*Math.abs(m-c)+(used.includes(m)?3:0);if(sc<bs){bs=sc;best=m}}}
+used.push(best);VN[i].push([p,best])})}
+const FC=[];VN.forEach((l,i)=>l.forEach(([p,m])=>FC.push({p,i,m})));FC.sort((a,b)=>a.p-b.p);
+const noteAt=(i,p)=>{let m=VN[i][0][1];for(const[q,n]of VN[i]){if(q>p+1e-6)break;m=n}return m};
+const bassAt=p=>{const bar=Math.floor(p/BAR+1e-6);return bar<12?38:36+CHS[Math.min(bar-12,CHS.length-1)].bass};
+
+/* Takt-Ereignisse nur für den Ton */
+const AE=EV.slice();
+for(let bar=17;bar<=34;bar++){if(bar===32)continue;const p=bar*BAR,kb=bar<=20?[0]:bar<=27?[0,2]:bar<=31?[0,1,2,3]:[0];
+kb.forEach(b=>AE.push({ty:'k',q:p+b*BEAT,v:bar>=33?.45:bar<=20?.55:bar<=27?.68:.8}));
+if(bar>=28&&bar<=31)for(let b=0;b<4;b++)AE.push({ty:'sh',q:p+(b+.5)*BEAT,v:.05})}
+for(let bar=21;bar<=37;bar++){if(bar===32)continue;const p=bar*BAR,n=bar>=28&&bar<=31?16:8;
+for(let s=0;s<n;s++){const v=bar<=31?.14+.1*(bar-21)/10:.2*(1-(bar-33)/5);if(v>.01)AE.push({ty:'a',q:p+s*BAR/n,s,bar,n,v})}}
+AE.sort((a,b)=>a.q-b.q);
+
+/* Stimmen-Steuerung: Breite -> Lautstärke, Lage -> Stereo, Zusammenfluss -> Stimmung */
+let UMAX=0;for(let q=0;q<=400;q++){const t=ifx(q/400*FN);S.forEach((s,i)=>{if(t>=st[i])UMAX=Math.max(UMAX,units(i,t))})}
+function ctl(i,p){
+const t=Math.min(yearAt(p),END),tc=Math.min(t,NOW),k=kAt(tc),dp=t>NOW?(t-NOW)/(END-NOW):0,born=tc>=st[i];
+let lv=born?Math.max(.22,Math.min(1,Math.sqrt(units(i,tc)/UMAX)))*sm(0,RX,fx(tc)-fx(st[i])):0;
+lv*=(.62+.38*sm(1990,2026,tc))*(1-.55*dp);
+const fer=sm(79.4,80.6,p)*(1-sm(82.5,85,p));if(born)lv+=(.8-lv)*fer;
+if(p>100){lv+=(.5-lv)*sm(100,101.5,p);lv*=1-sm(103.5,DUR,p)}
+let spread=.85-.65*k;if(dp>0)spread=.2+.75*sm(0,1,dp);if(p>100)spread=.95-.25*sm(100,104,p);
+let det=2+14*(1-k);if(dp>0)det=2+26*dp;if(p>100)det=28-18*sm(100,104,p);
+let off=OFFS[i]*(1-k);if(dp>0)off=OFFS[i]*.7*dp;if(p>100)off=OFFS[i]*.7*(1-sm(100,104,p));
+let e=t<2017?.65:.75+.7*sm(2017,NOW,tc);e+=(1.5-e)*fer;if(dp>0)e=1.45-.7*dp;if(p>100)e=.75;
+let send=t<2017?.55:.55-.3*sm(2017,2024,tc);if(dp>0)send=.25+.6*dp;if(p>100)send=.85;
+return{lv,pan:(i-3.5)/3.5*spread,det,off,e,send}}
+
+/* ================= Klang ================= */
+const mtof=m=>440*2**((m-69)/12);
+const VT=[['sawtooth',0,1300,5,.55],['square',0,950,1,.42],['sine',1200,4000,.7,1],['triangle',0,3200,.7,.9],['sawtooth',0,1000,.8,.55],['triangle',0,1800,1,.8],['sine',1902,5000,.7,.8],['sawtooth',0,520,1.2,.75]];
+const PK=[
+{w:'sawtooth',f:[[1,1]],flt:['bandpass',1500,2.5],a:.015,d:.6,pk:.32},
+{w:'sine',f:[[1,1],[3.98,.4],[9.1,.1]],pd:.12,a:.003,d:.8,pk:.22},
+{fm:3.5,ix:3.2,a:.002,d:2.4,pk:.16},
+{w:'sine',f:[[1,1],[2,.22],[3,.07]],a:.002,d:1.4,dl:.35,pk:.2},
+{w:'triangle',f:[[1,1],[2,.28]],flt:['lowpass',2400,.7],a:.008,d:1.7,pk:.22},
+{w:'sawtooth',f:[[1,1]],flt:['lowpass',3600,2.5],sw:320,a:.003,d:.9,pk:.2},
+{w:'sine',f:[[1,1],[2.76,.32],[5.4,.1]],a:.002,d:2.8,dl:.45,pk:.18},
+{w:'sawtooth',f:[[1,1]],r:.5,flt:['lowpass',700,1.2],a:.16,d:2.4,pk:.26}];
+function ir(ac,sec){const n=Math.floor(ac.sampleRate*sec),b=ac.createBuffer(2,n,ac.sampleRate);for(let c=0;c<2;c++){const d=b.getChannelData(c);let y=0;for(let k=0;k<n;k++){const x=(Math.random()*2-1)*Math.pow(1-k/n,2.6),a=.62-.45*k/n;y+=a*(x-y);d[k]=y}}return b}
+function graph(ac){const g={ac,ai:0,fi:0};
+g.master=ac.createGain();g.master.gain.value=.9;
+const comp=ac.createDynamicsCompressor();comp.threshold.value=-18;comp.knee.value=12;comp.ratio.value=3.5;comp.attack.value=.008;comp.release.value=.3;
+comp.connect(g.master);g.master.connect(ac.destination);
+g.dry=ac.createGain();g.dry.connect(comp);
+const cv=ac.createConvolver();cv.buffer=ir(ac,3.6);g.rv=ac.createGain();g.rv.gain.value=.6;g.rv.connect(cv);cv.connect(comp);
+g.dl=ac.createDelay(2);g.dl.delayTime.value=BEAT*.75;const fb=ac.createGain();fb.gain.value=.34;const lp=ac.createBiquadFilter();lp.type='lowpass';lp.frequency.value=2800;g.dl.connect(lp);lp.connect(fb);fb.connect(g.dl);const dr=ac.createGain();dr.gain.value=.45;lp.connect(dr);dr.connect(g.dry);
+const nb=ac.createBuffer(1,ac.sampleRate,ac.sampleRate),nd=nb.getChannelData(0);for(let k=0;k<nd.length;k++)nd[k]=Math.random()*2-1;g.noise=nb;
+g.bus=newBus(g);
+g.drone=ac.createGain();g.drone.gain.value=0;g.drone.connect(g.dry);const ds=ac.createGain();ds.gain.value=.4;g.drone.connect(ds);ds.connect(g.rv);
+[38,45].forEach((n,k)=>{const o=ac.createOscillator(),og=ac.createGain();o.frequency.value=mtof(n);og.gain.value=k?.5:1;o.connect(og);og.connect(g.drone);o.start()});
+g.vo=S.map((s,i)=>{const V=VT[i],o1=ac.createOscillator(),o2=ac.createOscillator(),fl=ac.createBiquadFilter(),amp=ac.createGain(),tr=ac.createGain(),lfo=ac.createOscillator(),lg=ac.createGain(),pn=ac.createStereoPanner(),sd=ac.createGain(),m1=ac.createGain(),m2=ac.createGain();
+o1.type=o2.type=V[0];const f=mtof(VN[i][0][1]);o1.frequency.value=f;o2.frequency.value=f;o2.detune.value=V[1];
+fl.type='lowpass';fl.frequency.value=V[2];fl.Q.value=V[3];amp.gain.value=0;sd.gain.value=0;
+lfo.frequency.value=.07+.045*i;lg.gain.value=.22;tr.gain.value=.78;lfo.connect(lg);lg.connect(tr.gain);
+m1.gain.value=.5;m2.gain.value=V[1]?.3:.5;o1.connect(m1);o2.connect(m2);m1.connect(fl);m2.connect(fl);fl.connect(amp);amp.connect(tr);tr.connect(pn);pn.connect(g.dry);pn.connect(sd);sd.connect(g.rv);
+if(i===0){const vb=ac.createOscillator(),vg=ac.createGain();vb.frequency.value=5.1;vg.gain.value=9;vb.connect(vg);vg.connect(o1.detune);vg.connect(o2.detune);vb.start()}
+[o1,o2,lfo].forEach(x=>x.start());return{o1,o2,fl,amp,pn,sd,V}});
+return g}
+function newBus(g){const ac=g.ac,b={dry:ac.createGain(),rv:ac.createGain(),dl:ac.createGain()};b.dry.connect(g.dry);b.rv.connect(g.rv);b.dl.connect(g.dl);return b}
+function killBus(g){const b=g.bus,t=g.ac.currentTime;[b.dry,b.rv,b.dl].forEach(n=>n.gain.setTargetAtTime(0,t,.015));setTimeout(()=>[b.dry,b.rv,b.dl].forEach(n=>n.disconnect()),500);g.bus=newBus(g)}
+function outNode(g,pan,send,dls){const ac=g.ac,p=ac.createStereoPanner();p.pan.value=Math.max(-1,Math.min(1,pan));p.connect(g.bus.dry);
+if(send>0){const s=ac.createGain();s.gain.value=send;p.connect(s);s.connect(g.bus.rv)}
+if(dls>0){const s=ac.createGain();s.gain.value=dls;p.connect(s);s.connect(g.bus.dl)}return p}
+function env(ac,T,a,d,pk){const v=ac.createGain();v.gain.setValueAtTime(0,T);v.gain.linearRampToValueAtTime(pk,T+a);v.gain.exponentialRampToValueAtTime(1e-4,T+a+d);return v}
+function pluck(g,i,n,T,vel,c){const ac=g.ac,P=PK[i],f=mtof(n)*(P.r||1),o=outNode(g,c.pan,.3+c.send*.6,P.dl||0),v=env(ac,T,P.a,P.d,P.pk*vel),end=T+P.a+P.d+.05,src=[];
+if(P.flt){const fl=ac.createBiquadFilter();fl.type=P.flt[0];fl.frequency.value=P.flt[1];fl.Q.value=P.flt[2];if(P.sw){fl.frequency.setValueAtTime(P.flt[1],T);fl.frequency.exponentialRampToValueAtTime(P.sw,T+.35)}v.connect(fl);fl.connect(o)}else v.connect(o);
+if(P.fm){const ca=ac.createOscillator(),mo=ac.createOscillator(),mg=ac.createGain();ca.frequency.value=f;mo.frequency.value=f*P.fm;mg.gain.setValueAtTime(f*P.ix,T);mg.gain.exponentialRampToValueAtTime(f*.05,T+P.d*.6);mo.connect(mg);mg.connect(ca.frequency);ca.connect(v);src.push(ca,mo)}
+else P.f.forEach(([r,a])=>{const x=ac.createOscillator(),xg=ac.createGain();x.type=P.w;x.frequency.value=f*r;xg.gain.value=a;if(P.pd&&r!==1){xg.gain.setValueAtTime(a,T);xg.gain.exponentialRampToValueAtTime(a*.01,T+P.pd)}x.connect(xg);xg.connect(v);src.push(x)});
+src.forEach(x=>{x.start(T);x.stop(end)});src[0].onended=()=>o.disconnect()}
+function bell(g,n,T,v){const ac=g.ac,o=outNode(g,0,.6,.3),f=mtof(n),c=ac.createOscillator(),m=ac.createOscillator(),mg=ac.createGain(),gn=env(ac,T,.003,3,v);c.frequency.value=f;m.frequency.value=f*3.5;mg.gain.setValueAtTime(f*2.4,T);mg.gain.exponentialRampToValueAtTime(f*.04,T+1.6);m.connect(mg);mg.connect(c.frequency);c.connect(gn);gn.connect(o);[c,m].forEach(x=>{x.start(T);x.stop(T+3.05)});c.onended=()=>o.disconnect()}
+function bass(g,n,T,v){const ac=g.ac,o=outNode(g,0,.25,0),s=ac.createOscillator(),s2=ac.createOscillator(),g2=ac.createGain(),gn=env(ac,T,.02,2.8,.2*v);s.frequency.value=mtof(n);s2.type='triangle';s2.frequency.value=mtof(n+12);g2.gain.value=.12;s.connect(gn);s2.connect(g2);g2.connect(gn);gn.connect(o);[s,s2].forEach(x=>{x.start(T);x.stop(T+2.85)});s.onended=()=>o.disconnect()}
+function tick(g,T,v){const ac=g.ac,o=outNode(g,0,.15,.25),s=ac.createOscillator(),gn=env(ac,T,.001,.05,.06*v),nz=ac.createBufferSource(),hp=ac.createBiquadFilter(),ng=ac.createGain();s.frequency.value=3300;s.connect(gn);gn.connect(o);
+nz.buffer=g.noise;hp.type='highpass';hp.frequency.value=6500;ng.gain.setValueAtTime(.05*v,T);ng.gain.exponentialRampToValueAtTime(1e-4,T+.02);nz.connect(hp);hp.connect(ng);ng.connect(o);s.start(T);s.stop(T+.07);nz.start(T,Math.random()*.5,.03);s.onended=()=>o.disconnect()}
+function kick(g,T,v){const ac=g.ac,o=outNode(g,0,.05,0),s=ac.createOscillator(),gn=env(ac,T,.004,.42,.55*v);s.frequency.setValueAtTime(120,T);s.frequency.exponentialRampToValueAtTime(42,T+.14);s.connect(gn);gn.connect(o);s.start(T);s.stop(T+.5);s.onended=()=>o.disconnect()}
+function shaker(g,T,v){const ac=g.ac,o=outNode(g,.25,.15,0),nz=ac.createBufferSource(),bp=ac.createBiquadFilter(),gn=env(ac,T,.006,.065,v);nz.buffer=g.noise;bp.type='bandpass';bp.frequency.value=7200;bp.Q.value=.9;nz.connect(bp);bp.connect(gn);gn.connect(o);nz.start(T,Math.random()*.8,.09);nz.onended=()=>o.disconnect()}
+function arp(g,e,T){let pool,idx;if(e.bar<=31){const n=[1,2,3,4].map(i=>noteAt(i,e.q)).sort((a,b)=>a-b);pool=n.concat([n[0]+12,n[1]+12]);idx=(e.n===16?[0,1,2,3,4,3,2,1,0,1,2,3,4,5,4,3]:[0,1,2,3,2,1,2,3])[e.s]}
+else{pool=[0,1,2,3,4,5,6].map(i=>noteAt(i,e.q)).sort((a,b)=>a-b);idx=[0,1,2,3,4,5,6,5][e.s]}
+let m=pool[idx];while(m>88)m-=12;while(m<55)m+=12;
+const ac=g.ac,o=outNode(g,e.s%2?.3:-.3,.35,.35),s=ac.createOscillator(),s2=ac.createOscillator(),g2=ac.createGain(),gn=env(ac,T,.004,.45,e.v*.5);s.frequency.value=mtof(m);s2.frequency.value=mtof(m+12);g2.gain.value=.15;s.connect(gn);s2.connect(g2);g2.connect(gn);gn.connect(o);[s,s2].forEach(x=>{x.start(T);x.stop(T+.5)});s.onended=()=>o.disconnect()}
+function gliss(g,T){const ac=g.ac,o=outNode(g,.55,.7,0),s=ac.createOscillator(),lp=ac.createBiquadFilter(),gn=ac.createGain();s.type='triangle';s.frequency.setValueAtTime(mtof(57),T);s.frequency.exponentialRampToValueAtTime(mtof(40),T+4);lp.type='lowpass';lp.frequency.setValueAtTime(1200,T);lp.frequency.exponentialRampToValueAtTime(200,T+4);gn.gain.setValueAtTime(0,T);gn.gain.linearRampToValueAtTime(.09,T+.4);gn.gain.exponentialRampToValueAtTime(1e-4,T+4.5);s.connect(lp);lp.connect(gn);gn.connect(o);s.start(T);s.stop(T+4.6);s.onended=()=>o.disconnect()}
+function fireA(g,e,T){switch(e.ty){
+case 'm':{const i=e.i;pluck(g,i,Math.min(96,noteAt(i,e.q)+(i<3?0:12)),T,e.m.lab?1:.55,ctl(i,e.q));if(e.m.lab)bass(g,bassAt(e.q),T,.9);break}
+case 'r':{tick(g,T,1);if(e.maj){const ns=[0,1,2].map(i=>noteAt(i,e.q)+12).sort((a,b)=>a-b);ns.forEach((n,k)=>bell(g,e.r.l==='Mythos'?n-12:n,T+k*SIX,.11))}break}
+case 'act':if(e.a==='h'){[74,78,81,85,88].forEach((n,k)=>bell(g,n,T+k*SIX,.12));bass(g,38,T,1)}else if(e.a==='o'){[74,81,88].forEach((n,k)=>bell(g,n,T+k*2*BEAT,.08));bass(g,38,T,.9)}break;
+case 'fut':pluck(g,e.i,Math.min(96,noteAt(e.i,e.q)+12),T,.8,ctl(e.i,e.q));break;
+case 'dead':gliss(g,T);break;
+case 'k':kick(g,T,e.v);break;
+case 'sh':shaker(g,T,e.v);break;
+case 'a':arp(g,e,T);break}}
+function ctrlAt(g,p,T){const tc=.08;g.vo.forEach((v,i)=>{const c=ctl(i,p);v.amp.gain.setTargetAtTime(c.lv*.06*v.V[4],T,tc);v.pn.pan.setTargetAtTime(c.pan,T,tc);v.o1.detune.setTargetAtTime(c.off+c.det/2,T,tc);v.o2.detune.setTargetAtTime(v.V[1]+c.off-c.det/2,T,tc);v.fl.frequency.setTargetAtTime(v.V[2]*c.e,T,tc);v.sd.gain.setTargetAtTime(c.send,T,tc)});
+const dr=p<30?.04*sm(0,3,p)*(1-sm(26,32,p)):p>100?.05*sm(100,103,p)*(1-sm(105,DUR,p)):0;g.drone.gain.setTargetAtTime(dr,T,.1)}
+function setF(g,c,T){const v=g.vo[c.i],f=mtof(c.m);v.o1.frequency.setTargetAtTime(f,T,.035);v.o2.frequency.setTargetAtTime(f,T,.035)}
+function sched(g,p0,p1,base){
+while(g.ai<AE.length&&AE[g.ai].q<p1){const e=AE[g.ai++];if(e.q>=p0-.03)fireA(g,e,base+e.q)}
+while(g.fi<FC.length&&FC[g.fi].p<p1){const c=FC[g.fi++];setF(g,c,base+c.p)}
+for(let s=Math.ceil(p0*10-1e-9);s<p1*10;s++)ctrlAt(g,s/10,base+s/10)}
+const lb=(arr,p,key)=>{let lo=0,hi=arr.length;while(lo<hi){const m=lo+hi>>1;if(arr[m][key]<p-1e-6)lo=m+1;else hi=m}return lo};
+const hold=(a,t)=>a.cancelAndHoldAtTime?a.cancelAndHoldAtTime(t):a.cancelScheduledValues(t);
+
+/* ================= Wiedergabe ================= */
+let AC=null,G=null,LAT=0,playing=false,started=false,muted=false,pos=0,anchorP=0,anchorT=0,base=0,schedTo=0,scrubbing=false,endTimer=0;
+const raw=()=>AC?AC.currentTime:performance.now()/1000;
+const cur=()=>playing?Math.max(0,Math.min(DUR,anchorP+(raw()-anchorT)-LAT)):pos;
+function initAudio(){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)throw 0;AC=new C({latencyHint:'playback'});G=graph(AC)}catch(err){AC=null;G=null;silentUI()}}
+function silentUI(){E.snd.hidden=true;E.snote.textContent='Ton ist in diesem Browser nicht verfügbar. Die Balken zeigen, wie laut jede Stimme spielen würde.'}
+function goSilent(){const p=cur();try{AC&&AC.close()}catch(err){}AC=null;G=null;LAT=0;anchorP=p;anchorT=raw();silentUI()}
+function audioSeek(p){const t=AC.currentTime;killBus(G);
+G.vo.forEach((v,i)=>{[v.amp.gain,v.pn.pan,v.o1.detune,v.o2.detune,v.fl.frequency,v.sd.gain,v.o1.frequency,v.o2.frequency].forEach(a=>hold(a,t));const f=mtof(noteAt(i,p));v.o1.frequency.setTargetAtTime(f,t,.02);v.o2.frequency.setTargetAtTime(f,t,.02)});
+hold(G.drone.gain,t);G.ai=lb(AE,p,'q');G.fi=lb(FC,p,'p')}
+function seek(p){p=Math.max(0,Math.min(DUR,p));pos=p;if(playing){anchorP=p;anchorT=raw()}if(G){audioSeek(p);base=AC.currentTime-p}schedTo=p;renderAt(p,true)}
+async function play(){
+if(!started){started=true;initAudio();E.start.hidden=true;if(G)audioSeek(pos);const r=E.stage.getBoundingClientRect();if(r.top<-4||r.bottom>innerHeight+4)E.stage.scrollIntoView({block:'start',behavior:RM.matches?'auto':'smooth'})}
+if(pos>=DUR-.01)seek(0);
+clearTimeout(endTimer);
+if(AC&&AC.state!=='running'){try{await Promise.race([AC.resume(),new Promise(r=>setTimeout(r,1500))])}catch(err){}if(AC.state!=='running')goSilent()}
+if(AC)LAT=Math.min(.3,(AC.outputLatency||0)+(AC.baseLatency||0));
+anchorP=pos;anchorT=raw();base=anchorT-anchorP;if(schedTo<pos)schedTo=pos;playing=true;ui()}
+function pause(){pos=cur();playing=false;if(AC)AC.suspend();ui()}
+function finish(){pos=DUR;playing=false;ui();if(AC)endTimer=setTimeout(()=>{if(!playing&&AC)AC.suspend()},6000)}
+const toggle=()=>playing?pause():play();
+function ui(){const end=!playing&&pos>=DUR-.01;E.pi.setAttribute('d',playing?'M4 2h3.6v14H4zM10.4 2H14v14h-3.6z':end?'M9 3a6 6 0 1 1-5.6 3.9M3 2.6v4h4':'M4 2v14l12-7z');E.pi.setAttribute('fill',end?'none':'currentColor');E.pi.setAttribute('stroke',end?'currentColor':'none');E.pi.setAttribute('stroke-width','1.8');
+E.pl.setAttribute('aria-label',playing?'Pause':end?'Nochmal abspielen':'Abspielen');svg.classList.toggle('paused',!playing)}
+function setMute(m){muted=m;if(G)G.master.gain.setTargetAtTime(m?0:.9,AC.currentTime,.05);E.snd.setAttribute('aria-pressed',String(!m));E.snd.querySelector('.lbl').textContent=m?'Ton aus':'Ton an';E.sw1.style.opacity=m?.15:1}
+
+/* ================= Karte ================= */
+const svg=$('#map'),box=$('#box');let GEO=null;
+const col=i=>'var(--c'+(i+1)+')';
+function draw(){
+const W=Math.max(1000,box.clientWidth),H=Math.round(Math.min(700,Math.max(560,W*.45)));
+const Lp=26,Rp=196,T=118,B=66,iw=W-Lp-Rp;
+const X=t=>Lp+fx(t)*iw;
+const yc=(T+H-B)/2-4,top0=T+6,span=H-B-T-12,slot=span/8;
+const uN=S.map((s,i)=>units(i,NOW)),U=span*.42/uN.reduce((a,b)=>a+b,0),Gp=2;
+const at=t=>{const k=kAt(t);const w=S.map((s,i)=>t<st[i]?null:Math.max(1.6*sm(0,RX,fx(t)-fx(st[i])),units(i,t)*U));
+const ex=w.filter(v=>v!==null),tot=ex.reduce((a,b)=>a+b,0)+Gp*Math.max(0,ex.length-1);let acc=yc-tot/2;
+return w.map((v,i)=>{if(v===null)return null;const sy=acc+v/2;acc+=v+Gp;const py=top0+(i+.5)*slot+9*Math.sin(2*Math.PI*(t-1936)/(19+4*i)+i*1.9)*(1-k);return{y:py+(sy-py)*k,w:v}})};
+const xs=[];for(let x=X(1936);x<X(NOW);x+=2)xs.push(x);xs.push(X(NOW));
+const ts=xs.map(x=>ifx((x-Lp)/iw)),G0=ts.map(at),gN=at(NOW);
+const edge=t=>{const g=at(t).filter(Boolean);return[Math.min(...g.map(o=>o.y-o.w/2)),Math.max(...g.map(o=>o.y+o.w/2))]};
+const[rT,rB]=edge(NOW);
+const out=[],rects=[];
+const hit=r=>rects.some(q=>r[0]<q[0]+q[2]&&r[0]+r[2]>q[0]&&r[1]<q[1]+q[3]&&r[1]+r[3]>q[1]);
+const f=v=>v.toFixed(1);
+const xN=X(NOW),xE=X(END),ry=100,ny=(rT+rB)/2;
+/* Akte */
+const acts=[[1936,2017,'Quellen','1936 bis 2016'],[2017,2023,'Zusammenfluss','2017 bis 2022'],[2023,NOW,'Mein Strom','März 2023 bis heute'],[NOW,END,'Delta','mögliche Zukünfte']];
+acts.forEach((a,i)=>{if(i%2)out.push('<rect x="'+f(X(a[0]))+'" y="0" width="'+f(X(a[1])-X(a[0]))+'" height="'+(H-B)+'" fill="var(--band)"/>');
+const x0=X(a[0])+(i?10:0);out.push('<g class="acth"><text x="'+f(x0)+'" y="26" font-family="Newsreader,Georgia,serif" font-style="italic" font-size="19" fill="var(--ink)">'+a[2]+'</text><text x="'+f(x0)+'" y="45" font-size="13" fill="var(--ink2)">'+a[3]+'</text></g>');
+rects.push([x0,8,Math.max(tw(a[2],'italic 19px Newsreader'),tw(a[3],'13px Inter'))+4,42])});
+/* Flussbett (Vorschau) */
+const fills=S.map((s,i)=>{const up=[],dn=[];xs.forEach((x,j)=>{const g=G0[j][i];if(!g)return;up.push(f(x)+' '+f(g.y-g.w/2));dn.push(f(x)+' '+f(g.y+g.w/2))});return up.length?'M'+up.join('L')+'L'+dn.reverse().join('L')+'Z':''});
+out.push('<g fill="var(--ink)" fill-opacity=".05" pointer-events="none">'+fills.filter(Boolean).map(d=>'<path d="'+d+'"/>').join('')+'</g>');
+/* Achse */
+out.push('<line x1="'+Lp+'" x2="'+f(xE)+'" y1="'+(H-B)+'" y2="'+(H-B)+'" stroke="var(--ink2)" stroke-width="1"/>');
+[1940,1960,1980,2000,2017,2020,2023,2024,2025,2026,2028,2030,2032].forEach(y=>{const x=X(y);out.push('<line x1="'+f(x)+'" x2="'+f(x)+'" y1="'+(H-B)+'" y2="'+(H-B+5)+'" stroke="var(--ink2)"/><text x="'+f(x)+'" y="'+(H-B+21)+'" text-anchor="middle" font-size="13" fill="var(--ink2)" style="font-variant-numeric:tabular-nums">'+y+'</text>')});
+[2017,2023].forEach(y=>{const x=X(y);out.push('<path d="M'+f(x-7)+' '+(H-B+4)+'l4 -8M'+f(x-3)+' '+(H-B+4)+'l4 -8" stroke="var(--ink2)" stroke-width="1.2" transform="translate(-6 0)"/>')});
+out.push('<text x="'+f(xN)+'" y="'+(H-B+42)+'" text-anchor="middle" font-size="13" font-weight="600" fill="var(--ink)">heute</text>');
+/* defs */
+out.push('<defs><clipPath id="phc"><rect id="phr" x="0" y="0" width="0" height="'+H+'"/></clipPath><linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="'+f(xN)+'" x2="'+f(xE)+'" y1="0" y2="0"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity=".18"/></linearGradient><mask id="fm"><rect x="'+f(xN)+'" y="0" width="'+f(W-xN)+'" height="'+H+'" fill="url(#fade)"/></mask><linearGradient id="wk" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="var(--water)" stop-opacity="0"/><stop offset="1" stop-color="var(--water)" stop-opacity=".22"/></linearGradient></defs>');
+out.push('<g clip-path="url(#phc)">');
+/* Fächer */
+[1,.68,.38].forEach(q=>{const tp=[],bt=[];for(let t=NOW;t<=END+1e-6;t+=(END-NOW)/60){const p=(t-NOW)/(END-NOW),e=sm(0,1,p)**.8;tp.push([X(t),rT+(yc-q*(span/2+6)-rT)*e]);bt.push([X(t),rB+(yc+q*(span/2+6)-rB)*e])}
+out.push('<path d="M'+tp.map(p=>f(p[0])+' '+f(p[1])).join('L')+'L'+bt.reverse().map(p=>f(p[0])+' '+f(p[1])).join('L')+'Z" fill="var(--water)" fill-opacity=".09"/>')});
+/* Uferlinien */
+const ri=ts.map((t,j)=>t<2017.8?null:j).filter(v=>v!==null);
+[[5,.6],[11,.38],[19,.2]].forEach(([o,op])=>{const up=[],dn=[];ri.forEach(j=>{const g=G0[j].filter(Boolean),a=Math.min(...g.map(q=>q.y-q.w/2)),b=Math.max(...g.map(q=>q.y+q.w/2)),r=sm(2017.8,2019.4,ts[j])*o;up.push(f(xs[j])+' '+f(a-r));dn.push(f(xs[j])+' '+f(b+r))});
+out.push('<path d="M'+up.join('L')+'M'+dn.join('L')+'" fill="none" stroke="var(--water)" stroke-opacity="'+op+'" stroke-width="1"/>')});
+/* Strömungen */
+S.forEach((s,i)=>{if(!fills[i])return;const cl=[],fl=[];xs.forEach((x,j)=>{const g=G0[j][i];if(!g)return;cl.push(f(x)+' '+f(g.y));if(ts[j]>=2017.6&&g.w>7)fl.push(f(x)+' '+f(g.y+g.w*.27))});
+out.push('<path data-k="'+sTip[i]+'" d="'+fills[i]+'" fill="'+col(i)+'" fill-opacity="var(--fo)"/><path d="M'+cl.join('L')+'" fill="none" stroke="'+col(i)+'" stroke-width="1.2" stroke-opacity=".85" pointer-events="none"/>'+(fl.length>1?'<path class="flow" d="M'+fl.join('L')+'" fill="none" stroke="var(--sk)" stroke-opacity="var(--sko)" stroke-width="1.6" stroke-linecap="round" pointer-events="none"/>':''))});
+/* Delta-Arme */
+out.push('<g mask="url(#fm)">');
+S.forEach((s,i)=>{const g=gN[i],ty=top0+(i+.5)*slot,A=[],Bq=[],E1=[],E2=[],C=[];
+for(let t=NOW;t<=END+1e-6;t+=(END-NOW)/70){const p=(t-NOW)/(END-NOW),e=sm(0,.85,p),y=g.y+(ty-g.y)*e,w=g.w*(1-.62*p)+1.2,u=2+24*p,x=f(X(t));A.push(x+' '+f(y-w/2));Bq.push(x+' '+f(y+w/2));E1.push(x+' '+f(y-w/2-u));E2.push(x+' '+f(y+w/2+u));C.push(x+' '+f(y))}
+out.push('<g data-k="'+fTip[i]+'"><path d="M'+E1.join('L')+'L'+E2.reverse().join('L')+'Z" fill="'+col(i)+'" fill-opacity=".11"/><path d="M'+A.join('L')+'L'+Bq.reverse().join('L')+'Z" fill="'+col(i)+'" fill-opacity="var(--fo)"/><path class="ddash" d="M'+C.join('L')+'" fill="none" stroke="'+col(i)+'" stroke-width="1.4" stroke-dasharray="5 5"/></g>')});
+const dx=X(2028.3),dy=H-B-40,db=rB;
+out.push('<g data-k="'+deadTip+'"><path d="M'+f(xN)+' '+f(db-4)+'C'+f(xN+(dx-xN)*.45)+' '+f(db+6)+' '+f(dx-(dx-xN)*.3)+' '+f(dy-10)+' '+f(dx)+' '+f(dy)+'" fill="none" stroke="var(--ink2)" stroke-width="3" stroke-dasharray="2 5" stroke-linecap="round" opacity=".7"/>'+[0,1,2].map(j=>'<path d="M'+f(dx+2+j*5)+' '+f(dy-5)+'l4 9" stroke="var(--ink2)" stroke-width="1.5" opacity=".6"/>').join('')+'</g>');
+out.push('</g>');
+/* Versionsspur und Heute-Linie */
+out.push('<line x1="'+f(X(2023))+'" x2="'+f(xN)+'" y1="'+ry+'" y2="'+ry+'" stroke="var(--ink2)" stroke-width="1"/>');
+out.push('<line x1="'+f(xN)+'" x2="'+f(xN)+'" y1="'+(ry+10)+'" y2="'+(H-B)+'" stroke="var(--ink)" stroke-width="1"/>');
+out.push('</g>');
+/* Beschriftungen, die mit der Zeit erscheinen */
+const LZ=[];
+const dl='Sackgassen';LZ.push('<text class="lz halo" data-p="'+f(posOf(fx(2028.9)))+'" x="'+f(dx+20)+'" y="'+f(dy+5)+'" font-family="Newsreader,Georgia,serif" font-style="italic" font-size="15" fill="var(--ink2)">'+dl+'</text>');rects.push([dx+18,dy-10,tw(dl,'italic 15px Newsreader')+4,20]);
+S.forEach((s,i)=>{const ty=top0+(i+.5)*slot,x=xE+12;LZ.push('<g class="lz" data-p="'+FUTQ(i)+'" data-k="'+fTip[i]+'"><text x="'+f(x)+'" y="'+f(ty-2)+'" font-family="Newsreader,Georgia,serif" font-style="italic" font-size="17" fill="var(--ink)">'+esc(s[4])+'</text><text x="'+f(x)+'" y="'+f(ty+16)+'" font-size="13" fill="var(--ink2)">'+esc(s[2])+'</text></g>');rects.push([x-2,ty-18,Rp-12,40])});
+S.forEach((s,i)=>{if(st[i]>1968)return;const t=1969.5,g=at(t)[i],x=X(t),y=g.y+g.w/2+19,w=tw(s[2],'italic 16px Newsreader');
+LZ.push('<text class="lz halo" data-p="'+f(posOf(fx(1970.5)))+'" x="'+f(x)+'" y="'+f(y)+'" font-family="Newsreader,Georgia,serif" font-style="italic" font-size="16" fill="var(--ink2)">'+esc(s[2])+'</text>');rects.push([x-2,y-14,w+4,19])});
+LZ.push('<text class="lz" data-p="'+f(posOf(fx(2021.4)))+'" x="'+f(X(2023)-10)+'" y="'+(ry+4)+'" text-anchor="end" font-size="13" fill="var(--ink2)">Modellversionen</text>');
+rects.push([X(2023)-10-tw('Modellversionen','13px Inter'),ry-10,tw('Modellversionen','13px Inter'),16]);
+const RD=[];const seen={};rs.forEach((r,j)=>{seen[r.d]=(seen[r.d]||0)+1;const y=ry-(seen[r.d]-1)*7,e=RQ[j];RD.push('<circle class="dot lz" data-p="'+e.q+'" data-v="'+e.v+'" data-k="'+rTip[j]+'" tabindex="0" aria-label="Claude '+esc(r.l==='Claude'?'':r.l+' ')+esc(r.v)+', '+esc(fd(r.d))+'" cx="'+f(X(r.t))+'" cy="'+y+'" r="3.2" fill="var(--ink)" stroke="var(--bg)" stroke-width="1.5"/>')});
+rects.push([X(2023),ry-10,xN-X(2023),16]);
+MAJ.forEach(([d,l])=>{const x=X(D(d)),w=tw(l,'500 13px Inter');for(const y of[ry-16,ry-33]){const r=[x-2,y-12,w+4,15];if(!hit(r)){rects.push(r);LZ.push('<text class="lz" data-p="'+(DQ[d]??posOf(fx(D(d))))+'" x="'+f(x)+'" y="'+y+'" font-size="13" font-weight="500" fill="var(--ink)">'+esc(l)+'</text>');break}}});
+const dots=[];
+ms.forEach(m=>{const i=ix[m.s],g=at(m.t)[i];if(!g)return;const x=X(m.t),e=MQ[m.k];dots.push('<circle class="dot lz" data-p="'+e.q+'" data-v="'+e.v+'" data-k="'+mTip[m.k]+'" tabindex="0" aria-label="'+esc(m.ti+', '+fd(m.d))+'" cx="'+f(x)+'" cy="'+f(g.y)+'" r="4.2" fill="var(--bg)" stroke="'+col(i)+'" stroke-width="2.2"/>');
+if(!m.lab)return;const yr=m.d.slice(0,4),txt=m.t<2016.9?m.ti+', '+yr:m.ti,wd=tw(txt,'500 13px Inter');
+if(m.t<2016.9){for(const b of[g.y-g.w/2-8,g.y+g.w/2+18]){const r=[x+4,b-12,wd+6,16];if(!hit(r)&&b<H-B-8){rects.push(r);LZ.push('<text class="lz halo" data-p="'+e.q+'" x="'+f(x+6)+'" y="'+f(b)+'" font-size="13" font-weight="500" fill="var(--ink)">'+esc(txt)+'</text>');break}}}
+else{let eb=0;for(let q=0;q<=4;q++){const tq=ifx((x+q/4*(wd+8)-Lp)/iw);if(tq<=NOW)eb=Math.max(eb,edge(tq)[1])}for(let r0=0;r0<5;r0++){const b=eb+24+r0*19,r=[x-1,b-12,wd+8,16];if(b>H-B-6)break;if(!hit(r)){rects.push(r);LZ.push('<g class="lz" data-p="'+e.q+'"><line x1="'+f(x)+'" x2="'+f(x)+'" y1="'+f(g.y+5)+'" y2="'+f(b-12)+'" stroke="var(--ink)" stroke-opacity=".45" stroke-width="1"/><text class="halo" x="'+f(x+3)+'" y="'+f(b)+'" font-size="13" font-weight="500" fill="var(--ink)">'+esc(txt)+'</text></g>');break}}}});
+out.push(LZ.join(''),RD.join(''),dots.join(''));
+/* Knoten */
+out.push('<g class="dot lz" data-p="80" data-v="'+HV+'" data-k="'+nowTip+'" tabindex="0" aria-label="Ich, heute, Dezember 2026"><circle cx="'+f(xN)+'" cy="'+f(ny)+'" r="17" fill="var(--bg)" stroke="var(--ink)" stroke-width="1"/>'+[0,40,80,120,160].map(a=>'<ellipse cx="'+f(xN)+'" cy="'+f(ny)+'" rx="11" ry="4.2" transform="rotate('+a+' '+f(xN)+' '+f(ny)+')" fill="none" stroke="var(--ink)" stroke-width="1.1"/>').join('')+'<circle cx="'+f(xN)+'" cy="'+f(ny)+'" r="2" fill="var(--ink)"/></g>');
+/* Wellen und Abspiellinie */
+out.push('<g id="rip"></g><g id="ph" pointer-events="none" style="opacity:0"><rect x="-28" y="54" width="28" height="'+(H-B-54)+'" fill="url(#wk)"/><line x1="0" x2="0" y1="54" y2="'+(H-B)+'" stroke="var(--ink)" stroke-width="1.2"/><circle cx="0" cy="'+(H-B)+'" r="3.5" fill="var(--ink)"/></g>');
+svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.setAttribute('width',W);svg.setAttribute('height',H);svg.style.minWidth=W+'px';
+const keep=svg.querySelector('title').outerHTML+svg.querySelector('desc').outerHTML;
+svg.innerHTML=keep+out.join('');
+GEO={W,H,X,knot:[xN,ny],clip:svg.querySelector('#phr'),ph:svg.querySelector('#ph'),rip:svg.querySelector('#rip'),lz:[...svg.querySelectorAll('[data-p]')].map(el=>[el,+el.dataset.p]),acth:[...svg.querySelectorAll('.acth')],dot:{}};
+svg.querySelectorAll('[data-v]').forEach(el=>GEO.dot[el.dataset.v]=el);
+}
+bindTips(svg);
+
+/* ================= Bühne ================= */
+const E={stage:$('#stage'),start:$('#start'),yr:$('#yr'),ys:$('#ys'),cap:$('#cap'),ey:$('#ey'),cs:$('#cs'),ct:$('#ct'),cx:$('#cx'),rl:$('#rl'),sc:$('#scrub'),tm:$('#tm'),pl:$('#play'),pi:$('#pi'),snd:$('#snd'),sw1:$('#sw1'),snote:$('#snote'),fs:$('#fs')};
+$('#mix').innerHTML=S.map((s,i)=>'<li><i class="sw" style="background:'+col(i)+'"></i><span>'+esc(s[2])+'</span><span class="in">'+INS[i]+'</span><span class="mb"><i style="background:'+col(i)+'"></i></span></li>').join('')+'<li><i class="sw" style="background:var(--ink)"></i><span>Versionen</span><span class="in">Uhrwerk, Glocke</span><span class="mb"><i style="background:var(--ink)"></i></span></li>';
+E.mt=[...document.querySelectorAll('#mix .mb i')];
+const flash=new Array(9).fill(0);let vi=0,lastYT='',lastTm='',lastF=performance.now();
+function setCap(ey,ct,cx,c,q,anim){E.ey.textContent=ey;E.ct.textContent=ct;E.cx.textContent=cx;E.cs.style.background=c||'transparent';E.cs.style.display=c?'':'none';E.cap.classList.toggle('q',!!q);if(anim&&!RM.matches){E.cap.classList.remove('in');void E.cap.offsetWidth;E.cap.classList.add('in')}}
+function ripple(x,y,c,big){if(RM.matches||!GEO)return;const r=document.createElementNS(NS,'circle');r.setAttribute('cx',x);r.setAttribute('cy',y);r.setAttribute('r',big===2?18:big?7:5);r.setAttribute('fill','none');r.setAttribute('stroke',c);r.setAttribute('stroke-width',big?1.8:1.4);r.setAttribute('class','rip');r.addEventListener('animationend',()=>r.remove());GEO.rip.appendChild(r)}
+const dotRip=(e,c,big)=>{const d=GEO.dot[e.v];if(d)ripple(+d.getAttribute('cx'),+d.getAttribute('cy'),c,big)};
+function fireV(e,anim){switch(e.ty){
+case 'm':{const m=e.m,i=e.i;setCap(S[i][1]+' · '+fd(m.d)+(m.src==='C'?' †':''),m.ti,m.tx,col(i),0,anim);if(anim){flash[i]=1;dotRip(e,col(i),m.lab)}break}
+case 'r':{const r=e.r;E.rl.textContent='Version '+(e.j+1)+' von '+rs.length+': Claude '+(r.l==='Claude'?'':r.l+' ')+r.v+(r.src==='C'?' †':'');if(anim){flash[8]=1;if(e.maj)dotRip(e,'var(--ink)',1)}break}
+case 'act':if(e.a==='h'){E.rl.textContent='';setCap('15. Dezember 2026','Ich, heute','Hier stehe ich: ein Knoten aus allen acht Strömungen, kurz bevor sie sich wieder verzweigen.','var(--ink)',0,anim);if(anim){ripple(GEO.knot[0],GEO.knot[1],'var(--ink)',2);flash.fill(1,0,8)}}
+else if(e.a==='d')setCap('Nach heute','Ein Delta, kein Kanal','Ab hier zeichne ich Fächer statt Linien: Je weiter weg, desto breiter die Ungewissheit.','var(--water)',0,anim);
+else if(e.a==='o'){setCap('Was ich mir wünsche',WISH,'',null,1,anim)}break;
+case 'fut':setCap(S[e.i][1]+' · mögliche Zukunft',S[e.i][4],S[e.i][5],col(e.i),0,anim);if(anim)flash[e.i]=1;break}}
+const fmt=p=>{const s=Math.floor(p+1e-6);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+function p2y(p){if(p<2.5)return['1936','Quellen'];if(p>=80&&p<82.5)return['Heute','15. Dezember 2026'];const t=yearAt(p),y=Math.min(END,Math.floor(t+1e-9)),a=actOf(p);
+if(p<80&&t>=2023)return[String(y),MONL[Math.min(11,Math.floor((t-y)*12+1e-9))]+' · '+ACTN[a]];return[String(y),ACTN[a]]}
+function renderAt(p,force){if(!GEO)return;
+if(force){vi=0;setCap('','Bevor es losgeht',INTRO,null,0,false);E.rl.textContent=''}
+const t=yearAt(p),x=GEO.X(Math.min(t,END));
+GEO.clip.setAttribute('width',(p>=100?GEO.W:Math.max(0,x)).toFixed(1));
+GEO.ph.setAttribute('transform','translate('+x.toFixed(1)+' 0)');GEO.ph.style.opacity=p>=2.5&&p<100?1:0;
+for(const[el,q]of GEO.lz){const on=p>=q-1e-6;if(on!==el._on){el._on=on;el.classList.toggle('on',on)}}
+const a=actOf(p);GEO.acth.forEach((el,i)=>{const on=p>=2.5&&a===i;if(on!==el._on){el._on=on;el.classList.toggle('on',on)}});
+while(vi<EV.length&&EV[vi].q<=p+1e-6){fireV(EV[vi],!force&&playing&&p-EV[vi].q<.4);vi++}
+const[yb,ys]=p2y(p);if(yb+ys!==lastYT){lastYT=yb+ys;E.yr.textContent=yb;E.ys.textContent=ys;E.sc.setAttribute('aria-valuetext',yb+', '+ys)}
+if(!scrubbing)E.sc.value=p.toFixed(2);
+const tm=fmt(p)+' / '+fmt(DUR);if(tm!==lastTm){lastTm=tm;E.tm.textContent=tm}
+if(playing&&box.scrollWidth>box.clientWidth+4){const tg=Math.max(0,Math.min(box.scrollWidth-box.clientWidth,x-box.clientWidth*.58));box.scrollLeft=RM.matches?tg:box.scrollLeft+(tg-box.scrollLeft)*.08}}
+function meters(p){const n=performance.now(),dt=Math.min(.1,(n-lastF)/1000);lastF=n;const dec=Math.exp(-dt*4.5);
+for(let i=0;i<9;i++){flash[i]*=dec;const lv=i<8&&started?ctl(i,p).lv:0;E.mt[i].style.transform='scaleX('+Math.min(1,lv*.8+flash[i]*.4).toFixed(3)+')'}}
+function frame(){let p=pos;if(playing){p=cur();if(p>=DUR){p=DUR;finish()}else if(G){const ap=AC.currentTime-base+.3;if(ap>schedTo){sched(G,schedTo,Math.min(ap,DUR+.5),base);schedTo=ap}}}
+renderAt(p,false);meters(p);requestAnimationFrame(frame)}
+
+/* Bedienung */
+E.start.querySelector('#go').addEventListener('click',play);
+E.pl.addEventListener('click',toggle);
+E.snd.addEventListener('click',()=>setMute(!muted));
+E.sc.addEventListener('input',()=>{scrubbing=true;seek(+E.sc.value)});
+E.sc.addEventListener('change',()=>{scrubbing=false});
+E.sc.addEventListener('pointerup',()=>{scrubbing=false});
+if(document.fullscreenEnabled){E.fs.hidden=false;E.fs.addEventListener('click',()=>{document.fullscreenElement?document.exitFullscreen():E.stage.requestFullscreen().catch(()=>{})})}
+document.addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const tg=e.target,tag=tg&&tg.tagName;
+if(e.key===' '&&tag!=='BUTTON'&&tag!=='INPUT'&&tag!=='A'){e.preventDefault();toggle()}
+else if((e.key==='ArrowRight'||e.key==='ArrowLeft')&&tag!=='INPUT'){e.preventDefault();seek((playing?cur():pos)+(e.key==='ArrowRight'?5:-5))}
+else if(e.key==='m'||e.key==='M')setMute(!muted)});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing)pause()});
+
+/* Offline-Probe des Klangs (für Tests) */
+window.flussFilm={seek,play,pause,get pos(){return cur()},render:async(sec=DUR+4,rate=22050)=>{const oc=new OfflineAudioContext(2,Math.ceil(sec*rate),rate),g=graph(oc);sched(g,0,DUR+.5,0);return oc.startRendering()}};
+
+draw();renderAt(0,true);ui();requestAnimationFrame(frame);
+let lw=box.clientWidth;new ResizeObserver(()=>{const w=box.clientWidth;if(w!==lw){lw=w;draw();renderAt(playing?cur():pos,true)}}).observe(box);
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>{draw();renderAt(playing?cur():pos,true)});
+}
+</script>
+</body>
+</html>
