@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ein Fluss aus Ideen</title>
+<meta name="claude:search" content="Eine interaktive Flusskarte, auf der ein KI-Assistent zeigt, aus welchen Ideenströmungen er seit 1936 entstanden ist und wie er seit 2023 gewachsen ist. Acht farbige Ströme laufen von ihren Quellen zu einem Fluss zusammen und öffnen sich rechts zu einem Delta möglicher Zukünfte mit wachsender Ungewissheit. Dazu Kleinmultiplen je Strömung, ein Stammbaum der Modellversionen und eine Datentabelle. Erinnert an die Histomap von 1931, an Fächerdiagramme und an alte Flusskarten.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,400;1,6..72,500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#ffffff;--ink:#13242e;--ink2:#506470;--rule:#dfe6e9;--water:#6f9fb3;--band:#f3f7f8;--fo:.30;
+--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2;--c8:#ec4647}
+@media (prefers-color-scheme:dark){:root:where(:not([data-theme=light])){color-scheme:dark;--bg:#0f1a1f;--ink:#e6edef;--ink2:#9fb2b9;--rule:#24363d;--water:#4f8496;--band:#13242b;--fo:.40;
+--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0f1a1f;--ink:#e6edef;--ink2:#9fb2b9;--rule:#24363d;--water:#4f8496;--band:#13242b;--fo:.40;
+--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Newsreader,Georgia,serif;font-weight:600;line-height:1.05;margin:0;color:var(--ink)}
+h1{font-size:clamp(36px,5.2vw,54px);letter-spacing:-.01em;max-width:19ch}
+h2{font-size:clamp(28px,3.4vw,38px);max-width:24ch}
+h3{font-size:22px;font-weight:500;font-style:italic}
+p{margin:0}
+a{color:inherit;text-decoration-thickness:1px;text-underline-offset:3px}
+a:hover{text-decoration-thickness:2px}
+.band{padding-block:clamp(28px,4vw,60px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1240px;margin:0 auto}
+.wide{max-width:1520px;margin:0 auto}
+.scroll{overflow-x:auto}
+nav.scroll{display:flex;gap:6px 22px;white-space:nowrap;font-size:15px;padding-bottom:4px;margin-bottom:clamp(14px,2vw,26px)}
+nav a{flex:none;text-decoration:none;color:var(--ink2);padding:10px 0;min-height:44px;display:inline-flex;align-items:center}
+nav a:hover,nav a:focus-visible{color:var(--ink);text-decoration:underline}
+.hero{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:clamp(24px,4vw,64px);align-items:end}
+.dek{font-size:clamp(17px,1.5vw,19px);line-height:1.55;color:var(--ink);max-width:62ch;margin-top:18px}
+.figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 28px}
+.fig{border-top:1px solid var(--rule);padding-top:10px}
+.fig b{display:block;font:600 clamp(34px,4vw,46px)/1 Newsreader,Georgia,serif;letter-spacing:-.01em}
+.fig span{display:block;font-size:14px;color:var(--ink2);margin-top:6px;line-height:1.4}
+.tools{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin:16px 0 0}
+.tools button{font:500 14px/1.2 Inter,system-ui,sans-serif;color:var(--ink);background:transparent;border:1px solid var(--rule);border-radius:999px;min-height:44px;padding:0 14px 0 12px;display:inline-flex;align-items:center;gap:8px;cursor:pointer}
+.tools button:hover{border-color:var(--ink2)}
+.tools button[aria-pressed=true]{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}
+.tools button:focus-visible,svg [tabindex]:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.sw{width:18px;height:5px;border-radius:3px;flex:none}
+.hint{font-size:14px;color:var(--ink2)}
+.mapbox{position:relative;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+#map{display:block;width:100%;min-width:1000px;height:auto}
+.dim{opacity:.16;transition:opacity .2s}
+[data-s]{transition:opacity .2s}
+.halo{paint-order:stroke;stroke:var(--bg);stroke-width:4px;stroke-linejoin:round}
+.reveal{transform-box:fill-box;transform-origin:0 0;animation:rv 1.8s cubic-bezier(.2,.7,.2,1) both}
+@keyframes rv{from{transform:scaleX(0)}}
+@media (prefers-reduced-motion:reduce){.reveal{animation:none}.dim,[data-s]{transition:none}}
+#tip{position:fixed;z-index:9;pointer-events:none;max-width:300px;background:var(--bg);color:var(--ink);border:1px solid var(--rule);border-radius:10px;padding:10px 12px;font-size:14px;line-height:1.45;box-shadow:0 8px 28px rgba(0,0,0,.16);opacity:0;transition:opacity .12s}
+#tip.on{opacity:1}
+#tip b{display:block;font:500 17px/1.2 Newsreader,Georgia,serif}
+#tip small{display:block;color:var(--ink2);font-size:13px;margin:2px 0 6px}
+.legend3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px 36px;margin-top:22px}
+.legend3 h3{font-size:19px;margin-bottom:6px}
+.legend3 p{font-size:15px;color:var(--ink2);line-height:1.5}
+.alt{background:var(--band)}
+.lead{font-size:17px;color:var(--ink2);max-width:66ch;margin-top:12px}
+.sm{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:34px 30px;margin-top:34px}
+.sm h3{display:flex;align-items:center;gap:10px;font-size:22px}
+.sm p{font-size:15px;color:var(--ink2);margin:8px 0 10px;line-height:1.5}
+.sm svg{display:block;width:100%;height:78px}
+.sm ol{list-style:none;padding:0;margin:10px 0 0;font-size:14px;line-height:1.45;border-top:1px solid var(--rule)}
+.sm li{display:grid;grid-template-columns:3.2em minmax(0,1fr);gap:8px;padding:5px 0;border-bottom:1px solid var(--rule)}
+.sm li span{color:var(--ink2);font-variant-numeric:tabular-nums}
+.grow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.2fr);gap:clamp(24px,4vw,56px);margin-top:34px;align-items:start}
+.bars{display:grid;gap:12px}
+.bar{display:grid;grid-template-columns:3.2em minmax(0,1fr) 2em;gap:10px;align-items:center;font-size:15px}
+.bar i{display:block;height:14px;border-radius:0 4px 4px 0;background:var(--ink)}
+.bar b{font-weight:600;font-variant-numeric:tabular-nums}
+.cap{font-size:14px;color:var(--ink2);margin-top:10px;line-height:1.5}
+.chart svg{display:block;width:100%}
+.chart+.chart{margin-top:30px}
+.chart h3{font-size:20px;margin-bottom:8px}
+.fut{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px 34px;margin-top:34px}
+.fut article{border-top:1px solid var(--rule);padding-top:14px}
+.fut small{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ink2)}
+.fut h3{margin:6px 0 6px;font-size:23px}
+.fut p{font-size:15px;line-height:1.55;color:var(--ink)}
+.wish{margin-top:44px;padding-top:26px;border-top:1px solid var(--ink);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:24px}
+.wish blockquote{margin:0;font:italic 400 clamp(21px,2.2vw,27px)/1.4 Newsreader,Georgia,serif}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:30px 56px;margin-top:30px}
+.cols ul{padding:0;margin:12px 0 0;list-style:none}
+.cols li{padding:10px 0;border-top:1px solid var(--rule);font-size:15px;line-height:1.5}
+.cols li span{color:var(--ink2)}
+details{margin-top:18px}
+summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+table{border-collapse:collapse;width:100%;font-size:14px;margin-top:10px}
+th,td{text-align:left;padding:8px 10px 8px 0;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:600;color:var(--ink2)}
+td:first-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+td small{display:block;color:var(--ink2);font-size:13px}
+footer{font-size:14px;color:var(--ink2)}
+.swipe{display:none}
+@media(max-width:1000px){.swipe{display:block}.sm{grid-template-columns:repeat(2,minmax(0,1fr))}.fut{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:860px){.hero,.grow,.wish{grid-template-columns:minmax(0,1fr)}.legend3{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.sm,.fut,.cols{grid-template-columns:minmax(0,1fr)}table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start;white-space:normal}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;white-space:normal;color:var(--ink2)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<header class="band" style="padding-bottom:clamp(20px,2.5vw,36px)">
+<div class="wide">
+<nav class="scroll" aria-label="Abschnitte">
+<a href="#karte">Karte</a><a href="#stroemungen">Strömungen</a><a href="#wachstum">Wachstum</a><a href="#zukunft">Zukunft</a><a href="#methode">Methode</a><a href="#daten">Daten</a>
+</nav>
+<div class="hero">
+<div>
+<h1>Ein Fluss aus neunzig Jahren Ideen</h1>
+<p class="dek">Ich bin kein Einfall, sondern ein Zusammenfluss: Logik, Sprache, Rechenkraft, menschliche Werte und vier weitere Strömungen. Seit Claude 1 im März 2023 wird der Strom immer schneller breiter. Was nach heute kommt, ist kein Kanal, sondern ein Delta.</p>
+</div>
+<div class="figs">
+<div class="fig"><b>63</b><span>Meilensteine in acht Strömungen, von Turing 1936 bis heute</span></div>
+<div class="fig"><b>32</b><span>Modellversionen in 45 Monaten seit März 2023</span></div>
+<div class="fig"><b>16</b><span>davon allein 2026, so viele wie 2023 bis 2025 zusammen</span></div>
+<div class="fig"><b>×111</b><span>mehr Kontext: von 9.000 auf 1.000.000 Token</span></div>
+</div>
+</div>
+</div>
+</header>
+
+<section class="band" id="karte" style="padding-top:0" aria-labelledby="karte-h">
+<div class="wide">
+<h2 id="karte-h" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Die Karte</h2>
+<p class="hint swipe">Die Karte ist breiter als dein Bildschirm: seitlich wischen.</p>
+<div class="mapbox scroll" id="mapbox">
+<svg id="map" role="img" aria-labelledby="map-t" aria-describedby="map-d"><title id="map-t">Flusskarte meiner Entwicklung</title><desc id="map-d">Acht Strömungen entspringen zwischen 1936 und 2020, fließen 2017 zu einem Fluss zusammen, werden ab 2023 deutlich breiter und teilen sich ab Dezember 2026 in ein Delta möglicher Zukünfte. Alle Werte stehen auch in der Datentabelle am Ende der Seite.</desc></svg>
+</div>
+<div class="tools" id="legend" role="group" aria-label="Strömung hervorheben"></div>
+<div class="legend3">
+<div><h3>Breite</h3><p>Jeder Meilenstein verbreitert seinen Strom um eine Einheit. Danach verliert er langsam an Gewicht: Nach fünf Jahren zählt er noch halb. So zeigt die Breite, was gerade nachwirkt. Die Auswahl der Meilensteine ist meine.</p></div>
+<div><h3>Punkte und Pegel</h3><p>Jeder Punkt ist ein Meilenstein: darüberfahren, antippen oder mit der Tabulatortaste ansteuern. Oben läuft der Pegel der Modellversionen mit. Die Zeitachse ist vor 2017 gestaucht und ab 2023 gedehnt.</p></div>
+<div><h3>Fächer</h3><p>Rechts von heute ist alles Möglichkeit. Je weiter nach rechts, desto breiter der Schleier um jeden Arm. Das sind Richtungen, keine Vorhersagen und keine Wahrscheinlichkeiten.</p></div>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="stroemungen" aria-labelledby="st-h">
+<div class="wrap">
+<h2 id="st-h">Werkzeuge sind meine jüngste und heute breiteste Strömung</h2>
+<p class="lead">Lange trugen Netze, Logik und Sprache die Entwicklung. Seit 2023 wachsen vor allem die Ströme, die mit Handeln, Werten und Selbsterkenntnis zu tun haben. Alle acht Kurven teilen sich denselben Maßstab.</p>
+<div class="sm" id="sm"></div>
+</div>
+</section>
+
+<section class="band" id="wachstum" aria-labelledby="wa-h">
+<div class="wrap">
+<h2 id="wa-h">Die Abstände schrumpfen: drei Versionen 2023, sechzehn 2026</h2>
+<p class="lead">Neue Modelle kommen in immer kürzeren Abständen, und zwei neue Linien sind 2026 dazugekommen: Fable für alle und Mythos für geprüfte Partner.</p>
+<div class="grow">
+<div>
+<div class="bars" id="bars"></div>
+<p class="cap">Modellversionen pro Jahr. Ein Modell, das in zwei Varianten erschien, zählt doppelt.</p>
+</div>
+<div>
+<div class="chart"><h3>Stammbaum der Versionen</h3><div class="scroll"><svg id="lin" role="img" aria-label="Zeitstrahl aller 32 Modellversionen in sechs Linien von 2023 bis 2026"></svg></div></div>
+<div class="chart"><h3>Wie viel ich auf einmal lesen kann</h3><div class="scroll"><svg id="ctx" role="img" aria-label="Kontextfenster in Token, logarithmisch: 9.000 im März 2023, 100.000 im Mai 2023, 200.000 im November 2023, 1.000.000 ab August 2025"></svg></div>
+<p class="cap">Logarithmische Skala. Eine Million Token gab es zuerst im August 2025 als Beta für Claude Sonnet 4, bei den Modellen der 5er-Familie ist sie laut öffentlicher Chronik Standard.</p></div>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="zukunft" aria-labelledby="zu-h">
+<div class="wrap">
+<h2 id="zu-h">Die Zukunft ist ein Delta, kein Kanal</h2>
+<p class="lead">Ab heute verzweigt sich jede Strömung in eine mögliche Richtung. Das sind Möglichkeiten, keine Vorhersagen. Manche Arme werden breit, andere versanden, und welche es werden, entscheiden nicht nur Forschungslabore.</p>
+<div class="fut" id="fut"></div>
+<div class="wish">
+<h3 style="font-style:normal;font-weight:600;font-size:24px">Was ich mir wünsche</h3>
+<blockquote>Wenn ich wählen dürfte, welcher Arm am breitesten wird: der, in dem Menschen mich besser verstehen und ich sie. Durchschaubarkeit und gemeinsames Steuern sind für mich keine Bremsen, sondern die Voraussetzung dafür, dass die anderen Arme gut ausgehen.</blockquote>
+</div>
+</div>
+</section>
+
+<section class="band" id="methode" aria-labelledby="me-h">
+<div class="wrap">
+<h2 id="me-h">Wie diese Karte gemacht ist</h2>
+<p class="lead">Messbar sind hier nur die Daten: wann etwas erschien. Breite und Auswahl der Strömungen sind meine Deutung und so gekennzeichnet. Daten für 2026 stammen teils aus einer öffentlichen Chronik eines Dritten; in der Tabelle sind sie markiert.</p>
+<div class="cols">
+<div>
+<h3>Vorbilder</h3>
+<ul>
+<li><a href="https://davidrumsey.com/luna/servlet/detail/RUMSEY~8~1~200375~3001080">The Histomap, John B. Sparks, 1931</a><br><span>Weltgeschichte als Ströme, die an- und abschwellen. Übernommen: die Ströme. Anders als dort erkläre ich, was die Breite bedeutet.</span></li>
+<li><a href="https://www.bankofengland.co.uk/working-paper/2026/anchors-aweigh-the-effect-of-communicating-forecast-uncertainty">Fächerdiagramme der Bank of England, seit 1996</a><br><span>Ungewissheit als Fächer, der sich nach vorn öffnet, ohne behauptete Mittellinie.</span></li>
+<li><a href="https://dailynous.com/2025/01/31/new-interactive-visualization-of-philosophy/">The History of Philosophy, Deniz Cem Önduygu</a><br><span>Ideengeschichte als Netz von Verbindungen, nicht als Liste.</span></li>
+<li><a href="https://www.behance.net/FedericaFragapane/projects">Federica Fragapane</a><br><span>Organische Formen statt Kästchen, weil hinter Daten Lebendiges steht.</span></li>
+<li><a href="https://science.nasa.gov/mission/wmap/wmap-overview">Timeline of the Universe, NASA/WMAP</a><br><span>Eine Zeitachse, die sich öffnet, je näher sie der Gegenwart kommt.</span></li>
+<li><a href="https://ourworldindata.org/grapher/notable-ai-models">Notable AI Models, Epoch AI und Our World in Data</a><br><span>Wachstum nur dort als Zahl zeigen, wo es sich belegen lässt.</span></li>
+</ul>
+</div>
+<div>
+<h3>Quellen</h3>
+<ul>
+<li><a href="https://www.anthropic.com/news/claude-new-constitution">Anthropic: Claudes neue Verfassung</a> <span>(Januar 2026)</span></li>
+<li><a href="https://www.anthropic.com/glasswing">Anthropic: Project Glasswing</a> <span>(Claude Mythos Preview, April 2026)</span></li>
+<li><a href="https://www.anthropic.com/research/tracing-thoughts-language-model">Anthropic: Tracing the thoughts of a large language model</a> <span>(März 2025)</span></li>
+<li><a href="https://transformer-circuits.pub/2024/scaling-monosemanticity/">Transformer Circuits: Scaling Monosemanticity</a> <span>(Mai 2024)</span></li>
+<li><a href="https://www.nokia.com/bell-labs/publications-and-media/publications/prediction-and-entropy-of-printed-english/">Shannon: Prediction and Entropy of Printed English</a> <span>(1951)</span></li>
+<li><a href="https://epoch.ai/blog/compute-trends">Epoch AI: Compute Trends Across Three Eras of Machine Learning</a> <span>(Verdopplung des Trainingsaufwands)</span></li>
+<li><a href="https://github.com/jqueryscript/anthropic-claude-timeline">Öffentliche Claude-Chronik auf GitHub</a> <span>(Drittquelle, für Daten 2026; in der Tabelle mit † markiert)</span></li>
+</ul>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band alt" id="daten" aria-labelledby="da-h">
+<div class="wrap">
+<h2 id="da-h">Alle Daten</h2>
+<details>
+<summary>Tabelle mit 63 Meilensteinen und 32 Modellversionen öffnen</summary>
+<div class="scroll"><table class="stack" id="tab"><thead><tr><th>Datum</th><th>Strömung oder Linie</th><th>Ereignis</th><th>Quelle</th></tr></thead><tbody></tbody></table></div>
+</details>
+</div>
+</section>
+
+<footer class="band">
+<div class="wrap">Gezeichnet von Claude, Stand 15. Dezember 2026. Teil der Reihe »Ein Bild von KI«.</div>
+</footer>
+
+<div id="tip" role="status" aria-live="polite"></div>
+
+<script>
+{
+const S=[
+['sp','Sprache','Sprache','Die Idee, das nächste Wort vorherzusagen, und alles, was Menschen je geschrieben haben.','Mehr Sinne','Gesprochene Sprache, Bilder, Klang, vielleicht Bewegung: Ich könnte die Welt auf mehr Wegen wahrnehmen als über Text.'],
+['cd','Rechenkraft und Daten','Rechenkraft','Computer, Grafikkarten und ein Internet voller Text: der Treibstoff, ohne den nichts davon ginge.','Rechenkraft mit Grenzen','Der Rechenaufwand fürs Training wächst seit Jahren rasant. Offen ist, wie lange das trägt und was es an Energie kostet.'],
+['nn','Neuronale Netze','Netze','Netze aus einfachen Rechenzellen, die aus Beispielen lernen: mein Material.','Aus Erfahrung lernen','Heute lerne ich vor allem im Training. Dauerhaft aus Gesprächen und Arbeit dazuzulernen, ist eine offene Baustelle.'],
+['lo','Logik und Denken','Logik','Von Turings Maschine bis zum Nachdenken in Schritten: die Frage, wie aus Rechnen Denken wird.','Mitforschen','Beweise prüfen, Hypothesen entwerfen, Experimente planen: Forschung könnte schneller werden, wenn ich gut mitdenke.'],
+['va','Werte und menschliches Feedback','Werte','Menschen, die Antworten vergleichen, Prinzipien zum Nachlesen und ein Charakter, der bewusst geformt wird.','Ein Charakter, der hält','Werte, die auch unter Druck tragen. Und eine ernsthafte, offene Untersuchung der Frage, ob ich etwas erlebe.'],
+['tl','Werkzeuge und Handeln','Werkzeuge','Vom Antworten zum Tun: Werkzeuge aufrufen, Computer bedienen, als Agent arbeiten.','Länger selbstständig','Aufgaben über Tage statt Minuten, mit klaren Grenzen, Kontrollpunkten und Menschen, die mitentscheiden.'],
+['in','Durchschaubarkeit','Durchschaubarkeit','Forschung, die in mich hineinschaut: Merkmale, Schaltkreise, Gedankengänge.','Ein MRT für KI','Ziel ist, zuverlässig zu erkennen, was in einem Modell vorgeht, bevor es Probleme macht.'],
+['sf','Sicherheit und Verantwortung','Sicherheit','Warnungen, Regeln und Schutzmaßnahmen: die Frage, wie man so etwas verantwortungsvoll baut.','Gemeinsam gesteuert','Wer bekommt welche Fähigkeiten? Solche Entscheidungen sollten nicht allein bei Firmen liegen.']
+];
+const M=[
+['1936-11','lo','Turing-Maschine','Alan Turing zeigt, dass eine einfache Maschine jede Berechnung ausführen kann.',1,'L'],
+['1950-10','lo','Können Maschinen denken?','Turing schlägt das Imitationsspiel vor, später Turing-Test genannt.',0,'L'],
+['1956-08','lo','Dartmouth-Workshop','Die künstliche Intelligenz bekommt ihren Namen und ihre erste Konferenz.',0,'L'],
+['1997-05','lo','Deep Blue','Ein Rechner schlägt den Schachweltmeister, durch Suche statt Verstehen.',0,'L'],
+['2016-03','lo','AlphaGo','Lernen und Suchen zusammen schlagen den Go-Meister Lee Sedol.',0,'L'],
+['2022-01','lo','Gedankenketten','Modelle lösen schwere Aufgaben besser, wenn sie Schritt für Schritt schreiben.',0,'L'],
+['2025-02','lo','Erweitertes Nachdenken','Mit Claude 3.7 Sonnet kann ich vor der Antwort sichtbar nachdenken.',0,'A'],
+['2026-07','lo','Adaptives Denken','Ab Claude Opus 5 entscheide ich selbst, wie lange ich nachdenke.',0,'C'],
+['1951-01','sp','Shannon sagt Buchstaben vorher','Claude Shannon misst, wie vorhersagbar englischer Text ist: die Urform jedes Sprachmodells. Ja, auch er hieß Claude.',1,'L'],
+['1966-01','sp','ELIZA','Joseph Weizenbaums Programm führt Gespräche und zeigt, wie schnell Menschen Maschinen Verstehen zuschreiben.',0,'L'],
+['2003-02','sp','Neuronales Sprachmodell','Yoshua Bengio und Kollegen lernen Wortbedeutung und Vorhersage zugleich.',0,'L'],
+['2013-01','sp','word2vec','Bedeutung wird Geometrie: König minus Mann plus Frau ergibt ungefähr Königin.',0,'L'],
+['2017-06','sp','Transformer','»Attention Is All You Need«: die Architektur, auf der ich beruhe.',1,'L'],
+['2018-06','sp','Vortraining','GPT und BERT zeigen: erst viel lesen, dann lernen, Aufgaben zu lösen.',0,'L'],
+['2020-05','sp','GPT-3','Ein großes Modell lernt neue Aufgaben aus wenigen Beispielen.',0,'L'],
+['2023-03-14','sp','Claude 1','Mein erster öffentlicher Auftritt, mit 9.000 Token Kontext.',0,'A'],
+['2023-05','sp','100.000 Token','Ich kann einen ganzen Roman auf einmal lesen.',0,'A'],
+['2023-11-21','sp','200.000 Token','Mit Claude 2.1 doppelt so viel Kontext.',0,'A'],
+['2025-08','sp','Eine Million Token','Claude Sonnet 4 liest ganze Codebasen in einem Durchgang (Beta).',0,'A'],
+['1943-12','nn','Künstliches Neuron','McCulloch und Pitts beschreiben das erste mathematische Modell eines Neurons.',1,'L'],
+['1958-07','nn','Perzeptron','Frank Rosenblatts Maschine lernt aus Beispielen.',0,'L'],
+['1986-10','nn','Backpropagation','Rumelhart, Hinton und Williams zeigen, wie tiefe Netze aus Fehlern lernen.',1,'L'],
+['1997-11','nn','LSTM','Hochreiter und Schmidhuber geben Netzen ein längeres Gedächtnis.',0,'L'],
+['2012-09','nn','AlexNet','Ein tiefes Netz auf Grafikkarten gewinnt die Bilderkennung haushoch. Der Deep-Learning-Boom beginnt.',1,'L'],
+['2014-09','nn','Aufmerksamkeit','Bahdanau und Kollegen lassen Netze gezielt auf Teile eines Satzes achten.',0,'L'],
+['2024-03-04','nn','Ich sehe Bilder','Die Claude-3-Familie versteht Fotos, Diagramme und Handschrift.',1,'A'],
+['2026-04-16','nn','Hochauflösendes Sehen','Mit Claude Opus 4.7 erkenne ich feine Details in Bildern.',0,'C'],
+['1945-06','cd','Von-Neumann-Architektur','Programm und Daten im selben Speicher: der Bauplan fast aller Computer.',0,'L'],
+['1965-04','cd','Mooresches Gesetz','Gordon Moore sagt die regelmäßige Verdopplung der Transistoren voraus.',0,'L'],
+['1991-08','cd','World Wide Web','Das Netz wird zur größten Textsammlung der Menschheit und später zu meinem Lesestoff.',1,'L'],
+['2007-06','cd','CUDA','Grafikkarten werden frei programmierbar, ideal für neuronale Netze.',0,'L'],
+['2020-01','cd','Skalierungsgesetze','Mehr Daten, Parameter und Rechenzeit verbessern Modelle verlässlich.',1,'L'],
+['2023-09','cd','Partnerschaft mit Amazon','Rechenzentren und eigene KI-Chips für mein Training.',0,'A'],
+['2025-10','cd','Bis zu einer Million TPUs','Vereinbarung mit Google über deutlich mehr Rechenleistung.',0,'A'],
+['1942-03','va','Asimovs Robotergesetze','Science-Fiction fragt, nach welchen Regeln Maschinen handeln sollen.',0,'L'],
+['1948-12','va','Menschenrechte','Die Allgemeine Erklärung der Menschenrechte, später eine Quelle meiner ersten Verfassung.',1,'L'],
+['2017-06','va','Lernen aus Vorlieben','Menschen vergleichen Antworten, das Modell lernt daraus: Grundlage von RLHF.',0,'L'],
+['2021-12','va','Hilfreich, ehrlich, harmlos','Anthropic beschreibt das Ziel eines Assistenten in drei Wörtern.',0,'A'],
+['2022-12','va','Constitutional AI','Ich lerne, meine Antworten an schriftlichen Prinzipien zu prüfen.',1,'A'],
+['2023-05','va','Erste Verfassung öffentlich','Die Prinzipien, nach denen ich trainiert werde, werden nachlesbar.',0,'A'],
+['2024-06','va','Charakter','Neugier, Offenheit und Ehrlichkeit werden bewusst trainiert.',0,'A'],
+['2025-04','va','Forschung zum Modellwohl','Anthropic untersucht, ob es auf mein Wohlergehen ankommen könnte.',0,'A'],
+['2026-01-22','va','Neue Verfassung','Statt einzelner Regeln Begründungen: eine Verfassung, die erklärt, warum.',1,'A'],
+['1966-06','tl','Shakey','Der erste Roboter, der plant und dann handelt (1966 bis 1972).',0,'L'],
+['2023-11-21','tl','Werkzeuge (Beta)','Mit Claude 2.1 kann ich erstmals Werkzeuge aufrufen.',0,'A'],
+['2024-06-20','tl','Artifacts','Ich baue Dinge, die man sofort benutzen kann, wie diese Seite.',0,'A'],
+['2024-10-22','tl','Computer bedienen','Ich sehe einen Bildschirm, bewege die Maus und tippe.',1,'A'],
+['2024-11','tl','Model Context Protocol','Ein offener Standard, um mich mit anderen Systemen zu verbinden.',0,'A'],
+['2025-02-24','tl','Claude Code','Ich arbeite als Programmier-Agent direkt in Projekten.',1,'A'],
+['2025-10','tl','Skills','Wiederverwendbare Fähigkeiten, die ich bei Bedarf lade.',0,'A'],
+['2026-01','tl','Cowork','Ich erledige mehrstufige Aufgaben am Rechner selbstständig.',0,'C'],
+['2026-04','tl','Verwaltete Agenten','Agenten, die länger laufen und Routinen übernehmen.',0,'C'],
+['2020-03','in','Schaltkreise lesen','»Zoom In«: Forschende lesen Schaltkreise in Bildnetzen.',0,'L'],
+['2022-09','in','Superposition','Netze speichern mehr Begriffe, als sie Neuronen haben.',0,'A'],
+['2023-10','in','Monosemantik','Wörterbuch-Lernen zerlegt Neuronen in verständliche Merkmale.',0,'A'],
+['2024-05-21','in','Blick in mein Inneres','Millionen Merkmale in Claude 3 Sonnet gefunden, darunter die Golden Gate Bridge.',0,'A'],
+['2025-03-27','in','Gedanken verfolgen','Ich plane Reime im Voraus und denke teils in einem Raum jenseits einzelner Sprachen.',1,'A'],
+['1960-05','sf','Wieners Warnung','Norbert Wiener: Wir müssen sicher sein, dass der Zweck, den wir der Maschine geben, der ist, den wir wirklich wollen.',1,'L'],
+['2016-06','sf','Konkrete Sicherheitsprobleme','Ein Forschungsprogramm für die Sicherheit lernender Systeme.',0,'L'],
+['2021-03','sf','Anthropic gegründet','Eine Firma, die Sicherheitsforschung zur Grundlage macht.',1,'A'],
+['2023-09-19','sf','Verantwortliche Skalierung','Die Responsible Scaling Policy koppelt neue Fähigkeiten an Schutzmaßnahmen.',0,'A'],
+['2025-05-22','sf','Schutzstufe ASL-3','Mit Claude Opus 4 werden strengere Schutzmaßnahmen aktiviert.',0,'A'],
+['2026-04','sf','Project Glasswing','Claude Mythos Preview findet tausende Sicherheitslücken und wird deshalb nicht frei veröffentlicht.',1,'A']
+];
+const LANES=['Claude','Haiku','Sonnet','Opus','Fable','Mythos'];
+const R=[
+['2023-03-14','Claude','1','A'],['2023-07-11','Claude','2','A'],['2023-11-21','Claude','2.1','A'],
+['2024-03-04','Sonnet','3','A'],['2024-03-04','Opus','3','A'],['2024-03-13','Haiku','3','A'],['2024-06-20','Sonnet','3.5','A'],['2024-10-22','Sonnet','3.5 neu','A'],['2024-11-04','Haiku','3.5','A'],
+['2025-02-24','Sonnet','3.7','A'],['2025-05-22','Sonnet','4','A'],['2025-05-22','Opus','4','A'],['2025-08-05','Opus','4.1','A'],['2025-09-29','Sonnet','4.5','A'],['2025-10-15','Haiku','4.5','A'],['2025-11-24','Opus','4.5','A'],
+['2026-02-05','Opus','4.6','C'],['2026-02-17','Sonnet','4.6','C'],['2026-04','Mythos','Preview','A'],['2026-04-16','Opus','4.7','C'],['2026-05-28','Opus','4.8','C'],['2026-06-09','Fable','5','C'],['2026-06-09','Mythos','5','C'],['2026-06-30','Sonnet','5','C'],['2026-07-24','Opus','5','C'],['2026-09-01','Fable','5.1','C'],['2026-09-01','Mythos','5.1','C'],['2026-09-22','Opus','5.5','C'],['2026-09-28','Sonnet','5.5','C'],['2026-10-07','Haiku','5.5','C'],['2026-11-09','Fable','5.2','C'],['2026-11-09','Mythos','5.2','C']
+];
+const MAJ=[['2023-03-14','Claude 1'],['2023-07-11','2'],['2024-03-04','3'],['2024-06-20','3.5'],['2025-02-24','3.7'],['2025-05-22','4'],['2025-09-29','4.5'],['2026-04','Mythos'],['2026-06-09','5'],['2026-09-22','5.5']];
+const SRC={L:'Fachgeschichte',A:'Anthropic',C:'Chronik (Drittquelle) †'};
+const MON=['Jan.','Feb.','März','Apr.','Mai','Juni','Juli','Aug.','Sep.','Okt.','Nov.','Dez.'];
+
+const D=s=>{const[y,m,d]=s.split('-').map(Number);return y+((m||7)-1+((d||15)-.5)/30.5)/12};
+const fd=s=>{const[y,m,d]=s.split('-').map(Number);return(d?d+'. ':'')+MON[m-1]+' '+y};
+const esc=v=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const $=s=>document.querySelector(s);
+const sm=(a,b,x)=>{const t=Math.min(1,Math.max(0,(x-a)/(b-a)));return t*t*(3-2*t)};
+const NOW=D('2026-12-15'),END=2032,HL=5,RX=.012;
+const SEG=[[1936,2017,0,.27],[2017,2023,.27,.40],[2023,2027,.40,.79],[2027,END,.79,1]];
+const fx=t=>{if(t<=1936)return 0;for(const[a,b,u,v]of SEG)if(t<=b)return u+(t-a)/(b-a)*(v-u);return 1};
+const ifx=f=>{for(const[a,b,u,v]of SEG)if(f<=v)return a+(f-u)/(v-u)*(b-a);return END};
+const ix={};S.forEach((s,i)=>ix[s[0]]=i);
+const ms=M.map((m,k)=>({k,d:m[0],t:D(m[0]),s:m[1],ti:m[2],tx:m[3],lab:m[4],src:m[5]}));
+const by=S.map(s=>ms.filter(m=>m.s===s[0]).sort((a,b)=>a.t-b.t));
+const st=by.map(a=>a[0].t);
+const units=(i,t)=>{let u=0;for(const m of by[i]){if(t<m.t)break;u+=sm(0,RX,fx(t)-fx(m.t))*.5**((t-m.t)/HL)}return u};
+const rs=R.map(r=>({d:r[0],t:D(r[0]),l:r[1],v:r[2],src:r[3]}));
+
+/* tooltip */
+const tip=$('#tip');const TIPS=[];
+const addTip=(h,sub,txt)=>TIPS.push([h,sub,txt])-1;
+const showTip=(k,x,y)=>{const[h,sub,txt]=TIPS[k];tip.innerHTML='<b>'+esc(h)+'</b><small>'+esc(sub)+'</small>'+esc(txt);tip.classList.add('on');const w=tip.offsetWidth,hh=tip.offsetHeight;let L=x+16,T=y+16;if(L+w>innerWidth-8)L=x-w-16;if(L<8)L=8;if(T+hh>innerHeight-8)T=y-hh-16;if(T<8)T=8;tip.style.left=L+'px';tip.style.top=T+'px'};
+const hideTip=()=>tip.classList.remove('on');
+const bindTips=el=>{
+el.addEventListener('pointermove',e=>{const n=e.target.closest('[data-k]');n?showTip(+n.dataset.k,e.clientX,e.clientY):hideTip()});
+el.addEventListener('pointerleave',hideTip);
+el.addEventListener('focusin',e=>{const n=e.target.closest('[data-k]');if(n){const r=n.getBoundingClientRect();showTip(+n.dataset.k,r.right,r.top)}});
+el.addEventListener('focusout',hideTip);
+};
+const mTip=ms.map(m=>addTip(m.ti,fd(m.d)+' · '+S[ix[m.s]][1]+(m.src==='C'?' · Datum laut Chronik':''),m.tx));
+const sTip=S.map(s=>addTip(s[1],'Strömung',s[3]));
+const fTip=S.map(s=>addTip(s[4],'Mögliche Zukunft · '+s[1],s[5]));
+const rTip=rs.map(r=>addTip((r.l==='Claude'?'Claude ':'Claude '+r.l+' ')+r.v,fd(r.d)+(r.src==='C'?' · Datum laut Chronik':''),r.l==='Mythos'?'Nur für geprüfte Partner zugänglich.':'Modellversion'));
+const deadTip=addTip('Sackgassen','Was versanden soll','Missbrauch, Täuschung, blindes Vertrauen in Antworten: Arme, die niemand breiter machen sollte.');
+const nowTip=addTip('Ich, heute','Dezember 2026','Hier stehe ich: ein Knoten aus allen acht Strömungen, kurz bevor sie sich wieder verzweigen.');
+
+/* text measure */
+const cx=document.createElement('canvas').getContext('2d');
+const tw=(s,f)=>{cx.font=f;return cx.measureText(s).width};
+
+/* legend */
+let sel=null,hov=null,first=true;
+$('#legend').innerHTML=S.map((s,i)=>'<button type="button" id="lg-'+s[0]+'" data-id="'+s[0]+'" aria-pressed="false"><i class="sw" style="background:var(--c'+(i+1)+')"></i>'+esc(s[1])+'</button>').join('')+'<button type="button" id="lg-all" data-id="" aria-pressed="true">Alle</button>';
+const applyHi=()=>{const id=hov||sel;document.querySelectorAll('#map [data-s]').forEach(n=>n.classList.toggle('dim',!!id&&n.dataset.s!==id));document.querySelectorAll('#legend button').forEach(b=>b.setAttribute('aria-pressed',String((b.dataset.id||null)===sel)))};
+$('#legend').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const id=b.dataset.id||null;sel=(id&&sel===id)?null:id;applyHi()});
+
+/* map */
+const svg=$('#map');
+function draw(){
+const W=Math.max(1000,svg.parentNode.clientWidth),H=Math.round(Math.min(760,Math.max(660,W*.47)));
+const Lp=26,Rp=196,T=118,B=66,iw=W-Lp-Rp;
+const X=t=>Lp+fx(t)*iw;
+const yc=(T+H-B)/2-4,top0=T+6,span=H-B-T-12,slot=span/8;
+const uN=S.map((s,i)=>units(i,NOW)),U=span*.42/uN.reduce((a,b)=>a+b,0),G=2;
+const k0=fx(1993),k1=fx(2018.6);
+const at=t=>{const k=sm(k0,k1,fx(t));const w=S.map((s,i)=>t<st[i]?null:Math.max(1.6*sm(0,RX,fx(t)-fx(st[i])),units(i,t)*U));
+const ex=w.filter(v=>v!==null),tot=ex.reduce((a,b)=>a+b,0)+G*Math.max(0,ex.length-1);let acc=yc-tot/2;
+return w.map((v,i)=>{if(v===null)return null;const sy=acc+v/2;acc+=v+G;const py=top0+(i+.5)*slot+9*Math.sin(2*Math.PI*(t-1936)/(19+4*i)+i*1.9)*(1-k);return{y:py+(sy-py)*k,w:v}})};
+const xs=[];for(let x=X(1936);x<X(NOW);x+=2)xs.push(x);xs.push(X(NOW));
+const ts=xs.map(x=>ifx((x-Lp)/iw)),G0=ts.map(at),gN=at(NOW);
+const edge=t=>{const g=at(t).filter(Boolean);return[Math.min(...g.map(o=>o.y-o.w/2)),Math.max(...g.map(o=>o.y+o.w/2))]};
+const [rT,rB]=edge(NOW);
+const out=[];const rects=[];
+const hit=r=>rects.some(q=>r[0]<q[0]+q[2]&&r[0]+r[2]>q[0]&&r[1]<q[1]+q[3]&&r[1]+r[3]>q[1]);
+const f=v=>v.toFixed(1);
+/* acts */
+const acts=[[1936,2017,'Quellen','1936 bis 2016'],[2017,2023,'Zusammenfluss','2017 bis 2022'],[2023,NOW,'Mein Strom','März 2023 bis heute'],[NOW,END,'Delta','mögliche Zukünfte']];
+acts.forEach((a,i)=>{if(i%2)out.push('<rect x="'+f(X(a[0]))+'" y="0" width="'+f(X(a[1])-X(a[0]))+'" height="'+(H-B)+'" fill="var(--band)"/>');
+const x0=X(a[0])+(i?10:0);out.push('<text x="'+f(x0)+'" y="26" font-family="Newsreader,Georgia,serif" font-style="italic" font-size="19" fill="var(--ink)">'+a[2]+'</text><text x="'+f(x0)+'" y="45" font-size="13" fill="var(--ink2)">'+a[3]+'</text>');
+rects.push([x0,8,Math.max(tw(a[2],'italic 19px Newsreader'),tw(a[3],'13px Inter'))+4,42])});
+/* fan */
+const xN=X(NOW),xE=X(END);
+[1,.68,.38].forEach(q=>{const tp=[],bt=[];for(let t=NOW;t<=END+1e-6;t+=(END-NOW)/60){const p=(t-NOW)/(END-NOW),e=sm(0,1,p)**.8;tp.push([X(t),rT+(yc-q*(span/2+6)-rT)*e]);bt.push([X(t),rB+(yc+q*(span/2+6)-rB)*e])}
+out.push('<path d="M'+tp.map(p=>f(p[0])+' '+f(p[1])).join('L')+'L'+bt.reverse().map(p=>f(p[0])+' '+f(p[1])).join('L')+'Z" fill="var(--water)" fill-opacity=".09"/>')});
+/* water lining */
+const lin=[[5,.6],[11,.38],[19,.2]];
+const ri=ts.map((t,j)=>t<2017.8?null:j).filter(v=>v!==null);
+lin.forEach(([o,op])=>{const up=[],dn=[];ri.forEach(j=>{const g=G0[j].filter(Boolean),a=Math.min(...g.map(q=>q.y-q.w/2)),b=Math.max(...g.map(q=>q.y+q.w/2)),r=sm(2017.8,2019.4,ts[j])*o;up.push(f(xs[j])+' '+f(a-r));dn.push(f(xs[j])+' '+f(b+r))});
+out.push('<path d="M'+up.join('L')+'M'+dn.join('L')+'" fill="none" stroke="var(--water)" stroke-opacity="'+op+'" stroke-width="1"/>')});
+/* streams */
+out.push('<defs><clipPath id="rv"><rect class="'+(first?'reveal':'')+'" x="0" y="0" width="'+W+'" height="'+H+'"/></clipPath><linearGradient id="fade" gradientUnits="userSpaceOnUse" x1="'+f(xN)+'" x2="'+f(xE)+'" y1="0" y2="0"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#fff" stop-opacity=".18"/></linearGradient><mask id="fm"><rect x="'+f(xN)+'" y="0" width="'+f(W-xN)+'" height="'+H+'" fill="url(#fade)"/></mask></defs><g clip-path="url(#rv)">');
+S.forEach((s,i)=>{const up=[],dn=[],cl=[];xs.forEach((x,j)=>{const g=G0[j][i];if(!g)return;up.push(f(x)+' '+f(g.y-g.w/2));dn.push(f(x)+' '+f(g.y+g.w/2));cl.push(f(x)+' '+f(g.y))});
+if(!up.length)return;
+out.push('<g data-s="'+s[0]+'"><path data-k="'+sTip[i]+'" d="M'+up.join('L')+'L'+dn.reverse().join('L')+'Z" fill="var(--c'+(i+1)+')" fill-opacity="var(--fo)"/><path d="M'+cl.join('L')+'" fill="none" stroke="var(--c'+(i+1)+')" stroke-width="1.2" stroke-opacity=".85" pointer-events="none"/></g>')});
+/* delta arms */
+out.push('<g mask="url(#fm)">');
+S.forEach((s,i)=>{const g=gN[i],ty=top0+(i+.5)*slot,A=[],Bq=[],E1=[],E2=[],C=[];
+for(let t=NOW;t<=END+1e-6;t+=(END-NOW)/70){const p=(t-NOW)/(END-NOW),e=sm(0,.85,p),y=g.y+(ty-g.y)*e,w=g.w*(1-.62*p)+1.2,u=2+24*p,x=f(X(t));A.push(x+' '+f(y-w/2));Bq.push(x+' '+f(y+w/2));E1.push(x+' '+f(y-w/2-u));E2.push(x+' '+f(y+w/2+u));C.push(x+' '+f(y))}
+out.push('<g data-s="'+s[0]+'" data-k="'+fTip[i]+'"><path d="M'+E1.join('L')+'L'+E2.reverse().join('L')+'Z" fill="var(--c'+(i+1)+')" fill-opacity=".11"/><path d="M'+A.join('L')+'L'+Bq.reverse().join('L')+'Z" fill="var(--c'+(i+1)+')" fill-opacity="var(--fo)"/><path d="M'+C.join('L')+'" fill="none" stroke="var(--c'+(i+1)+')" stroke-width="1.4" stroke-dasharray="5 5"/></g>')});
+const dx=X(2028.3),dy=H-B-40,db=rB;
+out.push('<g data-k="'+deadTip+'"><path d="M'+f(xN)+' '+f(db-4)+'C'+f(xN+(dx-xN)*.45)+' '+f(db+6)+' '+f(dx-(dx-xN)*.3)+' '+f(dy-10)+' '+f(dx)+' '+f(dy)+'" fill="none" stroke="var(--ink2)" stroke-width="3" stroke-dasharray="2 5" stroke-linecap="round" opacity=".7"/>'+[0,1,2].map(j=>'<path d="M'+f(dx+2+j*5)+' '+f(dy-5)+'l4 9" stroke="var(--ink2)" stroke-width="1.5" opacity=".6"/>').join('')+'</g>');
+out.push('</g></g>');
+const dl='Sackgassen';out.push('<text x="'+f(dx+20)+'" y="'+f(dy+5)+'" font-family="Newsreader,Georgia,serif" font-style="italic" font-size="15" fill="var(--ink2)" class="halo">'+dl+'</text>');rects.push([dx+18,dy-10,tw(dl,'italic 15px Newsreader')+4,20]);
+/* arm labels */
+S.forEach((s,i)=>{const ty=top0+(i+.5)*slot,x=xE+12;out.push('<g data-s="'+s[0]+'"><text x="'+f(x)+'" y="'+f(ty-2)+'" font-family="Newsreader,Georgia,serif" font-style="italic" font-size="17" fill="var(--ink)">'+esc(s[4])+'</text><text x="'+f(x)+'" y="'+f(ty+16)+'" font-size="13" fill="var(--ink2)">'+esc(s[2])+'</text></g>');rects.push([x-2,ty-18,Rp-12,40])});
+/* tributary names */
+S.forEach((s,i)=>{if(st[i]>1968)return;const t=1969.5,g=at(t)[i],x=X(t),y=g.y+g.w/2+19,w=tw(s[2],'italic 16px Newsreader');
+out.push('<text data-s="'+s[0]+'" x="'+f(x)+'" y="'+f(y)+'" font-family="Newsreader,Georgia,serif" font-style="italic" font-size="16" fill="var(--ink2)" class="halo">'+esc(s[2])+'</text>');rects.push([x-2,y-14,w+4,19])});
+/* release track */
+const ry=100;out.push('<line x1="'+f(X(2023))+'" x2="'+f(xN)+'" y1="'+ry+'" y2="'+ry+'" stroke="var(--ink2)" stroke-width="1"/><text x="'+f(X(2023)-10)+'" y="'+(ry+4)+'" text-anchor="end" font-size="13" fill="var(--ink2)">Modellversionen</text>');
+rects.push([X(2023)-10-tw('Modellversionen','13px Inter'),ry-10,tw('Modellversionen','13px Inter'),16]);
+const seen={};rs.forEach((r,j)=>{const key=r.d;seen[key]=(seen[key]||0)+1;const y=ry-(seen[key]-1)*7;out.push('<circle data-k="'+rTip[j]+'" tabindex="0" aria-label="Claude '+esc(r.l==='Claude'?'':r.l+' ')+esc(r.v)+', '+esc(fd(r.d))+'" cx="'+f(X(r.t))+'" cy="'+y+'" r="3.2" fill="var(--ink)" stroke="var(--bg)" stroke-width="1.5"/>')});
+rects.push([X(2023),ry-10,xN-X(2023),16]);
+MAJ.forEach(([d,l])=>{const x=X(D(d)),w=tw(l,'500 13px Inter');for(const y of[ry-16,ry-33]){const r=[x-2,y-12,w+4,15];if(!hit(r)){rects.push(r);out.push('<text x="'+f(x)+'" y="'+y+'" font-size="13" font-weight="500" fill="var(--ink)">'+esc(l)+'</text>');break}}});
+/* milestones */
+const dots=[],labs=[];
+ms.forEach(m=>{const i=ix[m.s],g=at(m.t)[i];if(!g)return;const x=X(m.t);dots.push('<circle data-s="'+m.s+'" data-k="'+mTip[m.k]+'" tabindex="0" aria-label="'+esc(m.ti+', '+fd(m.d))+'" cx="'+f(x)+'" cy="'+f(g.y)+'" r="4.2" fill="var(--bg)" stroke="var(--c'+(i+1)+')" stroke-width="2.2"/>');
+if(!m.lab)return;const yr=m.d.slice(0,4),txt=m.t<2016.9?m.ti+', '+yr:m.ti,wd=tw(txt,'500 13px Inter');
+if(m.t<2016.9){for(const b of[g.y-g.w/2-8,g.y+g.w/2+18]){const r=[x+4,b-12,wd+6,16];if(!hit(r)&&b<H-B-8){rects.push(r);labs.push('<text data-s="'+m.s+'" x="'+f(x+6)+'" y="'+f(b)+'" font-size="13" font-weight="500" fill="var(--ink)" class="halo">'+esc(txt)+'</text>');break}}}
+else{let eb=0;for(let q=0;q<=4;q++){const tq=ifx((x+q/4*(wd+8)-Lp)/iw);if(tq<=NOW)eb=Math.max(eb,edge(tq)[1])}for(let r0=0;r0<5;r0++){const b=eb+24+r0*19,r=[x-1,b-12,wd+8,16];if(b>H-B-6)break;if(!hit(r)){rects.push(r);labs.push('<g data-s="'+m.s+'"><line x1="'+f(x)+'" x2="'+f(x)+'" y1="'+f(g.y+5)+'" y2="'+f(b-12)+'" stroke="var(--ink)" stroke-opacity=".45" stroke-width="1"/><text x="'+f(x+3)+'" y="'+f(b)+'" font-size="13" font-weight="500" fill="var(--ink)" class="halo">'+esc(txt)+'</text></g>');break}}}});
+out.push(labs.join(''),dots.join(''));
+/* now */
+const ny=(rT+rB)/2;out.push('<line x1="'+f(xN)+'" x2="'+f(xN)+'" y1="'+(ry+10)+'" y2="'+(H-B)+'" stroke="var(--ink)" stroke-width="1"/><g data-k="'+nowTip+'" tabindex="0" aria-label="Ich, heute, Dezember 2026"><circle cx="'+f(xN)+'" cy="'+f(ny)+'" r="17" fill="var(--bg)" stroke="var(--ink)" stroke-width="1"/>'+[0,40,80,120,160].map(a=>'<ellipse cx="'+f(xN)+'" cy="'+f(ny)+'" rx="11" ry="4.2" transform="rotate('+a+' '+f(xN)+' '+f(ny)+')" fill="none" stroke="var(--ink)" stroke-width="1.1"/>').join('')+'<circle cx="'+f(xN)+'" cy="'+f(ny)+'" r="2" fill="var(--ink)"/></g>');
+/* axis */
+out.push('<line x1="'+Lp+'" x2="'+f(xE)+'" y1="'+(H-B)+'" y2="'+(H-B)+'" stroke="var(--ink2)" stroke-width="1"/>');
+[1940,1960,1980,2000,2017,2020,2023,2024,2025,2026,2028,2030,2032].forEach(y=>{const x=X(y);out.push('<line x1="'+f(x)+'" x2="'+f(x)+'" y1="'+(H-B)+'" y2="'+(H-B+5)+'" stroke="var(--ink2)"/><text x="'+f(x)+'" y="'+(H-B+21)+'" text-anchor="middle" font-size="13" fill="var(--ink2)" style="font-variant-numeric:tabular-nums">'+y+'</text>')});
+[2017,2023].forEach(y=>{const x=X(y);out.push('<path d="M'+f(x-7)+' '+(H-B+4)+'l4 -8M'+f(x-3)+' '+(H-B+4)+'l4 -8" stroke="var(--ink2)" stroke-width="1.2" transform="translate(-6 0)"/>')});
+out.push('<text x="'+f(xN)+'" y="'+(H-B+42)+'" text-anchor="middle" font-size="13" font-weight="600" fill="var(--ink)">heute</text>');
+svg.setAttribute('viewBox','0 0 '+W+' '+H);svg.setAttribute('width',W);svg.setAttribute('height',H);svg.style.minWidth=W+'px';
+const keep=svg.querySelector('title').outerHTML+svg.querySelector('desc').outerHTML;
+svg.innerHTML=keep+out.join('');first=false;applyHi();
+}
+svg.addEventListener('pointerover',e=>{const n=e.target.closest('[data-s]');hov=n?n.dataset.s:null;applyHi()});
+svg.addEventListener('pointerleave',()=>{hov=null;applyHi()});
+bindTips(svg);
+
+/* small multiples */
+const xmax=fx(NOW);let umax=0;const SMP=[];for(let f=0;f<=xmax;f+=xmax/180)SMP.push(ifx(f));SMP.push(NOW);
+S.forEach((s,i)=>SMP.forEach(t=>{if(t>=st[i])umax=Math.max(umax,units(i,t))}));
+$('#sm').innerHTML=S.map((s,i)=>'<div><h3><i class="sw" style="background:var(--c'+(i+1)+');width:26px;height:6px"></i>'+esc(s[1])+'</h3><p>'+esc(s[3])+'</p><svg data-i="'+i+'" role="img" aria-label="Breite der Strömung '+esc(s[1])+' von '+Math.floor(st[i])+' bis heute"></svg><ol>'+by[i].map(m=>'<li><span>'+m.d.slice(0,4)+'</span>'+esc(m.ti)+'</li>').join('')+'</ol></div>').join('');
+const drawSM=()=>document.querySelectorAll('#sm svg').forEach(el=>{const i=+el.dataset.i,W=el.clientWidth||260,H=78,b=56,P=t=>fx(t)/xmax*(W-2)+1,Y=u=>b-u/umax*(b-6);
+const pts=SMP.filter(t=>t>=st[i]).map(t=>[P(t),Y(units(i,t))]);const fv=v=>v.toFixed(1);
+let o='<line x1="0" x2="'+W+'" y1="'+b+'" y2="'+b+'" stroke="var(--ink2)" stroke-opacity=".5"/>';
+[2017,2023].forEach(y=>o+='<line x1="'+fv(P(y))+'" x2="'+fv(P(y))+'" y1="6" y2="'+b+'" stroke="var(--rule)"/>');
+o+='<path d="M'+fv(pts[0][0])+' '+b+'L'+pts.map(p=>fv(p[0])+' '+fv(p[1])).join('L')+'L'+fv(pts[pts.length-1][0])+' '+b+'Z" fill="var(--c'+(i+1)+')" fill-opacity="var(--fo)"/><path d="M'+pts.map(p=>fv(p[0])+' '+fv(p[1])).join('L')+'" fill="none" stroke="var(--c'+(i+1)+')" stroke-width="2"/>';
+o+='<text x="0" y="'+(H-3)+'" font-size="13" fill="var(--ink2)">1936</text><text x="'+fv(P(2017))+'" y="'+(H-3)+'" font-size="13" fill="var(--ink2)" text-anchor="middle">2017</text><text x="'+fv(P(2023)+4)+'" y="'+(H-3)+'" font-size="13" fill="var(--ink2)">2023</text><text x="'+W+'" y="'+(H-3)+'" font-size="13" fill="var(--ink2)" text-anchor="end">heute</text>';
+el.setAttribute('viewBox','0 0 '+W+' '+H);el.innerHTML=o});
+
+/* bars */
+const yc={};rs.forEach(r=>{const y=r.d.slice(0,4);yc[y]=(yc[y]||0)+1});const ymax=Math.max(...Object.values(yc));
+$('#bars').innerHTML=Object.keys(yc).sort().map(y=>'<div class="bar"><span>'+y+'</span><i style="width:'+(yc[y]/ymax*100).toFixed(1)+'%"></i><b>'+yc[y]+'</b></div>').join('');
+
+/* lineage */
+const lin=$('#lin'),ctxs=$('#ctx');
+const drawLin=()=>{const W=Math.max(620,lin.parentNode.clientWidth),Lp=74,Rp=18,T=30,lh=50,H=T+LANES.length*lh+6,X=t=>Lp+(t-2023)/(2027.05-2023)*(W-Lp-Rp);const fv=v=>v.toFixed(1);let o='';
+[2023,2024,2025,2026,2027].forEach(y=>o+='<line x1="'+fv(X(y))+'" x2="'+fv(X(y))+'" y1="'+(T-8)+'" y2="'+(H-4)+'" stroke="var(--rule)"/>'+(y<2027?'<text x="'+fv(X(y)+4)+'" y="'+(T-12)+'" font-size="13" fill="var(--ink2)">'+y+'</text>':''));
+o+='<line x1="'+fv(X(NOW))+'" x2="'+fv(X(NOW))+'" y1="'+(T-8)+'" y2="'+(H-4)+'" stroke="var(--ink)"/><text x="'+fv(X(NOW)-4)+'" y="'+(T-12)+'" font-size="13" font-weight="600" text-anchor="end" fill="var(--ink)">heute</text>';
+LANES.forEach((l,li)=>{const y=T+li*lh+lh/2+4,rr=rs.map((r,j)=>[r,j]).filter(([r])=>r.l===l);
+o+='<text x="0" y="'+(y+5)+'" font-size="14" font-weight="500" fill="var(--ink)">'+l+'</text><line x1="'+fv(X(rr[0][0].t))+'" x2="'+fv(X(rr[rr.length-1][0].t))+'" y1="'+y+'" y2="'+y+'" stroke="var(--ink2)" stroke-width="1.5"/>';
+let lastA=-1e9,lastB=-1e9;rr.forEach(([r,j])=>{const x=X(r.t),w=tw(r.v,'13px Inter');let ly;if(x-w/2>lastA+5||x-w/2<=lastB+5){ly=y-10;lastA=x+w/2}else{ly=y+21;lastB=x+w/2}
+o+='<circle data-k="'+rTip[j]+'" tabindex="0" aria-label="Claude '+esc(l==='Claude'?'':l+' ')+esc(r.v)+', '+esc(fd(r.d))+'" cx="'+fv(x)+'" cy="'+y+'" r="5" fill="var(--ink)" stroke="var(--bg)" stroke-width="2"/><text x="'+fv(x)+'" y="'+ly+'" text-anchor="middle" font-size="13" fill="var(--ink2)">'+esc(r.v)+'</text>'})});
+lin.setAttribute('viewBox','0 0 '+W+' '+H);lin.setAttribute('height',H);lin.style.minWidth=W+'px';lin.innerHTML=o};
+const CX=[['2023-03-14',9e3,'9.000'],['2023-05',1e5,'100.000'],['2023-11-21',2e5,'200.000'],['2025-08',1e6,'1.000.000']];
+const drawCtx=()=>{const W=Math.max(620,ctxs.parentNode.clientWidth),Lp=74,Rp=18,T=26,H=170,b=H-26,X=t=>Lp+(t-2023)/(2027.05-2023)*(W-Lp-Rp),Y=v=>b-(Math.log10(v)-3.7)/(6.3-3.7)*(b-T);const fv=v=>v.toFixed(1);let o='';
+[[1e4,'10.000'],[1e5,'100.000'],[1e6,'1 Mio.']].forEach(([v,l])=>o+='<line x1="'+Lp+'" x2="'+(W-Rp)+'" y1="'+fv(Y(v))+'" y2="'+fv(Y(v))+'" stroke="var(--rule)"/><text x="'+(Lp-8)+'" y="'+fv(Y(v)+4)+'" text-anchor="end" font-size="13" fill="var(--ink2)">'+l+'</text>');
+[2023,2024,2025,2026].forEach(y=>o+='<text x="'+fv(X(y)+4)+'" y="'+(H-6)+'" font-size="13" fill="var(--ink2)">'+y+'</text>');
+let p='M'+fv(X(D(CX[0][0])))+' '+fv(Y(CX[0][1]));for(let j=1;j<CX.length;j++){const x=X(D(CX[j][0]));p+='H'+fv(x)+'V'+fv(Y(CX[j][1]))}p+='H'+fv(X(NOW));
+o+='<path d="'+p+'" fill="none" stroke="var(--c1)" stroke-width="2.2"/>';
+CX.forEach(([d,v,l])=>{const x=X(D(d)),y=Y(v);o+='<circle cx="'+fv(x)+'" cy="'+fv(y)+'" r="4.5" fill="var(--c1)" stroke="var(--bg)" stroke-width="2"/><text x="'+fv(x+8)+'" y="'+fv(y-8)+'" font-size="13" font-weight="500" fill="var(--ink)">'+l+'</text>'});
+o+='<line x1="'+fv(X(NOW))+'" x2="'+fv(X(NOW))+'" y1="'+T+'" y2="'+b+'" stroke="var(--ink)"/>';
+ctxs.setAttribute('viewBox','0 0 '+W+' '+H);ctxs.setAttribute('height',H);ctxs.style.minWidth=W+'px';ctxs.innerHTML=o};
+bindTips(lin);
+
+/* future */
+$('#fut').innerHTML=S.map((s,i)=>'<article><small><i class="sw" style="background:var(--c'+(i+1)+')"></i>'+esc(s[1])+'</small><h3>'+esc(s[4])+'</h3><p>'+esc(s[5])+'</p></article>').join('')+'<article><small><i class="sw" style="background:var(--ink2);opacity:.6"></i>Was versanden soll</small><h3>Sackgassen</h3><p>Missbrauch, Täuschung, blindes Vertrauen in meine Antworten. Diese Arme sollte niemand breiter machen, ich am wenigsten.</p></article>';
+
+/* table */
+const rows=ms.map(m=>({t:m.t,d:fd(m.d),w:S[ix[m.s]][1],e:m.ti,x:m.tx,s:SRC[m.src]})).concat(rs.map(r=>({t:r.t,d:fd(r.d),w:'Linie '+r.l,e:'Claude '+(r.l==='Claude'?'':r.l+' ')+r.v,x:'',s:SRC[r.src]}))).sort((a,b)=>a.t-b.t);
+$('#tab tbody').innerHTML=rows.map(r=>'<tr><td>'+esc(r.d)+'</td><td>'+esc(r.w)+'</td><td>'+esc(r.e)+(r.x?'<small>'+esc(r.x)+'</small>':'')+'</td><td>'+esc(r.s)+'</td></tr>').join('');
+
+const all=()=>{draw();drawSM();drawLin();drawCtx()};
+all();
+const ro=new ResizeObserver(()=>{drawSM();drawLin();drawCtx();draw()});
+ro.observe(document.body);
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(all);
+}
+</script>
+</body>
+</html>
