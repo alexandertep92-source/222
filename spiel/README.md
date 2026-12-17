@@ -24,9 +24,12 @@ besiegt, gewinnt die Runde.
 | Rechte Bildschirmhälfte: wischen | Q / E | Kamera drehen |
 | Knopf **Sprung** | Leertaste | Springen: kurz tippen = kleiner Hüpfer, halten = hoher Sprung (über kleine Gegner, Felsen und Schockwellen) |
 | Knopf **Sprint** | Umschalt | Kurzer, unverwundbarer Spurt |
-| Knopf **II** | Esc / P | Pause |
+| Knopf **II** | Esc / P | Pause (Esc / P noch einmal: weiterspielen) |
 
 Die Waffen zielen automatisch. Auf Android pausiert die Zurück-Taste die Runde.
+Ein leuchtender Ring unter dem Helden bleibt auch im dichtesten Getümmel, hinter
+Bäumen und unter Bossen sichtbar. Wird es knapp (unter 30 % LP), blinkt er rot und
+der Bildschirmrand pulsiert.
 
 **Querformat überall:** Auf Handys im Hochformat dreht sich das Spiel selbst ins
 Querformat – auch in Apps, die selbst nur Hochformat können (z. B. die
@@ -104,8 +107,11 @@ besonderer Fähigkeit zum ersten Mal auf, erscheint ein kurzer Hinweis.
 - Besiegte Gegner lassen Erfahrungskristalle fallen. Bei jedem Stufenaufstieg
   wählst du eine von drei Karten: neue Waffe, Waffen-Verbesserung oder ein Buch
   (gilt für alles). Karten haben Seltenheiten von *Gewöhnlich* bis *Legendär*;
-  Glück erhöht die Chance auf seltene Karten. Drei Mal pro Runde darfst du neu
-  würfeln.
+  Glück erhöht die Chance auf seltene Karten. Jede Karte zeigt, was sie bringt,
+  z. B. „Schaden 36 → 43“, „1,00 s → 0,92 s“ oder „Platz 3/4“. Drei Mal pro Runde
+  darfst du gratis neu würfeln, danach kostet es Gold (erst 40, dann jedes Mal
+  40 mehr, später in der Runde etwas teurer). Warten mehrere Stufenaufstiege,
+  steht das im Titel („Stufe 23! (noch 2)“).
 - **Gold:** Jeder besiegte Gegner zerplatzt in einer kleinen Münzfontäne und gibt
   mindestens 1 Gold, zähe Gegner mehr, Bosse und Mimiks besonders viel. Gold öffnet Truhen (jede weitere wird teurer, geöffnete
   Truhen tauchen an anderer Stelle neu auf). Lila Truhen von Elite-Gegnern und
@@ -114,6 +120,14 @@ besonderer Fähigkeit zum ersten Mal auf, erscheint ein kurzer Hinweis.
 - **Physik:** Besiegte Gegner fliegen im hohen Bogen davon und kegeln andere um,
   eingequetschte Gegner klettern übereinander.
 - **Schreine:** drei Sekunden im Kreis stehen bleiben, dann gibt es einen Segen.
+- **Wegweiser:** Pfeile am Bildschirmrand zeigen mit Entfernung zur nächsten Truhe,
+  die du bezahlen kannst (gelb), zu den drei nächsten Gratis-Truhen (hellila), zum
+  nächsten Schrein (lila) und zum Boss (rot). Abschaltbar unter *Einstellungen*.
+- **Rumms-Serie:** Besiegst du Gegner im Abstand von weniger als zwei Sekunden,
+  wächst die Serie (ab ×10 unter der Minikarte). Bei ×50, ×100, ×250, ×500 und
+  ×1000 gibt es Jubel.
+- In großen Schlachten (über 220 Gegner) erscheinen nur noch Krit- und
+  Bosstreffer als Zahlen, damit der Held sichtbar bleibt.
 - Alle 90 Sekunden kommt eine **Horde**, nach 5 Minuten der **Schleimkönig**,
   nach 10 Minuten der **Golemfürst** und nach 12:30 **Hexe Morla**. Die Hexe
   schwebt auf Abstand, schießt Spiralen aus niedrigen Kugeln (drüberspringen),
@@ -122,6 +136,10 @@ besonderer Fähigkeit zum ersten Mal auf, erscheint ein kurzer Hinweis.
 - Nach **15:00** erscheint der **Große Rummser**. Er stampft Schockwellen (darüber
   springen!), stürmt los, wirft Felsen und ruft Verstärkung. Solange er lebt,
   werden die Horden immer dichter.
+- Erscheint oder fällt ein Boss, läuft die Zeit kurz in Zeitlupe.
+- **Rundenende:** Neben Zeit, Stufe, Gold und Bossen zeigt die Übersicht den Anteil
+  jeder Waffe am Schaden, die längste Rumms-Serie, die größte Gefahr und den
+  meistbesiegten Gegner.
 
 ## Freischaltbares
 

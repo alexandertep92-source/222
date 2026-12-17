@@ -44,6 +44,7 @@
         <div class="boss-hp"><div id="boss-fill"></div></div>
       </div>
     </div>
+    <div id="combo" class="combo" hidden><b id="combo-num">×10</b><span>Rumms-Serie</span><i><i id="combo-bar"></i></i></div>
     <button id="btn-pause" class="hud-btn" aria-label="Pause"><span></span><span></span></button>
     <button id="btn-dash" class="act dash" aria-label="Sprint">Sprint</button>
     <button id="btn-jump" class="act jump" aria-label="Springen">Sprung</button>
@@ -110,12 +111,12 @@
         <div>
           <h3>Waffen</h3>
           <table class="wtable"><thead><tr><th></th><th>Waffe</th><th class="num">Schaden</th><th class="num">Besiegt</th></tr></thead><tbody id="pause-weapons"></tbody></table>
-          <h3>Bücher</h3>
-          <div id="pause-tomes" class="tomes"></div>
         </div>
         <div>
           <h3>Werte</h3>
           <div id="pause-stats" class="statgrid"></div>
+          <h3>Bücher</h3>
+          <div id="pause-tomes" class="tomes"></div>
         </div>
       </div>
       <div class="panel-foot">
@@ -147,6 +148,7 @@
       <label class="setting"><span>Soundeffekte</span><input id="set-sfx" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Vibration</span><input id="set-vibrate" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Schadenszahlen</span><input id="set-numbers" type="checkbox" class="toggle"></label>
+      <label class="setting"><span>Wegweiser zu Truhen und Schreinen</span><input id="set-pointers" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Kamera folgt automatisch</span><input id="set-autoCam" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Kamera-Empfindlichkeit <b id="sens-val">100 %</b></span><input id="set-sens" type="range" min="0.4" max="2.2" step="0.1"></label>
       <p class="muted small">Schatten, Gras und Leuchteffekte ändern sich erst nach einem Neustart des Spiels.</p>
@@ -204,9 +206,8 @@
   <!-- Rundenende -->
   <div id="modal-over" class="modal" hidden>
     <div class="panel wide">
-      <div class="over-head"><div id="over-hero"></div><h2 id="over-title" class="over-title">Besiegt!</h2></div>
+      <div class="over-head"><div id="over-hero"></div><h2 id="over-title" class="over-title">Besiegt!</h2><p id="over-best" class="best" hidden>Neuer Rekord!</p></div>
       <p id="over-sub" class="muted"></p>
-      <p id="over-best" class="best" hidden>Neuer Rekord!</p>
       <div id="over-rewards" class="rewards"></div>
       <div id="over-stats" class="statgrid six"></div>
       <table class="wtable"><thead><tr><th></th><th>Waffe</th><th class="num">Schaden</th><th class="num">Besiegt</th></tr></thead><tbody id="over-weapons"></tbody></table>

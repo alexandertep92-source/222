@@ -284,6 +284,8 @@ const UI = {
     }
     const retro = $('#set-retro');
     retro.addEventListener('change', () => { Settings.pixel = retro.checked; saveSettings(); applyResolution(); });
+    const ptr = $('#set-pointers');
+    ptr.addEventListener('change', () => { Settings.pointers = ptr.checked; saveSettings(); });
     const sens = $('#set-sens');
     sens.addEventListener('input', () => { Settings.sensitivity = parseFloat(sens.value); saveSettings(); $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)} %`; });
   },
@@ -292,6 +294,7 @@ const UI = {
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.l === (Settings.landscape || 'auto')));
     for (const key of ['music', 'sfx', 'vibrate', 'numbers', 'autoCam']) $(`#set-${key}`).checked = !!Settings[key];
     $('#set-retro').checked = Settings.pixel === true;
+    $('#set-pointers').checked = Settings.pointers !== false; // alte Spielstände: an
     $('#set-sens').value = Settings.sensitivity;
     $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)} %`;
   },
@@ -324,6 +327,7 @@ const UI = {
       el.style.width = w; h.hpLag.style.width = w;
       h.hpText.textContent = `${hp} / ${max}`;
       el.parentElement.classList.toggle('low', hp / max < 0.3);
+      h.root.classList.toggle('low', hp / max < 0.3); // pulsierender roter Rand
     });
     this.set('gold', h.gold, Math.floor(G.gold), (el, v) => { el.textContent = v; });
     const now = performance.now();
@@ -350,11 +354,44 @@ const UI = {
     const cd = clamp(p.dashCd / DASH_CD, 0, 1);
     this.set('dash', h.dash, Math.round(cd * 40), (el, v) => { el.style.setProperty('--cd', v / 40); el.classList.toggle('cooling', v > 0); });
     for (const w of G.weapons) this.set(`w${w.slot}`, null, w.level, () => { const el = $(`#wslot-${w.slot} .wlvl`); if (el) el.textContent = w.level; });
+    this.updateCombo(now);
     if (this.bannerT > 0) {
       this.bannerT -= dt;
       if (this.bannerT <= 0) $('#banner').classList.remove('show');
     }
   },
+  // Rumms-Serie: Besiegte, die weniger als 2 s Spielzeit auseinanderliegen, zählen zusammen
+  updateCombo(now) {
+    const h = this.hud;
+    if (!h.combo) { h.combo = $('#combo'); h.comboNum = $('#combo-num'); h.comboBar = $('#combo-bar'); }
+    G.combo ??= 0; G.comboT ??= -9; G.comboKills ??= G.kills; G.bestCombo ??= 0;
+    const n = G.kills - G.comboKills;
+    if (n > 0) {
+      G.comboKills = G.kills;
+      const prev = G.time - G.comboT < COMBO_GAP ? G.combo : 0;
+      G.combo = prev + n; G.comboT = G.time;
+      if (G.combo > G.bestCombo) G.bestCombo = G.combo;
+      COMBO_STEPS.forEach((m, i) => {
+        if (prev >= m || G.combo < m) return;
+        // wichtigere Meldungen (Boss, Horde) nicht überdecken
+        if (this.bannerT <= 1 || /^RUMMS/.test($('#banner strong')?.textContent || '')) this.banner(`RUMMS-SERIE ×${m}!`, COMBO_TEXT[i], 1.8);
+        Sound.reveal(Math.min(4, i + 1)); vibrate(25);
+      });
+      if (G.combo >= 10 && now - this.comboBumpAt > 150) {
+        this.comboBumpAt = now;
+        h.combo.classList.remove('bump'); void h.combo.offsetWidth; h.combo.classList.add('bump');
+      }
+    } else if (G.combo && G.time - G.comboT >= COMBO_GAP) G.combo = 0;
+    const show = G.combo >= 10 ? G.combo : 0;
+    this.set('combo', h.combo, show, (el, v) => {
+      el.hidden = !v;
+      if (!v) return;
+      h.comboNum.textContent = `×${fmtNum(v)}`;
+      el.dataset.tier = COMBO_STEPS.filter((m) => v >= m).length;
+    });
+    if (show) this.set('comboT', h.comboBar, Math.round(clamp(1 - (G.time - G.comboT) / COMBO_GAP, 0, 1) * 24), (el, v) => { el.style.transform = `scaleX(${v / 24})`; });
+  },
+  comboBumpAt: 0,
   rebuildWeapons() {
     if (!G) return;
     const el = this.hud.weapons;
@@ -362,7 +399,7 @@ const UI = {
     for (let i = 0; i < CONFIG.MAX_WEAPONS; i++) {
       const w = G.weapons[i];
       const d = document.createElement('div');
-      d.className = 'wslot' + (w ? '' : ' empty');
+      d.className = 'wslot' + (w ? (w.evo ? ' evo' : '') : ' empty'); // Meisterwaffe: goldener Rahmen
       d.id = `wslot-${i}`;
       d.innerHTML = w ? `${Icons.weapon(w.id)}<b class="wlvl">${w.level}</b>` : '';
       el.appendChild(d);
@@ -388,8 +425,9 @@ const UI = {
   goldBumpT: 0, goldBumpAt: 0,
   goldBump() { this.goldBumpT = 1; },
   showChoice(choice) {
+    const more = G.pendingLevels > 1 ? ` (noch ${G.pendingLevels - 1})` : '';
     const titles = {
-      level: [`Stufe ${G.level - G.pendingLevels + 1}!`, 'Wähle eine Verbesserung'],
+      level: [`Stufe ${G.level - G.pendingLevels + 1}!${more}`, 'Wähle eine Verbesserung'],
       chest: ['Truhe geöffnet!', 'Wähle deine Belohnung'],
       shrine: ['Schrein aktiviert!', 'Wähle einen Segen'],
     };
@@ -420,25 +458,76 @@ const UI = {
     choice.cards.forEach((c, i) => {
       const r = c.rarity >= 0 ? RARITIES[c.rarity] : null;
       const b = document.createElement('button');
-      b.className = 'card' + (c.kind === 'newWeapon' ? ' new' : '') + (c.rarity >= 3 ? ' shiny' : '');
+      // unbekannte Kartenarten (z. B. Meisterwaffe) bekommen den goldenen Sonderrahmen
+      const known = KNOWN_CARDS.includes(c.kind);
+      b.className = 'card' + (c.kind === 'newWeapon' ? ' new' : '') + (c.rarity >= 3 ? ' shiny' : '') + (known ? '' : ' evo');
       b.style.setProperty('--rar', r ? r.color : '#ffcf33');
+      const delta = known ? this.cardDelta(c) : '';
       b.innerHTML = `
         <span class="card-rar">${r ? esc(r.name) : 'Neue Waffe'}</span>
         <span class="card-icon">${Icons.card(c)}</span>
         <span class="card-title">${esc(c.title)}</span>
         <span class="card-sub">${esc(c.sub)}</span>
-        <span class="card-desc">${esc(c.desc)}</span>`;
+        <span class="card-desc">${esc(c.desc)}</span>${delta ? `
+        <span class="card-delta">${esc(delta)}</span>` : ''}`;
       b.style.animationDelay = `${cardStart + i * cardDelay}ms`;
       b.addEventListener('click', () => chooseCard(i));
       box.appendChild(b);
     });
     const rr = $('#btn-reroll');
-    rr.textContent = `Neu würfeln (${G.rerolls})`;
-    rr.disabled = G.rerolls <= 0;
+    if (G.rerolls > 0) { rr.textContent = `Neu würfeln (${G.rerolls})`; rr.disabled = false; } else {
+      // Gold-Würfeln: nach den freien Würfen kostet es Gold
+      const cost = rerollCost();
+      rr.textContent = `Neu würfeln: ${cost} Gold`;
+      rr.disabled = G.gold < cost;
+    }
     $('#btn-skip').textContent = 'Überspringen (+8 Gold)';
     this.openModal('choice');
   },
   hideChoice() { this.closeModal('choice'); },
+  // Vorher → nachher: zeigt, was eine Karte wirklich bringt
+  cardDelta(c) {
+    if (c.kind === 'newWeapon') return `Platz ${G.weapons.length + 1}/${CONFIG.MAX_WEAPONS}`;
+    if (c.kind === 'weaponUp') {
+      const w = G.weapons.find((x) => x.id === c.id);
+      if (!w || !(c.stat in w.mods)) return '';
+      const a = { ...w, mods: { ...w.mods } }, b = { ...w, mods: { ...w.mods, [c.stat]: w.mods[c.stat] + c.value } };
+      computeWeaponStats(a); computeWeaponStats(b);
+      const d = w.def, st = c.stat;
+      if (st === 'cooldown') return `${numDe(a.st.cooldown, 2)} s → ${numDe(b.st.cooldown, 2)} s`;
+      if (st === 'area' && !d.area && !d.explode) return `${pctDe(1 + a.mods.area)} → ${pctDe(1 + b.mods.area)}`;
+      const key = st === 'area' && !d.area ? 'explode' : st;
+      const x = a.st[key], y = b.st[key];
+      if (typeof x !== 'number' || typeof y !== 'number') return '';
+      const unit = key === 'area' || key === 'explode' ? ' m' : key === 'duration' ? ' s' : '';
+      const f = (v) => (key === 'area' || key === 'explode' || key === 'duration' || (v < 10 && v % 1) ? numDe(v, 1) : fmtNum(v));
+      return `${f(x)}${unit} → ${f(y)}${unit}`;
+    }
+    if (c.kind === 'tome' || c.kind === 'blessing') {
+      const pair = this.statPair(c.stat, c.value);
+      if (!pair) return '';
+      const T = TOMES[c.id], lvl = (G.tomes[c.id] || 0) + 1;
+      return `${pair[0]} → ${pair[1]}` + (c.kind === 'tome' && T ? ` · Stufe ${lvl}/${T.max || TOME_MAX_LEVEL}` : '');
+    }
+    return '';
+  },
+  // Heldenwert vor und nach einem Buch oder Segen
+  statPair(stat, v) {
+    const s = G.stats, m = G.mods, mb = G.meta || {};
+    if (typeof s[stat] !== 'number') return null;
+    switch (stat) {
+      case 'damage': case 'attackSpeed': case 'area': case 'xpGain': case 'gold': case 'crit': case 'luck': return [pctDe(s[stat]), pctDe(s[stat] + v)];
+      case 'armor': return [pctDe(s.armor), pctDe(Math.min(0.7, s.armor + v))];
+      case 'evasion': return [pctDe(s.evasion), pctDe(Math.min(0.6, s.evasion + v))];
+      case 'speed': { const k = 1 + m.speed + (mb.speed || 0); return [numDe(s.speed, 1), numDe(s.speed * (k + v) / k, 1)]; }
+      case 'pickup': { const k = 1 + m.pickup + (mb.pickup || 0); return [`${numDe(s.pickup, 1)} m`, `${numDe(s.pickup * (k + v) / k, 1)} m`]; }
+      case 'maxHp': return [Math.round(s.maxHp), Math.round(s.maxHp + v)];
+      case 'regen': return [numDe(s.regen, 1), `${numDe(s.regen + v, 1)} LP/s`];
+      case 'amount': return [`+${s.amount}`, `+${s.amount + v}`];
+      case 'jumps': return [s.jumps, s.jumps + v];
+    }
+    return null;
+  },
 
   // ---------- Pause ----------
   showPause() {
@@ -459,7 +548,12 @@ const UI = {
   },
   hidePause() { this.closeModal('pause'); },
   weaponRows() {
-    return G.weapons.map((w) => `<tr><td class="wicon">${Icons.weapon(w.id)}</td><td>${esc(w.def.name)}<small>Stufe ${w.level}</small></td><td class="num">${fmtNum(w.dmg)}</td><td class="num">${fmtNum(w.kills)}</td></tr>`).join('');
+    const total = G.weapons.reduce((n, w) => n + w.dmg, 0) || 1;
+    return G.weapons.map((w) => {
+      const share = w.dmg / total;
+      return `<tr${w.evo ? ' class="evo"' : ''}><td class="wicon">${Icons.weapon(w.id)}</td><td>${w.evo ? '★ ' : ''}${esc(w.def.name)}<small>Stufe ${w.level}</small>`
+        + `<i class="share" style="--v:${share.toFixed(3)}"></i></td><td class="num">${fmtNum(w.dmg)}<small>${Math.round(share * 100)} %</small></td><td class="num">${fmtNum(w.kills)}</td></tr>`;
+    }).join('');
   },
 
   // ---------- Rundenende ----------
@@ -472,18 +566,49 @@ const UI = {
       ? `${G.char.title} ${G.char.name} hat den Großen Rummser bezwungen.`
       : G.time >= CONFIG.ROUND_SECONDS ? 'So knapp! Der Endboss war zu stark.' : `Durchgehalten: ${fmtTime(G.time)} von ${fmtTime(CONFIG.ROUND_SECONDS)}`;
     $('#over-best').hidden = !G.newBest;
-    let rw = `<div class="reward stars">${Icons.misc('star')}<b>+${G.starsEarned}</b><span>Sterne${G.nightmare ? ' (Albtraum ×1,5)' : ''}</span></div>`;
+    let rw = `<div class="reward stars">${Icons.misc('star')}<b>+${G.starsEarned}</b><span>Sterne${G.nightmare ? ` (Albtraum ×${numDe(NIGHTMARE.stars, NIGHTMARE.stars % 1 ? 1 : 0)})` : ''}</span></div>`;
     for (const a of G.newAch) {
       const extra = [`+${a.stars} Sterne`, a.hat ? `neuer Hut: ${HATS[a.hat].name}` : '', a.extra ? `${a.extra} freigeschaltet` : ''].filter(Boolean).join(' · ');
       rw += `<div class="reward ach">${Icons.misc('check')}<b>${esc(a.name)}</b><span>${esc(extra)}</span></div>`;
     }
+    // Zusatzbelohnungen anderer Systeme (z. B. Tagesaufgabe, Heldenrang)
+    for (const x of (G.extraRewards || [])) rw += `<div class="reward extra">${Icons.misc('star')}<b>${esc(x.title)}</b><span>${esc(x.text || '')}</span></div>`;
     $('#over-rewards').innerHTML = rw;
+    const danger = topEntryKey(G.hurtBy), most = topEntryKey(G.killsBy);
     const stats = [
       ['Zeit', fmtTime(G.time)], ['Stufe', G.level], ['Besiegt', fmtNum(G.kills)],
       ['Schaden', fmtNum(G.totalDamage)], ['Gold', fmtNum(G.goldEarned)], ['Bosse', G.bossesKilled],
+      ['Längste Serie', G.bestCombo ? `×${fmtNum(G.bestCombo)}` : '–'],
+      ['Größte Gefahr', danger ? foeName(danger) : 'Niemand', 'txt'],
+      ['Meistbesiegt', most ? `${foeName(most)} ×${fmtNum(G.killsBy[most])}` : '–', 'txt'],
     ];
-    $('#over-stats').innerHTML = stats.map(([k, v]) => `<div><span>${k}</span><b>${v}</b></div>`).join('');
+    $('#over-stats').innerHTML = stats.map(([k, v, c]) => `<div${c ? ` class="${c}"` : ''}><span>${k}</span><b>${esc(v)}</b></div>`).join('');
     $('#over-weapons').innerHTML = this.weaponRows();
     this.openModal('over');
   },
 };
+
+// Rumms-Serie: Abstand in Sekunden Spielzeit und Meilensteine mit Jubel
+const COMBO_GAP = 2;
+const COMBO_STEPS = [50, 100, 250, 500, 1000];
+const COMBO_TEXT = ['Gut gerummst!', 'Rumms auf Rumms!', 'Nicht zu bremsen!', 'Wahnsinn!', 'Legendär!'];
+// Kartenarten, die die Vorher-nachher-Zeile kennen; alle anderen gelten als Sonderkarte
+const KNOWN_CARDS = ['newWeapon', 'weaponUp', 'tome', 'blessing', 'gold', 'heal'];
+const numDe = (v, d) => v.toFixed(d).replace('.', ',');
+const pctDe = (v) => `${Math.round(v * 100)} %`;
+// Schlüssel mit dem größten Wert (z. B. meistbesiegter Gegner)
+function topEntryKey(obj) {
+  let best = null;
+  for (const k in obj || {}) if (obj[k] > 0 && (best === null || obj[k] > obj[best])) best = k;
+  return best;
+}
+function foeName(k) {
+  if (k === 'boss') return 'Bosse';
+  return ENEMIES[k] ? ENEMIES[k].name : BOSSES[k] ? BOSSES[k].name : k;
+}
+
+// Testhilfen für Paket A
+Object.assign(window.__rumms, {
+  combo: () => (G ? { combo: G.combo, best: G.bestCombo } : null),
+  rerollCost: () => (G ? rerollCost() : null),
+});

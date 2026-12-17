@@ -55,6 +55,8 @@ const Input = {
     window.addEventListener('keydown', (e) => {
       if (e.repeat) return;
       this.keys.add(e.code);
+      // Esc/P in der Pause: zuerst ein offenes Fenster (Einstellungen) schließen, sonst weiterspielen
+      if (App.state === 'paused' && (e.code === 'Escape' || e.code === 'KeyP')) { if (!UI.back()) resumeGame(); return; }
       if (App.state !== 'playing') return;
       if (e.code === 'Space') { this.jumpPressed = true; this.jumpHeld = true; e.preventDefault(); }
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyK') this.dashPressed = true;
@@ -566,10 +568,21 @@ function chooseCard(i) {
   Sound.pick();
 }
 function rerollChoice() {
-  if (!G || !G.choice || G.rerolls <= 0) return;
-  G.rerolls--;
+  if (!G || !G.choice) return;
+  if (G.rerolls > 0) G.rerolls--;
+  else {
+    const cost = rerollCost();
+    if (G.gold < cost) return;
+    G.gold -= cost;
+    G.paidRerolls = (G.paidRerolls || 0) + 1;
+    Sound.coin();
+  }
   G.choice.cards = makeCards(G.choice.source, G.choice.minRarity);
   UI.showChoice(G.choice);
+}
+// Gold-Würfeln: Sind die freien Würfe verbraucht, kostet Neuwürfeln Gold – jedes Mal etwas mehr
+function rerollCost() {
+  return Math.round((40 + 40 * (G.paidRerolls || 0)) * (1 + 0.05 * G.time / 60));
 }
 function skipChoice() {
   if (!G || !G.choice) return;
@@ -847,7 +860,9 @@ function loop(now) {
   let alpha = 1, vdt = dt;
   if (G && (App.state === 'playing' || App.state === 'ending')) {
     Input.update(dt);
-    const scale = App.state === 'ending' ? 0.3 : G.timeScale;
+    // Bosswucht: kurze Zeitlupe, wenn ein Boss erscheint oder fällt (G.slowMo in echten Sekunden)
+    if (G.slowMo > 0) G.slowMo -= dt;
+    const scale = App.state === 'ending' ? 0.3 : G.timeScale * (G.slowMo > 0 ? 0.35 : 1);
     vdt = dt * scale;
     App.acc += vdt;
     const maxSteps = Math.ceil(6 * Math.max(1, scale));
@@ -1006,22 +1021,11 @@ const Overlay = {
       this.label(ctx, n.text, s[0], s[1], size, n.color);
     }
     ctx.globalAlpha = 1;
-    // Boss außerhalb des Bildes: Pfeil am Rand
+    // Wegweiser: Pfeile am Rand zu Truhen und Schreinen außerhalb des Bildes
+    if (Settings.pointers !== false && App.state !== 'ending') this.drawPointers(ctx);
+    // Boss außerhalb des Bildes: großer roter Pfeil am Rand
     const b = G.bossBar;
-    if (b && b.alive) {
-      const s = this.project(b.x, b.y + b.h * 0.5, b.z);
-      const off = !s || s[0] < 0 || s[0] > W2 || s[1] < 0 || s[1] > H2;
-      if (off) {
-        const dx = b.x - p.x, dz = b.z - p.z, c = Math.cos(G.camYaw), sn = Math.sin(G.camYaw);
-        const ang = Math.atan2(dx * c - dz * sn, -dx * sn - dz * c); // 0 = oben, positiv = rechts
-        const x = W2 / 2 + Math.sin(ang) * (W2 / 2 - 40), y = H2 / 2 - Math.cos(ang) * (H2 / 2 - 50);
-        const pulse = 1 + Math.sin(performance.now() / 120) * 0.12;
-        ctx.save(); ctx.translate(x, y); ctx.rotate(ang); ctx.scale(pulse, pulse);
-        ctx.fillStyle = '#ff4d5a'; ctx.strokeStyle = 'rgba(20,14,40,0.9)'; ctx.lineWidth = 4;
-        ctx.beginPath(); ctx.moveTo(0, -18); ctx.lineTo(14, 11); ctx.lineTo(-14, 11); ctx.closePath(); ctx.stroke(); ctx.fill();
-        ctx.restore();
-      }
-    }
+    if (b && b.alive) this.edgeArrow(ctx, b.x, b.y + b.h * 0.5, b.z, '#ff4d5a', `${Math.round(Math.hypot(b.x - p.x, b.z - p.z))} m`, 1 + Math.sin(performance.now() / 120) * 0.12);
     // Joystick
     if (App.state === 'playing' || App.state === 'paused' || App.state === 'choice') {
       const j = Input.joy;
@@ -1049,6 +1053,51 @@ const Overlay = {
     }
     this.drawMinimap(ctx, W2);
   },
+  // Pfeil am Bildschirmrand zu einem Punkt außerhalb des Bildes; false, wenn er im Bild liegt
+  edgeArrow(ctx, x, y, z, color, label, size) {
+    const W2 = View.w, H2 = View.h, p = G.player;
+    const s = this.project(x, y, z);
+    if (s && s[0] > 0 && s[0] < W2 && s[1] > 0 && s[1] < H2) return false;
+    const dx = x - p.x, dz = z - p.z, c = Math.cos(G.camYaw), sn = Math.sin(G.camYaw);
+    const ang = Math.atan2(dx * c - dz * sn, -dx * sn - dz * c); // 0 = oben, positiv = rechts
+    // Rechteck am Rand: oben bleibt die Anzeige frei. Unten in der Mitte ist Platz (Pfeile nach hinten
+    // landen dort unter dem Helden), die unteren Ecken mit Joystick und Knöpfen bleiben frei.
+    const sl = UI.safeLeft(), sr = UI.safeRight();
+    const l = 36 + sl, r = W2 - 36 - sr, t = 96, bt = Math.max(t + 40, H2 - 26);
+    const cx = (l + r) / 2, cy = (t + bt) / 2, ux = Math.sin(ang), uy = -Math.cos(ang);
+    const k = Math.min(Math.abs(ux) > 1e-4 ? (r - cx) / Math.abs(ux) : 1e9, Math.abs(uy) > 1e-4 ? (bt - cy) / Math.abs(uy) : 1e9);
+    let ax = cx + ux * k, ay = cy + uy * k;
+    const low = Math.max(t + 20, H2 - 130);
+    if (ay > low && (ax < 230 + sl || ax > W2 - 240 - sr)) ay = low;
+    // nicht unter die Minikarte und die Serienanzeige rechts oben, nicht unter die Waffen links oben
+    if (ay < 230) ax = Math.min(ax, W2 - 150 - sr);
+    if (ax < 300 + sl) ay = Math.max(ay, Math.min(136, low));
+    ctx.save(); ctx.translate(ax, ay); ctx.rotate(ang); ctx.scale(size, size);
+    ctx.fillStyle = color; ctx.strokeStyle = 'rgba(20,14,40,0.9)'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(0, -18); ctx.lineTo(14, 11); ctx.lineTo(-14, 11); ctx.closePath(); ctx.stroke(); ctx.fill();
+    ctx.restore();
+    if (label) this.label(ctx, label, ax - ux * 30 * size, ay - uy * 26 * size, 13, color);
+    return true;
+  },
+  drawPointers(ctx) {
+    const p = G.player, price = chestPrice(), free = [];
+    let gold = null, gd = Infinity, shrine = null, sd = Infinity;
+    for (const c of G.chests) {
+      if (c.opened) continue;
+      const d = (c.x - p.x) ** 2 + (c.z - p.z) ** 2;
+      if (c.free) free.push([d, c]);
+      else if (G.gold >= price && d < gd) { gd = d; gold = c; }
+    }
+    for (const s of G.shrines) {
+      const d = (s.x - p.x) ** 2 + (s.z - p.z) ** 2;
+      if (!s.used && d < sd) { sd = d; shrine = s; }
+    }
+    const arrow = (o, d, col) => this.edgeArrow(ctx, o.x, groundHeight(o.x, o.z) + 1, o.z, col, `${Math.round(Math.sqrt(d))} m`, 0.62);
+    if (shrine) arrow(shrine, sd, '#c58bff');
+    if (gold) arrow(gold, gd, '#ffd23f');
+    free.sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i < Math.min(3, free.length); i++) arrow(free[i][1], free[i][0], '#d9b8ff');
+  },
   drawMinimap(ctx, W2) {
     const p = G.player, R = W2 < 700 ? 46 : 56;
     const cx = W2 - R - 14 - UI.safeRight(), cy = 66 + R;
@@ -1060,6 +1109,10 @@ const Overlay = {
       return [(dx * c - dz * s) * scale, (dx * s + dz * c) * scale];
     };
     ctx.save();
+    ctx.beginPath(); ctx.arc(cx, cy, R + 2, 0, TAU);
+    // Schrift und Zahlen darunter wegradieren, sonst scheinen sie durch die Karte
+    ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#000'; ctx.fill();
+    ctx.globalCompositeOperation = 'source-over';
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU);
     const bg = ctx.createRadialGradient(cx, cy, 4, cx, cy, R);
     bg.addColorStop(0, 'rgba(70,110,70,0.75)'); bg.addColorStop(1, 'rgba(27,21,48,0.8)');

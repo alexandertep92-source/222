@@ -148,6 +148,8 @@ function createPlayer(charDef) {
   shadow.rotation.x = -Math.PI / 2;
   shadow.visible = !GFX.shadows;
   W.scene.add(shadow);
+  const ring = heroMarker();
+  model.add(ring); // hängt am Modell: wird mit ihm aus der Szene entfernt
   const y = groundHeight(0, 0);
   return {
     x: 0, z: 0, y, px: 0, pz: 0, py: y, vx: 0, vz: 0, vy: 0,
@@ -155,8 +157,21 @@ function createPlayer(charDef) {
     hp: 100, iframes: 0, dashT: 0, dashCd: 0, dashX: 0, dashZ: 1,
     moving: false, flash: 0, swingT: 0, landK: 0, wet: false, splashT: 0, slowT: 0, slowAmt: 0,
     animT: 0, blinkT: 2, airArm: 0, lean: 0,
-    model, shadow,
+    model, shadow, ring,
   };
+}
+
+// Leuchtring unter dem Helden: wird über allem gezeichnet, damit man ihn auch zwischen
+// vielen Gegnern, hinter Bäumen oder unter der schwebenden Hexe sofort wiederfindet.
+const HERO_RING = { geo: null, edge: null };
+function heroMarker() {
+  if (!HERO_RING.geo) { HERO_RING.geo = new THREE.RingGeometry(0.7, 0.95, 40); HERO_RING.edge = new THREE.RingGeometry(0.61, 1.04, 40); }
+  const g = new THREE.Group();
+  const edge = new THREE.Mesh(HERO_RING.edge, new THREE.MeshBasicMaterial({ color: 0x1b1530, transparent: true, opacity: 0.7, depthTest: false, depthWrite: false }));
+  const ring = new THREE.Mesh(HERO_RING.geo, new THREE.MeshBasicMaterial({ color: 0xffe25a, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }));
+  edge.renderOrder = 30; ring.renderOrder = 31;
+  for (const m of [edge, ring]) { m.rotation.x = -Math.PI / 2; m.frustumCulled = false; g.add(m); }
+  return g;
 }
 
 function updatePlayer(dt) {
@@ -307,6 +322,12 @@ function renderPlayer(a, dt) {
   }
   if (p.slowT > 0 && Math.random() < 0.4) spawnSpark(x + rand(-0.45, 0.45), y + rand(0.2, 1.6), z + rand(-0.45, 0.45), 0, -0.6, 0, 0.5, 0.32, 0xbff4ff, 0);
   const gh = groundHeight(x, z);
+  if (p.ring) {
+    // Ring bleibt am Boden, auch beim Springen; bei wenig LP pulsiert er rot
+    p.ring.position.y = gh - y + 0.07;
+    const low = p.hp < s.maxHp * 0.3;
+    p.ring.children[1].material.color.setHex(low && Math.sin(G.time * 9) > 0 ? 0xff5a5a : 0xffe25a);
+  }
   if (p.shadow.visible) {
     p.shadow.position.set(x, gh + 0.06, z);
     p.shadow.scale.setScalar(clamp(1 - (y - gh) / 6, 0.4, 1));
@@ -1421,6 +1442,8 @@ function beamFx(points, color) {
 const Popups = { list: [] };
 function addNumber(x, y, z, val, crit, color) {
   if (!Settings.numbers && !color) return;
+  // Große Schlachten: nur Krit- und Bosstreffer zeigen, sonst verschwindet der Held unter den Zahlen
+  if (!crit && !color && G && G.alive > 220 && !G.bosses.some((b) => b.alive && (b.x - x) ** 2 + (b.z - z) ** 2 < 1)) return;
   const max = QUALITY[Settings.quality].numbers;
   if (Popups.list.length >= max) Popups.list.shift();
   Popups.list.push({ x: x + rand(-0.3, 0.3), y, z, vx: rand(-0.8, 0.8), text: fmtNum(Math.max(1, val)) + (crit ? '!' : ''), crit, color: color || (crit ? '#ffcf33' : '#ffffff'), life: 0.75, max: 0.75 });

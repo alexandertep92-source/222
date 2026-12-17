@@ -28,6 +28,7 @@ function spawnBoss(id) {
   G.bossBar = b;
   Sound.boss();
   G.shake = Math.max(G.shake, 0.4);
+  G.slowMo = Math.max(G.slowMo || 0, 0.6); // Bosswucht: kurze Zeitlupe beim Auftritt
   vibrate(120);
   ringFx(x, z, 6, 0xff3b3b, 0.8, 0.1);
   UI.banner(def.name, def.final ? 'Besiege ihn, um die Runde zu gewinnen!' : 'Ein Zwischenboss ist erschienen.', 3);
@@ -292,6 +293,8 @@ function onBossKilled(b) {
   if (G.bossBar === b) G.bossBar = G.bosses.find((o) => o.alive && o !== b) || null;
   Sound.stomp(); Sound.chest();
   G.shake = Math.max(G.shake, 0.6);
+  G.slowMo = Math.max(G.slowMo || 0, 1.2); // Bosswucht: Zeitlupe beim Fall
+  G.camKick = Math.max(G.camKick, 1);
   vibrate(200);
   spawnBurst(b.x, b.y + 2, b.z, 40, 0xffc93c, 12, 0.8);
   if (b.def.final) {

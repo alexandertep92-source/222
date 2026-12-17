@@ -24,7 +24,7 @@ const CONFIG = {
 };
 
 // Gegner werden mit der Zeit stärker (m = Minuten seit Rundenbeginn).
-function enemyHpScale(m) { return 1.32 + 0.3 * m + 0.104 * m * m; }
+function enemyHpScale(m) { return 1.32 + 0.3 * m + 0.09 * m * m; }
 function enemyDmgScale(m) { return 1.21 + 0.143 * m; }
 function spawnRate(m) { return 1.8 + 0.78 * m + 0.048 * m * m; } // Gegner pro Sekunde
 function xpForLevel(l) { return Math.floor(6 + 5 * l + 0.48 * l * l); }
@@ -380,9 +380,9 @@ const BOSSES = {
     attacks: ['slam', 'charge', 'rocks', 'charge'], model: 'golemLord',
   },
   witch: {
-    name: 'Hexe Morla', hp: 60000, speed: 4.4, dmg: 36, r: 1.5, h: 4.6, xp: 600, gold: 260,
+    name: 'Hexe Morla', hp: 42000, speed: 4.4, dmg: 36, r: 1.5, h: 4.6, xp: 600, gold: 260,
     attacks: ['spiral', 'homing', 'blink', 'puddles', 'summon', 'spiral', 'blink', 'homing'], model: 'witch',
-    hover: true, keep: 10, summon: ['skeleton', 'wisp', 'ghost'],
+    hover: true, keep: 8, summon: ['skeleton', 'wisp', 'ghost'],
   },
   finalBoss: {
     name: 'Der Große Rummser', hp: 100000, speed: 3.4, dmg: 42, r: 3.0, h: 7, xp: 0, gold: 0,
