@@ -146,7 +146,7 @@ const WEAPONS = {
   arcaneBeam: {
     name: 'Arkanstrahl', type: 'beam',
     desc: 'Ein Lichtstrahl dreht sich einmal um dich und brennt sich durch alle Gegner.',
-    damage: 13, cooldown: 3.6, area: 1.0, range: 11, duration: 1, amount: 1,
+    damage: 24, cooldown: 3.6, area: 1.0, range: 11, duration: 1, amount: 1,
     upgrades: ['damage', 'damage', 'cooldown', 'duration', 'amount', 'area'], maxAmount: 3,
   },
   // Ninja
@@ -212,6 +212,50 @@ const WEAPONS = {
     damage: 22, cooldown: 1.4, amount: 1, area: 1.0, pierce: 3, range: 11, knockback: 5,
     upgrades: ['damage', 'damage', 'cooldown', 'amount', 'pierce', 'area'], maxAmount: 6,
   },
+};
+
+// Meisterwaffen: Waffe auf Höchststufe + passendes Buch → goldene Meisterwaffe mit Spezialeffekt.
+// tome = Schlüssel in TOMES, fx = Schlüssel in EVO_FX.
+const EVOLUTIONS = {
+  // Ritter
+  sword: { name: 'Sturmklinge', tome: 'might', fx: 'knall' },
+  holyCircle: { name: 'Sonnenkranz', tome: 'regen', fx: 'glut' },
+  shieldThrow: { name: 'Frostschild', tome: 'armor', fx: 'frost' },
+  lance: { name: 'Sternenlanze', tome: 'crit', fx: 'funken' },
+  hammers: { name: 'Donnerhämmer', tome: 'size', fx: 'funken' },
+  // Jägerin
+  longbow: { name: 'Adlerbogen', tome: 'haste', fx: 'funken' },
+  arrowRain: { name: 'Pfeilgewitter', tome: 'size', fx: 'knall' },
+  knives: { name: 'Eismesser', tome: 'swift', fx: 'frost' },
+  falcon: { name: 'Glutfalke', tome: 'luck', fx: 'glut' },
+  vines: { name: 'Dornenwald', tome: 'regen', fx: 'frost' },
+  // Magier
+  lightning: { name: 'Gewitterstab', tome: 'haste', fx: 'funken' },
+  fireball: { name: 'Glutkomet', tome: 'might', fx: 'glut' },
+  meteor: { name: 'Sternenhagel', tome: 'size', fx: 'knall' },
+  vortex: { name: 'Sternenschlund', tome: 'magnet', fx: 'frost' },
+  arcaneBeam: { name: 'Prismastrahl', tome: 'wisdom', fx: 'glut' },
+  // Ninja
+  shuriken: { name: 'Sturmsterne', tome: 'swift', fx: 'funken' },
+  kunai: { name: 'Schattenkunai', tome: 'crit', fx: 'frost' },
+  dragonBlade: { name: 'Drachenzorn', tome: 'might', fx: 'glut' },
+  smokeBomb: { name: 'Nebelfalle', tome: 'evasion', fx: 'frost' },
+  kusarigama: { name: 'Sensensturm', tome: 'haste', fx: 'knall' },
+  // Zwerg
+  bombs: { name: 'Donnerfässer', tome: 'might', fx: 'knall' },
+  quake: { name: 'Glutspalte', tome: 'vitality', fx: 'glut' },
+  mines: { name: 'Goldminen', tome: 'greed', fx: 'knall' },
+  turret: { name: 'Festungsturm', tome: 'armor', fx: 'funken' },
+  pickaxe: { name: 'Diamanthacken', tome: 'luck', fx: 'frost' },
+};
+// So viel stärker wird die Waffe (Anzahl und Höchstanzahl +1, wo vorhanden)
+const EVO_STATS = { damage: 1.5, cooldown: 0.85, area: 1.15, amount: 1 };
+// Spezialeffekte der Meisterwaffen
+const EVO_FX = {
+  glut: { name: 'Glut', desc: 'Getroffene Gegner brennen', burn: 0.3, time: 2, tick: 1 }, // 30 % des Treffers pro Sekunde
+  frost: { name: 'Frost', desc: 'Getroffene Gegner werden langsamer', slow: 0.45, bossSlow: 0.2, time: 1.5 },
+  funken: { name: 'Funken', desc: 'Funken springen auf Gegner nebenan über', chance: 0.3, range: 6, n: 2, dmg: 0.5 },
+  knall: { name: 'Knall', desc: 'Besiegte Gegner explodieren', r: 2.2, dmg: 0.6 },
 };
 
 // Bücher (Tomes): gelten für alle Waffen und den Helden.

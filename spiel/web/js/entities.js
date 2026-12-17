@@ -855,8 +855,12 @@ function damageEnemy(e, amount, w, dirX, dirZ, knock) {
     e.kvx += dirX * k; e.kvz += dirZ * k;
     if (k >= 6.5 && !e.def.fly && e.ay <= 0) { e.avy = Math.min(3.5 + k * 0.5, 11); e.ay = 0.001; e.crowdHop = false; }
   }
-  addNumber(e.x, e.y + e.h + 0.2, e.z, dmg, crit, blocked && Settings.numbers ? '#a9bccf' : undefined);
+  // Brandschaden (Glut) in Orange
+  const tint = blocked ? '#a9bccf' : Evo.tint;
+  addNumber(e.x, e.y + e.h + 0.2, e.z, dmg, crit, tint && Settings.numbers ? tint : undefined);
   if (crit) sparkBurst(e.x, e.y + e.h * 0.6, e.z, 4, 0xffd23f, 4, 0.3);
+  // Meisterwaffen: Glut, Frost, Funken
+  if (w && w.evo) evoOnHit(e, w, amount, dirX, dirZ);
   if (e.hp <= 0) killEnemy(e, w, dirX, dirZ);
 }
 
@@ -864,6 +868,8 @@ function killEnemy(e, w, dx, dz) {
   e.alive = false;
   if (w) w.kills++;
   if (e.boss) { onBossKilled(e); return; }
+  // Meisterwaffen: Knall
+  if (w && w.evo) evoOnKill(e, w);
   G.kills++;
   G.killsBy[e.type] = (G.killsBy[e.type] || 0) + 1;
   if (e.warn) { e.warn.done = true; e.warn = null; }

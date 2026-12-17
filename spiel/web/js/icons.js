@@ -10,6 +10,12 @@ const Icons = (() => {
   const pa = (d, c) => `<path d="${d}" fill="${c}" stroke="${O}" stroke-width="3" stroke-linejoin="round"/>`;
   const ci = (x, y, r, c) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${c}" stroke="${O}" stroke-width="3"/>`;
   const hl = (d) => `<path d="${d}" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="2.2" stroke-linecap="round"/>`;
+  // fünfzackiger Stern (Meisterwaffen)
+  const star5 = (x, y, r, c) => pa('M' + Array.from({ length: 10 }, (_, i) => {
+    const a = (i * Math.PI) / 5, rr = i % 2 ? r * 0.45 : r;
+    return `${(x + Math.sin(a) * rr).toFixed(1)} ${(y - Math.cos(a) * rr).toFixed(1)}`;
+  }).join('L') + 'Z', c);
+  const evoStar = star5(37.5, 11, 10, '#ffd84a') + hl('M35.5 9L37.5 4.5');
   const star = (x, y, r, c) => pa(`M${x} ${y - r}L${x + r * 0.28} ${y - r * 0.28}L${x + r} ${y}L${x + r * 0.28} ${y + r * 0.28}L${x} ${y + r}L${x - r * 0.28} ${y + r * 0.28}L${x - r} ${y}L${x - r * 0.28} ${y - r * 0.28}Z`, c);
 
   const weapons = {
@@ -73,9 +79,11 @@ const Icons = (() => {
     hat: pa('M6 36Q24 30 42 36Q24 42 6 36Z', '#2b2b38') + pa('M14 35L18 12Q24 9 30 12L34 35Q24 32 14 35Z', '#2b2b38') + pa('M15 29Q24 26 33 29L34 34Q24 31 14 34Z', '#d9363e'),
   };
   return {
-    weapon: (id) => svg(weapons[id] || ''),
+    // evo: Meisterwaffe (goldener Stern oben rechts)
+    weapon: (id, evo) => svg((weapons[id] || '') + (evo ? evoStar : '')),
     tome: (id) => svg(tomes[id] || ''),
     misc: (id) => svg(misc[id] || ''),
-    card: (c) => c.kind === 'newWeapon' || c.kind === 'weaponUp' ? svg(weapons[c.id] || '') : c.kind === 'tome' || c.kind === 'blessing' ? svg(tomes[c.id] || '') : svg(misc[c.kind] || ''),
+    card: (c) => c.kind === 'evolve' ? svg((weapons[c.id] || '') + evoStar)
+      : c.kind === 'newWeapon' || c.kind === 'weaponUp' ? svg(weapons[c.id] || '') : c.kind === 'tome' || c.kind === 'blessing' ? svg(tomes[c.id] || '') : svg(misc[c.kind] || ''),
   };
 })();

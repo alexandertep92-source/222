@@ -116,7 +116,7 @@ function initWeaponVisuals() {
       { geo: GEO.ball2, color: 0x8a6a4a, pos: [0, 0.75, 0], scale: [0.8, 0.6, 0.8] },
       { geo: GEO.cyl12, color: 0x2b2b38, pos: [0, 0.95, 0.45], scale: [0.32, 1.0, 0.32], rot: [R - 0.1, 0, 0] },
       { geo: GEO.torus, color: 0xffcf4a, pos: [0, 1.0, 0.92], scale: [0.4, 0.4, 0.5] },
-    ], std, 6),
+    ], std, 8),
     cannonball: I([
       { geo: GEO.ball1, color: 0x2b2b38, scale: [0.5, 0.5, 0.5] },
       { geo: GEO.ball1, color: 0x6a6a80, pos: [-0.08, 0.1, 0.1], scale: [0.14, 0.1, 0.1] },
@@ -356,7 +356,7 @@ const WeaponTypes = {
   orbit(w, st, dt) {
     const p = G.player;
     w.state.prevAngle = w.state.angle || 0;
-    w.state.angle = w.state.prevAngle + st.speed * dt;
+    w.state.angle = w.state.prevAngle + st.speed * G.stats.attackSpeed * dt;
     const n = st.amount, R = st.area, size = 0.7 + 0.25 * (st.area / 3);
     w.state.n = n; w.state.R = R; w.state.size = size;
     for (let k = 0; k < n; k++) {
@@ -588,7 +588,7 @@ const WeaponTypes = {
       smokeBurst(x, groundHeight(x, z) + 0.3, z, 6, 0xd8c9a8, 1.1, 2.5);
     }
     const ts = Projectiles.list.filter((pr) => pr.mode === 'turret' && pr.w === w && !pr.done);
-    for (let i = 0; i < ts.length - st.amount * 2; i++) ts[i].life = 0;
+    for (let i = 0; i < ts.length - (st.amount + 1); i++) ts[i].life = 0;
     Sound.stomp();
   },
 
@@ -617,11 +617,182 @@ const WeaponTypes = {
 };
 
 function updateWeapons(dt) {
+  updateEvo(dt);
   for (const w of G.weapons) {
     if (w.dirty || !w.st) computeWeaponStats(w);
     WeaponTypes[w.def.type](w, w.st, dt);
   }
   updateProjectiles(dt);
+}
+
+// ---------- Meisterwaffen ----------
+// Waffe auf Höchststufe + passendes Buch → goldene Meisterwaffe (w.evo = { name, fx }, w.def = stärkere Kopie).
+// Effekte: Glut (brennen), Frost (verlangsamen), Funken (springen über), Knall (Besiegte explodieren).
+// busy verhindert Kettenreaktionen (Knall löst Knall aus); n zählt Funken und Knall pro Schritt.
+const EVO_MAX_PER_STEP = 6;
+const Evo = { busy: false, n: 0, run: null, burns: [], chills: [], tint: null };
+
+function canEvolve(w) {
+  const ev = EVOLUTIONS[w.id];
+  return !!ev && !w.evo && w.level >= CONFIG.WEAPON_MAX_LEVEL && (G.tomes[ev.tome] || 0) > 0;
+}
+
+function evolveWeapon(w) {
+  const ev = EVOLUTIONS[w.id];
+  if (!ev || w.evo) return false;
+  const old = w.def, d = Object.assign({}, old, { name: ev.name }), S = EVO_STATS;
+  d.damage = old.damage * S.damage;
+  d.cooldown = old.cooldown * S.cooldown;
+  if (old.area) d.area = old.area * S.area;
+  if (old.explode) d.explode = old.explode * S.area;
+  if (old.amount) d.amount = old.amount + S.amount;
+  if (old.maxAmount) d.maxAmount = old.maxAmount + S.amount;
+  w.def = d;
+  w.evo = { name: ev.name, fx: ev.fx };
+  w.dirty = true;
+  // goldener Ring, Funkenregen, Fanfare
+  const p = G.player, gy = groundHeight(p.x, p.z);
+  ringFx(p.x, p.z, 6, 0xffd23f, 0.7, 0.1);
+  Effects.add('disc', p.x, p.z, { color: 0xffe27a, dur: 0.6, r0: 1, r1: 6, op: 0.45, ease: true });
+  spawnSpark(p.x, gy + 1.2, p.z, 0, 0, 0, 0.3, 6, 0xfff0a0, 0);
+  sparkBurst(p.x, gy + 1.2, p.z, 26, 0xffd84a, 8, 0.5);
+  Sound.reveal(4);
+  UI.banner('Meisterwaffe!', `${old.name} wird zu ${ev.name}`, 2.8);
+  vibrate(120);
+  return true;
+}
+
+// Brennt/friert der Eintrag noch am selben Gegner? Gegner werden wiederverwendet:
+// phase wird bei jedem Erscheinen neu gewürfelt (Bosse werden nicht wiederverwendet).
+function evoValid(b) { const e = b.e; return e.alive && (e.boss || e.phase === b.sig); }
+function evoDrop(b) { b.on = false; if (b.e.evoBurn === b) b.e.evoBurn = null; if (b.e.evoChill === b) b.e.evoChill = null; }
+function evoMine(b, e) { return b && b.on && b.e === e && evoValid(b); }
+
+// Treffer einer Meisterwaffe (aus damageEnemy)
+function evoOnHit(e, w, amount, dirX, dirZ) {
+  if (Evo.busy || Evo.run !== G) return;
+  const fx = w.evo.fx;
+  if (fx === 'glut') {
+    if (e.hp <= 0) return;
+    const F = EVO_FX.glut, dps = amount * F.burn;
+    let b = e.evoBurn;
+    if (evoMine(b, e)) { b.t = F.time; b.w = w; if (dps > b.dps) b.dps = dps; return; }
+    b = { e, sig: e.phase, w, dps, t: F.time, tick: F.tick, on: true };
+    e.evoBurn = b; Evo.burns.push(b);
+  } else if (fx === 'frost') {
+    if (e.hp <= 0) return;
+    const F = EVO_FX.frost, amt = e.boss ? F.bossSlow : F.slow;
+    e.slow = Math.max(e.slowT > 0 ? e.slow : 0, amt);
+    e.slowT = Math.max(e.slowT, F.time);
+    let c = e.evoChill;
+    if (evoMine(c, e)) { c.t = F.time; return; }
+    c = { e, sig: e.phase, t: F.time, on: true };
+    e.evoChill = c; Evo.chills.push(c);
+    sparkBurst(e.x, e.y + e.h * 0.6, e.z, 3, 0xbff4ff, 3, 0.3);
+  } else if (fx === 'funken') {
+    if (Evo.n >= EVO_MAX_PER_STEP || Math.random() >= EVO_FX.funken.chance) return;
+    Evo.n++;
+    evoSparks(e, w, amount * EVO_FX.funken.dmg);
+  }
+}
+
+// Gegner besiegt (aus killEnemy)
+function evoOnKill(e, w) {
+  if (Evo.busy || Evo.run !== G || w.evo.fx !== 'knall' || Evo.n >= EVO_MAX_PER_STEP) return;
+  Evo.n++;
+  const F = EVO_FX.knall, dmg = (w.st ? w.st.damage : w.def.damage) * F.dmg, x = e.x, z = e.z;
+  Evo.busy = true;
+  try {
+    Grid.query(x, z, F.r, (o) => {
+      const dx = o.x - x, dz = o.z - z, d = Math.hypot(dx, dz) || 1;
+      damageEnemy(o, dmg, w, dx / d, dz / d, 5);
+    });
+  } finally { Evo.busy = false; }
+  // leiser Knall: nur die ersten zwei pro Schritt bekommen einen Ring (jeder Ring ist ein eigenes Mesh)
+  const gy = groundHeight(x, z);
+  if (Evo.n <= 2) ringFx(x, z, F.r, 0xffc93c, 0.25);
+  spawnSpark(x, gy + 0.8, z, 0, 0, 0, 0.14, F.r * 1.8, 0xfff0c0, 0);
+  sparkBurst(x, gy + 0.6, z, 6, 0xffb13a, 6, 0.38);
+  smokeBurst(x, gy + 0.5, z, 1, 0x9a8f86, 1.4, 2);
+  Sound.hit();
+}
+
+// Funken: springen auf bis zu zwei Gegner in der Nähe über
+function evoSparks(e, w, dmg) {
+  const F = EVO_FX.funken, tg = [];
+  Grid.query(e.x, e.z, F.range, (o) => { if (o !== e && tg.length < F.n) tg.push(o); });
+  if (!tg.length) return;
+  const from = { x: e.x, y: e.y + e.h * 0.6, z: e.z };
+  Evo.busy = true;
+  try {
+    for (const o of tg) {
+      const dx = o.x - e.x, dz = o.z - e.z, d = Math.hypot(dx, dz) || 1;
+      beamFx([from, { x: o.x, y: o.y + o.h * 0.6, z: o.z }], 0xfff27a);
+      damageEnemy(o, dmg, w, dx / d, dz / d, 0.5);
+    }
+  } finally { Evo.busy = false; }
+  Sound.zap();
+}
+
+// Brennen und Frost laufen ab; Einträge an besiegten (oder wiederverwendeten) Gegnern fallen sofort weg.
+function updateEvo(dt) {
+  if (Evo.run !== G) {
+    for (const b of Evo.burns) evoDrop(b);
+    for (const c of Evo.chills) evoDrop(c);
+    Evo.burns.length = 0; Evo.chills.length = 0;
+    Evo.run = G; Evo.busy = false;
+  }
+  Evo.n = 0;
+  const burns = Evo.burns, chills = Evo.chills;
+  // Glut: Schaden einmal pro Sekunde; nicht jeder brennende Gegner bekommt jeden Schritt Flammen
+  const T = EVO_FX.glut.tick;
+  let k = 0, pv = Math.min(1, 40 / Math.max(1, burns.length));
+  Evo.busy = true; Evo.tint = '#ff9a4a';
+  try {
+    for (let i = 0; i < burns.length; i++) {
+      const b = burns[i], e = b.e;
+      if (!evoValid(b)) { evoDrop(b); continue; }
+      b.t -= dt; b.tick -= dt;
+      if (b.tick <= 1e-6) { b.tick += T; damageEnemy(e, b.dps * T, b.w, 0, 0, 0); }
+      if (b.t <= 0 || !e.alive) { evoDrop(b); continue; }
+      if (Math.random() < pv * dt * 6) spawnSpark(e.x + rand(-0.4, 0.4) * e.r, e.y + e.h * rand(0.3, 0.9), e.z + rand(-0.4, 0.4) * e.r, 0, rand(1.5, 2.8), 0, 0.45, 0.4, Math.random() < 0.5 ? 0xff7a1a : 0xffc93c, 0);
+      burns[k++] = b;
+    }
+  } finally { Evo.busy = false; Evo.tint = null; }
+  burns.length = k;
+  // Frost: rieselnde Eiskristalle
+  k = 0; pv = Math.min(1, 40 / Math.max(1, chills.length));
+  for (let i = 0; i < chills.length; i++) {
+    const c = chills[i], e = c.e;
+    c.t -= dt;
+    if (c.t <= 0 || !evoValid(c)) { evoDrop(c); continue; }
+    if (Math.random() < pv * dt * 5) spawnSpark(e.x + rand(-0.5, 0.5) * e.r, e.y + e.h * rand(0.6, 1.1), e.z + rand(-0.5, 0.5) * e.r, rand(-0.3, 0.3), -0.8, rand(-0.3, 0.3), 0.6, 0.32, 0xbff4ff, 0);
+    chills[k++] = c;
+  }
+  chills.length = k;
+}
+
+// Brennende und vereiste Gegner leuchten (beim Zeichnen, mit Zwischenwerten)
+function renderEvo(a) {
+  if (Evo.run !== G) return; // Einträge der vorigen Runde
+  const glow = FX.glow, max = QUALITY[Settings.quality].glow / 10; // höchstens 10 % der Leuchtpunkte je Effekt
+  // Bosse haben kein py
+  const gx = (e) => ilerp(e.px, e.x, a), gy = (e) => (e.boss ? e.y : ilerp(e.py, e.y, a)) + e.h * 0.55, gz = (e) => ilerp(e.pz, e.z, a);
+  let n = 0;
+  for (const b of Evo.burns) {
+    const e = b.e;
+    if (!b.on || !e.alive) continue;
+    if (++n > max) break;
+    const fl = 0.8 + Math.random() * 0.4;
+    glow.add(gx(e), gy(e), gz(e), e.r * 3 * fl, 1, 0.45, 0.12, 0.5);
+  }
+  n = 0;
+  for (const c of Evo.chills) {
+    const e = c.e;
+    if (!c.on || !e.alive) continue;
+    if (++n > max) break;
+    glow.add(gx(e), gy(e), gz(e), e.r * 3, 0.45, 0.8, 1, 0.45);
+  }
 }
 
 // Trefferprüfung der Geschosse: feste Funktionen statt einer neuen Closure pro Geschoss und Schritt.
@@ -1000,7 +1171,8 @@ function renderProjectiles(a) {
         const sx = Math.sin(ang), sz = Math.cos(ang), hy = ppy + 1.0;
         const bx = ppx + sx * R, bz = ppz + sz * R;
         m.add(bx, hy, bz, 0, ang + Math.PI / 2, 0, 1.3, 1.3, 1.3);
-        glow.add(bx, hy, bz, 1.4, 0.85, 0.9, 1, 0.35);
+        if (pr.w.evo) glow.add(bx, hy, bz, 1.8, 1, 0.8, 0.3, 0.45);
+        else glow.add(bx, hy, bz, 1.4, 0.85, 0.9, 1, 0.35);
         const links = 7;
         for (let i = 1; i < links; i++) {
           const f = i / links;
@@ -1018,7 +1190,10 @@ function renderProjectiles(a) {
         m.add(x, y, z, spin * 14, pr.yaw, 0, pr.size, pr.size, pr.size);
         break;
     }
+    // Meisterwaffen: goldener Schimmer
+    if (pr.w && pr.w.evo && pr.mode !== 'thrust' && pr.mode !== 'whirl') glow.add(x, y, z, 1.4, 1, 0.78, 0.25, 0.3);
   }
+  renderEvo(a);
   // Flächen mit eigenen Modellen
   for (const zn of Projectiles.zones) {
     if (zn.kind === 'root') {
@@ -1054,11 +1229,12 @@ function renderProjectiles(a) {
     const s = w.state;
     if (w.def.type !== 'beam' || !(s.active > 0) || !s.n) continue;
     const base = ilerp(s.prevA, s.a, a), el = s.T - s.active;
-    const ramp = Math.min(1, el * 8, s.active * 8);
+    const ramp = Math.min(1, el * 8, s.active * 8), gold = !!w.evo;
     for (let k = 0; k < s.n; k++) {
       const an = base + (k / s.n) * TAU, dx = Math.sin(an), dz = Math.cos(an);
       const cx = ppx + dx * s.len / 2, cy = ppy + 1.0, cz = ppz + dz * s.len / 2;
-      inst.beam.add(cx, cy, cz, 0, an, 0, s.wd * 2.2 * ramp, 0.5 * ramp, s.len, 0.55, 0.25, 1.0);
+      if (gold) inst.beam.add(cx, cy, cz, 0, an, 0, s.wd * 2.2 * ramp, 0.5 * ramp, s.len, 1.1, 0.6, 0.2);
+      else inst.beam.add(cx, cy, cz, 0, an, 0, s.wd * 2.2 * ramp, 0.5 * ramp, s.len, 0.55, 0.25, 1.0);
       inst.beam.add(cx, cy, cz, 0, an, 0, s.wd * 0.7 * ramp, 0.2 * ramp, s.len, 1.2, 1.1, 1.3);
       for (let d = 1.5; d < s.len; d += 2.2) glow.add(ppx + dx * d, cy, ppz + dz * d, 1.1 * ramp, 0.7, 0.45, 1, 0.35);
       glow.add(ppx + dx * s.len, cy, ppz + dz * s.len, 2.2 * ramp, 0.85, 0.6, 1, 0.6);
@@ -1074,9 +1250,12 @@ function renderProjectiles(a) {
         const an = base + (k / w.state.n) * TAU;
         const bx = ppx + Math.sin(an) * w.state.R, bz = ppz + Math.cos(an) * w.state.R;
         si.add(bx, ppy + 0.9, bz, 0.12, G.time * 18, 0, w.state.size, w.state.size, w.state.size);
-        glow.add(bx, ppy + 0.9, bz, 1.1, 0.75, 0.85, 1, 0.22);
+        if (w.evo) glow.add(bx, ppy + 0.9, bz, 1.5, 1, 0.8, 0.3, 0.4);
+        else glow.add(bx, ppy + 0.9, bz, 1.1, 0.75, 0.85, 1, 0.22);
       }
     } else if (w.def.type === 'aura' && w.state.mesh && w.st) {
+      // Sonnenkranz (Meisterwaffe): kräftiger, orangegolden
+      if (w.evo && !w.state.gold) { w.state.gold = true; w.state.mesh.material.color.set(0xff9a2a); w.state.mesh.material.opacity = 0.22; w.state.ring.material.color.set(0xffd23f); }
       const gh = groundHeight(ppx, ppz), pulse = 1 + Math.sin(G.time * 4) * 0.03, r = w.st.area * pulse;
       w.state.mesh.position.set(ppx, gh + 0.08, ppz);
       w.state.ring.position.set(ppx, gh + 0.1, ppz);
@@ -1097,3 +1276,20 @@ function clearWeaponVisuals() {
   }
   Projectiles.list.length = 0; Projectiles.zones.length = 0;
 }
+
+// Testschnittstelle: Waffe (falls nötig) hinzufügen, auf Höchststufe bringen und zur Meisterwaffe machen
+window.addEventListener('load', () => Object.assign(window.__rumms, {
+  evolve(id) {
+    if (!G || !EVOLUTIONS[id]) return false;
+    let w = G.weapons.find((x) => x.id === id);
+    if (!w) {
+      if (G.weapons.length >= CONFIG.MAX_WEAPONS) return false;
+      addWeapon(id);
+      w = G.weapons[G.weapons.length - 1];
+    }
+    w.level = Math.max(w.level, CONFIG.WEAPON_MAX_LEVEL);
+    const ok = evolveWeapon(w);
+    UI.rebuildWeapons();
+    return ok;
+  },
+}));

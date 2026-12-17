@@ -462,6 +462,13 @@ function buildCard(c, minRarity) {
     const d = WEAPONS[c.id];
     return { kind: 'newWeapon', id: c.id, rarity: -1, icon: d.icon, title: d.name, sub: 'Neue Waffe', desc: d.desc };
   }
+  if (c.kind === 'evolve') {
+    const w = G.weapons.find((x) => x.id === c.id), ev = EVOLUTIONS[c.id], fx = EVO_FX[ev.fx];
+    return {
+      kind: 'evolve', id: c.id, rarity: RARITIES.length - 1, icon: w.def.icon, title: ev.name, sub: `${w.def.name} → Meisterwaffe`,
+      desc: `+${Math.round((EVO_STATS.damage - 1) * 100)} % Schaden · ${fx.name}: ${fx.desc}`,
+    };
+  }
   if (c.kind === 'weaponUp') {
     const w = G.weapons.find((x) => x.id === c.id), d = w.def;
     const opts = d.upgrades.filter((key) => key !== 'amount' || (d.maxAmount && (d.amount || 1) + w.mods.amount < d.maxAmount));
@@ -476,17 +483,20 @@ function buildCard(c, minRarity) {
       value = U.base * RARITIES[ri].mult;
       text = `+${Math.round(value * 100)} % ${U.label}`;
     }
-    const max = w.level + 1 >= CONFIG.WEAPON_MAX_LEVEL ? ' (max.)' : '';
+    const ev = !w.evo && EVOLUTIONS[c.id];
+    const max = w.level + 1 >= CONFIG.WEAPON_MAX_LEVEL ? ` (max.)${ev ? ` · danach Meisterwaffe mit ${TOMES[ev.tome].name}` : ''}` : '';
     return { kind: 'weaponUp', id: c.id, stat: key, value, rarity: ri, icon: d.icon, title: d.name, sub: `Stufe ${w.level} → ${w.level + 1}${max}`, desc: text };
   }
   const T = TOMES[c.id];
   let value;
   if (T.int) { ri = Math.max(ri, T.minRarity || 0); value = 1; } else value = T.base * RARITIES[ri].mult;
   const lvl = G.tomes[c.id] || 0;
+  // Ein neues Buch kann der Schlüssel zu einer Meisterwaffe sein
+  const evoW = c.kind === 'tome' && !lvl && G.weapons.find((w) => !w.evo && EVOLUTIONS[w.id] && EVOLUTIONS[w.id].tome === c.id);
   return {
     kind: c.kind, id: c.id, stat: T.stat, value, rarity: ri, icon: T.icon,
     title: c.kind === 'blessing' ? `Segen: ${T.label}` : T.name,
-    sub: c.kind === 'blessing' ? 'Schreinsegen' : lvl ? `Stufe ${lvl} → ${lvl + 1}` : 'Neues Buch',
+    sub: c.kind === 'blessing' ? 'Schreinsegen' : lvl ? `Stufe ${lvl} → ${lvl + 1}` : evoW ? `Neues Buch · Schlüssel zur Meisterwaffe: ${evoW.def.name}` : 'Neues Buch',
     desc: fmtTomeValue(T, value),
   };
 }
@@ -494,6 +504,8 @@ function buildCard(c, minRarity) {
 function makeCards(source, minRarity) {
   const cands = [], ch = G.char;
   if (source !== 'shrine') {
+    // Meisterwaffe: in Truhen fast sicher, beim Stufenaufstieg ab und zu, an Schreinen nie
+    for (const w of G.weapons) if (canEvolve(w)) cands.push({ kind: 'evolve', id: w.id, weight: source === 'chest' ? 50 : 3 });
     if (G.weapons.length < CONFIG.MAX_WEAPONS) {
       for (const id of ch.weapons) if (!G.weapons.some((w) => w.id === id)) cands.push({ kind: 'newWeapon', id, weight: source === 'chest' ? 1.5 : 2.6 });
     }
@@ -512,6 +524,8 @@ function makeCards(source, minRarity) {
     const card = buildCard(c, minRarity);
     if (card) out.push(card);
   }
+  // Meisterwaffen-Karten stehen vorn
+  out.sort((a, b) => (b.kind === 'evolve') - (a.kind === 'evolve'));
   if (!out.length) {
     out.push({ kind: 'gold', value: 25, rarity: 0, icon: '💰', title: 'Goldbeutel', sub: 'Alles maximiert', desc: '+25 Gold' });
     out.push({ kind: 'heal', value: 0.5, rarity: 0, icon: '🍖', title: 'Festmahl', sub: 'Alles maximiert', desc: 'Heilt 50 % deiner LP' });
@@ -553,6 +567,11 @@ function applyCard(c) {
       G.mods[c.stat] += c.value; recalcStats();
       break;
     case 'blessing': G.mods[c.stat] += c.value; recalcStats(); break;
+    case 'evolve': {
+      const w = G.weapons.find((x) => x.id === c.id);
+      if (w) evolveWeapon(w);
+      break;
+    }
     case 'gold': G.gold += c.value; break;
     case 'heal': healPlayer(G.stats.maxHp * c.value); break;
   }
