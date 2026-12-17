@@ -523,7 +523,7 @@ const Enemies = {
       const tr = def.trail;
       if (tr && e.spawnT <= 0) {
         e.trailT -= dt;
-        if (e.trailT <= 0) { e.trailT = tr.every; addFire(e.x, e.z, tr.r * e.scale, tr.life, tr.dmg * enemyDmgScale(t / 60)); }
+        if (e.trailT <= 0) { e.trailT = tr.every; addFire(e.x, e.z, tr.r * e.scale, tr.life, tr.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1)); }
       }
       // Mimik: schläft als Truhe, bis man ihr zu nahe kommt oder sie trifft
       if (def.mimic && !e.awake) {
@@ -550,7 +550,7 @@ const Enemies = {
           e.shootT -= dt;
           if (e.shootT <= 0 && d < rg.range) {
             e.shootT = rg.cd * rand(0.85, 1.15);
-            fireEnemyOrb(e.x, e.y + 1.1, e.z, dx / d, dz / d, rg.speed, rg.dmg * enemyDmgScale(t / 60), rg.color, rg.slow, rg.slowT);
+            fireEnemyOrb(e.x, e.y + 1.1, e.z, dx / d, dz / d, rg.speed, rg.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1), rg.color, rg.slow, rg.slowT);
             e.hitAt = t - 0.05;
           }
         }
@@ -608,7 +608,7 @@ const Enemies = {
           e.shootT -= dt;
           if (e.shootT <= 0 && d < sk.range && e.spawnT <= 0) {
             e.shootT = sk.cd * rand(0.85, 1.15);
-            const off = Math.random() * TAU, dm = sk.dmg * enemyDmgScale(t / 60);
+            const off = Math.random() * TAU, dm = sk.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1);
             for (let k = 0; k < sk.n; k++) {
               const a = off + (k / sk.n) * TAU;
               const o = fireEnemyOrb(e.x + Math.sin(a) * e.r, e.y + 0.5, e.z + Math.cos(a) * e.r, Math.sin(a), Math.cos(a), sk.speed, dm, 0xe8d29a);
@@ -623,7 +623,7 @@ const Enemies = {
           e.shootT -= dt;
           if (e.shootT <= 0 && d < lb.range && d > lb.min && e.spawnT <= 0) {
             e.shootT = lb.cd * rand(0.85, 1.2);
-            addRock(e.x, e.z, p.x + p.vx * 0.5, p.z + p.vz * 0.5, lb.dmg * enemyDmgScale(t / 60), 1.8, 'troll');
+            addRock(e.x, e.z, p.x + p.vx * 0.5, p.z + p.vz * 0.5, lb.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1), 1.8, 'troll');
             e.hitAt = t - 0.05;
           }
         }

@@ -476,3 +476,54 @@ body:not(.coarse) .act { opacity: 0.8; }
   .modal.choice.reveal::before, .modal.choice.reveal::after, .modal.choice.reveal .card, .counter.bump { animation: none; }
   #wipe.go { animation-duration: 0.01s; }
 }
+
+/* ---------- Tagesaufgabe und Heldenränge ---------- */
+.title-buttons .play-row { align-items: center; gap: 14px; }
+.btn.daily {
+  display: inline-flex; align-items: center; gap: 8px; padding: 8px 16px 8px 10px;
+  background: linear-gradient(180deg, #a8f1ff 0%, #45c9ee 50%, #2aa3d6 100%); color: var(--ink);
+  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.55), inset 0 -4px 0 rgba(0, 0, 0, 0.12), 0 5px 0 #1c7aa6, 0 8px 0 var(--ink), 0 12px 18px rgba(0, 0, 0, 0.25);
+}
+.btn.daily:active { box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.4), 0 1px 0 #1c7aa6, 0 3px 0 var(--ink); }
+.btn.daily.done { background: linear-gradient(180deg, #c9f3df 0%, #7fd6a6 50%, #57b884 100%); box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.55), inset 0 -4px 0 rgba(0, 0, 0, 0.12), 0 5px 0 #3a8a5f, 0 8px 0 var(--ink), 0 12px 18px rgba(0, 0, 0, 0.25); }
+.daily-ico { width: 28px; height: 28px; display: inline-block; flex: 0 0 auto; }
+.daily-check { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--leaf); color: #fff; border: 2.5px solid var(--ink); font-family: var(--ui); font-weight: 900; font-size: 14px; line-height: 1; }
+.daily-panel { width: min(540px, 100%); }
+.daily-panel .panel-head { flex-wrap: wrap; row-gap: 4px; }
+.daily-panel #daily-date { font-family: var(--ui); font-size: 13px; padding: 4px 11px; color: var(--muted); white-space: nowrap; }
+.daily-hero { --hero: var(--bonk); display: grid; grid-template-columns: 56px 1fr; gap: 12px; align-items: center; background: rgba(255, 255, 255, 0.06); border: 1.5px solid rgba(255, 255, 255, 0.08); border-left: 5px solid var(--hero); border-radius: 14px; padding: 7px 12px; margin: 6px 0 2px; }
+.daily-hero .portrait { width: 54px; height: 54px; border-radius: 50%; border: 2.5px solid var(--ink); background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--hero) 70%, white), var(--hero)); }
+.daily-hero b { display: block; font-family: var(--display); font-weight: 400; font-size: 22px; line-height: 1.1; }
+.daily-hero small { display: block; color: var(--muted); font-size: 12.5px; }
+.daily-rules { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+.daily-rules li { display: grid; grid-template-columns: 36px 1fr; gap: 10px; align-items: center; font-size: 15px; line-height: 1.25; }
+.daily-rules small { display: block; color: var(--muted); font-size: 12.5px; }
+.daily-rewards { display: flex; flex-wrap: wrap; gap: 6px; }
+.daily-rewards span { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); background: rgba(255, 216, 74, 0.1); border: 1.5px solid rgba(255, 216, 74, 0.3); border-radius: 10px; padding: 3px 9px 3px 5px; }
+.daily-rewards b { color: var(--bonk); font-size: 15px; }
+.daily-rewards .ico { width: 18px; height: 18px; }
+.daily-rewards span.got { background: rgba(94, 224, 138, 0.12); border-color: rgba(94, 224, 138, 0.45); }
+.panel .daily-status { margin: 10px 0 0; font-size: 13.5px; color: var(--muted); }
+.panel .daily-status.done { display: flex; align-items: center; gap: 8px; color: var(--cream); }
+.daily-status .ico { width: 26px; height: 26px; flex: 0 0 auto; }
+.hd-rank { margin: 6px 0 8px; }
+.hd-rank p { margin: 0 0 4px; font-size: 13.5px; line-height: 1.3; }
+.hd-rank p b { color: var(--bonk); }
+.hd-rank i { display: block; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); position: relative; overflow: hidden; }
+.hd-rank i::after { content: ''; position: absolute; inset: 0; width: calc(var(--v) * 100%); background: linear-gradient(90deg, var(--hero), #fff6c8); border-radius: 3px; }
+.hero-chip { position: relative; }
+.chip-rank { position: absolute; top: 3px; right: 3px; width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; background: linear-gradient(180deg, #fff1a8, var(--bonk)); color: var(--ink); border: 2px solid var(--ink); font-size: 11.5px; font-weight: 900; line-height: 1; }
+@container app (max-height: 430px) {
+  .daily-hero { grid-template-columns: 44px 1fr; padding: 5px 10px; }
+  .daily-hero .portrait { width: 42px; height: 42px; }
+  .daily-hero b { font-size: 19px; }
+  .daily-rules { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .daily-rules li { font-size: 14px; }
+  .daily-panel h3 { margin: 6px 0 4px; }
+  .hd-rank { margin: 4px 0 2px; }
+  .hd-rank p { font-size: 12.5px; line-height: 1.25; padding: 3px 8px; border-radius: 8px; background: linear-gradient(90deg, color-mix(in srgb, var(--hero) 30%, transparent) calc(var(--v) * 100%), rgba(255, 255, 255, 0.06) 0); }
+  .hd-rank i { display: none; }
+}
+@container app (max-width: 640px) {
+  .daily-rules { grid-template-columns: 1fr; }
+}

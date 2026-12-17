@@ -189,16 +189,37 @@ besonderer Fähigkeit zum ersten Mal auf, erscheint ein kurzer Hinweis.
   besiegtem Boss, für viele besiegte Gegner und für den Sieg.
 - **Werkstatt** (Titelbild): Sterne gegen dauerhafte Verbesserungen für alle
   Helden tauschen – Kraft, Lebenskraft, Flinke Füße, Magnet, Glückspilz,
-  Weisheit, Startkapital, Glückswürfel (mehr Neuwürfeln) und **Zweites Leben**
-  (einmal pro Runde mit halben LP wieder aufstehen).
-- **Erfolge** (Titelbild): zehn Aufgaben, z. B. jeden Boss besiegen, 1000 Gegner
+  Weisheit, Startkapital, Glückswürfel (mehr Neuwürfeln), **Zweites Leben**
+  (einmal pro Runde mit halben LP wieder aufstehen), **Dicke Haut** (+2 %
+  Rüstung), **Zähigkeit** (+0,2 LP pro Sekunde) und **Feilscher** (Truhen 5 %
+  billiger), jeweils pro Stufe.
+- **Tagesaufgabe** (Titelbild): Jeden Tag ein fester Held und zwei
+  Regeländerungen – für alle Spieler gleich, neu um Mitternacht. Mögliche
+  Regeln: *Riesenhorden* (jede Minute eine Horde, 50 % größer), *Glaskanone*
+  (+50 % Schaden, −40 % Max-LP), *Goldrausch* (doppeltes Gold, Truhen 50 %
+  teurer), *Eliteparade* (2,5-mal so viele Elite-Gegner), *Rückenwind* (+25 %
+  Tempo, ein Luftsprung mehr), *Bücherwurm* (zwei Bücher zum Start),
+  *Schatzkarte* (doppelt so viele Truhen) und *Dauerfeuer* (+30 %
+  Angriffstempo, Gegner mit 30 % mehr LP). Wer mindestens 5 Minuten
+  durchhält, hat sie geschafft (✓ im Titelbild): einmal am Tag +20 Sterne,
+  +40 für den Sieg und ein Serienbonus von +5 Sternen pro Tag in Folge
+  (höchstens +25). Die Tagesaufgabe läuft nie im Albtraum-Modus.
+- **Heldenränge:** Jeder Held sammelt **Ruhm** – so viele Punkte, wie er in
+  seinen Runden Sterne verdient. Bei 25, 70, 150 und 300 Ruhm steigt er auf
+  Rang 2 bis 5 und behält dauerhaft einen Bonus: Rang 2 +5 % Schaden, Rang 3
+  ein Neuwürfeln mehr, Rang 4 Startwaffe auf Stufe 3, Rang 5 +10 % Gold und
+  Erfahrung. Rang und nächster Bonus stehen in der Heldenauswahl.
+- **Erfolge** (Titelbild): 13 Aufgaben, z. B. jeden Boss besiegen, 1000 Gegner
   in einer Runde, Stufe 60 oder mit allen Helden gewinnen. Jeder Erfolg bringt
-  Sterne und einen **Hut** (Krone, Schleimhut, Zylinder, Hexenhut, Partyhut,
-  Propellermütze, Blumenkranz, Pilzkappe, Heiligenschein, Teufelshörner), den du
-  in der Heldenauswahl über **Hut** aufsetzt.
+  Sterne, die meisten auch einen **Hut** (Krone, Schleimhut, Zylinder,
+  Hexenhut, Partyhut, Propellermütze, Blumenkranz, Pilzkappe, Heiligenschein,
+  Teufelshörner), den du in der Heldenauswahl über **Hut** aufsetzt. Nur Sterne
+  gibt es für *Tagwerk* (eine Tagesaufgabe schaffen),
+  *Dranbleiber* (5 Tage in Folge) und *Meisterheld* (ein Held auf Rang 5).
 - **Albtraum-Modus:** nach dem ersten Sieg in der Heldenauswahl einschaltbar.
-  Gegner haben 75 % mehr LP und treffen härter, es kommen mehr und öfter
-  Elite-Gegner – dafür gibt es 50 % mehr Sterne.
+  Gegner haben 75 % mehr LP und treffen härter (auch mit Kugeln, Stacheln,
+  Felsen und Feuer), es kommen mehr und öfter Elite-Gegner – dafür gibt es
+  doppelt so viele Sterne.
 
 Fortschritt, Rekorde und Einstellungen werden im Browser bzw. in der App
 gespeichert.

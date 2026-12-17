@@ -447,6 +447,9 @@ const SHOP = [
   { id: 'gold', name: 'Startkapital', desc: '+15 Gold zu Beginn', icon: ['misc', 'gold'], stat: 'startGold', per: 15, cost: [10, 22, 38] },
   { id: 'reroll', name: 'Glückswürfel', desc: '+1 Neuwürfeln pro Runde', icon: ['misc', 'dice'], stat: 'rerolls', per: 1, cost: [25, 60] },
   { id: 'revive', name: 'Zweites Leben', desc: 'Einmal pro Runde mit halben LP wieder aufstehen', icon: ['misc', 'revive'], stat: 'revive', per: 1, cost: [120] },
+  { id: 'armor', name: 'Dicke Haut', desc: '+2 % Rüstung', icon: ['tome', 'armor'], stat: 'armor', per: 0.02, cost: [20, 40, 70] },
+  { id: 'regen', name: 'Zähigkeit', desc: '+0,2 LP pro Sekunde', icon: ['tome', 'regen'], stat: 'regen', per: 0.2, cost: [15, 35, 60] },
+  { id: 'haggle', name: 'Feilscher', desc: 'Truhen 5 % billiger', icon: ['tome', 'greed'], stat: 'chestDiscount', per: 0.05, cost: [20, 45, 80] },
 ];
 
 // Kosmetische Hüte, freigeschaltet über Erfolge
@@ -482,7 +485,42 @@ const ACHIEVEMENTS = [
     progress: (prof, rec) => [CHARACTERS.filter((c) => rec[c.id] && rec[c.id].wins).length, CHARACTERS.length],
   },
   { id: 'nightmare', name: 'Albtraumbezwinger', desc: 'Gewinne im Albtraum-Modus.', stars: 50, hat: 'devil', check: (run) => run.victory && run.nightmare },
+  // ohne Hut: Tagesaufgabe und Heldenränge (Daten am Ende dieser Datei, Logik in meta.js)
+  { id: 'daily', name: 'Tagwerk', desc: 'Schaffe eine Tagesaufgabe.', stars: 10, check: (run) => run.dailyDone },
+  {
+    id: 'streak', name: 'Dranbleiber', desc: 'Schaffe die Tagesaufgabe an 5 Tagen in Folge.', stars: 25,
+    check: (run, prof) => (prof.daily.streak || 0) >= 5, progress: (prof) => [prof.daily.streak || 0, 5],
+  },
+  {
+    id: 'rank5', name: 'Meisterheld', desc: 'Bringe einen Helden auf Rang 5.', stars: 30,
+    check: (run, prof) => CHARACTERS.some((c) => (prof.heroXp[c.id] || 0) >= HERO_RANKS[4].fame),
+    progress: (prof) => [Math.max(0, ...CHARACTERS.map((c) => prof.heroXp[c.id] || 0)), HERO_RANKS[4].fame],
+  },
 ];
 
 // Albtraum-Modus (nach dem ersten Sieg): stärkere Gegner, mehr Sterne
-const NIGHTMARE = { hp: 1.75, dmg: 1.3, rate: 1.2, elite: 1.8, bossHp: 1.5, bossDmg: 1.2, stars: 1.5 };
+const NIGHTMARE = { hp: 1.75, dmg: 1.3, rate: 1.2, elite: 1.8, bossHp: 1.5, bossDmg: 1.2, stars: 2.0 };
+
+// ---------- Tagesaufgabe ----------
+// Jeden Tag ein fester Held und zwei Regeländerungen (Auswahl in meta.js, Wirkung in game.js).
+// icon: [Symbolgruppe, id] wie beim SHOP; 'meta' = eigene Symbole aus meta.js.
+const MUTATORS = {
+  hordes: { name: 'Riesenhorden', desc: 'Jede Minute eine Horde, und sie ist 50 % größer.', icon: ['meta', 'hordes'] },
+  glass: { name: 'Glaskanone', desc: '+50 % Schaden, aber 40 % weniger Max-LP.', icon: ['tome', 'might'] },
+  goldRush: { name: 'Goldrausch', desc: 'Doppelt so viel Gold, Truhen kosten 50 % mehr.', icon: ['tome', 'greed'] },
+  elites: { name: 'Eliteparade', desc: '2,5-mal so viele Elite-Gegner – und ihre Gratistruhen.', icon: ['meta', 'elites'] },
+  tailwind: { name: 'Rückenwind', desc: '+25 % Lauftempo und ein zusätzlicher Luftsprung.', icon: ['tome', 'feather'] },
+  bookworm: { name: 'Bücherwurm', desc: 'Du startest mit zwei zufälligen Büchern.', icon: ['tome', 'wisdom'] },
+  treasure: { name: 'Schatzkarte', desc: 'Doppelt so viele Truhen in der Welt.', icon: ['meta', 'treasure'] },
+  rapid: { name: 'Dauerfeuer', desc: '+30 % Angriffstempo, aber die Gegner haben 30 % mehr LP.', icon: ['tome', 'haste'] },
+};
+const DAILY = { minTime: 5 * 60, stars: 20, winStars: 40, streakStars: 5, streakMax: 25 };
+
+// Heldenränge: Ruhm = Sterne, die ein Held in seinen Runden verdient. Die Boni zählen zusammen.
+const HERO_RANKS = [
+  { fame: 0 },
+  { fame: 25, text: '+5 % Schaden', damage: 0.05 },
+  { fame: 70, text: '+1 Neuwürfeln', rerolls: 1 },
+  { fame: 150, text: 'Startwaffe auf Stufe 3', startLevel: 3 },
+  { fame: 300, text: '+10 % Gold und Erfahrung', gold: 0.1, xpGain: 0.1 },
+];

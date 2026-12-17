@@ -33,6 +33,7 @@ const UI = {
     h.revive.innerHTML = Icons.misc('revive');
     $('#btn-jump').innerHTML = Icons.misc('jump') + '<span>Sprung</span>';
     $('#btn-dash').innerHTML = Icons.misc('dash') + '<span>Sprint</span>';
+    $('#daily-ico').innerHTML = MetaIcons.get('calendar');
 
     const press = (el, fn, up) => {
       el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); fn(); });
@@ -50,6 +51,8 @@ const UI = {
     click('#btn-help', () => this.openModal('help'));
     click('#btn-shop', () => this.openModal('shop'));
     click('#btn-ach', () => this.openModal('ach'));
+    click('#btn-daily', () => this.openModal('daily'));
+    click('#btn-daily-go', () => { this.closeModal('daily'); this.tryFullscreen(); startDaily(); });
     click('#btn-rotate', () => this.cycleRotation());
     click('#btn-back', () => this.showScreen('title'));
     click('#btn-start', () => { this.tryFullscreen(); startRun(this.selected); });
@@ -62,7 +65,12 @@ const UI = {
       this.hidePause();
       endRun(false);
     });
-    click('#btn-again', () => { const id = G ? G.char.id : this.selected; this.closeModal('over'); startRun(id); });
+    click('#btn-again', () => {
+      const id = G ? G.char.id : this.selected, d = G && G.daily;
+      this.closeModal('over');
+      if (d) startDaily(d.forced ? d.mutators : undefined, d.forced ? id : undefined); // Tagesaufgabe nochmal
+      else startRun(id);
+    });
     click('#btn-heroes', () => { this.closeModal('over'); quitToMenu(); this.showScreen('select'); });
     click('#btn-menu', () => { this.closeModal('over'); quitToMenu(); });
     document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => this.closeModal(b.dataset.close)));
@@ -136,7 +144,7 @@ const UI = {
     if (name === 'title' || name === 'select') {
       App.state = name;
       showPreview();
-      if (name === 'select') this.showHero(this.selected);
+      if (name === 'select') { this.buildHeroList(); this.showHero(this.selected); }
     }
     this.updateRotateHint();
   },
@@ -150,6 +158,7 @@ const UI = {
     if (name === 'settings') this.syncSettings();
     if (name === 'shop') this.showShop();
     if (name === 'ach') this.showAch();
+    if (name === 'daily') this.showDaily();
   },
   closeModal(name) {
     $(`#modal-${name}`).hidden = true;
@@ -176,7 +185,9 @@ const UI = {
       b.className = 'hero-chip';
       b.dataset.id = c.id;
       b.style.setProperty('--hero', c.color);
-      b.innerHTML = `${this.portraitImg(c.id)}<span class="hero-chip-name">${esc(c.name)}</span><span class="hero-chip-role">${esc(c.title)}</span>`;
+      const rank = heroRank(c.id);
+      b.innerHTML = `${this.portraitImg(c.id)}<span class="hero-chip-name">${esc(c.name)}</span><span class="hero-chip-role">${esc(c.title)}</span>`
+        + (rank > 1 ? `<span class="chip-rank" aria-label="Rang ${rank}">${rank}</span>` : '');
       b.addEventListener('click', () => { Sound.init(); Sound.pick(); this.showHero(c.id); });
       list.appendChild(b);
     }
@@ -196,6 +207,7 @@ const UI = {
     const hats = this.hatList(), hat = Profile.hats[c.id] || 'none';
     const hatText = hats.length > 1 ? `Hut: ${hat === 'none' ? 'ohne' : HATS[hat].name}` : 'Hüte: über Erfolge';
     const nm = nightmareUnlocked() ? `<button id="btn-nm" class="btn ghost small nm${Profile.nightmare ? ' on' : ''}">Albtraum: ${Profile.nightmare ? 'an' : 'aus'}</button>` : '';
+    const rk = rankInfo(c.id);
     const d = $('#hero-detail');
     d.style.setProperty('--hero', c.color);
     d.innerHTML = `
@@ -203,6 +215,7 @@ const UI = {
       <p class="hd-desc">${esc(c.desc)}</p>
       <div class="bars">${bars}</div>
       <p class="hd-passive"><span class="label">Passiv</span> ${esc(c.passive)}</p>
+      <div class="hd-rank" style="--v:${rk.progress.toFixed(3)}"><p><b>Rang ${rk.rank}</b> · ${esc(rk.text)}</p><i></i></div>
       <ul class="hd-weapons">${weapons}</ul>
       <div class="hd-extra"><button id="btn-hat" class="btn ghost small"${hats.length > 1 ? '' : ' disabled'}>${Icons.misc('hat')}${esc(hatText)}</button>${nm}</div>
       <p class="hd-record"><span class="label">Rekord</span> ${esc(recText)}</p>`;
@@ -231,6 +244,8 @@ const UI = {
   refreshTitle() {
     $('#title-stars').innerHTML = `${Icons.misc('star')}${Profile.stars}`;
     $('#title-ach').textContent = `${ACHIEVEMENTS.filter((a) => Profile.ach[a.id]).length}/${ACHIEVEMENTS.length}`;
+    $('#title-daily').hidden = !dailyDone();
+    $('#btn-daily').classList.toggle('done', dailyDone());
   },
   showShop() {
     $('#shop-stars').innerHTML = `${Icons.misc('star')}${Profile.stars}`;
@@ -268,6 +283,31 @@ const UI = {
       return `<div class="ach${ok ? ' done' : ''}"><span class="ach-icon">${Icons.misc(ok ? 'check' : 'lock')}</span>`
         + `<div class="ach-text"><b>${esc(a.name)}</b><small>${esc(a.desc)}</small>${prog}</div><span class="ach-reward">${esc(reward)}</span></div>`;
     }).join('');
+  },
+
+  // ---------- Tagesaufgabe ----------
+  showDaily() {
+    const info = dailyInfo(), c = CHARACTERS.find((x) => x.id === info.hero), done = dailyDone(info.key);
+    const streak = dailyStreak(), next = Math.min(DAILY.streakMax, DAILY.streakStars * (done ? streak : streak + 1));
+    $('#daily-date').textContent = fmtDay(info.date);
+    const rules = info.mutators.map((id) => {
+      const M = MUTATORS[id];
+      return `<li><span class="wicon">${mutatorIcon(id)}</span><span><b>${esc(M.name)}</b><small>${esc(M.desc)}</small></span></li>`;
+    }).join('');
+    const status = done
+      ? `<p class="daily-status done">${Icons.misc('check')}<span>Heute schon geschafft! Nochmal spielen geht trotzdem.</span></p>`
+      : `<p class="daily-status">Halte mindestens 5 Minuten durch, dann ist die Tagesaufgabe geschafft.</p>`;
+    $('#daily-body').innerHTML = `
+      <div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">Heute spielst du</span><b>${esc(c.title)} ${esc(c.name)}</b><small>Rang ${heroRank(c.id)}${nightmareUnlocked() ? ' · ohne Albtraum-Modus' : ''}</small></div></div>
+      <h3>Regeln für heute</h3>
+      <ul class="daily-rules">${rules}</ul>
+      <h3>Belohnung</h3>
+      <div class="daily-rewards">
+        <span class="${done ? 'got' : ''}">${Icons.misc('star')}<b>+${DAILY.stars}</b> geschafft</span>
+        <span class="${Profile.daily.won === info.key ? 'got' : ''}">${Icons.misc('star')}<b>+${DAILY.winStars}</b> Sieg</span>
+        <span class="${done ? 'got' : ''}">${Icons.misc('star')}<b>+${next}</b> Serie${streak ? ` (${streak} ${streak === 1 ? 'Tag' : 'Tage'})` : ''}</span>
+      </div>
+      ${status}`;
   },
 
   // ---------- Einstellungen ----------
