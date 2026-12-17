@@ -63,7 +63,10 @@
       <h1 class="logo"><span>RUMMS</span><em>!</em></h1>
       <p class="tagline">15 Minuten. Fünf Helden. Endlose Horden.<br>Und am Ende wartet der Große Rummser.</p>
       <div class="title-buttons">
-        <button id="btn-play" class="btn big">Spielen</button>
+        <div class="row play-row">
+          <button id="btn-play" class="btn big">Spielen</button>
+          <button id="btn-daily" class="btn daily"><span id="daily-ico" class="daily-ico"></span>Tagesaufgabe<span id="title-daily" class="daily-check" hidden aria-label="heute geschafft">✓</span></button>
+        </div>
         <div class="row">
           <button id="btn-shop" class="btn ghost">Werkstatt <span id="title-stars" class="star-badge"></span></button>
           <button id="btn-ach" class="btn ghost">Erfolge <span id="title-ach" class="count-badge"></span></button>
@@ -172,6 +175,17 @@
       <div class="panel-foot"><button class="btn" data-close="ach">Fertig</button></div>
     </div>
   </div>
+  <!-- Tagesaufgabe -->
+  <div id="modal-daily" class="modal" hidden>
+    <div class="panel daily-panel">
+      <div class="panel-head"><h2>Tagesaufgabe</h2><span id="daily-date" class="count-badge big"></span></div>
+      <div id="daily-body"></div>
+      <div class="panel-foot">
+        <button id="btn-daily-go" class="btn">Los geht's</button>
+        <button class="btn ghost" data-close="daily">Zurück</button>
+      </div>
+    </div>
+  </div>
   <!-- Anleitung -->
   <div id="modal-help" class="modal" hidden>
     <div class="panel wide">
@@ -234,6 +248,7 @@
 <script src="js/game.js"></script>
 <script src="js/icons.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/meta.js"></script>
 <script>
   // Erst starten, wenn die Schriften da sind (oder nach kurzer Wartezeit).
   (function () {
