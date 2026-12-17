@@ -6,11 +6,14 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.DisplayCutout;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
@@ -24,6 +27,8 @@ import android.window.OnBackInvokedDispatcher;
  */
 public class MainActivity extends Activity {
     private WebView web;
+    /** Zeitpunkt des letzten Renderer-Absturzes (überlebt recreate(), da im selben Prozess). */
+    private static long lastRendererGone;
     private int insetLeft;
     private int insetRight;
 
@@ -65,6 +70,25 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 pushInsets();
             }
+
+            /**
+             * Android hat den Renderer der WebView beendet (z. B. Speichermangel im Hintergrund).
+             * Ohne diese Behandlung stürzt die ganze App ab: WebView entfernen, zerstören und die
+             * Activity neu aufbauen (die Runde ist dann verloren, Rekorde bleiben gespeichert).
+             */
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (view == web) web = null;
+                ViewGroup parent = (ViewGroup) view.getParent();
+                if (parent != null) parent.removeView(view);
+                view.destroy();
+                long now = SystemClock.elapsedRealtime();
+                boolean again = lastRendererGone != 0 && now - lastRendererGone < 10000;
+                lastRendererGone = now;
+                // stürzt er gleich wieder ab, lieber beenden als endlos neu starten
+                if (again) finish(); else recreate();
+                return true;
+            }
         });
         web.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 28) {
@@ -83,9 +107,8 @@ public class MainActivity extends Activity {
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
         }
 
-        if (savedInstanceState != null) {
-            web.restoreState(savedInstanceState);
-        } else {
+        // Nach einem Renderer-Absturz enthält der Zustand keine WebView-Daten: dann neu laden
+        if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
             web.loadUrl("file:///android_asset/index.html");
         }
     }
@@ -122,6 +145,7 @@ public class MainActivity extends Activity {
 
     /** Zurück: im Spiel pausieren, in Menüs eine Ebene zurück, im Hauptmenü beenden. */
     private void handleBack() {
+        if (web == null) { finish(); return; }
         web.evaluateJavascript("(window.rummsBack ? window.rummsBack() : false)", value -> {
             if (!"true".equals(value)) finish();
         });
@@ -141,21 +165,23 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onPause() {
-        web.evaluateJavascript("window.rummsPause && window.rummsPause()", null);
-        web.onPause();
+        if (web != null) {
+            web.evaluateJavascript("window.rummsPause && window.rummsPause()", null);
+            web.onPause();
+        }
         super.onPause();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        web.onResume();
+        if (web != null) web.onResume();
     }
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        web.saveState(outState);
+        if (web != null) web.saveState(outState);
     }
 
     @Override

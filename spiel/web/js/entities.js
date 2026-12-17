@@ -45,8 +45,14 @@ class Instancer {
     this.mesh.count = this.n;
     this.mesh.visible = this.n > 0; // leere Meshes kosten sonst trotzdem einen Draw-Call
     if (this.outline) { this.outline.count = this.n; this.outline.visible = this.n > 0; }
-    this.mesh.instanceMatrix.needsUpdate = true;
-    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+    // Nur den benutzten Teil zur Grafikkarte schicken (sonst jedes Bild die volle Kapazität).
+    // Bei n = 0 wird nichts gezeichnet, also auch nichts hochgeladen (count 0 hieße in WebGL2 „alles“).
+    if (this.n === 0) return;
+    const m = this.mesh.instanceMatrix;
+    m.updateRange.offset = 0; m.updateRange.count = this.n * 16;
+    m.needsUpdate = true;
+    const c = this.mesh.instanceColor;
+    if (c) { c.updateRange.offset = 0; c.updateRange.count = this.n * 3; c.needsUpdate = true; }
   }
 }
 Instancer.all = [];
@@ -466,6 +472,8 @@ const Enemies = {
         if (!e.crowdHop) e.spin += dt * 9;
         const d2 = Math.exp(-1.5 * dt); e.kvx *= d2; e.kvz *= d2;
         if (e.ay <= 0) { e.ay = 0; e.avy = 0; e.landAt = t; e.vx = e.vz = 0; e.spin = 0; e.crowdHop = false; }
+        // Zündschnur ruht in der Luft: die Warnung wartet mit, damit sie bis zum Rumms sichtbar bleibt
+        if (e.fuseT > 0 && e.warn) e.warn.t = Math.max(0, e.warn.t - dt);
         continue;
       }
       const def = e.def;
@@ -802,7 +810,8 @@ const Enemies = {
 };
 
 function damageEnemy(e, amount, w, dirX, dirZ, knock) {
-  if (!e.alive) return;
+  // nach dem Tod (Rundenende) fliegen Geschosse nur noch zur Zierde: kein Schaden, kein Boss-Sieg
+  if (!e.alive || G.state !== 'playing') return;
   let dmg = amount * rand(0.9, 1.1);
   const crit = Math.random() < G.stats.crit;
   if (crit) dmg *= G.stats.critDmg;
@@ -895,9 +904,12 @@ function shamanHeal(e, hl) {
 
 // ---------- Gegner-Geschosse und Gefahren ----------
 const EnemyShots = { list: [], inst: null, waves: [], rocks: [], blasts: [], pools: [], fires: [] };
+// Eine gemeinsame Farbe pro Kugelfarbe (wird nur gelesen) statt einer neuen pro Schuss
+const _orbColors = {};
+function orbColor(hex) { return _orbColors[hex] || (_orbColors[hex] = new THREE.Color(hex)); }
 function fireEnemyOrb(x, y, z, dx, dz, speed, dmg, color, slow, slowT) {
   if (EnemyShots.list.length >= 380) return null; // mehr kann nicht gezeichnet werden: lieber gar nicht schießen
-  const s = { x, y, z, px: x, py: y, pz: z, vx: dx * speed, vz: dz * speed, life: 5, dmg, r: 0.35, color: new THREE.Color(color || 0xff6ab0), slow: slow || 0, slowT: slowT || 0 };
+  const s = { x, y, z, px: x, py: y, pz: z, vx: dx * speed, vz: dz * speed, life: 5, dmg, r: 0.35, color: orbColor(color || 0xff6ab0), slow: slow || 0, slowT: slowT || 0 };
   EnemyShots.list.push(s);
   return s;
 }

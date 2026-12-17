@@ -583,7 +583,7 @@ const WeaponTypes = {
       const x = p.x + Math.sin(a) * 2, z = p.z + Math.cos(a) * 2;
       Projectiles.list.push({
         mode: 'turret', kind: 'turret', x, z, y: groundHeight(x, z), life: 8 * st.duration, fireT: 0.4 + k * 0.15, yaw: p.facing, rise: 0, kick: 0,
-        w, dmg: st.damage, range: st.range, speed: st.speed, area: st.area, knock: st.knockback, spin: 0,
+        aimT: 0, tgt: null, w, dmg: st.damage, range: st.range, speed: st.speed, area: st.area, knock: st.knockback, spin: 0,
       });
       smokeBurst(x, groundHeight(x, z) + 0.3, z, 6, 0xd8c9a8, 1.1, 2.5);
     }
@@ -624,6 +624,48 @@ function updateWeapons(dt) {
   updateProjectiles(dt);
 }
 
+// Trefferprüfung der Geschosse: feste Funktionen statt einer neuen Closure pro Geschoss und Schritt.
+// _hp ist das Geschoss, das gerade prüft.
+let _hp = null;
+const _pushPt = { x: 0, z: 0 };
+function hitStraight(e) {
+  const pr = _hp;
+  if (pr.done || pr.hit.includes(e)) return;
+  pr.hit.push(e);
+  if (pr.explode > 0) { explode(pr.x, pr.z, pr.explode, pr.dmg, pr.w, pr.knock, pr.quiet ? 0xffb35a : 0xff7a2a, pr.quiet); pr.done = true; return; }
+  const l = Math.hypot(pr.vx, pr.vz) || 1;
+  damageEnemy(e, pr.dmg, pr.w, pr.vx / l, pr.vz / l, pr.knock);
+  Sound.hit();
+  if (--pr.pierce < 0) pr.done = true;
+}
+function hitSpiral(e) {
+  const pr = _hp, p = G.player;
+  if (e.hitT[pr.w.slot] > G.time) return;
+  e.hitT[pr.w.slot] = G.time + 0.35;
+  const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz) || 1;
+  damageEnemy(e, pr.dmg, pr.w, dx / d, dz / d, pr.knock);
+  sparkBurst(e.x, e.y + e.h * 0.6, e.z, 3, 0xffe27a, 4, 0.3);
+  Sound.hit();
+}
+function hitToss(e) {
+  const pr = _hp;
+  if (pr.done || pr.hit.includes(e)) return;
+  pr.hit.push(e);
+  const l = Math.hypot(pr.vx, pr.vz) || 1;
+  damageEnemy(e, pr.dmg, pr.w, pr.vx / l, pr.vz / l, pr.knock);
+  sparkBurst(e.x, e.y + e.h * 0.6, e.z, 3, 0xdfe6ee, 4, 0.3);
+  Sound.hit();
+  if (--pr.pierce < 0) pr.done = true;
+}
+function hitBoomerang(e) {
+  const pr = _hp;
+  if (e.hitT[pr.w.slot] > G.time) return;
+  e.hitT[pr.w.slot] = G.time + 0.3;
+  const dx = e.x - pr.x, dz = e.z - pr.z, d = Math.hypot(dx, dz) || 1;
+  damageEnemy(e, pr.dmg, pr.w, dx / d, dz / d, pr.knock);
+  Sound.hit();
+}
+
 function updateProjectiles(dt) {
   const p = G.player, list = Projectiles.list;
   for (const pr of list) {
@@ -635,20 +677,15 @@ function updateProjectiles(dt) {
         pr.x += pr.vx * dt; pr.z += pr.vz * dt; pr.life -= dt;
         pr.y = groundHeight(pr.x, pr.z) + 1.0;
         if (pr.kind === 'fireball' && Math.random() < 0.7) spawnSpark(pr.x, pr.y + rand(-0.2, 0.2), pr.z, rand(-0.6, 0.6), rand(0.2, 1), rand(-0.6, 0.6), 0.3, 0.7, 0xff7a1a, 0);
-        Grid.query(pr.x, pr.z, pr.r, (e) => {
-          if (pr.done || pr.hit.includes(e)) return;
-          pr.hit.push(e);
-          if (pr.explode > 0) { explode(pr.x, pr.z, pr.explode, pr.dmg, pr.w, pr.knock, pr.quiet ? 0xffb35a : 0xff7a2a, pr.quiet); pr.done = true; return; }
-          const l = Math.hypot(pr.vx, pr.vz) || 1;
-          damageEnemy(e, pr.dmg, pr.w, pr.vx / l, pr.vz / l, pr.knock);
-          Sound.hit();
-          if (--pr.pierce < 0) pr.done = true;
-        });
+        _hp = pr; Grid.query(pr.x, pr.z, pr.r, hitStraight);
         if (!pr.done && pr.life <= 0) {
           if (pr.explode > 0) explode(pr.x, pr.z, pr.explode, pr.dmg, pr.w, pr.knock, pr.quiet ? 0xffb35a : 0xff7a2a, pr.quiet);
           pr.done = true;
         }
-        if (!pr.done && pushOutOfObstacles({ x: pr.x, z: pr.z }, 0.1, 1.0) && pr.kind !== 'fireball') pr.done = true;
+        if (!pr.done) {
+          _pushPt.x = pr.x; _pushPt.z = pr.z;
+          if (pushOutOfObstacles(_pushPt, 0.1, 1.0) && pr.kind !== 'fireball') pr.done = true;
+        }
         break;
       }
       case 'thrust':
@@ -662,14 +699,7 @@ function updateProjectiles(dt) {
         pr.a += pr.av * dt;
         const R = lerp(1, pr.R1, k);
         pr.x = p.x + Math.sin(pr.a) * R; pr.z = p.z + Math.cos(pr.a) * R; pr.y = groundHeight(pr.x, pr.z) + 1.0;
-        Grid.query(pr.x, pr.z, pr.r, (e) => {
-          if (e.hitT[pr.w.slot] > G.time) return;
-          e.hitT[pr.w.slot] = G.time + 0.35;
-          const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz) || 1;
-          damageEnemy(e, pr.dmg, pr.w, dx / d, dz / d, pr.knock);
-          sparkBurst(e.x, e.y + e.h * 0.6, e.z, 3, 0xffe27a, 4, 0.3);
-          Sound.hit();
-        });
+        _hp = pr; Grid.query(pr.x, pr.z, pr.r, hitSpiral);
         break;
       }
       case 'pet': updatePet(pr, dt); break;
@@ -697,7 +727,13 @@ function updateProjectiles(dt) {
       case 'turret': {
         pr.life -= dt; pr.rise = Math.min(1, pr.rise + dt * 4); pr.kick *= Math.exp(-dt * 12);
         pr.y = groundHeight(pr.x, pr.z);
-        const e = nearestEnemy(pr.x, pr.z, pr.range, null, true);
+        // Ziel nur alle 0,2 s neu suchen (sonst geht jeder Turm jeden Schritt alle Gegner durch)
+        pr.aimT -= dt;
+        let e = pr.tgt;
+        if (pr.aimT <= 0 || (e && (!e.alive || (e.x - pr.x) ** 2 + (e.z - pr.z) ** 2 > (pr.range + e.r) ** 2))) {
+          pr.aimT = 0.2;
+          e = pr.tgt = nearestEnemy(pr.x, pr.z, pr.range, null, true);
+        }
         if (e) pr.yaw += angleDiff(pr.yaw, Math.atan2(e.x - pr.x, e.z - pr.z)) * Math.min(1, dt * 12);
         pr.fireT -= dt;
         if (e && pr.fireT <= 0 && pr.rise >= 1) {
@@ -724,15 +760,7 @@ function updateProjectiles(dt) {
         pr.x += pr.vx * dt; pr.z += pr.vz * dt; pr.y += pr.vy * dt;
         const gh = groundHeight(pr.x, pr.z);
         if (pr.y - gh < 2.4) {
-          Grid.query(pr.x, pr.z, pr.r, (e) => {
-            if (pr.done || pr.hit.includes(e)) return;
-            pr.hit.push(e);
-            const l = Math.hypot(pr.vx, pr.vz) || 1;
-            damageEnemy(e, pr.dmg, pr.w, pr.vx / l, pr.vz / l, pr.knock);
-            sparkBurst(e.x, e.y + e.h * 0.6, e.z, 3, 0xdfe6ee, 4, 0.3);
-            Sound.hit();
-            if (--pr.pierce < 0) pr.done = true;
-          });
+          _hp = pr; Grid.query(pr.x, pr.z, pr.r, hitToss);
         }
         if (!pr.done && pr.vy < 0 && pr.y < gh + 0.15) {
           pr.done = true;
@@ -755,13 +783,7 @@ function updateProjectiles(dt) {
         pr.y = groundHeight(pr.x, pr.z) + 1.0;
         pr.life -= dt;
         if (pr.life <= 0) pr.done = true;
-        Grid.query(pr.x, pr.z, pr.r, (e) => {
-          if (e.hitT[pr.w.slot] > G.time) return;
-          e.hitT[pr.w.slot] = G.time + 0.3;
-          const dx = e.x - pr.x, dz = e.z - pr.z, d = Math.hypot(dx, dz) || 1;
-          damageEnemy(e, pr.dmg, pr.w, dx / d, dz / d, pr.knock);
-          Sound.hit();
-        });
+        _hp = pr; Grid.query(pr.x, pr.z, pr.r, hitBoomerang);
         break;
       }
       case 'lob': {

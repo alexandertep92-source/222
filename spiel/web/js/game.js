@@ -2,7 +2,8 @@
 // Rumms! – Spielablauf: Runde, Eingabe, Kamera, Gegnerwellen, Truhen, Schreine, Level-ups, Hauptschleife.
 
 let G = null; // Zustand der laufenden Runde
-const App = { state: 'loading', lastT: 0, menuT: 0, fps: 60, frameAcc: 0, frames: 0, autoQ: 0, acc: 0 };
+const App = { state: 'loading', lastT: 0, menuT: 0, fps: 60, frameAcc: 0, frames: 0, autoQ: 0, acc: 0, slowAcc: 0, slowState: null, redraw: false,
+  steady: 0, resT: 0, lowN: 0, highN: 0, upBlock: 0, lastUp: false };
 
 // ---------- Bildschirm: Querformat erzwingen, auch wenn die App im Hochformat bleibt ----------
 // Im erzwungenen Querformat wird #app um 90° gedreht. Alle Koordinaten im Spiel
@@ -192,7 +193,8 @@ function cleanupRun() {
   for (const e of G.enemies) Enemies.pool.push(e);
   G.enemies.length = 0;
   G = null;
-  for (const inst of Instancer.all) inst.mesh.count = 0;
+  // leeren – auch die Umriss-Meshes, sonst bleiben Silhouetten im Menü stehen
+  for (const inst of Instancer.all) { inst.begin(); inst.end(); }
 }
 
 function startRun(charId) {
@@ -211,6 +213,7 @@ function startRun(charId) {
   placeChestsAndShrines();
   G.camT.set(0, G.player.y + 1.4, 0);
   App.acc = 0;
+  App.resT = 0; App.lowN = 0; App.highN = 0; // Ladehänger am Rundenstart nicht mitzählen
   Input.reset();
   UI.wipe();
   App.state = 'playing';
@@ -298,6 +301,11 @@ function updateWorldObjects(dt) {
     }
     c.hintT -= dt;
     const d = Math.hypot(p.x - c.x, p.z - c.z);
+    // Funkeln: etwa 5 pro Sekunde, nur bei Truhen in der Nähe
+    if (d < 30 && Math.random() < dt * 4.8) {
+      const an = Math.random() * TAU;
+      spawnSpark(c.x + Math.sin(an) * 0.8, groundHeight(c.x, c.z) + 0.4, c.z + Math.cos(an) * 0.8, 0, rand(1.2, 2.5), 0, 0.9, 0.35, c.free ? 0xd9b8ff : 0xffe27a, 0);
+    }
     if (d < 1.9 && p.y - groundHeight(p.x, p.z) < 1.5) {
       const price = c.free ? 0 : chestPrice();
       if (G.gold >= price) {
@@ -782,14 +790,7 @@ function renderGameObjects(a, dt) {
   renderPickups(a);
   renderProjectiles(a);
   renderEnemyShots(a);
-  // Truhen und Schreine leuchten
-  for (const c of G.chests) {
-    if (c.opened) continue;
-    if (Math.random() < 0.08) {
-      const an = Math.random() * TAU;
-      spawnSpark(c.x + Math.sin(an) * 0.8, groundHeight(c.x, c.z) + 0.4, c.z + Math.cos(an) * 0.8, 0, rand(1.2, 2.5), 0, 0.9, 0.35, c.free ? 0xd9b8ff : 0xffe27a, 0);
-    }
-  }
+  // Schreine leuchten (Truhen funkeln in updateWorldObjects)
   for (const s of G.shrines) {
     if (s.used) continue;
     const y = groundHeight(s.x, s.z) + 2.8 + Math.sin(G.time * 2) * 0.15;
@@ -823,11 +824,21 @@ function step(h) {
   Enemies.removeDead();
 }
 
+// Pause, Kartenwahl und Rundenende: Die Welt steht still, also nur ~10 Bilder/s zeichnen (spart Akku).
+// Beim Zustandswechsel und nach einer Größenänderung (App.redraw) wird sofort gezeichnet.
+const SLOW_STATES = { paused: true, choice: true, over: true };
+const SLOW_DT = 0.095; // knapp unter 0,1 s, damit es bei 60 Hz genau jedes 6. Bild ist
 function loop(now) {
   requestAnimationFrame(loop);
   let dt = (now - App.lastT) / 1000;
   App.lastT = now;
   if (!(dt > 0)) dt = 0;
+  if (G && SLOW_STATES[App.state]) {
+    App.slowAcc += dt;
+    if (App.slowAcc < SLOW_DT && App.slowState === App.state && !App.redraw) return;
+    dt = App.slowAcc;
+  }
+  App.slowAcc = 0; App.slowState = App.state; App.redraw = false;
   dt = Math.min(dt, 0.1);
   trackFps(dt);
   GFX.time += dt;
@@ -882,15 +893,34 @@ function loop(now) {
 }
 
 // Passt die Auflösung an, wenn das Handy nicht hinterherkommt.
+// Gemessen wird nur beim Spielen in Sekundenfenstern. Geändert wird höchstens alle 6 s und in
+// großen Schritten (jede Änderung ruckelt kurz). Stabile ~30 Bilder/s senken die Auflösung nicht:
+// Dann ist die Bildrate gedeckelt (Stromsparmodus, 30-Hz-Anzeige) und das Handy hat noch Luft.
+const RES = { step: 0.16, min: -0.48, wait: 6, lowWin: 3, highWin: 6 };
 function trackFps(dt) {
+  if (App.state !== 'playing' || !G || G.timeScale !== 1) { App.frameAcc = 0; App.frames = 0; App.steady = 0; return; }
   App.frameAcc += dt; App.frames++;
-  if (App.frameAcc >= 1) {
-    App.fps = App.frames / App.frameAcc;
-    App.frameAcc = 0; App.frames = 0;
-    if (App.state === 'playing' && G && G.timeScale === 1) {
-      if (App.fps < 42 && App.autoQ > -0.45) { App.autoQ -= 0.12; applyResolution(); }
-      else if (App.fps > 57 && App.autoQ < 0) { App.autoQ = Math.min(0, App.autoQ + 0.04); applyResolution(); }
-    }
+  if (Math.abs(dt - 1 / 30) < 0.005) App.steady++;
+  App.resT += dt;
+  if (App.upBlock > 0) App.upBlock -= dt;
+  if (App.frameAcc < 1) return;
+  App.fps = App.frames / App.frameAcc;
+  const capped30 = App.fps > 26 && App.fps < 35 && App.steady >= App.frames * 0.8;
+  App.frameAcc = 0; App.frames = 0; App.steady = 0;
+  if (App.fps < 42 && !capped30) { App.lowN++; App.highN = 0; }
+  else if (App.fps > 56) { App.highN++; App.lowN = 0; }
+  else { App.lowN = 0; App.highN = 0; }
+  if (App.resT < RES.wait) return;
+  if (App.lowN >= RES.lowWin && App.autoQ > RES.min) {
+    // kurz nach dem Hochschalten wieder zu langsam: eine Weile nicht mehr hochschalten
+    if (App.lastUp && App.resT < 20) App.upBlock = 90;
+    App.autoQ = Math.max(RES.min, Math.round((App.autoQ - RES.step) * 100) / 100);
+    App.resT = 0; App.lowN = 0; App.lastUp = false;
+    applyResolution();
+  } else if (App.highN >= RES.highWin && App.autoQ < 0 && !(App.upBlock > 0)) {
+    App.autoQ = Math.min(0, Math.round((App.autoQ + RES.step) * 100) / 100);
+    App.resT = 0; App.highN = 0; App.lastUp = true;
+    applyResolution();
   }
 }
 function applyResolution() {
@@ -907,6 +937,7 @@ function applyResolution() {
   Post.resize(View.w, View.h, pr);
   Overlay.resize();
   if (typeof UI !== 'undefined' && UI.measureSafe) UI.measureSafe();
+  App.redraw = true; // Zeichenfläche ist jetzt leer: im nächsten Bild sofort neu zeichnen
 }
 
 let wakeLock = null;
@@ -918,7 +949,7 @@ function requestWakeLock() {
 
 // ---------- Übersichtsebene: Joystick, Zahlen, Minikarte ----------
 const Overlay = {
-  canvas: null, ctx: null, dpr: 1, v: new THREE.Vector3(),
+  canvas: null, ctx: null, dpr: 1, v: new THREE.Vector3(), fontSize: 0,
   init(canvas) { this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.resize(); },
   resize() {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -931,7 +962,8 @@ const Overlay = {
     return [(v.x * 0.5 + 0.5) * View.w, (-v.y * 0.5 + 0.5) * View.h];
   },
   label(ctx, txt, x, y, size, fill) {
-    ctx.font = `900 ${size}px Nunito, system-ui, sans-serif`;
+    // Schrift nur bei geänderter Größe setzen: das Zerlegen des Schrift-Texts ist teuer
+    if (size !== this.fontSize) { this.fontSize = size; ctx.font = `900 ${size}px Nunito, system-ui, sans-serif`; }
     ctx.lineWidth = Math.max(3, size * 0.28); ctx.strokeStyle = 'rgba(20,14,40,0.9)';
     ctx.strokeText(txt, x, y);
     ctx.fillStyle = fill;
@@ -942,6 +974,7 @@ const Overlay = {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, W2, H2);
     if (!G) return;
+    this.fontSize = 0; // nach einer Größenänderung ist die Schrift zurückgesetzt
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
     const p = G.player;
@@ -967,7 +1000,8 @@ const Overlay = {
       if (!s) continue;
       const k = n.life / n.max, age = 1 - k;
       const pop = age < 0.12 ? 0.6 + (age / 0.12) * 0.75 : age < 0.22 ? 1.35 - ((age - 0.12) / 0.1) * 0.35 : 1;
-      const size = (n.crit ? 21 : 15) * pop;
+      // in Zehntelschritten und ganzen Pixeln: wenige verschiedene Schriftgrößen statt jedes Bild neue
+      const size = Math.round((n.crit ? 21 : 15) * Math.round(pop * 10) / 10);
       ctx.globalAlpha = Math.min(1, k * 3);
       this.label(ctx, n.text, s[0], s[1], size, n.color);
     }
@@ -1130,7 +1164,9 @@ function boot() {
   window.addEventListener('resize', applyResolution);
   window.addEventListener('orientationchange', () => setTimeout(applyResolution, 200));
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { pauseGame(); if (Sound.ctx && Sound.ctx.state === 'running') Sound.ctx.suspend(); } else if (Sound.ctx) Sound.ctx.resume();
+    if (document.hidden) { pauseGame(); if (Sound.ctx && Sound.ctx.state === 'running') Sound.ctx.suspend(); return; }
+    if (Sound.ctx) Sound.ctx.resume();
+    if (G) requestWakeLock(); // der Browser gibt die Sperre beim Verstecken frei
   });
   UI.init();
   showPreview();
@@ -1140,10 +1176,16 @@ function boot() {
   requestAnimationFrame(loop);
 }
 
-// Android-App: Zurück-Taste und Pausieren beim Verlassen
+// Android-App: Zurück-Taste und Pausieren beim Verlassen.
+// Während einer Runde gibt sie immer true zurück, sonst schließt Android die App und die Runde ist weg.
 window.rummsBack = function () {
+  // Zuerst ein offenes Fenster schließen (z. B. Einstellungen über der Pause)
+  const top = UI.modalStack[UI.modalStack.length - 1];
+  if (top && top !== 'choice' && top !== 'over' && top !== 'pause') { UI.closeModal(top); return true; }
   if (App.state === 'playing') { pauseGame(); return true; }
   if (App.state === 'paused') { resumeGame(); return true; }
+  if (App.state === 'choice' || App.state === 'ending') return true; // Karte muss gewählt werden
+  if (App.state === 'over') { UI.closeModal('over'); quitToMenu(); return true; }
   return UI.back();
 };
 window.rummsPause = function () { pauseGame(); };

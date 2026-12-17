@@ -342,13 +342,17 @@ class PointCloud {
   }
   end() {
     this.geo.setDrawRange(0, this.n);
-    for (const k of ['position', 'color', 'size']) {
-      const a = this.geo.attributes[k];
+    // Nur die benutzten Punkte hochladen; bei 0 Punkten gar nichts (count 0 hieße in WebGL2 „alles“)
+    if (this.n === 0) return;
+    const at = this.geo.attributes;
+    for (let i = 0; i < 3; i++) {
+      const a = at[PointCloud.keys[i]];
+      a.updateRange.offset = 0; a.updateRange.count = this.n * a.itemSize;
       a.needsUpdate = true;
-      a.clearUpdateRanges && a.clearUpdateRanges();
     }
   }
 }
+PointCloud.keys = ['position', 'color', 'size'];
 
 // ---------- Nachbearbeitung (nur Grafikstufe Hoch) ----------
 const Post = {
