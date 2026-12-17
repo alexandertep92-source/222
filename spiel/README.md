@@ -70,6 +70,48 @@ Die neuen Waffen im Überblick:
 - **Kanonenturm:** baut einen Turm, der eine Weile selbst feuert.
 - **Spitzhacken:** fliegen im hohen Bogen und durchschlagen beim Fallen alles.
 
+## Meisterwaffen
+
+Hat eine Waffe **Stufe 12** erreicht und du besitzt ihr **Schlüsselbuch** (Stufe
+egal), wird sie zur goldenen Meisterwaffe: Die Karte dafür steckt fast immer in
+der nächsten Truhe, beim Stufenaufstieg nur manchmal, an Schreinen nie. Die
+Meisterwaffe bekommt einen neuen Namen, macht 50 % mehr Schaden, greift schneller
+an, wird etwas größer, hat ein Geschoss mehr (wo es eine Anzahl gibt) und einen
+Spezialeffekt:
+
+- **Glut:** Getroffene Gegner brennen 2 Sekunden lang nach.
+- **Frost:** Getroffene Gegner werden 1,5 Sekunden lang viel langsamer (Bosse nur ein bisschen).
+- **Funken:** Treffer springen manchmal auf bis zu zwei Gegner nebenan über.
+- **Knall:** Besiegte Gegner explodieren und treffen ihre Nachbarn.
+
+| Waffe | Meisterwaffe | Buch | Effekt |
+|---|---|---|---|
+| Schwert | Sturmklinge | Stärke | Knall |
+| Heiliger Kreis | Sonnenkranz | Erholung | Glut |
+| Schildwurf | Frostschild | Schutz | Frost |
+| Lanzenstoß | Sternenlanze | Präzision | Funken |
+| Himmelshämmer | Donnerhämmer | Größe | Funken |
+| Langbogen | Adlerbogen | Eile | Funken |
+| Pfeilregen | Pfeilgewitter | Größe | Knall |
+| Wurfmesser | Eismesser | Schnelligkeit | Frost |
+| Falke | Glutfalke | Glück | Glut |
+| Dornenranken | Dornenwald | Erholung | Frost |
+| Blitzstab | Gewitterstab | Eile | Funken |
+| Feuerball | Glutkomet | Stärke | Glut |
+| Meteor | Sternenhagel | Größe | Knall |
+| Schwarzes Loch | Sternenschlund | Magnetismus | Frost |
+| Arkanstrahl | Prismastrahl | Weisheit | Glut |
+| Shuriken | Sturmsterne | Schnelligkeit | Funken |
+| Kunai | Schattenkunai | Präzision | Frost |
+| Drachenklinge | Drachenzorn | Stärke | Glut |
+| Rauchbombe | Nebelfalle | Flinkheit | Frost |
+| Kettensichel | Sensensturm | Eile | Knall |
+| Bomben | Donnerfässer | Stärke | Knall |
+| Erdbeben | Glutspalte | Vitalität | Glut |
+| Minen | Goldminen | Gier | Knall |
+| Kanonenturm | Festungsturm | Schutz | Funken |
+| Spitzhacken | Diamanthacken | Glück | Frost |
+
 ## Gegner
 
 20 Gegnertypen. Die Mischung ändert sich im Lauf der Runde gleitend: Neue Arten
