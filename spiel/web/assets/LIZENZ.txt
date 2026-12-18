@@ -1,0 +1,14 @@
+3D-Figuren und Animationen in diesem Ordner
+
+Quelle: KayKit von Kay Lousberg (www.kaylousberg.com)
+  - KayKit: Adventurers Character Pack 1.0
+    https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0 (Stand 672074b)
+  - KayKit: Skeletons Character Pack 1.0
+    https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Skeletons-1.0 (Stand 15b62b9)
+
+Lizenz: Creative Commons Zero (CC0 1.0), http://creativecommons.org/publicdomain/zero/1.0/
+„This content is free to use in personal, educational and commercial projects.“
+Eine Nennung ist nicht vorgeschrieben – wir danken Kay Lousberg trotzdem gern.
+
+Die Dateien hier sind bearbeitete Fassungen (nur gebrauchte Teile und Animationen,
+komprimiert mit meshoptimizer). Erzeugt mit spiel/tools/build-assets.mjs.

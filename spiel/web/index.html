@@ -240,6 +240,9 @@
 </div>
 
 <script src="js/three.min.js"></script>
+<script src="js/vendor/three-addons.js"></script>
+<script src="assets/manifest.js"></script>
+<script src="js/assets.js"></script>
 <script src="js/data.js"></script>
 <script src="js/core.js"></script>
 <script src="js/gfx.js"></script>
@@ -253,22 +256,28 @@
 <script src="js/ui.js"></script>
 <script src="js/meta.js"></script>
 <script>
-  // Erst starten, wenn die Schriften da sind (oder nach kurzer Wartezeit).
+  // Erst starten, wenn die Schriften (höchstens 1,5 s) und die 3D-Figuren (höchstens 15 s) da sind.
+  // Fehlen Figuren, startet das Spiel trotzdem und nutzt die eingebauten Formen-Modelle.
   (function () {
-    var started = false;
+    var started = false, el = document.getElementById('loading');
+    var assets = window.Assets ? Assets.load(Assets.PRELOAD, function (d, n) {
+      if (!started) el.textContent = 'Lade Figuren … ' + Math.round((d / n) * 100) + ' %';
+    }) : Promise.resolve();
+    var fonts = document.fonts && document.fonts.load
+      ? Promise.race([Promise.all([document.fonts.load('40px "Lilita One"'), document.fonts.load('900 16px Nunito')]), wait(1500)])
+      : Promise.resolve();
+    function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
     function go() {
       if (started) return;
       started = true;
       try { boot(); } catch (e) {
-        document.getElementById('loading').textContent = 'Das Spiel konnte nicht starten: ' + (e && e.message ? e.message : e);
+        el.textContent = 'Das Spiel konnte nicht starten: ' + (e && e.message ? e.message : e);
         throw e;
       }
-      document.getElementById('loading').hidden = true;
+      el.hidden = true;
     }
-    if (document.fonts && document.fonts.load) {
-      Promise.all([document.fonts.load('40px "Lilita One"'), document.fonts.load('900 16px Nunito')]).then(go, go);
-      setTimeout(go, 1500);
-    } else go();
+    var ready = Promise.all([fonts.catch(function () {}), assets.catch(function () {})]);
+    Promise.race([ready, wait(15000)]).then(go, go);
   })();
 </script>
 </body>
