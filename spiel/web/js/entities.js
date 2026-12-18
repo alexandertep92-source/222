@@ -67,7 +67,7 @@ const Grid = {
   cell: 2.5, n: 0, head: null, next: null,
   init() {
     this.n = Math.ceil((CONFIG.WORLD_HALF * 2) / this.cell);
-    this.head = new Int32Array(this.n * this.n);
+    this.head = new Int32Array(this.n * this.n).fill(-1);
     this.next = new Int32Array(4096);
   },
   idx(v) { return clamp(Math.floor((v + CONFIG.WORLD_HALF) / this.cell), 0, this.n - 1); },
@@ -349,7 +349,7 @@ function hurtPlayer(amount, src) {
   G.shake = Math.min(1, G.shake + 0.35);
   Sound.hurt(); vibrate(35);
   UI.hurtFlash();
-  addNumber(p.x, p.y + 2.3, p.z, dmg, false, '#ff5a6a');
+  addNumber(p.x, p.y + 2.3, p.z, dmg, false, '#ff5a6a', true);
   sparkBurst(p.x, p.y + 1, p.z, 8, 0xff5a6a, 4, 0.35);
   if (p.hp <= 0) {
     if (G.revives > 0) { G.revives--; revivePlayer(); return; }
@@ -903,7 +903,7 @@ function killEnemy(e, w, dx, dz) {
 
 function bomberBlast(e) {
   const fu = e.def.fuse, r = fu.r * e.scale, p = G.player, gy = groundHeight(e.x, e.z);
-  if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60), 'bomber');
+  if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60) * (G.nightmare ? NIGHTMARE.dmg : 1), 'bomber');
   e.alive = false; e.dead = true;
   if (e.warn) { e.warn.done = true; e.warn = null; }
   ringFx(e.x, e.z, r, 0xff5a3a, 0.35);
@@ -1446,10 +1446,11 @@ function beamFx(points, color) {
 
 // ---------- Schadenszahlen und Texte ----------
 const Popups = { list: [] };
-function addNumber(x, y, z, val, crit, color) {
-  if (!Settings.numbers && !color) return;
+function addNumber(x, y, z, val, crit, color, force) {
+  // force: Schaden am Helden – immer zeigen, auch wenn Schadenszahlen aus sind
+  if (!Settings.numbers && !force) return;
   // Große Schlachten: nur Krit- und Bosstreffer zeigen, sonst verschwindet der Held unter den Zahlen
-  if (!crit && !color && G && G.alive > 220 && !G.bosses.some((b) => b.alive && (b.x - x) ** 2 + (b.z - z) ** 2 < 1)) return;
+  if (!crit && !force && G && G.alive > 220 && !G.bosses.some((b) => b.alive && (b.x - x) ** 2 + (b.z - z) ** 2 < 1)) return;
   const max = QUALITY[Settings.quality].numbers;
   if (Popups.list.length >= max) Popups.list.shift();
   Popups.list.push({ x: x + rand(-0.3, 0.3), y, z, vx: rand(-0.8, 0.8), text: fmtNum(Math.max(1, val)) + (crit ? '!' : ''), crit, color: color || (crit ? '#ffcf33' : '#ffffff'), life: 0.75, max: 0.75 });

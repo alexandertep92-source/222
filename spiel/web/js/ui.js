@@ -574,6 +574,8 @@ const UI = {
     this.quitArmed = false;
     $('#btn-quit').textContent = 'Aufgeben';
     $('#pause-info').textContent = `${G.char.title} ${G.char.name} · ${fmtTime(G.time)} · Stufe ${G.level} · ${fmtNum(G.kills)} besiegt`;
+    // Tagesaufgabe: die Regeländerungen des Tages anzeigen
+    if (G.daily) $('#pause-info').textContent += ` · Tagesaufgabe: ${G.daily.mutators.map((id) => MUTATORS[id].name).join(', ')}`;
     $('#pause-weapons').innerHTML = this.weaponRows();
     const tomes = Object.keys(G.tomes).map((id) => `<span class="tome" title="${esc(TOMES[id].name)}">${Icons.tome(id)}<b>${G.tomes[id]}</b></span>`).join('');
     $('#pause-tomes').innerHTML = tomes || '<span class="muted">Noch keine Bücher</span>';

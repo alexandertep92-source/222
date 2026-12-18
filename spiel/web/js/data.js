@@ -424,7 +424,7 @@ const BOSSES = {
     attacks: ['slam', 'charge', 'rocks', 'charge'], model: 'golemLord',
   },
   witch: {
-    name: 'Hexe Morla', hp: 42000, speed: 4.4, dmg: 36, r: 1.5, h: 4.6, xp: 600, gold: 260,
+    name: 'Hexe Morla', hp: 30000, speed: 4.4, dmg: 36, r: 1.5, h: 4.6, xp: 600, gold: 260,
     attacks: ['spiral', 'homing', 'blink', 'puddles', 'summon', 'spiral', 'blink', 'homing'], model: 'witch',
     hover: true, keep: 8, summon: ['skeleton', 'wisp', 'ghost'],
   },

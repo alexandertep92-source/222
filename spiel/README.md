@@ -248,6 +248,7 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/game.js` | Rundenablauf, Eingabe, Kamera, Gegnerwellen, Kartenwahl, Hauptschleife |
 | `web/js/icons.js` | Eigene Symbole (SVG) für Waffen, Bücher und Knöpfe |
 | `web/js/ui.js` | Menüs, HUD und Dialoge |
+| `web/js/meta.js` | Tagesaufgabe (Regeln, Serie, Belohnungen) und Heldenränge |
 | `android/` | Android-Hülle (WebView), baut `Rumms.apk` |
 
 Die Rundenlänge steht in `web/js/data.js` (`CONFIG.ROUND_SECONDS`).
