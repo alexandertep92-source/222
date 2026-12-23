@@ -4,7 +4,7 @@ Liest das WLAN-Passwort aus, das der eigene Rechner beim Verbinden gespeichert
 hat. Es wird nichts geknackt oder erraten: War der Rechner nie mit dem Netz
 verbunden, gibt es auch nichts zu finden.
 
-## Benutzung
+## Benutzung am Computer
 
 Voraussetzung: Python 3.8 oder neuer, keine Zusatzpakete.
 
@@ -16,6 +16,20 @@ Voraussetzung: Python 3.8 oder neuer, keine Zusatzpakete.
 | Windows | Eingabeaufforderung als Administrator starten |
 | macOS   | `python3` verwenden, die Schlüsselbund-Abfrage bestätigen |
 | Linux   | benötigt NetworkManager (`nmcli`), eventuell `sudo` |
+
+## Android
+
+Android lässt normale Apps ohne Root nicht an gespeicherte WLAN-Passwörter,
+deshalb läuft das Python-Skript dort nicht. Ab Android 10 zeigt das System das
+Passwort aber selbst als QR-Code an:
+
+1. Einstellungen, WLAN, beim verbundenen Netz auf das Zahnrad tippen.
+2. "Teilen" oder "QR-Code" antippen und mit PIN oder Fingerabdruck bestätigen.
+3. Oft steht das Passwort schon unter dem Code. Falls nicht: Screenshot machen
+   und in der Web-App `android/index.html` auswählen.
+
+Die Web-App liest das Bild direkt im Browser aus und lädt nichts hoch. Den
+QR-Code entziffert [jsQR](https://github.com/cozmo/jsQR) 1.4.0 (Apache 2.0).
 
 ## Wo das Passwort liegt
 

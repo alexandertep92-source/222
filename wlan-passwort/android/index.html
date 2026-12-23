@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>WLAN-Passwort auslesen</title>
+<meta name="claude:search" content="Liest den Netznamen und das Passwort aus dem WLAN-QR-Code, den Android beim Teilen eines Netzes anzeigt. Man wählt einen Screenshot aus und sieht das Passwort im Klartext, mit Kopierknopf. Das Bild bleibt auf dem Gerät. Weißes Router-Etikett auf petrolfarbenem Grund. Auch: WLAN-QR-Scanner, WiFi QR reader.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#0b5f6b,#06343b);--label:light-dark(#fff,#e9f1f1);--ink:#10262a;--accent:#ffd84d}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:#fff;font:17px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1000px;margin:auto;padding:28px max(5vw,16px) 48px;display:grid;gap:36px}
+h1{font-size:clamp(32px,7vw,46px);line-height:1.05;margin:0 0 10px}
+h2{font-size:24px;line-height:1.15;margin:0 0 12px}
+p{margin:0 0 12px;max-width:62ch}
+#etikett{background:var(--label);color:var(--ink);border-radius:14px;padding:22px;box-shadow:0 10px 0 #0003}
+#kopf{display:flex;gap:18px;align-items:center;margin-bottom:18px}
+#kopf svg{width:92px;flex:none}
+#kopf p{margin:0}
+#bild{position:absolute;opacity:0;width:1px;height:1px}
+.knopf{display:flex;align-items:center;justify-content:center;min-height:54px;padding:8px 18px;border:0;border-radius:10px;background:var(--accent);color:var(--ink);font:700 18px/1.2 Barlow,system-ui,sans-serif;text-align:center;cursor:pointer}
+#bild:focus-visible+.knopf,button:focus-visible{outline:3px solid #0b5f6b;outline-offset:3px}
+#status{margin:14px 0 0;font-weight:600}
+#status:empty{display:none}
+dl{margin:20px 0 0;border-top:2px solid var(--ink)}
+dt{margin-top:12px;font-size:15px}
+dd{margin:0;font-size:22px;font-weight:600;overflow-wrap:anywhere;white-space:pre-wrap}
+#pass{font:700 27px/1.3 ui-monospace,"Roboto Mono",monospace}
+#kopieren{margin-top:16px;width:100%;background:var(--ink);color:#fff}
+ol,ul{margin:0;padding-left:1.3em;max-width:62ch}li{margin-bottom:8px}
+#wege{display:grid;gap:28px}
+@media(min-width:700px){#wege{grid-template-columns:1fr 1fr}#etikett{padding:30px}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>WLAN-Passwort auslesen</h1>
+<p>Android zeigt dein gespeichertes WLAN als QR-Code an. Darin steckt das Passwort. Mach einen Screenshot davon und wähl ihn hier aus.</p>
+</header>
+
+<section id="etikett">
+<div id="kopf">
+<svg viewBox="0 0 21 21" aria-hidden="true" fill="#10262a"><path fill-rule="evenodd" d="M0 0h7v7H0zM1 1v5h5V1zM14 0h7v7h-7zM15 1v5h5V1zM0 14h7v7H0zM1 15v5h5v-5z"/><path d="M2 2h3v3H2zM16 2h3v3h-3zM2 16h3v3H2zM9 0h1v2H9zM11 1h2v1h-2zM9 4h3v1H9zM12 5h1v3h-1zM8 7h2v2H8zM0 9h3v1H0zM4 8h2v2H4zM1 11h4v1H1zM15 8h2v2h-2zM18 9h3v1h-3zM17 11h2v2h-2zM8 14h2v1H8zM9 16h1v3H9zM11 18h2v3h-2zM14 14h2v2h-2zM17 15h1v2h-1zM19 14h2v3h-2zM15 18h3v1h-3zM19 19h2v2h-2z"/><path fill="#0b8a9b" d="M10 10h4v4h-4z"/></svg>
+<p>Das Bild bleibt auf deinem Gerät. Nichts wird hochgeladen oder gespeichert.</p>
+</div>
+<input type="file" id="bild" accept="image/*"><label class="knopf" for="bild">Screenshot auswählen</label>
+<p id="status" role="status"></p>
+<div id="ergebnis" hidden>
+<dl><dt>Netzname</dt><dd id="ssid"></dd><dt>Passwort</dt><dd id="pass"></dd></dl>
+<button class="knopf" id="kopieren" type="button">Passwort kopieren</button>
+</div>
+</section>
+
+<section id="wege">
+<div>
+<h2>So kommst du an den QR-Code</h2>
+<ol>
+<li>Einstellungen öffnen, dann „Netzwerk &amp; Internet“ und „Internet“. Bei Samsung: „Verbindungen“ und „WLAN“.</li>
+<li>Beim eigenen WLAN auf das Zahnrad tippen.</li>
+<li>„Teilen“ oder „QR-Code“ antippen und mit PIN oder Fingerabdruck bestätigen.</li>
+<li>Schau unter den Code: Oft steht das Passwort dort schon. Falls nicht, Screenshot machen.</li>
+</ol>
+</div>
+<div>
+<h2>Wenn das nicht klappt</h2>
+<ul>
+<li>Screenshot gesperrt? Fotografier den Code mit einem zweiten Handy.</li>
+<li>Android 9 oder älter hat die Funktion meist nicht. Dann hilft ein anderes Gerät im selben WLAN.</li>
+<li>Auf dem Router klebt das Passwort ab Werk. Das gilt, solange es niemand geändert hat.</li>
+</ul>
+</div>
+</section>
+</main>
+<script src="jsQR.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+
+// Format: WIFI:T:WPA;S:Netzname;P:Passwort;H:false;;  Sonderzeichen stehen hinter einem Backslash.
+function parseWifi(text) {
+  if (!/^WIFI:/i.test(text)) return null;
+  const felder = {};
+  for (const [, k, v] of text.slice(5).matchAll(/([A-Z0-9]+):((?:\\[\s\S]|[^;\\])*);/gi))
+    felder[k.toUpperCase()] ??= v.replace(/\\([\s\S])/g, '$1');
+  return felder.S ? { ssid: felder.S, pass: felder.P || '' } : null;
+}
+
+// Mehrere Größen probieren: sehr große Fotos und gestaltete Codes gelingen oft erst verkleinert.
+async function leseQr(datei) {
+  const bild = await createImageBitmap(datei);
+  try {
+    if ('BarcodeDetector' in window) {
+      try {
+        const funde = await new BarcodeDetector({ formats: ['qr_code'] }).detect(bild);
+        if (funde.length) return funde[0].rawValue;
+      } catch {}
+    }
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    for (const max of [1600, 1000, 600]) {
+      const f = Math.min(1, max / Math.max(bild.width, bild.height));
+      canvas.width = Math.max(1, Math.round(bild.width * f));
+      canvas.height = Math.max(1, Math.round(bild.height * f));
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bild, 0, 0, canvas.width, canvas.height);
+      const d = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const fund = jsQR(d.data, d.width, d.height);
+      if (fund?.data) return fund.data;
+    }
+    return null;
+  } finally { bild.close(); }
+}
+
+$('bild').addEventListener('change', async e => {
+  const datei = e.target.files[0];
+  e.target.value = '';
+  if (!datei) return;
+  $('ergebnis').hidden = true;
+  $('kopieren').textContent = 'Passwort kopieren';
+  $('status').textContent = 'Lese den QR-Code …';
+  let text;
+  try { text = await leseQr(datei); }
+  catch { $('status').textContent = 'Das Bild lässt sich nicht öffnen. Nimm einen Screenshot oder ein JPG.'; return; }
+  if (!text) { $('status').textContent = 'Kein QR-Code gefunden. Schneide das Bild auf den Code zu und versuch es noch mal.'; return; }
+  const wifi = parseWifi(text);
+  if (!wifi) { $('status').textContent = 'Das ist ein QR-Code, aber keiner für ein WLAN.'; return; }
+  $('status').textContent = wifi.pass ? '' : 'Dieses Netz hat im QR-Code kein Passwort.';
+  $('ssid').textContent = wifi.ssid;
+  $('pass').textContent = wifi.pass || '–';
+  $('kopieren').hidden = !wifi.pass;
+  $('ergebnis').hidden = false;
+});
+
+$('kopieren').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('pass').textContent);
+    $('kopieren').textContent = 'Kopiert';
+  } catch {
+    getSelection().selectAllChildren($('pass'));
+    $('kopieren').textContent = 'Markiert, bitte lange drücken und kopieren';
+  }
+});
+}
+</script>
+</body>
+</html>
