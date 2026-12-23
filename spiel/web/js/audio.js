@@ -73,7 +73,8 @@ const Sound = {
   kinds: {},            // Klangname -> { v: Varianten, Regeln, laufende Werte }
   known: new WeakSet(), // Bosse und Meisterwaffen, deren Auftritt schon zu hören war
   mute: '', muteT: 0,   // allgemeiner Waffenklang, der nach attack() entfällt
-  loading: false,
+  CENTER: { sprung: 1, sprint: 1, schaden: 1, schritt: 1, schrittW: 1, schrittS: 1, landung: 1, herz: 1 }, // kommen von der Spielfigur: Mitte
+  loading: false, born: 0,
 
   // Bei der ersten Berührung (und danach gefahrlos immer wieder)
   init() {
@@ -82,6 +83,7 @@ const Sound = {
     if (!AC) return;
     try { this.ctx = new AC({ latencyHint: 'interactive' }); } catch (_) { try { this.ctx = new AC(); } catch (e) { return; } }
     const ctx = this.ctx;
+    this.born = performance.now();
     // Begrenzer am Ausgang: fängt Spitzen ab, wenn viel zugleich passiert. Chrome hebt hinter dem
     // Kompressor von selbst an (hier 1,7 dB) – out nimmt das wieder zurück.
     const lim = ctx.createDynamicsCompressor(), out = this.out = ctx.createGain();
@@ -134,15 +136,18 @@ const Sound = {
       AudioFiles.load('g-' + n, P[n].d).then(() => AudioFiles.decode('g-' + n, false)).then((buf) => {
         this.buffers[n] = buf;
         for (const [name, k] of Object.entries(AudioFiles.list.klaenge)) {
-          if (k.p === n) this.kinds[name] = { name, p: n, max: k.s, rank: k.r, tone: k.t, spread: k.l, v: k.v, last: -1, heat: 0, heatT: 0 };
+          if (k.p === n) this.kinds[name] = { name, p: n, max: k.s, rank: k.r, tone: k.t, spread: k.l, v: k.v, mid: n === 'menue' || !!this.CENTER[name], last: -1, heat: 0, heatT: 0 };
         }
       }).catch((e) => console.warn('Ton nicht geladen:', n, String((e && e.message) || e))).then(() => next(names));
     };
     next(['menue', 'kampf', 'ereignis', 'gross']);
   },
 
+  // Läuft der Ton? Direkt nach der ersten Berührung steht der Kontext noch, dann darf schon eingeplant werden.
+  // Sonst (App im Hintergrund, Ton vom Browser gesperrt) sammelt sich nichts an, was später auf einmal losgeht.
+  live() { return !!this.ctx && (this.ctx.state === 'running' || performance.now() - this.born < 800); },
   ok(name, gap) {
-    if (!this.ctx || !Settings.sfx) return false;
+    if (!Settings.sfx || !this.live()) return false;
     const t = this.ctx.currentTime;
     if (this.last[name] && t - this.last[name] < gap) return false;
     this.last[name] = t;
@@ -154,7 +159,7 @@ const Sound = {
   play(name, variant = -1, vol = 1, rate = 1, delay = 0) {
     const k = this.kinds[name];
     if (!k || !this.ctx) return false;
-    if (!Settings.sfx) return true;
+    if (!Settings.sfx || !this.live()) return true;
     const buf = this.buffers[k.p], ctx = this.ctx, now = ctx.currentTime, n = k.v.length;
     let i = variant;
     if (i < 0) { i = Math.floor(Math.random() * n); if (i === k.last && n > 1) i = (i + 1) % n; }
@@ -185,7 +190,7 @@ const Sound = {
       t = Math.max(t, now + 0.012);
     }
     G0.setValueAtTime(g, t);
-    if (v.p) v.p.pan.value = buf.numberOfChannels > 1 || k.p === 'menue' ? 0 : (Math.random() * 2 - 1) * 0.3;
+    if (v.p) v.p.pan.value = buf.numberOfChannels > 1 || k.mid ? 0 : (Math.random() * 2 - 1) * 0.3;
     const s = ctx.createBufferSource();
     s.buffer = buf; s.playbackRate.value = r; s.connect(v.g);
     s.start(t, off, dur);
@@ -202,7 +207,7 @@ const Sound = {
   // Musik kurz absenken, damit große Ereignisse Platz haben. db: wie tief, hold: s, back: Zeitkonstante
   duckEnd: 0, duckDb: 0,
   duck(db, hold, back = 0.35) {
-    if (!this.ctx || !Settings.sfx) return;
+    if (!Settings.sfx || !this.live()) return;
     const t = this.ctx.currentTime, p = this.duckGain.gain;
     if (t < this.duckEnd && db <= this.duckDb && t + hold <= this.duckEnd) return; // tiefer und länger läuft schon
     this.duckEnd = t + hold; this.duckDb = db;
@@ -295,6 +300,43 @@ const Sound = {
     this.duck(4, 0.16, 0.3);
     if (!this.play('schaden')) { this.tone('square', 220, 90, 0.2, 0.18); this.noise(0.12, 0.2, 500, 1); }
   },
+  // Einmal je Bild (UI.updateHud): Schritte, Landung und Herzschlag liest der Ton an der Spielfigur ab.
+  // Nur Zahlenvergleiche, es entsteht kein Objekt, solange nichts klingt.
+  foot: 0, stepT: 0, air: false, beatT: 0,
+  STEP: { knight: [0.94, 1.1], archer: [1.05, 0.85], mage: [1.03, 0.9], ninja: [1.12, 0.65], dwarf: [0.84, 1.25] }, // Tonhöhe, Lautstärke
+  frame() {
+    if (App.state !== 'playing' || !Settings.sfx || !this.live()) return;
+    const p = G.player, now = this.ctx.currentTime;
+    if (!p.grounded) this.air = true;
+    else if (this.air) { this.air = false; this.land(p, now); }
+    // Fuß setzt auf: in der Laufanimation gemessen bei 8 % (Gehen) bis 17 % (Rennen) des Zyklus und eine halbe
+    // Runde später. Etwas früher auslösen, weil der Ton auf dem Handy rund 30 ms braucht.
+    const k = p.model.userData.kay, run = Math.min(1.2, Math.hypot(p.vx, p.vz) / (G.stats.speed || 1));
+    let foot;
+    if (k) { const q = k.anim.t.phase - (0.03 + 0.09 * Math.max(0, Math.min(1, (run - 0.35) / 0.65))); foot = q >= 0 && q < 0.5 ? 1 : 0; }
+    else foot = Math.floor(p.animT / Math.PI) & 1;
+    if (foot !== this.foot) {
+      this.foot = foot;
+      if (p.moving && p.grounded && p.dashT <= 0 && run > 0.12 && now - this.stepT > 0.1) this.step(run, p.wet, now);
+    }
+    // Wenig Leben: leiser Herzschlag im Takt der Musik, je knapper, desto lauter
+    const hp = p.hp / G.stats.maxHp;
+    if (hp < 0.3 && p.hp > 0 && now > this.beatT) {
+      const t = Music.pulse(now + 0.05);
+      this.beatT = t + 0.4;
+      this.play('herz', -1, 0.75 + (0.3 - hp), 1, t - now);
+    }
+  },
+  step(run, wet, now) {
+    const h = this.STEP[G.char.id] || this.STEP.knight, snow = G.map === 'frost' && !wet;
+    this.stepT = now;
+    this.play(wet ? 'schrittW' : snow ? 'schrittS' : 'schritt', -1, h[1] * (0.55 + 0.45 * run), G.map === 'autumn' && !wet ? h[0] * 1.14 : h[0]);
+  },
+  land(p, now) {
+    this.stepT = now;
+    if (p.wet) this.play('schrittW', -1, 1.9, 0.86);
+    else this.play('landung', -1, 0.45 + 0.75 * Math.min(1, p.landK), G.char.id === 'dwarf' ? 0.88 : 1);
+  },
 
   // ---------- Sammeln und Belohnung ----------
   // Münzen und Kristalle klettern beim schnellen Einsammeln eine Tonleiter hoch (Töne passend zur Musik)
@@ -339,7 +381,7 @@ const Sound = {
     for (let i = 0; i < 12; i++) { const f = 1175 * Math.pow(2, [0, 2, 5, 7, 9, 12][(i * 5) % 6] / 12); this.tone('square', f, f, 0.06, 0.06, 0.04 + i * 0.07); }
     [587, 880, 1175, 1318].forEach((f, i) => this.tone('triangle', f, f, 0.6, 0.12, 0.1 + i * 0.03));
   },
-  // Truhen-Enthüllung und Rumms-Serien: je seltener, desto länger und größer. Stufe 4 nach einer neuen
+  // Truhen-Enthüllung und Arschtritt-Serien: je seltener, desto länger und größer. Stufe 4 nach einer neuen
   // Meisterwaffe: eigene Fanfare (Amboss, RUMMS, goldener Akkord).
   reveal(rarity) {
     if (rarity >= 4 && G && G.weapons) {
@@ -361,6 +403,7 @@ const Sound = {
   },
   // Etwas genommen. Direkt nach einer Kartenwahl: Karte liegt auf dem Tisch. Neben einer zu teuren Truhe: „geht nicht“.
   pick() {
+    if (App.state === 'title' || App.state === 'select') { if (performance.now() - this.uiT > 1000) this.ui('auswahl'); return; } // sonst hat der Knopf schon geklungen
     if (!this.ok('pick', 0.05)) return;
     let name = 'nimm';
     if (performance.now() - this.choiceClosed < 60) name = 'karteWahl';
@@ -368,6 +411,49 @@ const Sound = {
     if (!this.play(name)) this.tone('triangle', 700, 1000, 0.08, 0.15);
   },
   choiceClosed: -1e9,   // setzt UI.hideChoice
+
+  // ---------- Bedienung ----------
+  // Ein Zuhörer am Dokument (ganz unten) gibt jedem Knopf seinen Klang; der erste passende Eintrag gilt. So klingen
+  // auch Knöpfe, die später dazukommen. '' = klingt selbst (Karten, Kauf, Schalter, Knöpfe im Spiel).
+  BUTTONS: [
+    ['.card, .buy, .toggle, #hud button', ''],
+    ['.seg .lock, #btn-hat.off', 'nein'],
+    ['[data-close], #btn-back, #btn-discard, #btn-menu, #btn-skip', 'zurueck'],
+    ['#btn-play, #btn-continue, #btn-start, #btn-daily-go, #btn-again, #btn-resume', 'weiter'],
+    ['#btn-settings, #btn-help, #btn-shop, #btn-ach, #btn-daily, #btn-pause-settings', 'fenster'],
+    ['#btn-reroll', 'mischen'],
+    ['.seg button, .hero-chip, .tabs button, #map-prev, #map-next, #btn-hat', 'auswahl'],
+    ['button', 'knopf'],
+  ],
+  uiT: -1e9,
+  ui(name) {
+    if (!Settings.sfx || !this.live()) return;
+    this.uiT = performance.now();
+    if (!this.play(name)) this.tone('sine', name === 'zurueck' || name === 'nein' ? 420 : 680, name === 'zurueck' || name === 'nein' ? 300 : 460, 0.06, 0.12);
+  },
+  click(e) {
+    const el = e.target, b = el.closest && el.closest('button, .toggle');
+    if (b) {
+      for (const [sel, name] of this.BUTTONS) if (b.matches(sel)) { if (name) this.ui(name); return; }
+    } else if (el.querySelectorAll) { // gesperrte Knöpfe (zu teuer) lassen den Finger durch: liegt hier einer?
+      for (const q of el.querySelectorAll('button:disabled')) {
+        const r = q.getBoundingClientRect();
+        if (e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom) { this.ui('nein'); return; }
+      }
+    }
+  },
+  // Kauf in der Werkstatt
+  buy() {
+    if (!this.ok('buy', 0.1)) return;
+    this.duck(3, 0.5, 0.4);
+    if (!this.play('kauf')) this.chest();
+  },
+  // Karten werden aufgedeckt: eine nach der anderen, wie in der Animation (Zeiten in ms, UI.showChoice)
+  deal(n, start, gap) {
+    if (this.kinds.karte) for (let i = 0; i < n; i++) this.play('karte', i, 1 + 0.2 * i, 1, (start + i * gap) / 1000 + 0.03);
+  },
+  // Probeton beim Ziehen des Geräusche-Reglers
+  sample() { if (this.ok('sample', 0.14) && !this.play('probeton')) this.tone('sine', 420, 90, 0.12, 0.35); },
 
   // ---------- Bosse ----------
   BOSS_VOICE: { slimeKing: 'stimmeSchleim', golemLord: 'stimmeGolem', witch: 'stimmeHexe', finalBoss: 'stimmeRummser' },
@@ -680,9 +766,10 @@ const Music = {
       else { p.cancelScheduledValues(now); p.setTargetAtTime(v, Math.max(now, c.n < 2 ? c.t0 : now), 0.7); }
     }
   },
-  // Pause und Kartenwahl: Musik rückt dumpf und leise in den Hintergrund; Titelmusik auf der Ergebnistafel leiser
+  // Pause und Kartenwahl: Musik rückt dumpf und leise in den Hintergrund; Titelmusik auf der Ergebnistafel leiser.
+  // In den Einstellungen klingt sie auch während der Pause unverändert, sonst ließe sich der Regler nicht beurteilen.
   mood(now) {
-    const s = App.state, v = s === 'paused' || s === 'choice' ? 'back' : s === 'over' && this.goal === 'titel' ? 'soft' : 'front';
+    const s = App.state, v = UI.modalStack.includes('settings') ? 'front' : s === 'paused' || s === 'choice' ? 'back' : s === 'over' && this.goal === 'titel' ? 'soft' : 'front';
     if (v === this.view) return;
     this.view = v;
     const back = v === 'back', f = Sound.musicFilter.frequency, g = this.bus.gain;
@@ -697,6 +784,13 @@ const Music = {
     if (!Sound.ctx) return;
     this.bossT = Sound.ctx.currentTime + 2.02;
     this.tick();
+  },
+  // Nächster halber Takt ab t (für den Herzschlag); ohne Musik alle 0,9 s
+  pulse(t) {
+    const c = this.cur;
+    if (!c || !c.L || !c.L.v || !(c.t0 > 0)) return Math.max(t, Sound.beatT + 0.5);
+    const b = 120 / c.L.bpm;
+    return c.t0 + Math.ceil((t - c.t0) / b) * b;
   },
   // Horde: eine Stufe voller für ein paar Sekunden
   boost(sec) { if (Sound.ctx) this.boostEnd = Sound.ctx.currentTime + sec; },
@@ -727,4 +821,15 @@ const Music = {
     clearInterval(timer);
     Sound.preload();
   }, 250);
+
+  // Ton an bei der ersten Berührung irgendwo auf dem Bild – und wieder an, falls das System ihn angehalten hat.
+  // Nur Ereignisse, die der Browser als Bedienung gelten lässt (ein Finger zählt erst beim Loslassen).
+  const wake = (e) => {
+    if (e.type === 'pointerdown' ? e.pointerType !== 'mouse' : e.type === 'keydown' && e.key === 'Escape') return;
+    Sound.init();
+  };
+  for (const ev of ['pointerdown', 'pointerup', 'touchend', 'keydown', 'click']) document.addEventListener(ev, wake, { capture: true, passive: true });
+  // Knöpfe: noch vor ihrer eigentlichen Arbeit (der Rundenstart rechnet einen Moment)
+  document.addEventListener('click', (e) => Sound.click(e), true);
+  document.addEventListener('change', (e) => { const t = e.target; if (t && t.classList && t.classList.contains('toggle')) Sound.ui(t.checked ? 'schalterAn' : 'schalterAus'); });
 })();

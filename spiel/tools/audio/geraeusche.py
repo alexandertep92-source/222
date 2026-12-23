@@ -624,12 +624,25 @@ def _schritt_gras(i, sw):
     return aus(s.x, 0.06)
 
 
-@klang('schritt', 7, -35.0, stimmen=2, rang=0, ton=0.06, pegel=1.5)
+@klang('schritt', 7, -31.0, stimmen=2, rang=0, ton=0.06, pegel=1.5)
 def schritt(i, r):
     return _schritt_gras(i, 'schritt')
 
 
-@klang('schrittW', 4, -31.0, stimmen=2, rang=0, ton=0.08, pegel=1.5)
+@klang('schrittS', 5, -30.5, stimmen=2, rang=0, ton=0.06, pegel=1.5)
+def schritt_schnee(i, r):
+    """Schritt im Schnee (Frostgipfel): Knirschen, darunter ein weicher Auftritt."""
+    s = Spur(0.26)
+    s.leg(probe(f'impact/footstep_snow_00{i}', 0, 0.2, r.uniform(0.95, 1.1), hp=250, weich=0.06), 0, -3)
+    for j in range(26):  # Schneekristalle brechen: viele winzige Knackser, erst dicht, dann vereinzelt
+        t = 0.004 + 0.13 * r.random() ** 1.5
+        c = r.uniform(1500, 3800)
+        s.leg(klick((i, 'schnee', j), c * 0.75, c * 1.5, r.uniform(0.0015, 0.004), 0.02), t, -8 - 7 * r.random() - 40 * t)
+    s.leg(fallton(0.09, 140, 75, 0.02, 0.012, 1.2, 0.2), 0, -8)
+    return aus(s.x, 0.06)
+
+
+@klang('schrittW', 4, -28.5, stimmen=2, rang=0, ton=0.08, pegel=1.5)
 def schritt_wasser(i, r):
     """Schritt im Teich: Platschen mit kleinen Tropfen."""
     s = Spur(0.36)
@@ -655,14 +668,14 @@ def landung(i, r):
     return aus(s.x, 0.1)
 
 
-@klang('herz', 1, -28.0, stimmen=1, rang=3, ton=0.0, pegel=0.0)
+@klang('herz', 1, -25.5, stimmen=1, rang=3, ton=0.0, pegel=0.0)
 def herz(i, r):
     """Wenig Leben: ein leiser Herzschlag (Bu-bumm). Obertöne machen ihn auch auf dem Handy hörbar."""
     s = Spur(0.6)
     for t, f, p in ((0.0, 92, 0), (0.2, 76, 1.5)):
-        s.leg(fallton(0.22, f * 1.8, f, 0.05, 0.02, 3.2, 0.8), t, p)
-        s.leg(band(fallton(0.16, f * 4.6, f * 3.0, 0.028, 0.015, 3.0, 0.8), 230, 800, 1), t, p - 3)
-        s.leg(probe('impact/impactPunch_medium_004', 0.004, 0.12, 0.85, hp=160, tp=900), t, p - 6)
+        s.leg(fallton(0.22, f * 1.8, f, 0.05, 0.02, 3.2, 0.8), t, p - 3)
+        s.leg(band(fallton(0.16, f * 5.4, f * 4.0, 0.034, 0.015, 3.0, 0.8), 280, 900, 1), t, p + 1)
+        s.leg(probe('impact/impactPunch_medium_004', 0.004, 0.12, 0.85, hp=220, tp=1100), t, p - 3)
     y = s.x - np.mean(s.x)
     return aus(hoch(y, 35), 0.1)
 
@@ -1140,7 +1153,7 @@ def kauf(i, r):
     return aus(s.x, 0.4)
 
 
-@klang('karte', 4, -25.0, paket='menue', stimmen=3, rang=3, ton=0.02, pegel=0.5)
+@klang('karte', 4, -25.0, paket='menue', stimmen=5, rang=3, ton=0.02, pegel=0.5)
 def karte(i, r):
     """Karte wird aufgedeckt: Papier schnalzt, Tonhöhe steigt von Karte zu Karte."""
     s = Spur(0.3)
@@ -1175,7 +1188,7 @@ def mischen(i, r):
     return aus(s.x, 0.1)
 
 
-@klang('serie', 1, -20.0, paket='menue', stimmen=1, rang=3, ton=0.0, pegel=0.0)
-def serie(i, r):
+@klang('probeton', 1, -20.0, paket='menue', stimmen=1, rang=3, ton=0.0, pegel=0.0)
+def probeton(i, r):
     """Regler in den Einstellungen: kurzer Probeton (hört man beim Ziehen des Geräusche-Reglers)."""
     return bonk(1, r)
