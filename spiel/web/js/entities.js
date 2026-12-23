@@ -1486,14 +1486,15 @@ function splash(x, z, n) {
   }
   if (n > 3) Effects.add('ring', x, z, { color: 0xe8f8ff, dur: 0.5, r0: 0.3, r1: 1.4, op: 0.6, ease: true, y: CONFIG.WATER_LEVEL - groundHeight(x, z) + 0.04 });
 }
-// Staub unter den Füßen beim Rennen/Sprinten und ein Staubring nach hartem Aufkommen.
-// Liest nur den Zustand der Spielfigur, ändert nichts an ihr.
+// Staub unter den Füßen beim Rennen/Sprinten und ein Staubring nach hartem Aufkommen (Farben der Karte:
+// Sand, Laub, Moorerde, Schnee – MAP_LOOKS.*.dust/ring). Liest nur den Zustand der Spielfigur, ändert nichts an ihr.
+const _dustDef = [0.77, 0.68, 0.5];
 function playerDustFx(dt) {
   const pl = G.player;
   if (!pl || dt <= 0) return;
   if (!pl.grounded) { Particles.inAir = true; Particles.airVy = Math.min(Particles.airVy, pl.vy); return; }
   if (Particles.inAir) {
-    if (Particles.airVy < -11 && !pl.wet) Effects.add('ring', pl.x, pl.z, { color: 0xeadfc4, dur: 0.35, r0: 0.4, r1: 1.9, op: 0.5, ease: true, y: 0.06 });
+    if (Particles.airVy < -11 && !pl.wet) Effects.add('ring', pl.x, pl.z, { color: W.look ? W.look.ring : 0xeadfc4, dur: 0.35, r0: 0.4, r1: 1.9, op: 0.5, ease: true, y: 0.06 });
     Particles.inAir = false; Particles.airVy = 0;
   }
   if (pl.wet) return;
@@ -1503,9 +1504,9 @@ function playerDustFx(dt) {
   if (Particles.dustT > 0) return;
   Particles.dustT = 0.14;
   const ux = dx / (sp * FX.dt), uz = dz / (sp * FX.dt), gh = groundHeight(pl.x, pl.z);
-  const side = Math.random() < 0.5 ? -0.18 : 0.18;
+  const side = Math.random() < 0.5 ? -0.18 : 0.18, dc = W.look ? W.look.dust : _dustDef;
   const p = _setParticle(_particle(), pl.x - ux * 0.35 + uz * side, gh + 0.12, pl.z - uz * 0.35 - ux * side,
-    -ux * 0.8 + rand(-0.3, 0.3), rand(0.4, 0.9), -uz * 0.8 + rand(-0.3, 0.3), rand(0.35, 0.5), rand(0.35, 0.5) * (sp > 11 ? 1.4 : 1), 0.77, 0.68, 0.5, 0);
+    -ux * 0.8 + rand(-0.3, 0.3), rand(0.4, 0.9), -uz * 0.8 + rand(-0.3, 0.3), rand(0.35, 0.5), rand(0.35, 0.5) * (sp > 11 ? 1.4 : 1), dc[0], dc[1], dc[2], 0);
   if (Particles.smoke.length < 380) Particles.smoke.push(p); else Particles.pool.push(p);
 }
 function updateParticles(dt) {

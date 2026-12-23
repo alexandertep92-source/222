@@ -2,11 +2,14 @@
 // Rumms! – Spielwelt: Gelände, Teiche, Gras, Bäume, Ruinen, Friedhöfe, Hindernisse, Truhen und Schreine.
 // Bäume, Felsen, Ruinen, Friedhöfe, Truhen und Wolken sind KayKit-Modelle (assets/props_world.js,
 // CC0, Kay Lousberg). Fehlt das Paket, baut die Welt dieselben Dinge aus einfachen Grundformen.
+// Vier Karten (Aussehen in MAP_LOOKS, maps.js): setMap(id) baut Gelände, Wasser und Deko um und stellt
+// Himmel, Licht, Nebel, Gras und Wetter auf die Karte ein.
 
 const W = {
   renderer: null, scene: null, camera: null,
   obstacles: [], obsGrid: null, obsCell: 8, obsN: 0,
   clouds: [], windMats: [],
+  map: null, look: null, mapMs: 0, // Karte (setMap), ihr Aussehen (MAP_LOOKS) und Dauer des letzten Umbaus (ms)
 };
 // Ende des Nebels (m): Was weiter weg ist, hat genau die Farbe des Horizonts und wird gar nicht gezeichnet
 const FOG_END = 185;
@@ -20,14 +23,118 @@ function initWorld(canvas) {
   GFX.dotTex = softDotTexture();
   GFX.puffTex = puffTexture();
   GFX.slashTex = slashTexture();
+  GFX.leafTex = leafTexture();
+  // Grundformen werden überall geteilt: beim Kartenwechsel nie freigeben
+  for (const k in GEO) GEO[k].userData.keep = true;
   setupLights(scene);
   W.sky = buildSkyDome(scene);
   buildClouds();
+  buildGrass();
+  buildWeather();
+  if (GFX.bloom) Post.init();
+  setMap(typeof mapId === 'function' ? mapId() : 'hills');
+  // Shader aller Karten vorab übersetzen (beim Kartenwechsel entsteht so kein neues Programm)
+  if (typeof Warmup !== 'undefined') Warmup.add(mapProgramProbe);
+}
+
+// ---------- Karten ----------
+// Baut die Welt auf die Karte id um. Nur außerhalb einer laufenden Runde (game.js: withMap, startRun).
+// Unbekannte Karte = Grüne Hügel; steht die Karte schon, passiert nichts. Alle Materialien bleiben dieselben
+// (nur andere Werte), darum entsteht beim Umbau kein neues Shader-Programm. Was nur zur alten Karte gehört
+// (Deko-Puffer, Orte, Wasser, Kontaktschatten), wird freigegeben; das Gelände wird an Ort und Stelle neu
+// berechnet. Danach sind W.obstacles neu gefüllt (W.baseObstacles = undefined) und das Raster gebaut.
+function setMap(id) {
+  if (!MAP_LOOKS[id]) id = 'hills';
+  if (W.map === id) return;
+  const t0 = performance.now();
+  clearMap();
+  W.map = id;
+  const L = W.look = MAP_LOOKS[id];
+  applyGround(L);
   buildTerrain();
+  applyLook(L);
   buildWater();
   buildDecorations();
-  buildGrass();
-  if (GFX.bloom) Post.init();
+  W.baseObstacles = undefined;
+  W.terrainShown = false; // im ersten Bild alle Geländestücke zeigen (hochladen), siehe updateTerrainCull
+  W.mapMs = Math.round(performance.now() - t0);
+}
+// Puffer einer Geometrie auf der Grafikkarte freigeben. Grundformen (GEO, userData.keep) nutzen auch Figuren
+// und Effekte: die bleiben. Requisiten aus dem Zwischenspeicher behalten ihre Daten und werden bei Bedarf neu
+// hochgeladen.
+function dropGeo(g) { if (g && !g.userData.keep) g.dispose(); }
+function clearMap() {
+  if (!W.map) return;
+  clearDeco();
+  if (W.water) { W.scene.remove(W.water); W.water.geometry.dispose(); W.water = null; }
+}
+function clearDeco() {
+  const S = W.scene;
+  for (const t of Deco.types) {
+    for (const m of [t.mesh, t.lodMesh, t.shadowMesh]) if (m) { S.remove(m); m.dispose(); }
+    dropGeo(t.geo);
+    if (t.lod) dropGeo(t.lod.geo);
+  }
+  for (const m of Deco.sites) { S.remove(m); dropGeo(m.geometry); }
+  for (const m of Deco.extra) { S.remove(m); m.traverse((o) => { if (o.geometry) dropGeo(o.geometry); }); }
+  for (const m of [Deco.blobMesh, Deco.poolMesh]) if (m) { S.remove(m); m.geometry.dispose(); m.dispose(); }
+  Deco.types.length = 0; Deco.sites.length = 0; Deco.extra.length = 0;
+  Deco.blobs.length = 0; Deco.glows.length = 0; Deco.pools.length = 0; Deco.spin.length = 0;
+  Deco.blobMesh = null; Deco.poolMesh = null; Deco.ranges = []; Deco.tileBox = null;
+  Deco.lastX = 1e9; Deco.lastZ = 1e9;
+  W.obstacles.length = 0; W.ruins = [];
+}
+// Bodenform und -farben der Karte (groundHeight in core.js, groundColor, Gras-Shader)
+function applyGround(L) {
+  const g = L.ground;
+  GROUND.own = g.own; GROUND.rim = g.rim; GROUND.peak = g.peak; GROUND.lake = g.lake || 0.3;
+  for (const k in L.colors) if (TC[k] && TC[k].isColor) TC[k].set(L.colors[k]);
+  TC.snowY = L.colors.snowY; TC.extra = L.colors.extra;
+  PATH.length = 0; PATH.push(...g.path);
+  if (g.own) _groundU.uG.value.set(g.own);
+  _groundU.uG.value[19] = GROUND.lake;
+  _groundU.uGR.value.set(g.own ? 1 : 0, g.rim, g.peak, g.pathB);
+  if (W.grass) {
+    const u = W.grass.material.uniforms;
+    u.uPath.value.set(g.path[0], g.path[1], g.path[2], g.path[3]); u.uPathC.value = g.path[4];
+  }
+}
+// Licht, Nebel, Himmel, Wolken, Wasser, Gras und Wetter der Karte (nur Werte, keine neuen Materialien)
+function applyLook(L) {
+  const S = W.scene, R = W.renderer;
+  S.fog.color.set(L.fog.color); S.fog.near = L.fog.near; S.fog.far = Math.min(L.fog.far, FOG_END);
+  GFX.fogColor.copy(S.fog.color);
+  R.toneMappingExposure = L.exposure;
+  R.setClearColor(L.clear);
+  // Sonne (im Moor das Mondlicht) und Himmelslicht; die Schattenkamera richtet sich nach der Sonne
+  GFX.sunDir.fromArray(L.sun.dir).normalize();
+  W.sun.color.set(L.sun.color); W.sun.intensity = L.sun.power;
+  W.hemi.color.set(L.hemi.sky); W.hemi.groundColor.set(L.hemi.ground); W.hemi.intensity = L.hemi.power;
+  updateShadowAxes();
+  if (!GFX.shadows) { W.sun.position.copy(GFX.sunDir).multiplyScalar(90); W.sun.target.position.set(0, 0, 0); }
+  const su = W.sky.material.uniforms, sk = L.sky;
+  su.top.value.set(sk.top); su.mid.value.set(sk.mid); su.bottom.value.set(sk.bottom); su.sunC.value.fromArray(sk.sun);
+  su.extra.value.set(sk.sunGlow, sk.moonGlow, sk.stars, 0);
+  if (sk.moon) su.moonDir.value.fromArray(sk.moon).normalize();
+  const cm = W.cloudMat;
+  cm.color.set(L.clouds.color); cm.emissive.set(L.clouds.emissive); cm.emissiveIntensity = L.clouds.glow;
+  const wu = waterMaterial().uniforms, wa = L.water;
+  wu.uShallow.value.fromArray(wa.shallow); wu.uDeep.value.fromArray(wa.deep); wu.uSkyC.value.fromArray(wa.sky);
+  wu.uSpec.value.fromArray(wa.spec); wu.uFoam.value.fromArray(wa.foam); wu.uWat.value.set(wa.alpha[0], wa.alpha[1], wa.ice);
+  // Eis liegt nur Zentimeter über dem Grund: leicht nach vorn versetzen, damit es nie flimmert
+  const wm = waterMaterial();
+  wm.polygonOffset = !!wa.ice; wm.polygonOffsetFactor = -1; wm.polygonOffsetUnits = -2;
+  if (W.grass) {
+    const u = W.grass.material.uniforms, gr = L.grass;
+    u.uBase0.value.fromArray(gr.base[0]); u.uBase1.value.fromArray(gr.base[1]);
+    u.uTip0.value.fromArray(gr.tip[0]); u.uTip1.value.fromArray(gr.tip[1]);
+    u.uLight.value = gr.light;
+    W.grass.geometry.instanceCount = Math.max(1, Math.round(W.grassCount * gr.density));
+  }
+  blobMaterial().uniforms.uColor.value.fromArray(L.blob);
+  W.terrainMat.userData.poolC.value.fromArray(L.pools && L.pools.player ? L.pools.player : [0, 0, 0]);
+  if (L.pools) poolMaterial().uniforms.uColor.value.fromArray(L.pools.color);
+  setupWeather(L.weather);
 }
 
 // ---------- Hilfen für Modelle aus Grundformen ----------
@@ -97,12 +204,15 @@ const Props = {
     out.setAttribute('color', new THREE.BufferAttribute(col, 3));
     out.setIndex(new THREE.BufferAttribute(idx, 1));
     out.computeBoundingBox(); out.computeBoundingSphere();
+    // Bleibt im Zwischenspeicher; beim Kartenwechsel werden nur die Puffer auf der Grafikkarte frei
+    // (dispose) und beim nächsten Gebrauch neu hochgeladen
     this.cache[id] = out;
     return out;
   },
   // Farbe umfärben (z. B. lila Gratistruhe): fn(hsl) ändert h/s/l des sRGB-Farbtons
   recolor(geo, fn) {
     const g = geo.clone(), c = g.attributes.color, col = new THREE.Color(), hsl = { h: 0, s: 0, l: 0 };
+    g.userData = {}; // clone() teilt sonst userData (keep) mit dem Original
     for (let i = 0; i < c.count; i++) {
       col.setRGB(c.getX(i), c.getY(i), c.getZ(i));
       col.getHSL(hsl);
@@ -165,10 +275,12 @@ class SiteBatch {
   }
 }
 
-// Wolken: KayKit-Wolken (je Art ein InstancedMesh) oder, ohne Modelle, Wolkenballen
+// Wolken: KayKit-Wolken (je Art ein InstancedMesh) oder, ohne Modelle, Wolkenballen.
+// Farbe und Leuchten stellt die Karte ein (applyLook).
 function buildClouds() {
   const cloudMat = mat({ color: 0xffffff, emissive: 0xc3d3e6, emissiveIntensity: 0.5, rough: 1, vertexColors: Props.ok() });
   cloudMat.fog = false;
+  W.cloudMat = cloudMat;
   const rng = mulberry32(77), puffs = [];
   W.cloudMeshes = [];
   let kinds = null;
@@ -258,40 +370,128 @@ function groundColor(x, y, z, ny, c) {
   if (n4 > 0.78 && inside) c.lerp(TC.dirtDark, smoothstep(0.78, 0.95, n4) * 0.7);
   const d = Math.hypot(x, z);
   if (d < 8) c.lerp(TC.dirt, 0.45 * smoothstep(8, 3, d));
-  // Trampelpfade mit dunklerem Rand
-  const path = Math.min(Math.abs(Math.sin(x * 0.035) * 30 - z), Math.abs(Math.cos(z * 0.029) * 38 + 12 - x));
+  // Trampelpfade mit dunklerem Rand (Verlauf je Karte, PATH)
+  const P = PATH, path = Math.min(Math.abs(Math.sin(x * P[0]) * P[1] - z), Math.abs(Math.cos(z * P[2]) * P[3] + P[4] - x));
   if (path < 3.4 && inside) {
     c.lerp(TC.grassShade, 0.35 * smoothstep(3.4, 2.4, path) * smoothstep(1.2, 2.2, path));
     c.lerp(TC.dirt, 0.8 * smoothstep(2.4, 0.8, path));
   }
+  if (TC.extra) groundExtra(x, y, z, ny, c, n3, inside, path);
   if (y < WL + 0.45) c.lerp(TC.sand, smoothstep(WL + 0.45, WL + 0.05, y));
   if (y < WL - 0.1) c.lerp(TC.lakeBed, smoothstep(WL - 0.1, WL - 0.8, y));
   c.lerp(TC.rock, smoothstep(0.86, 0.7, ny) * 0.9);
   const e = Math.max(Math.abs(x), Math.abs(z));
   c.lerp(TC.rock, smoothstep(CONFIG.MAP_HALF + 14, CONFIG.MAP_HALF + 26, e) * 0.6);
-  if (y > 15) c.lerp(TC.snow, smoothstep(15, 19, y));
+  const sy = TC.snowY;
+  if (y > sy) c.lerp(TC.snow, smoothstep(sy, sy + 4, y) * (TC.extra === 'frost' ? smoothstep(0.62, 0.8, ny) : 1));
   return c;
 }
+// Farben des Bodens; setMap stellt sie auf die Karte ein (MAP_LOOKS.*.colors)
 const TC = {
   grassDeep: new THREE.Color(0x3f8f34), grassMid: new THREE.Color(0x5cad3f), grassLight: new THREE.Color(0x92cc55),
   grassShade: new THREE.Color(0x2f7a32), grassSun: new THREE.Color(0xa6d65e), dirtDark: new THREE.Color(0x9a7448),
   meadow: new THREE.Color(0xb8cf5c), dirt: new THREE.Color(0xc59a62), sand: new THREE.Color(0xe2cf96),
   lakeBed: new THREE.Color(0x6f8a5a), rock: new THREE.Color(0x8f8a7e), snow: new THREE.Color(0xf4f7fb),
+  snowY: 15, extra: null,
+  leafA: new THREE.Color(0xbf5426), leafB: new THREE.Color(0xd99a35), bog: new THREE.Color(0x1f2a2b),
+  moss: new THREE.Color(0x58744f), iceBlue: new THREE.Color(0xa9c1da), drift: new THREE.Color(0xfbfdff),
 };
+// Trampelpfade: |sin(x·P0)·P1 − z| und |cos(z·P2)·P3 + P4 − x| (Grüne Hügel: wie bisher)
+const PATH = [0.035, 30, 0.029, 38, 12];
+// Was nur eine Karte hat: Laubteppich (Herbst), Heide und Moor am Wasser (Moor), Schneewehen und
+// bläuliche Mulden (Frost)
+function groundExtra(x, y, z, ny, c, n3, inside, path) {
+  const WL = CONFIG.WATER_LEVEL, ex = TC.extra;
+  if (ex === 'leaves') {
+    // Laub: rostrote Teppiche und goldene Flecken, auf Pfaden zertreten
+    const n5 = Math.sin(x * 0.21 + Math.sin(z * 0.17) * 2.3) * Math.sin(z * 0.23 + Math.cos(x * 0.13) * 1.9);
+    const onPath = smoothstep(1.2, 2.6, path);
+    if (n5 > 0.4) c.lerp(TC.leafA, smoothstep(0.4, 0.85, n5) * 0.6 * onPath);
+    else if (n5 < -0.55) c.lerp(TC.leafB, smoothstep(-0.55, -0.9, n5) * 0.5 * onPath);
+  } else if (ex === 'moor') {
+    // Moos auf Kuppen, dunkler Torf am Wasser
+    if (n3 < -0.2) c.lerp(TC.moss, smoothstep(-0.2, -0.8, n3) * 0.35);
+    if (y < WL + 1.4) c.lerp(TC.bog, smoothstep(WL + 1.4, WL + 0.2, y) * 0.65);
+  } else if (ex === 'frost') {
+    // Schneewehen hell, Mulden und Senken eisblau
+    const n6 = Math.sin(x * 0.12 + Math.sin(z * 0.09) * 2.6) * Math.sin(z * 0.14 - Math.cos(x * 0.07) * 1.8);
+    if (n6 > 0.5 && inside) c.lerp(TC.drift, smoothstep(0.5, 0.9, n6) * 0.6);
+    if (y < 0) c.lerp(TC.iceBlue, smoothstep(0, -3, y) * 0.45);
+  }
+}
 
 // Gelände in 7×7 Stücken zu je 32×32 Zellen (1,25 m) mit drei Auflösungen: in der Nähe der Kamera voll,
 // weiter weg nur jede zweite bzw. vierte Gitterlinie. Stücke außerhalb des Sichtfelds oder hinter dem
 // Nebel werden gar nicht gezeichnet. Jedes Stück hat am Rand eine „Schürze“ (senkrechter Streifen nach
 // unten), damit zwischen Stücken verschiedener Auflösung keine Ritzen aufgehen. Normalen kommen aus
 // Höhenunterschieden, darum gibt es an den Nähten keine Kanten.
+// Beim Kartenwechsel bleiben Stücke, Index-Puffer und Material dieselben: Höhen, Normalen und Farben
+// werden in die vorhandenen Puffer neu geschrieben (jede Höhe nur einmal berechnet, Normalen aus dem Feld).
+const Terrain = { hgt: null };
 function buildTerrain() {
   const half = CONFIG.WORLD_HALF, seg = 224, N = 7, cs = seg / N, n1 = cs + 1, cell = (half * 2) / seg;
   const SKIRT = 2.5, nv = n1 * n1 + 4 * n1;
-  const m = mat({ vertexColors: true, map: groundDetailTexture(), rough: 0.96 });
   const c = new THREE.Color(), e = cell;
   // Randpunkt t der Seite (0 Süd, 1 Nord, 2 West, 3 Ost) im Gitter und seine Kopie unten an der Schürze
   const edge = (side, t) => (side === 0 ? t : side === 1 ? cs * n1 + t : side === 2 ? t * n1 : t * n1 + cs);
   const skirt = (side, t) => n1 * n1 + side * n1 + t;
+  if (!W.terrainChunks) makeTerrainChunks(half, seg, N, cs, n1, cell, nv, edge, skirt);
+  // Höhen aller Gitterpunkte, mit einem Punkt Rand ringsum für die Normalen
+  const G = seg + 3, hgt = Terrain.hgt || (Terrain.hgt = new Float64Array(G * G));
+  for (let j = 0; j < G; j++) {
+    const z = -half + (j - 1) * cell;
+    for (let i = 0; i < G; i++) hgt[j * G + i] = groundHeight(-half + (i - 1) * cell, z);
+  }
+  for (const mesh of W.terrainChunks) {
+    const L = mesh.userData.lod, cx = L.cx, cz = L.cz, at = mesh.geometry.attributes;
+    const pos = at.position.array, nor = at.normal.array, col = at.color.array;
+    let yMin = 1e9, yMax = -1e9;
+    for (let j = 0; j <= cs; j++) {
+      for (let i = 0; i <= cs; i++) {
+        const gi = cx * cs + i, gj = cz * cs + j, k = j * n1 + i, h = (gj + 1) * G + gi + 1;
+        const x = -half + gi * cell, z = -half + gj * cell, y = hgt[h];
+        let nx = hgt[h - 1] - hgt[h + 1], ny = 2 * e, nz = hgt[h - G] - hgt[h + G];
+        const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+        pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
+        nor[k * 3] = nx; nor[k * 3 + 1] = ny; nor[k * 3 + 2] = nz;
+        groundColor(x, y, z, ny, c);
+        const gid = gj * (seg + 1) + gi; // Index im ganzen Feld: Farbrauschen läuft über die Nähte weiter
+        const v = 0.96 + (((Math.sin(gid * 12.9898) * 43758.5453) % 1) + 1) % 1 * 0.06;
+        col[k * 3] = c.r * v; col[k * 3 + 1] = c.g * v; col[k * 3 + 2] = c.b * v;
+        yMin = Math.min(yMin, y); yMax = Math.max(yMax, y);
+      }
+    }
+    // Schürze: Kopie der Randpunkte, tiefer gesetzt (gleiche Normale und Farbe wie der Rand)
+    for (let side = 0; side < 4; side++) {
+      for (let t = 0; t <= cs; t++) {
+        const from = edge(side, t), to = skirt(side, t);
+        for (let q = 0; q < 3; q++) { pos[to * 3 + q] = pos[from * 3 + q]; nor[to * 3 + q] = nor[from * 3 + q]; col[to * 3 + q] = col[from * 3 + q]; }
+        pos[to * 3 + 1] -= SKIRT;
+      }
+    }
+    at.position.needsUpdate = true; at.normal.needsUpdate = true; at.color.needsUpdate = true;
+    mesh.geometry.computeBoundingSphere();
+    L.box[1] = yMin - SKIRT; L.box[4] = yMax;
+  }
+}
+// Einmal: 7×7 Stücke mit Puffern, UV, gemeinsamen Index-Puffern und Material
+function makeTerrainChunks(half, seg, N, cs, n1, cell, nv, edge, skirt) {
+  const m = W.terrainMat = mat({ vertexColors: true, map: groundDetailTexture(), rough: 0.96 });
+  // Licht um die Spielfigur (Geistermoor: warmer Schein auf dem Boden, schmiegt sich an jeden Hang).
+  // uPool: Mitte und Halbmesser, uPoolC: Farbe mal Stärke (auf den anderen Karten 0 – gleiches Programm)
+  const pool = { value: new THREE.Vector4(0, -999, 0, 8) }, poolC = { value: new THREE.Vector3() };
+  m.userData.pool = pool; m.userData.poolC = poolC;
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uPool = pool; sh.uniforms.uPoolC = poolC;
+    sh.vertexShader = 'varying vec3 vGPos;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      vGPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
+    sh.fragmentShader = 'uniform vec4 uPool;\nuniform vec3 uPoolC;\nvarying vec3 vGPos;\n' + sh.fragmentShader.replace('#include <tonemapping_fragment>', `{
+        float pd = clamp(distance(vGPos, uPool.xyz) / uPool.w, 0.0, 1.0);
+        gl_FragColor.rgb += uPoolC * diffuseColor.rgb * (1.0 - pd) * (1.0 - pd);
+      }
+      #include <tonemapping_fragment>`);
+  };
+  m.customProgramCacheKey = () => 'ground';
   // Dreiecke je Auflösung (Schrittweite 1, 2, 4), für alle Stücke gleich
   const lodIndex = [1, 2, 4].map((st) => {
     const idx = [];
@@ -313,47 +513,29 @@ function buildTerrain() {
   W.terrainChunks = [];
   for (let cz = 0; cz < N; cz++) {
     for (let cx = 0; cx < N; cx++) {
-      const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3), uv = new Float32Array(nv * 2);
-      let yMin = 1e9, yMax = -1e9;
+      const uv = new Float32Array(nv * 2);
       for (let j = 0; j <= cs; j++) {
         for (let i = 0; i <= cs; i++) {
           const gi = cx * cs + i, gj = cz * cs + j, k = j * n1 + i;
-          const x = -half + gi * cell, z = -half + gj * cell, y = groundHeight(x, z);
-          let nx = groundHeight(x - e, z) - groundHeight(x + e, z), ny = 2 * e, nz = groundHeight(x, z - e) - groundHeight(x, z + e);
-          const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
-          pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
-          nor[k * 3] = nx; nor[k * 3 + 1] = ny; nor[k * 3 + 2] = nz;
           uv[k * 2] = gi / seg; uv[k * 2 + 1] = 1 - gj / seg;
-          groundColor(x, y, z, ny, c);
-          const gid = gj * (seg + 1) + gi; // Index im ganzen Feld: Farbrauschen läuft über die Nähte weiter
-          const v = 0.96 + (((Math.sin(gid * 12.9898) * 43758.5453) % 1) + 1) % 1 * 0.06;
-          col[k * 3] = c.r * v; col[k * 3 + 1] = c.g * v; col[k * 3 + 2] = c.b * v;
-          yMin = Math.min(yMin, y); yMax = Math.max(yMax, y);
         }
       }
-      // Schürze: Kopie der Randpunkte, tiefer gesetzt (gleiche Normale und Farbe wie der Rand)
       for (let side = 0; side < 4; side++) {
-        for (let t = 0; t <= cs; t++) {
-          const from = edge(side, t), to = skirt(side, t);
-          for (let q = 0; q < 3; q++) { pos[to * 3 + q] = pos[from * 3 + q]; nor[to * 3 + q] = nor[from * 3 + q]; col[to * 3 + q] = col[from * 3 + q]; }
-          pos[to * 3 + 1] -= SKIRT;
-          uv[to * 2] = uv[from * 2]; uv[to * 2 + 1] = uv[from * 2 + 1];
-        }
+        for (let t = 0; t <= cs; t++) { const from = edge(side, t), to = skirt(side, t); uv[to * 2] = uv[from * 2]; uv[to * 2 + 1] = uv[from * 2 + 1]; }
       }
       // Die Auflösung wechselt nur den Index (alle drei Index-Puffer teilen sich alle Stücke)
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-      geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(nv * 3), 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nv * 3), 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(nv * 3), 3));
       geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
       geo.setIndex(lodIndex[0]);
-      geo.computeBoundingSphere();
       const x0 = -half + cx * cs * cell, z0 = -half + cz * cs * cell;
       const mesh = new THREE.Mesh(geo, m);
       mesh.receiveShadow = GFX.shadows;
       mesh.matrixAutoUpdate = false;
       mesh.frustumCulled = false; // eigenes Culling in updateTerrainCull
-      mesh.userData.lod = { idx: lodIndex, level: 0, box: new Float32Array([x0, yMin - SKIRT, z0, x0 + cs * cell, yMax, z0 + cs * cell]) };
+      mesh.userData.lod = { idx: lodIndex, level: 0, cx, cz, box: new Float32Array([x0, 0, z0, x0 + cs * cell, 0, z0 + cs * cell]) };
       W.scene.add(mesh);
       W.terrainChunks.push(mesh);
     }
@@ -392,11 +574,14 @@ function buildWater() {
   const n = Math.ceil((H * 2) / cell);
   const pos = [], depth = [], idx = [];
   const vid = new Map();
+  // Zugefrorene Teiche sind nur wenige Zentimeter tief (man läuft auf dem Eis, siehe GROUND.lake); ihre
+  // Färbung folgt trotzdem der Tiefe, die sie als Wasser hätten
+  const dk = 0.3 / GROUND.lake;
   const vert = (i, j) => {
     const k = i * (n + 1) + j;
     if (vid.has(k)) return vid.get(k);
     const x = -H + i * cell, z = -H + j * cell;
-    pos.push(x, WL, z); depth.push(WL - groundHeight(x, z));
+    pos.push(x, WL, z); depth.push((WL - groundHeight(x, z)) * dk);
     vid.set(k, pos.length / 3 - 1);
     return pos.length / 3 - 1;
   };
@@ -414,9 +599,23 @@ function buildWater() {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('depth', new THREE.Float32BufferAttribute(depth, 1));
   geo.setIndex(idx);
-  const m = new THREE.ShaderMaterial({
+  const mesh = new THREE.Mesh(geo, waterMaterial());
+  mesh.renderOrder = 3;
+  W.scene.add(mesh);
+  W.water = mesh;
+}
+// Ein Wasser-Material für alle Karten (Farben als Uniforms, siehe MAP_LOOKS.*.water); uWat: Deckkraft am
+// Ufer und in der Tiefe, z = 1: zugefroren (Eis mit Rissen, Raureif am Ufer, ohne Wellen und Schaum)
+function waterMaterial() {
+  if (W.waterMat) return W.waterMat;
+  const v3 = (r, g, b) => ({ value: new THREE.Vector3(r, g, b) });
+  return (W.waterMat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, fog: true,
-    uniforms: Object.assign({}, THREE.UniformsLib.fog, { uTime: GFX.timeUniform, sunDir: { value: GFX.sunDir } }),
+    uniforms: Object.assign({}, THREE.UniformsLib.fog, {
+      uTime: GFX.timeUniform, sunDir: { value: GFX.sunDir },
+      uShallow: v3(0.12, 0.62, 0.62), uDeep: v3(0.02, 0.17, 0.34), uSkyC: v3(0.42, 0.66, 0.9),
+      uSpec: v3(1.0, 0.92, 0.75), uFoam: v3(0.95, 0.98, 1.0), uWat: v3(0.55, 0.9, 0),
+    }),
     vertexShader: `attribute float depth; varying float vDepth; varying vec3 vWorld;
       #include <fog_pars_vertex>
       void main(){ vDepth = depth; vec4 wp = modelMatrix * vec4(position, 1.0); vWorld = wp.xyz;
@@ -426,42 +625,62 @@ function buildWater() {
     // Tiefe färbt (türkis am Ufer, tiefblau in der Mitte), Fresnel spiegelt den Himmel,
     // Sonnenglitzern und ein wandernder Schaumsaum am Ufer. Auf Niedrig ohne Glitzer/zweite Welle.
     fragmentShader: `uniform float uTime; uniform vec3 sunDir; varying float vDepth; varying vec3 vWorld;
+      uniform vec3 uShallow; uniform vec3 uDeep; uniform vec3 uSkyC; uniform vec3 uSpec; uniform vec3 uFoam; uniform vec3 uWat;
       #include <fog_pars_fragment>
       void main(){
         float d = vDepth;
         if (d < -0.02) discard;
-        vec3 shallow = vec3(0.12, 0.62, 0.62), deep = vec3(0.02, 0.17, 0.34);
-        vec3 c = mix(shallow, deep, smoothstep(0.0, 1.3, d));
-        float w1 = sin(vWorld.x * 0.9 + uTime * 1.3) * sin(vWorld.z * 0.8 - uTime * 1.1);
-        float w2 = sin((vWorld.x + vWorld.z) * 1.7 + uTime * 2.1) * 0.5;
-        ${GFX.hq ? 'w2 += sin(vWorld.x * 3.1 - vWorld.z * 2.3 + uTime * 3.4) * 0.25;' : ''}
-        vec3 n = normalize(vec3((w1 + w2) * 0.09, 1.0, (w1 - w2) * 0.07));
         vec3 v = normalize(cameraPosition - vWorld);
-        float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
-        c = mix(c, vec3(0.42, 0.66, 0.9), fres * 0.55);
-        // Wellenkämme etwas heller
-        c += vec3(0.05, 0.08, 0.08) * smoothstep(0.35, 1.0, w1 + w2);
-        float spec = pow(max(dot(reflect(-sunDir, n), v), 0.0), 120.0);
-        c += vec3(1.0, 0.92, 0.75) * spec * 2.2;
-        ${GFX.hq ? `float glit = sin(vWorld.x * 7.3 + uTime * 2.9) * sin(vWorld.z * 6.1 - uTime * 2.3) * sin((vWorld.x - vWorld.z) * 4.7 + uTime * 1.7);
-        c += vec3(1.0, 0.97, 0.88) * smoothstep(0.82, 0.98, glit) * (0.35 + fres);` : ''}
-        // Schaum: dichter Saum direkt am Ufer und eine zweite, wandernde Linie dahinter
-        float wob = sin(uTime * 2.2 + vWorld.x * 2.1 + vWorld.z * 1.4);
-        float foam = smoothstep(0.16, 0.0, d) * (0.7 + 0.3 * wob);
-        float band = fract(d * 2.6 - uTime * 0.35);
-        foam = max(foam, smoothstep(0.1, 0.0, abs(band - 0.5) - 0.06) * smoothstep(0.55, 0.12, d) * (0.45 + 0.2 * wob));
-        c = mix(c, vec3(0.95, 0.98, 1.0), foam * 0.85);
-        float a = mix(0.55, 0.9, smoothstep(0.0, 0.9, d));
-        gl_FragColor = vec4(c, max(a, foam) * smoothstep(-0.02, 0.04, d));
+        vec3 c;
+        float a;
+        if (uWat.z > 0.5) {
+          // Eis: glatte Fläche, Schlieren, feine Risse, Glanz der Sonne und Raureif am Ufer
+          vec2 q = vWorld.xz;
+          c = mix(uShallow, uDeep, smoothstep(0.0, 1.4, d));
+          float n = sin(q.x * 0.9 + sin(q.y * 0.7) * 1.8) * sin(q.y * 1.1 + sin(q.x * 0.6) * 1.5);
+          c *= 0.94 + 0.08 * n;
+          float cr = abs(sin(q.x * 0.47 + sin(q.y * 0.39) * 2.3) * sin(q.y * 0.53 + sin(q.x * 0.31) * 1.9));
+          float cr2 = abs(sin(q.x * 1.31 - q.y * 0.87 + sin(q.y * 0.6) * 1.2));
+          c = mix(c, uFoam, smoothstep(0.035, 0.0, cr) * 0.6 + smoothstep(0.02, 0.0, cr2) * 0.25 * smoothstep(0.2, 0.8, d));
+          float fres = pow(1.0 - max(v.y, 0.0), 3.0);
+          c = mix(c, uSkyC, fres * 0.45);
+          float spec = pow(max(dot(reflect(-sunDir, vec3(0.0, 1.0, 0.0)), v), 0.0), 40.0);
+          c += uSpec * spec * 0.55;
+          ${GFX.hq ? `float glit = sin(q.x * 9.3) * sin(q.y * 8.1) * sin((q.x - q.y) * 5.7);
+          c += uSpec * smoothstep(0.9, 0.99, glit) * 0.6;` : ''}
+          float rime = smoothstep(0.3, 0.02, d);
+          c = mix(c, uFoam, rime * 0.85);
+          a = mix(uWat.x, uWat.y, smoothstep(0.0, 0.5, d));
+          a = max(a, rime) * smoothstep(-0.02, 0.04, d);
+        } else {
+          c = mix(uShallow, uDeep, smoothstep(0.0, 1.3, d));
+          float w1 = sin(vWorld.x * 0.9 + uTime * 1.3) * sin(vWorld.z * 0.8 - uTime * 1.1);
+          float w2 = sin((vWorld.x + vWorld.z) * 1.7 + uTime * 2.1) * 0.5;
+          ${GFX.hq ? 'w2 += sin(vWorld.x * 3.1 - vWorld.z * 2.3 + uTime * 3.4) * 0.25;' : ''}
+          vec3 n = normalize(vec3((w1 + w2) * 0.09, 1.0, (w1 - w2) * 0.07));
+          float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
+          c = mix(c, uSkyC, fres * 0.55);
+          // Wellenkämme etwas heller
+          c += vec3(0.05, 0.08, 0.08) * smoothstep(0.35, 1.0, w1 + w2);
+          float spec = pow(max(dot(reflect(-sunDir, n), v), 0.0), 120.0);
+          c += uSpec * spec * 2.2;
+          ${GFX.hq ? `float glit = sin(vWorld.x * 7.3 + uTime * 2.9) * sin(vWorld.z * 6.1 - uTime * 2.3) * sin((vWorld.x - vWorld.z) * 4.7 + uTime * 1.7);
+          c += (uSpec * 0.5 + vec3(0.5, 0.51, 0.505)) * smoothstep(0.82, 0.98, glit) * (0.35 + fres);` : ''}
+          // Schaum: dichter Saum direkt am Ufer und eine zweite, wandernde Linie dahinter
+          float wob = sin(uTime * 2.2 + vWorld.x * 2.1 + vWorld.z * 1.4);
+          float foam = smoothstep(0.16, 0.0, d) * (0.7 + 0.3 * wob);
+          float band = fract(d * 2.6 - uTime * 0.35);
+          foam = max(foam, smoothstep(0.1, 0.0, abs(band - 0.5) - 0.06) * smoothstep(0.55, 0.12, d) * (0.45 + 0.2 * wob));
+          c = mix(c, uFoam, foam * 0.85);
+          a = mix(uWat.x, uWat.y, smoothstep(0.0, 0.9, d));
+          a = max(a, foam) * smoothstep(-0.02, 0.04, d);
+        }
+        gl_FragColor = vec4(c, a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
-  });
-  const mesh = new THREE.Mesh(geo, m);
-  mesh.renderOrder = 3;
-  W.scene.add(mesh);
-  W.water = mesh;
+  }));
 }
 function inWater(x, z) { return groundHeight(x, z) < CONFIG.WATER_LEVEL - 0.05; }
 
@@ -494,34 +713,28 @@ function buildGrass() {
   geo.setAttribute('aAngle', new THREE.InstancedBufferAttribute(ang, 1));
   geo.setAttribute('aTint', new THREE.InstancedBufferAttribute(tint, 1));
   geo.instanceCount = count;
-  const glslGround = `
-    float groundH(vec2 p) {
-      float x = p.x, z = p.y;
-      float h = sin(x * 0.045) * cos(z * 0.05) * 2.4 + sin(x * 0.11 + 1.3) * sin(z * 0.09 + 0.7) * 1.1
-        + sin((x + z) * 0.024) * 1.6 + cos(x * 0.021 - z * 0.033) * 1.4;
-      h *= 0.25 + 0.75 * smoothstep(5.0, 26.0, length(p));
-      float e = max(abs(x), abs(z));
-      h += smoothstep(${(CONFIG.MAP_HALF - 2).toFixed(1)}, ${(CONFIG.MAP_HALF + 30).toFixed(1)}, e) * 20.0;
-      float wl = ${CONFIG.WATER_LEVEL.toFixed(2)};
-      if (h < wl) h = wl - (wl - h) * 0.3;
-      return h;
-    }`;
+  W.grassCount = count;
   const m = new THREE.ShaderMaterial({
     side: THREE.DoubleSide, fog: true,
-    uniforms: Object.assign({}, THREE.UniformsLib.fog, {
+    uniforms: Object.assign({}, THREE.UniformsLib.fog, groundUniforms(), {
       uTime: GFX.timeUniform, uCenter: { value: new THREE.Vector2() }, uPlayer: { value: new THREE.Vector3(0, -99, 0) },
       uSize: { value: size }, uLight: { value: 1.0 },
+      uPath: { value: new THREE.Vector4(0.035, 30, 0.029, 38) }, uPathC: { value: 12 },
+      uBase0: { value: new THREE.Vector3(0.035, 0.14, 0.02) }, uBase1: { value: new THREE.Vector3(0.06, 0.2, 0.025) },
+      uTip0: { value: new THREE.Vector3(0.15, 0.4, 0.05) }, uTip1: { value: new THREE.Vector3(0.28, 0.5, 0.07) },
     }),
     vertexShader: `uniform float uTime; uniform vec2 uCenter; uniform vec3 uPlayer; uniform float uSize;
+      uniform vec4 uPath; uniform float uPathC;
       attribute vec2 aOffset; attribute float aScale; attribute float aAngle; attribute float aTint;
       varying float vH; varying float vTint; varying float vShade;
       #include <fog_pars_vertex>
-      ${glslGround}
+      ${GLSL_GROUND}
       void main(){
         vec2 rel = mod(aOffset - uCenter + uSize * 0.5, uSize) - uSize * 0.5;
         vec2 wp = uCenter + rel;
         float fade = smoothstep(uSize * 0.5, uSize * 0.5 - 7.0, length(rel));
-        fade *= smoothstep(1.0, 2.6, abs(sin(wp.x * 0.035) * 30.0 - wp.y));
+        fade *= smoothstep(1.0, 2.6, abs(sin(wp.x * uPath.x) * uPath.y - wp.y));
+        if (uGR.w > 0.5) fade *= smoothstep(1.0, 2.6, abs(cos(wp.y * uPath.z) * uPath.w + uPathC - wp.x));
         fade *= smoothstep(6.0, 11.0, length(wp));
         float gh = groundH(wp);
         fade *= smoothstep(${(CONFIG.WATER_LEVEL + 0.1).toFixed(2)}, ${(CONFIG.WATER_LEVEL + 0.5).toFixed(2)}, gh);
@@ -543,11 +756,12 @@ function buildGrass() {
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
-    fragmentShader: `uniform float uLight; varying float vH; varying float vTint; varying float vShade;
+    fragmentShader: `uniform float uLight; uniform vec3 uBase0; uniform vec3 uBase1; uniform vec3 uTip0; uniform vec3 uTip1;
+      varying float vH; varying float vTint; varying float vShade;
       #include <fog_pars_fragment>
       void main(){
-        vec3 base = mix(vec3(0.035, 0.14, 0.02), vec3(0.06, 0.2, 0.025), vTint);
-        vec3 tip = mix(vec3(0.15, 0.4, 0.05), vec3(0.28, 0.5, 0.07), vTint);
+        vec3 base = mix(uBase0, uBase1, vTint);
+        vec3 tip = mix(uTip0, uTip1, vTint);
         vec3 c = mix(base, tip, smoothstep(0.0, 1.0, vH)) * uLight * vShade;
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
@@ -565,6 +779,168 @@ function updateGrass(x, z, py) {
   const u = W.grass.material.uniforms;
   u.uCenter.value.set(x, z);
   u.uPlayer.value.set(x, py, z);
+}
+// Bodenform im Shader (Gras, Glühwürmchen): dieselbe Rechnung wie groundHeight in core.js, die Werte der
+// Karte kommen als Uniforms (uG: eigene Wellen, [19] Tiefe der Teiche; uGR: x eigene Wellen an, y Randwall, z Gipfel,
+// w zweiter Pfad)
+const _groundU = { uG: { value: Float32Array.from({ length: 20 }, (_, i) => (i === 19 ? 0.3 : 0)) }, uGR: { value: new THREE.Vector4(0, 20, 0, 0) } };
+function groundUniforms() { return { uG: _groundU.uG, uGR: _groundU.uGR }; }
+const GLSL_GROUND = `
+  uniform float uG[20]; uniform vec4 uGR;
+  float groundH(vec2 p) {
+    float x = p.x, z = p.y;
+    float h = sin(x * 0.045) * cos(z * 0.05) * 2.4 + sin(x * 0.11 + 1.3) * sin(z * 0.09 + 0.7) * 1.1
+      + sin((x + z) * 0.024) * 1.6 + cos(x * 0.021 - z * 0.033) * 1.4;
+    float d = length(p);
+    h *= 0.25 + 0.75 * smoothstep(5.0, 26.0, d);
+    if (uGR.x > 0.5) {
+      float o = uG[0] * sin(x * uG[1] + uG[2]) * cos(z * uG[3] + uG[4]) + uG[5] * sin(x * uG[6] + uG[7]) * sin(z * uG[8] + uG[9])
+        + uG[10] * sin(x * uG[11] + z * uG[12] + uG[13]) + uG[14] * cos(x * uG[15] - z * uG[16] + uG[17]) + uG[18];
+      h += (o - h) * smoothstep(8.0, 24.0, d);
+    }
+    float e = max(abs(x), abs(z));
+    float rim = smoothstep(${(CONFIG.MAP_HALF - 2).toFixed(1)}, ${(CONFIG.MAP_HALF + 30).toFixed(1)}, e);
+    h += rim * uGR.y;
+    if (uGR.z > 0.0) {
+      float k = abs(sin(x * 0.083 + sin(z * 0.05) * 2.1)) * abs(sin(z * 0.091 + sin(x * 0.043) * 1.7));
+      h += rim * rim * uGR.z * (0.35 + 0.65 * sqrt(k));
+    }
+    float wl = ${CONFIG.WATER_LEVEL.toFixed(2)};
+    if (h < wl) h = wl - (wl - h) * uG[19];
+    return h;
+  }`;
+
+// ---------- Wetter: fallende Blätter (Herbst), Glühwürmchen (Moor), Schnee (Frost) ----------
+// Ein einziges THREE.Points für alle Karten (ein Draw Call, ein Programm). Jedes Teilchen hat feste
+// Zufallswerte; wohin es gerade fliegt, rechnet der Vertex-Shader aus der Zeit – je Bild wird nichts
+// hochgeladen. Die Teilchen füllen einen Kasten um den Fokus (Spielfigur bzw. Menümitte) und tauchen an
+// der anderen Seite wieder auf, wenn der Fokus weiterzieht. Art, Farben, Größe und Anzahl stellt die
+// Karte ein (setupWeather); Glühwürmchen leuchten additiv, Blätter und Schnee normal.
+const Weather = { points: null, mat: null, max: 0 };
+function buildWeather() {
+  const N = Weather.max = GFX.hq ? 120 : 64;
+  const g = new THREE.BufferGeometry();
+  const seed = new Float32Array(N * 4), rng = mulberry32(4242);
+  for (let i = 0; i < N * 4; i++) seed[i] = rng();
+  // position wird nicht gelesen (alles kommt aus aSeed), three.js braucht sie aber für die Anzahl
+  g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+  g.setAttribute('aSeed', new THREE.BufferAttribute(seed, 4));
+  const col = (h) => ({ value: new THREE.Color(h) });
+  const m = Weather.mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, fog: true,
+    uniforms: Object.assign({}, THREE.UniformsLib.fog, groundUniforms(), {
+      map: { value: GFX.dotTex }, uTime: GFX.timeUniform, uFocus: GFX.focusUniform, scale: { value: 300 },
+      uKind: { value: 0 }, uSize: { value: 0.2 }, uC0: col(0xffffff), uC1: col(0xffffff), uC2: col(0xffffff),
+    }),
+    vertexShader: `attribute vec4 aSeed; uniform float uTime; uniform vec3 uFocus; uniform float scale; uniform float uKind; uniform float uSize;
+      uniform vec3 uC0; uniform vec3 uC1; uniform vec3 uC2;
+      varying vec4 vCol; varying vec2 vRot;
+      #include <fog_pars_vertex>
+      ${GLSL_GROUND}
+      void main(){
+        float t = uTime, w = aSeed.w;
+        vec3 box = uKind > 1.5 && uKind < 2.5 ? vec3(44.0, 1.0, 44.0) : vec3(40.0, 16.0, 40.0);
+        vec3 p = aSeed.xyz * box;
+        float a = 1.0, spin = 0.0, flip = 1.0, size = uSize * (0.7 + 0.6 * fract(w * 7.13));
+        if (uKind < 1.5) {
+          // Blätter: fallen langsam, trudeln und treiben im Wind
+          p += vec3(sin(t * 0.7 + w * 20.0) * 1.6 + t * 1.1, -t * (0.9 + w * 0.8), cos(t * 0.53 + w * 13.0) * 1.3 + t * 0.35);
+          spin = t * (1.2 + w * 2.6) + w * 40.0; flip = cos(t * (1.7 + w * 2.5) + w * 30.0);
+        } else if (uKind < 2.5) {
+          // Glühwürmchen: ziehen langsame Schleifen knapp über dem Boden und blinken
+          p.xz += vec2(sin(t * 0.37 + w * 31.0), cos(t * 0.29 + w * 23.0)) * 2.6;
+          a = pow(0.5 + 0.5 * sin(t * (1.3 + w * 1.4) + w * 50.0), 3.0);
+        } else {
+          // Schnee: fällt gleichmäßig, leicht hin und her
+          p += vec3(sin(t * 0.8 + w * 25.0) * 0.7 + t * 0.45, -t * (1.3 + w * 0.9), cos(t * 0.65 + w * 19.0) * 0.6 + t * 0.2);
+        }
+        // um den Fokus einwickeln (waagerecht ganzer Kasten, senkrecht 30 % unter bis 70 % über dem Fokus)
+        vec3 rel = p - uFocus;
+        rel.xz = mod(rel.xz + box.xz * 0.5, box.xz) - box.xz * 0.5;
+        vec3 wp = uFocus + rel;
+        if (uKind > 1.5 && uKind < 2.5) {
+          wp.y = groundH(wp.xz) + 0.5 + aSeed.y * 2.4 + sin(t * 1.1 + w * 17.0) * 0.35;
+        } else {
+          rel.y = mod(rel.y + box.y * 0.3, box.y) - box.y * 0.3;
+          wp.y = uFocus.y + rel.y;
+          a *= smoothstep(-0.3, -0.2, rel.y / box.y) * smoothstep(0.7, 0.6, rel.y / box.y);
+        }
+        // am Kastenrand weich ein- und ausblenden
+        vec2 q = abs(rel.xz) / box.xz;
+        a *= smoothstep(0.5, 0.42, max(q.x, q.y));
+        float k = fract(w * 3.71);
+        vCol = vec4(k < 0.34 ? uC0 : k < 0.67 ? uC1 : uC2, a);
+        vRot = vec2(spin, flip);
+        vec4 mvPosition = viewMatrix * vec4(wp, 1.0);
+        float dz = max(-mvPosition.z, 0.3);
+        vCol.a *= smoothstep(0.6, 2.2, dz);
+        gl_PointSize = min(size * scale / dz, 96.0);
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `uniform sampler2D map; varying vec4 vCol; varying vec2 vRot;
+      #include <fog_pars_fragment>
+      void main(){
+        vec2 uv = gl_PointCoord - 0.5;
+        float c = cos(vRot.x), s = sin(vRot.x);
+        uv = vec2(c * uv.x - s * uv.y, s * uv.x + c * uv.y);
+        uv.x /= max(abs(vRot.y), 0.18); // Blatt kippt: wird schmaler
+        vec4 t = texture2D(map, uv + 0.5);
+        float a = vCol.a * t.a;
+        if (a < 0.02) discard;
+        gl_FragColor = vec4(vCol.rgb * (0.78 + 0.22 * abs(vRot.y)), a);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+  });
+  const pts = Weather.points = new THREE.Points(g, m);
+  pts.frustumCulled = false;
+  pts.renderOrder = 4;
+  pts.visible = false;
+  W.scene.add(pts);
+}
+function setupWeather(w) {
+  const m = Weather.mat, P = Weather.points;
+  if (!m) return;
+  P.visible = !!w;
+  if (!w) return;
+  const u = m.uniforms;
+  u.uKind.value = w.kind; u.uSize.value = w.size;
+  u.uC0.value.set(w.colors[0]); u.uC1.value.set(w.colors[1]); u.uC2.value.set(w.colors[2]);
+  u.map.value = w.kind === 1 ? GFX.leafTex : GFX.dotTex;
+  // Glühwürmchen leuchten (additiv); dieselbe Programm-Fassung, nur eine andere Mischung
+  m.blending = w.kind === 2 ? THREE.AdditiveBlending : THREE.NormalBlending;
+  P.geometry.setDrawRange(0, Math.min(Weather.max, Math.round(w.count * (GFX.hq ? 1 : 0.55))));
+}
+// Je Bild (aus updateSun): Bodennebel im Moor, Licht um die Spielfigur, Windmühlenflügel
+const _mist = { seed: null };
+function drawMapFx(x, z) {
+  const L = W.look;
+  if (!L) return;
+  const t = GFX.time;
+  if (FX.glow && Weather.mat && Weather.mat.uniforms.scale !== FX.glow.uniforms.scale) Weather.mat.uniforms.scale = FX.glow.uniforms.scale;
+  for (const s of Deco.spin) s.rotation.z = t * s.userData.speed;
+  if (L.pools && L.pools.player) W.terrainMat.userData.pool.value.set(x, groundHeight(x, z), z, 8.5);
+  const M = L.mist;
+  if (!M || !FX.soft) return;
+  // Nebelschwaden: feste Zufallswerte, langsam treibend, um den Fokus eingewickelt; um die Spielfigur
+  // und direkt vor der Kamera bleibt es klar
+  const n = GFX.hq ? M.count : Math.round(M.count * 0.6);
+  if (!_mist.seed) { const r = mulberry32(777); _mist.seed = Float32Array.from({ length: 96 * 3 }, () => r()); }
+  const S = _mist.seed, box = 46, cam = GFX.camPos, c = M.color;
+  for (let i = 0; i < n; i++) {
+    const sx = S[i * 3], sz = S[i * 3 + 1], sw = S[i * 3 + 2];
+    let rx = sx * box + t * (0.35 + sw * 0.3) - x, rz = sz * box + t * 0.12 * (sw - 0.5) - z;
+    rx = ((rx + box * 0.5) % box + box) % box - box * 0.5;
+    rz = ((rz + box * 0.5) % box + box) % box - box * 0.5;
+    const wx = x + rx, wz = z + rz, d = Math.hypot(rx, rz);
+    let a = M.alpha * smoothstep(5, 11, d) * smoothstep(box * 0.5, box * 0.38, Math.max(Math.abs(rx), Math.abs(rz)));
+    const wy = groundHeight(wx, wz) + 0.4 + sw * 0.6;
+    a *= smoothstep(4, 9, Math.hypot(wx - cam.x, wy - cam.y, wz - cam.z));
+    if (a < 0.01) continue;
+    FX.soft.add(wx, wy, wz, 6 + sw * 5, c[0], c[1], c[2], a * (0.75 + 0.25 * Math.sin(t * 0.4 + sw * 20)));
+  }
 }
 
 // ---------- Hindernisse ----------
@@ -627,7 +1003,10 @@ function obstacleFree(x, z, r) {
 // befüllt wird und nur im Schattenbild gezeichnet wird). Weiche Bodenschatten (Kontaktschatten)
 // liegen unter allen Bäumen, Felsen und Ruinen – auch auf „Niedrig“, wo es keine Schattenkarte gibt.
 const DECO_TILE = 20;
-const Deco = { types: [], lastX: 1e9, lastZ: 1e9, blobs: [], glows: [], sites: [], blobMesh: null, ranges: [], tileBox: null, nt: 0 };
+const Deco = {
+  types: [], lastX: 1e9, lastZ: 1e9, blobs: [], glows: [], sites: [], blobMesh: null, ranges: [], tileBox: null, nt: 0,
+  extra: [], spin: [], pools: [], poolMesh: null, // weitere Meshes der Karte (Mühlenflügel), drehende Flügel, Lichtkreise
+};
 // Reichweiten der Deko (m Abstand zur Kamera, waagerecht): klein (Blumen, Pilze, Schilf, Seerosen),
 // mittel (Büsche, Felsen, Stümpfe), weit (Bäume, Säulen): bis zum Ende des Nebels – dahinter hätten sie
 // ohnehin genau die Farbe des Horizonts.
@@ -643,18 +1022,25 @@ function decoMesh(geo, material, cap, shadow, reach, lod) {
   Deco.types.push(t);
   return t;
 }
+// Gibt das Exemplar zurück (oder nichts, wenn die Art voll ist); it.n (Normale): liegt schräg am Hang
 function decoAdd(t, x, y, z, ry, sx, sy, sz, color) {
-  if (t.count >= t.cap) return;
-  t.items.push({ x, y, z, ry, sx, sy, sz, c: color ? color.clone() : null });
+  if (t.count >= t.cap) return null;
+  const it = { x, y, z, ry, sx, sy, sz, c: color ? color.clone() : null, n: null };
+  t.items.push(it);
   t.count++;
+  return it;
 }
+// Jedes Exemplar bekommt eine Farbe (ohne eigene: weiß). So hat jede Deko-Art Instanzfarben und alle Arten
+// nutzen dieselbe Programm-Fassung – auf jeder Karte.
+const _white = new THREE.Color(1, 1, 1), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion();
 function decoFill(m, list) {
   const d = Instancer.dummy;
   list.forEach((it, i) => {
-    d.position.set(it.x, it.y, it.z); d.rotation.set(0, it.ry, 0); d.scale.set(it.sx, it.sy, it.sz);
+    d.position.set(it.x, it.y, it.z); d.scale.set(it.sx, it.sy, it.sz);
+    if (it.n) { _qa.setFromUnitVectors(_up, it.n); _qb.setFromAxisAngle(_up, it.ry); d.quaternion.multiplyQuaternions(_qa, _qb); } else d.rotation.set(0, it.ry, 0);
     d.updateMatrix();
     m.setMatrixAt(i, d.matrix);
-    if (it.c) m.setColorAt(i, it.c);
+    m.setColorAt(i, it.c || _white);
   });
   m.count = list.length;
   m.instanceMatrix.needsUpdate = true;
@@ -666,6 +1052,8 @@ function decoBlob(x, z, r, a) {
   Deco.blobs.push(x, z, r, a);
 }
 // Leuchtpunkt an einem festen Ort (Laterne, Kürbis), wird nahe beim Spieler jedes Bild gezeichnet
+// Lichtkreis auf dem Boden (additiv, Farbe der Karte): unter Fackeln, Laternen und Lagerfeuern
+function decoPool(x, z, r, a) { Deco.pools.push(x, z, r, a); }
 function decoGlow(x, y, z, size, color, a, flicker) {
   const c = new THREE.Color(color);
   Deco.glows.push({ x, y, z, size, r: c.r, g: c.g, b: c.b, a, flicker: flicker || 0, ph: Math.random() * 10 });
@@ -718,7 +1106,9 @@ function finalizeDeco() {
     if (t.lod) R.lodDist = Math.max(R.lodDist, t.lod.dist);
     R.types.push(t);
     if (t.shadow) {
-      const sm = new THREE.InstancedMesh(t.geo, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }), 140);
+      if (!Deco.casterMat) Deco.casterMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+      const sm = new THREE.InstancedMesh(t.geo, Deco.casterMat, 140);
+      sm.setColorAt(0, _white); // Instanzfarben von Anfang an: dieselbe Schatten-Fassung wie später
       sm.castShadow = true; sm.frustumCulled = false; sm.count = 0; sm.visible = false;
       W.scene.add(sm);
       t.shadowMesh = sm;
@@ -728,29 +1118,30 @@ function finalizeDeco() {
   // Hauptbild kommt (dabei sind sie unsichtbar), und zeichnet danach die Schattenkarte. Dieser Schalter
   // steht hinter ihnen in der Szene und wird beim Sammeln wie ein LOD „aktualisiert“ – genau dann macht er
   // sie sichtbar. Nach dem Bild (und vor jedem neuen) sind sie wieder unsichtbar.
-  if (GFX.shadows && !Deco.casterSwitch) {
-    const sw = new THREE.Object3D();
-    sw.isLOD = true; sw.autoUpdate = true;
-    sw.update = () => { for (const t of Deco.types) if (t.shadowMesh) t.shadowMesh.visible = t.shadowMesh.count > 0; };
-    W.scene.add(sw);
-    W.scene.onAfterRender = hideDecoCasters;
-    Deco.casterSwitch = sw;
+  // Nach einem Kartenwechsel kommen neue Kopien dazu: der Schalter wird dann wieder ans Ende gestellt.
+  if (GFX.shadows) {
+    if (!Deco.casterSwitch) {
+      const sw = new THREE.Object3D();
+      sw.isLOD = true; sw.autoUpdate = true;
+      sw.update = () => { for (const t of Deco.types) if (t.shadowMesh) t.shadowMesh.visible = t.shadowMesh.count > 0; };
+      W.scene.onAfterRender = hideDecoCasters;
+      Deco.casterSwitch = sw;
+    }
+    W.scene.remove(Deco.casterSwitch);
+    W.scene.add(Deco.casterSwitch);
   }
   buildBlobs();
 }
-function buildBlobs() {
-  const B = Deco.blobs, n = B.length / 4;
-  if (!n) return;
-  const geo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
-  const strength = new Float32Array(n);
-  geo.setAttribute('aStrength', new THREE.InstancedBufferAttribute(strength, 1));
-  // Kontaktschatten verschwinden weich vor der Reichweite von Büschen und Felsen (sonst lägen weit weg
-  // dunkle Flecken ohne Busch); unter Bäumen fällt das im Nebel nicht auf.
-  const fade = decoReach('mittel');
-  const m = new THREE.ShaderMaterial({
+// Kontaktschatten (dunkel, normal gemischt) und Lichtkreise unter Fackeln und Laternen (additiv) teilen sich
+// einen Shader: ein Programm, nur Farbe, Stärke, Reichweite und Mischung sind verschieden.
+function blobShader(amount, fade, additive) {
+  return new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, fog: true,
+    blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
-    uniforms: Object.assign({}, THREE.UniformsLib.fog, { uAmount: { value: GFX.shadows ? 0.42 : 0.6 }, uFade: { value: new THREE.Vector2(fade - 14, fade - 2) } }),
+    uniforms: Object.assign({}, THREE.UniformsLib.fog, {
+      uAmount: { value: amount }, uFade: { value: new THREE.Vector2(fade - 14, fade - 2) }, uColor: { value: new THREE.Vector3(0.06, 0.08, 0.04) },
+    }),
     vertexShader: `attribute float aStrength; uniform vec2 uFade; varying vec2 vUv; varying float vA;
       #include <fog_pars_vertex>
       void main(){
@@ -760,7 +1151,7 @@ function buildBlobs() {
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
-    fragmentShader: `uniform float uAmount; varying vec2 vUv; varying float vA;
+    fragmentShader: `uniform float uAmount; uniform vec3 uColor; varying vec2 vUv; varying float vA;
       #include <fog_pars_fragment>
       void main(){
         float d = dot(vUv, vUv);
@@ -768,9 +1159,24 @@ function buildBlobs() {
         #if defined(USE_FOG) && !defined(FOG_EXP2)
           a *= 1.0 - smoothstep(fogNear, fogFar, vFogDepth);
         #endif
-        gl_FragColor = vec4(0.06, 0.08, 0.04, a);
+        gl_FragColor = vec4(uColor, a);
       }`,
   });
+}
+// Kontaktschatten verschwinden weich vor der Reichweite von Büschen und Felsen (sonst lägen weit weg
+// dunkle Flecken ohne Busch); unter Bäumen fällt das im Nebel nicht auf.
+function blobMaterial() { return Deco.blobMat || (Deco.blobMat = blobShader(GFX.shadows ? 0.42 : 0.6, decoReach('mittel'), false)); }
+function poolMaterial() { return Deco.poolMat || (Deco.poolMat = blobShader(0.55, 96, true)); }
+function buildBlobs() {
+  if (Deco.blobs.length) Deco.blobMesh = blobMesh(Deco.blobs, blobMaterial(), 0.07, 1);
+  if (Deco.pools.length) Deco.poolMesh = blobMesh(Deco.pools, poolMaterial(), 0.1, 2);
+}
+// Flecken [x, z, Radius, Stärke, …] flach auf den Boden legen (nach der Hangneigung gekippt)
+function blobMesh(B, m, lift, order) {
+  const n = B.length / 4;
+  const geo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+  const strength = new Float32Array(n);
+  geo.setAttribute('aStrength', new THREE.InstancedBufferAttribute(strength, 1));
   const mesh = new THREE.InstancedMesh(geo, m, n);
   const mt = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3(), nrm = new THREE.Vector3();
   for (let i = 0; i < n; i++) {
@@ -778,15 +1184,15 @@ function buildBlobs() {
     const e = 0.6, hx = groundHeight(x + e, z) - groundHeight(x - e, z), hz = groundHeight(x, z + e) - groundHeight(x, z - e);
     nrm.set(-hx, 2 * e, -hz).normalize();
     q.setFromUnitVectors(_up, nrm);
-    mt.compose(p.set(x, groundHeight(x, z) + 0.07, z), q, s.set(r, 1, r));
+    mt.compose(p.set(x, groundHeight(x, z) + lift, z), q, s.set(r, 1, r));
     mesh.setMatrixAt(i, mt);
     strength[i] = B[i * 4 + 3];
   }
   mesh.instanceMatrix.needsUpdate = true;
   mesh.frustumCulled = false;
-  mesh.renderOrder = 1;
+  mesh.renderOrder = order;
   W.scene.add(mesh);
-  Deco.blobMesh = mesh;
+  return mesh;
 }
 // Je Bild: Fehlt einer Reichweite eine Kachel, die jetzt im Sichtfeld liegt, wird sie neu befüllt.
 function updateDecoCull() {
@@ -901,22 +1307,19 @@ function drawDecoGlows(x, z) {
   }
 }
 
+// Deko der gewählten Karte: Grüne Hügel mit ihren eigenen Erbauern, die übrigen Karten mit buildDecoMap
+// (gesteuert von MAP_LOOKS.*.deco). Ohne Paket (oder wenn es kaputt ist) aus Grundformen.
 function buildDecorations() {
+  const D = W.look && W.look.deco;
   if (Props.ok()) {
-    try { buildDecorationsProps(); return; } catch (e) {
+    try { if (D) buildDecoMap(D, true); else buildDecorationsProps(); return; } catch (e) {
       // Paket kaputt oder unvollständig: aufräumen und die Formen-Welt bauen
       console.warn('Welt-Modelle nicht nutzbar:', e && e.message);
-      for (const t of Deco.types) { if (t.mesh) W.scene.remove(t.mesh); if (t.shadowMesh) W.scene.remove(t.shadowMesh); }
-      for (const s of Deco.sites) W.scene.remove(s);
-      if (Deco.blobMesh) W.scene.remove(Deco.blobMesh);
-      if (Deco.casterSwitch) W.scene.remove(Deco.casterSwitch);
-      Deco.types.length = 0; Deco.sites.length = 0; Deco.blobs.length = 0; Deco.glows.length = 0; Deco.blobMesh = null;
-      Deco.ranges = []; Deco.casterSwitch = null;
-      W.obstacles.length = 0;
+      clearDeco();
       Props.broken = true;
     }
   }
-  buildDecorationsShapes();
+  if (D) buildDecoMap(D, false); else buildDecorationsShapes();
 }
 function buildDecorationsShapes() {
   const rng = mulberry32(1337);
@@ -1116,7 +1519,7 @@ function buildDecorationsProps() {
   // Je Windstärke ein Material (gleicher Shader für alle Requisiten, Farben aus den Vertex-Farben)
   // (gleiche Windstärke und Rauheit = gleiches Shader-Programm; die Reichweite ist nur ein Uniform)
   const nearR = decoReach('klein'), midR = decoReach('mittel');
-  const windMat = (amount, rough, far) => { const m = mat({ vertexColors: true, rough: rough || 0.9 }); addWind(m, amount, far); return m; };
+  const windMat = (amount, rough, far) => decoMat(amount, rough || 0.9, far);
   const still = windMat(0, 0.9, midR), stillNear = windMat(0, 0.9, nearR), treeMat = windMat(0.03, 0.85, decoReach('weit'));
   const bushMat = windMat(0.02, 0.85, midR), reedMat = windMat(0.1, 0.8, nearR);
   const P = (k, s, o) => Props.geo(k, s, o);
@@ -1398,6 +1801,852 @@ function buildDecorationsProps() {
 
   finalizeDeco();
   buildObstacleGrid();
+}
+
+// ---------- Deko der übrigen Karten (Herbstwald, Geistermoor, Frostgipfel) ----------
+// Ein Erbauer für alle drei, gesteuert von MAP_LOOKS.*.deco: zuerst die Orte (Höfe, Mühlen, Krypten,
+// Lager …, sie brauchen freie, flache Plätze), dann Bäume in Hainen, verstreut und am Waldrand, Stümpfe,
+// Büsche, Felsen, Kleinzeug am Boden und am Ufer. kk: KayKit-Modelle aus dem Paket, sonst dieselben Dinge
+// aus Grundformen (MAP_SHAPES). Alle Materialien kommen aus decoMat: dieselben Programme wie auf den Grünen
+// Hügeln (Windstärken 0 / 0,02 / 0,03 / 0,1).
+const _decoMats = {};
+function decoMat(amount, rough, far) {
+  const k = amount + '|' + rough + '|' + far;
+  if (_decoMats[k]) return _decoMats[k];
+  const m = mat({ vertexColors: true, rough });
+  addWind(m, amount, far);
+  return (_decoMats[k] = m);
+}
+
+// Umfärben für eine Karte (neue Geometrie). Laub: Grün wird Rot, Orange oder Gold; night: dunkle,
+// blaugrüne Tannen; snow/frost: Schnee auf allem, was nach oben zeigt (aus den Normalen).
+const _paintC = new THREE.Color(), _paintH = { h: 0, s: 0, l: 0 }, _snowC = new THREE.Color(0xf2f6fb);
+function paintGeo(geo, mode) {
+  const g = geo.clone();
+  g.userData = {};
+  const c = g.attributes.color, n = g.attributes.normal, S = THREE.SRGBColorSpace, hsl = _paintH, col = _paintC;
+  const hue = { red: 0.012, orange: 0.055, gold: 0.115 }[mode];
+  for (let i = 0; i < c.count; i++) {
+    col.setRGB(c.getX(i), c.getY(i), c.getZ(i));
+    col.getHSL(hsl, S);
+    const green = hsl.h > 0.17 && hsl.h < 0.52 && hsl.s > 0.18;
+    if (hue !== undefined) {
+      if (green) col.setHSL(hue + (hsl.l - 0.4) * 0.03, Math.min(1, hsl.s * 1.05 + 0.18), Math.min(0.62, hsl.l * 1.08 + 0.03), S);
+    } else if (mode === 'night') {
+      if (green) col.setHSL(0.46, hsl.s * 0.42, hsl.l * 0.72, S);
+      else col.multiplyScalar(0.8);
+    } else if (mode === 'dark') {
+      col.setHSL(hsl.h * 0.3 + 0.66 * 0.7, hsl.s * 0.5 + 0.06, hsl.l * 0.8, S);
+    } else if (mode === 'snow' || mode === 'frost') {
+      if (green) col.setHSL(0.43, hsl.s * 0.55, hsl.l * 0.78, S);
+      else col.setHSL(hsl.h, hsl.s * 0.7, Math.min(0.85, hsl.l * 1.02 + 0.04), S);
+      const up = smoothstep(mode === 'snow' ? 0.22 : 0.35, mode === 'snow' ? 0.6 : 0.75, n.getY(i));
+      if (up > 0) col.lerp(_snowC, up);
+    } else if (mode === 'pumpkinY') {
+      if (hsl.h < 0.1 && hsl.s > 0.4) col.setHSL(0.11, hsl.s, Math.min(0.7, hsl.l * 1.15), S);
+    } else if (mode === 'roofBrown' || mode === 'roofBlue') {
+      if ((hsl.h < 0.03 || hsl.h > 0.95) && hsl.s > 0.45) col.setHSL(mode === 'roofBrown' ? 0.05 : 0.6, hsl.s * (mode === 'roofBrown' ? 0.75 : 0.55), hsl.l * 0.85, S);
+    }
+    c.setXYZ(i, col.r, col.g, col.b);
+  }
+  return g;
+}
+
+// Ersatzformen für die Requisiten der neuen Karten (ohne Paket). Gleiche Ausmaße wie die KayKit-Modelle
+// bei der Größe ref; G(key, s) skaliert mit s / ref.
+const MAP_SHAPES = {
+  pine: [4.2, () => mergeParts([
+    { geo: GEO.cyl, color: 0x7a4f2a, pos: [0, 0.6, 0], scale: [0.4, 1.2, 0.4] },
+    { geo: GEO.cone, color: 0x2c7a3f, pos: [0, 1.9, 0], scale: [2.4, 2.0, 2.4] },
+    { geo: GEO.cone, color: 0x379048, pos: [0, 2.9, 0], scale: [1.9, 1.8, 1.9] },
+    { geo: GEO.cone, color: 0x45a556, pos: [0, 3.9, 0], scale: [1.3, 1.6, 1.3] }])],
+  pineRound: [4.0, () => mergeParts([
+    { geo: GEO.cyl, color: 0x86592f, pos: [0, 0.9, 0], scale: [0.45, 1.8, 0.45] },
+    { geo: GEO.ball, color: 0x4f9e3c, pos: [0, 2.6, 0], scale: [2.6, 2.3, 2.6] },
+    { geo: GEO.ball, color: 0x63b447, pos: [0.5, 3.3, 0.3], scale: [1.7, 1.5, 1.7] }])],
+  pineAutumn: [0.95, () => mergeParts([
+    { geo: GEO.cyl, color: 0x6b4226, pos: [0, 0.6, 0], scale: [0.45, 1.2, 0.45] },
+    { geo: GEO.cone, color: 0xc4521f, pos: [0, 1.9, 0], scale: [3.0, 1.9, 3.0] },
+    { geo: GEO.cone, color: 0xd86a26, pos: [0, 3.0, 0], scale: [2.3, 1.8, 2.3] },
+    { geo: GEO.cone, color: 0xe8843a, pos: [0, 4.1, 0], scale: [1.5, 1.7, 1.5] }])],
+  pineAutumnY: [1.15, () => mergeParts([
+    { geo: GEO.cyl, color: 0x6b4226, pos: [0, 0.5, 0], scale: [0.4, 1.0, 0.4] },
+    { geo: GEO.cone, color: 0xd99a2b, pos: [0, 1.7, 0], scale: [2.6, 1.8, 2.6] },
+    { geo: GEO.cone, color: 0xe9b640, pos: [0, 2.8, 0], scale: [1.8, 1.7, 1.8] }])],
+  deadTree: [1.05, () => deadTreeShape(4.8)], deadTreeB: [1.1, () => deadTreeShape(4.2)], deadTreeS: [1.25, () => deadTreeShape(3.2)],
+  stump: [3.2, () => mergeParts([{ geo: GEO.cyl, color: 0x8a5a33, pos: [0, 0.3, 0], scale: [0.5, 0.75, 0.5] }])],
+  rockA: [6, () => rockShape(1.1, 1.1)], rockB: [6, () => rockShape(1.4, 1.1)], rockC: [6, () => rockShape(0.9, 0.95)],
+  reed: [6, () => mergeParts([
+    { geo: GEO.cone, color: 0x5d8a3a, pos: [0, 0.6, 0], scale: [0.08, 1.2, 0.08] },
+    { geo: GEO.cone, color: 0x6e9a42, pos: [0.15, 0.5, 0.05], scale: [0.07, 1.0, 0.07], rot: [0, 0, -0.15] },
+    { geo: GEO.ball, color: 0x7a5232, pos: [0, 1.15, 0], scale: [0.07, 0.24, 0.07] }])],
+  lily: [5, () => mergeParts([{ geo: GEO.cyl, color: 0x4f9e3c, pos: [0, 0.02, 0], scale: [0.9, 0.04, 0.9] }])],
+  house: [7, () => mergeParts([
+    { geo: GEO.box, color: 0x8f8a80, pos: [0, 0.35, 0], scale: [5.4, 0.7, 5.8] },
+    { geo: GEO.box, color: 0xefe6d2, pos: [0, 2.0, 0], scale: [4.8, 2.6, 5.0] },
+    { geo: GEO.box, color: 0x7a4a2a, pos: [0, 1.4, 2.52], scale: [1.1, 1.8, 0.1] },
+    { geo: GEO.cone, color: 0xb8352a, pos: [0, 4.3, 0], scale: [6.6, 2.4, 6.6], rot: [0, Math.PI / 4, 0] },
+    { geo: GEO.box, color: 0x55524d, pos: [1.4, 5.0, -0.8], scale: [0.6, 1.6, 0.6] }])],
+  windmill: [7, () => mergeParts([
+    { geo: GEO.cyl, color: 0x8f8a80, pos: [0, 0.5, 0], scale: [5.2, 1.0, 5.2] },
+    { geo: GEO.cyl, color: 0xe8dfcc, pos: [0, 4.0, 0], scale: [3.6, 6.0, 3.6] },
+    { geo: GEO.cone, color: 0xb8352a, pos: [0, 8.4, 0], scale: [4.6, 2.8, 4.6] },
+    { geo: GEO.box, color: 0x7a4a2a, pos: [0, 1.6, 1.75], scale: [1.0, 1.8, 0.2] }])],
+  windmillFan: [7, () => mergeParts([
+    { geo: GEO.cyl, color: 0x6b4226, pos: [0, 0, 0], scale: [0.5, 0.4, 0.5], rot: [Math.PI / 2, 0, 0] },
+    { geo: GEO.box, color: 0xd8b77a, pos: [0, 2.2, 0], scale: [0.9, 4.0, 0.08] },
+    { geo: GEO.box, color: 0xd8b77a, pos: [0, -2.2, 0], scale: [0.9, 4.0, 0.08] },
+    { geo: GEO.box, color: 0xd8b77a, pos: [2.2, 0, 0], scale: [4.0, 0.9, 0.08] },
+    { geo: GEO.box, color: 0xd8b77a, pos: [-2.2, 0, 0], scale: [4.0, 0.9, 0.08] }])],
+  well: [3.6, () => mergeParts([
+    { geo: GEO.cyl, color: 0x9a958a, pos: [0, 0.5, 0], scale: [2.2, 1.0, 2.2] },
+    { geo: GEO.box, color: 0x7a4a2a, pos: [-0.9, 1.6, 0], scale: [0.2, 2.4, 0.2] },
+    { geo: GEO.box, color: 0x7a4a2a, pos: [0.9, 1.6, 0], scale: [0.2, 2.4, 0.2] },
+    { geo: GEO.cone, color: 0xd9a24a, pos: [0, 3.1, 0], scale: [2.8, 1.0, 2.2], rot: [0, Math.PI / 4, 0] }])],
+  // Holzzaun wie im Paket: läuft entlang z, steht bei x = −1
+  fenceWood: [1, () => mergeParts([
+    { geo: GEO.box, color: 0x8a5a33, pos: [-1, 0.3, 0], scale: [0.06, 0.08, 1.16] },
+    { geo: GEO.box, color: 0x8a5a33, pos: [-1, 0.15, 0], scale: [0.06, 0.08, 1.16] },
+    { geo: GEO.box, color: 0x6b4226, pos: [-1, 0.22, -0.55], scale: [0.08, 0.5, 0.08] },
+    { geo: GEO.box, color: 0x6b4226, pos: [-1, 0.22, 0.55], scale: [0.08, 0.5, 0.08] }])],
+  sack: [9, () => mergeParts([{ geo: GEO.ball, color: 0xd8c08a, pos: [0, 0.28, 0], scale: [0.8, 0.6, 0.7] }])],
+  lumber: [6, () => mergeParts([
+    { geo: GEO.cyl, color: 0x9a6236, pos: [0, 0.3, -0.35], scale: [0.6, 3.8, 0.6], rot: [0, 0, Math.PI / 2] },
+    { geo: GEO.cyl, color: 0x9a6236, pos: [0, 0.3, 0.35], scale: [0.6, 3.8, 0.6], rot: [0, 0, Math.PI / 2] },
+    { geo: GEO.cyl, color: 0xa86d3c, pos: [0, 0.85, 0], scale: [0.6, 3.6, 0.6], rot: [0, 0, Math.PI / 2] }])],
+  pumpkin: [0.8, () => mergeParts([
+    { geo: GEO.ball1, color: 0xe8742a, pos: [0, 0.3, 0], scale: [0.8, 0.55, 0.8] },
+    { geo: GEO.cyl, color: 0x5a7a2a, pos: [0, 0.62, 0], scale: [0.08, 0.16, 0.08] }])],
+  jack: [0.75, () => mergeParts([
+    { geo: GEO.ball1, color: 0xe8742a, pos: [0, 0.45, 0], scale: [1.1, 0.85, 1.1] },
+    { geo: GEO.box, color: 0xffc24a, pos: [0, 0.5, 0.5], scale: [0.5, 0.15, 0.1] },
+    { geo: GEO.cyl, color: 0x5a7a2a, pos: [0, 0.95, 0], scale: [0.1, 0.2, 0.1] }])],
+  lantern: [1, () => mergeParts([
+    { geo: GEO.cyl, color: 0x3d3a40, pos: [0, 1.6, 0], scale: [0.18, 3.2, 0.18] },
+    { geo: GEO.box, color: 0x3d3a40, pos: [0, 3.15, 0.5], scale: [0.1, 0.1, 1.0] },
+    { geo: GEO.box, color: 0xffb347, pos: [0, 2.75, 1.0], scale: [0.4, 0.5, 0.4] }])],
+  crypt: [1, () => mergeParts([
+    { geo: GEO.box, color: 0x77746f, pos: [0, 0.25, 0], scale: [6.0, 0.5, 8.0] },
+    { geo: GEO.box, color: 0x8d8a83, pos: [0, 2.8, -0.3], scale: [4.6, 4.6, 6.4] },
+    { geo: GEO.cone, color: 0xb0582c, pos: [0, 6.2, -0.3], scale: [6.4, 2.6, 8.2], rot: [0, Math.PI / 4, 0] },
+    { geo: GEO.box, color: 0x2a2630, pos: [0, 2.0, 2.92], scale: [1.6, 3.0, 0.2] }])],
+  graveB: [1, () => mergeParts([
+    { geo: GEO.box, color: 0x77746f, pos: [0, 0.1, 0], scale: [2.0, 0.2, 1.0] },
+    { geo: GEO.rbox, color: 0x9a968e, pos: [0, 1.1, 0], scale: [1.3, 1.9, 0.35] }])],
+  gravestone: [1, () => mergeParts([{ geo: GEO.rbox, color: 0x9a968e, pos: [0, 0.65, 0], scale: [0.9, 1.3, 0.3] }])],
+  grave: [0.95, () => mergeParts([
+    { geo: GEO.box, color: 0x6e5a44, pos: [0, 0.12, 0.4], scale: [1.0, 0.25, 1.8] },
+    { geo: GEO.rbox, color: 0x9a968e, pos: [0, 0.6, -0.55], scale: [0.9, 1.1, 0.25] }])],
+  cross: [1.05, () => mergeParts([
+    { geo: GEO.box, color: 0x6b4a33, pos: [0, 0.6, 0], scale: [0.16, 1.2, 0.16] },
+    { geo: GEO.box, color: 0x6b4a33, pos: [0, 0.85, 0], scale: [0.7, 0.14, 0.14] }])],
+  fence: [1, () => mergeParts([
+    { geo: GEO.box, color: 0x3b3838, pos: [0, 1.4, 0], scale: [4.0, 0.12, 0.12] },
+    { geo: GEO.box, color: 0x3b3838, pos: [0, 0.5, 0], scale: [4.0, 0.12, 0.12] },
+    { geo: GEO.box, color: 0x3b3838, pos: [-1, 0.95, 0], scale: [0.1, 1.9, 0.1] },
+    { geo: GEO.box, color: 0x3b3838, pos: [0, 0.95, 0], scale: [0.1, 1.9, 0.1] },
+    { geo: GEO.box, color: 0x3b3838, pos: [1, 0.95, 0], scale: [0.1, 1.9, 0.1] }])],
+  fencePost: [1, () => mergeParts([{ geo: GEO.box, color: 0x8d8a83, pos: [0, 1.0, 0], scale: [0.5, 2.0, 0.5] }])],
+  torch: [1.6, () => mergeParts([
+    { geo: GEO.cyl, color: 0x4a3524, pos: [0, 0.3, 0], scale: [0.12, 0.9, 0.12] },
+    { geo: GEO.cone, color: 0xffa23a, pos: [0, 0.95, 0], scale: [0.3, 0.5, 0.3] }])],
+  skull: [4.5, () => mergeParts([
+    { geo: GEO.ball1, color: 0xe8dcc0, pos: [0, 2.2, 0], scale: [3.8, 3.4, 3.8] },
+    { geo: GEO.ball, color: 0x2a2228, pos: [-0.75, 2.3, 1.6], scale: [0.9, 1.0, 0.5] },
+    { geo: GEO.ball, color: 0x2a2228, pos: [0.75, 2.3, 1.6], scale: [0.9, 1.0, 0.5] },
+    { geo: GEO.box, color: 0xe8dcc0, pos: [0, 0.6, 0.9], scale: [2.2, 1.0, 1.6] }])],
+  pillar: [1.15, () => mergeParts([
+    { geo: GEO.box, color: 0xb3ab9a, pos: [0, 0.3, 0], scale: [1.6, 0.6, 1.6] },
+    { geo: GEO.cyl, color: 0xddd5c3, pos: [0, 2.4, 0], scale: [1.05, 3.8, 1.05] },
+    { geo: GEO.box, color: 0xb3ab9a, pos: [0, 4.5, 0], scale: [1.5, 0.45, 1.5] }])],
+  pillarBroken: [2.0, () => mergeParts([
+    { geo: GEO.box, color: 0xb3ab9a, pos: [0, 0.3, 0], scale: [1.4, 0.6, 1.4] },
+    { geo: GEO.cyl, color: 0xddd5c3, pos: [0, 1.5, 0], scale: [0.95, 2.0, 0.95] }])],
+  arch: [1.1, () => mergeParts([
+    { geo: GEO.box, color: 0xb3ab9a, pos: [-1.85, 2.2, 0], scale: [0.9, 4.4, 0.9] },
+    { geo: GEO.box, color: 0xb3ab9a, pos: [1.85, 2.2, 0], scale: [0.9, 4.4, 0.9] },
+    { geo: GEO.box, color: 0xc4bcaa, pos: [0, 4.7, 0], scale: [4.7, 0.8, 1.0] }])],
+  crate: [0.8, () => mergeParts([{ geo: GEO.box, color: 0x9a6a3c, pos: [0, 0.6, 0], scale: [1.4, 1.2, 1.4] }])],
+  barrel: [0.95, () => mergeParts([{ geo: GEO.cyl, color: 0x8a5a33, pos: [0, 0.5, 0], scale: [0.9, 1.0, 0.9] }])],
+  candles: [1, () => mergeParts([
+    { geo: GEO.cyl, color: 0xf2ead8, pos: [0, 0.15, 0], scale: [0.12, 0.3, 0.12] },
+    { geo: GEO.cyl, color: 0xf2ead8, pos: [0.15, 0.1, 0.05], scale: [0.1, 0.2, 0.1] }])],
+};
+function deadTreeShape(h) {
+  return mergeParts([
+    { geo: GEO.cyl, color: 0x5a4636, pos: [0, h * 0.4, 0], scale: [0.35, h * 0.8, 0.35] },
+    { geo: GEO.cyl, color: 0x5a4636, pos: [0.5, h * 0.62, 0], scale: [0.16, h * 0.4, 0.16], rot: [0, 0, -0.7] },
+    { geo: GEO.cyl, color: 0x5a4636, pos: [-0.45, h * 0.72, 0.1], scale: [0.14, h * 0.32, 0.14], rot: [0.2, 0, 0.8] },
+    { geo: GEO.cyl, color: 0x5a4636, pos: [0.1, h * 0.86, -0.3], scale: [0.12, h * 0.26, 0.12], rot: [-0.6, 0, 0.2] },
+  ]);
+}
+function rockShape(w, h) {
+  return mergeParts([
+    { geo: GEO.dodeca, color: 0x9a958a, pos: [0, 0.35 * h, 0], scale: [2 * w, 1.5 * h, 1.8 * w] },
+    { geo: GEO.dodeca, color: 0x8a857a, pos: [0.6 * w, 0.2 * h, 0.4 * w], scale: [1.1 * w, 0.9 * h, 1.0 * w] },
+  ]);
+}
+const _shapeCache = {};
+// Geometrie eines Requisits in Spielgröße: aus dem Paket (kk) oder als Ersatzform
+function mapGeo(key, s, kk, opts) {
+  if (kk) return Props.geo(key, s, opts);
+  const id = key + '|' + s;
+  if (_shapeCache[id]) return _shapeCache[id];
+  const def = MAP_SHAPES[key];
+  if (!def) throw new Error('Ersatzform fehlt: ' + key);
+  const g = def[1]();
+  if (s !== def[0]) g.scale(s / def[0], s / def[0], s / def[0]);
+  g.computeBoundingBox(); g.computeBoundingSphere();
+  return (_shapeCache[id] = g);
+}
+
+function buildDecoMap(D, kk) {
+  const rng = mulberry32(D.seed);
+  const H = CONFIG.MAP_HALF, WL = CONFIG.WATER_LEVEL, gh = groundHeight;
+  const dry = (x, z, m = 0.35) => gh(x, z) > WL + m;
+  const free = (x, z, r) => Math.hypot(x, z) > 14 && obstacleFree(x, z, r) && dry(x, z);
+  const tint = new THREE.Color();
+  const jitter = (base) => tint.setRGB(base * (0.88 + rng() * 0.24), base * (0.9 + rng() * 0.2), base * (0.88 + rng() * 0.24));
+  const nearR = decoReach('klein'), midR = decoReach('mittel'), farR = decoReach('weit');
+  const painted = new Map();
+  const C = {
+    D, kk, rng, H, WL, gh, dry, free, jitter, nearR, midR, farR, map: W.map,
+    still: decoMat(0, 0.9, midR), stillNear: decoMat(0, 0.9, nearR), stillFar: decoMat(0, 0.9, farR),
+    treeMat: decoMat(0.03, 0.85, farR), bushMat: decoMat(0.02, 0.85, midR), reedMat: decoMat(0.1, 0.8, nearR),
+    G: (key, s, opts) => mapGeo(key, s, kk, opts),
+    // dieselbe Umfärbung nur einmal je Umbau
+    paint(geo, mode) {
+      if (!mode) return geo;
+      const id = geo.uuid + mode;
+      if (!painted.has(id)) painted.set(id, paintGeo(geo, mode));
+      return painted.get(id);
+    },
+    sites: [],
+    bumpy(x, z, r) {
+      let lo = 1e9, hi = -1e9;
+      for (let a = 0; a < 8; a++) { const y = gh(x + Math.cos((a / 8) * TAU) * r, z + Math.sin((a / 8) * TAU) * r); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+      return hi - lo;
+    },
+    // Platz für einen Ort: trocken, flach genug, Abstand zu anderen Orten; near: in der Nähe dieses Punkts
+    spot(minD, rad, maxBump, near) {
+      for (let tries = 0; tries < (near ? 260 : 160); tries++) {
+        let x, z;
+        if (near) { const a = rng() * TAU, d = Math.sqrt(tries / 260) * 16; x = near[0] + Math.cos(a) * d; z = near[1] + Math.sin(a) * d; }
+        else { x = (rng() * 2 - 1) * (H - 18); z = (rng() * 2 - 1) * (H - 18); }
+        if (Math.hypot(x, z) > 26 && dry(x, z, 1) && dry(x, z, 0.6) && C.bumpy(x, z, rad) < maxBump && obstacleFree(x, z, rad * 0.6)
+          && C.sites.every((s) => Math.hypot(s.x - x, s.z - z) > minD + s.r)) return [x, z];
+      }
+      return null;
+    },
+    claim(x, z, r, kind) { C.sites.push({ x, z, r, kind }); addObstacle(x, z, r, -1); },
+    // tiefster Boden unter einer Grundfläche (Halbmesser r): Gebäude stehen nie in der Luft
+    low(x, z, r) {
+      let y = gh(x, z);
+      for (let a = 0; a < 8; a++) y = Math.min(y, gh(x + Math.cos((a / 8) * TAU) * r, z + Math.sin((a / 8) * TAU) * r));
+      return y;
+    },
+    // Fackel auf einem Holzpfahl (eine Geometrie je Umbau)
+    torch() {
+      if (C._torch) return C._torch;
+      const B = new SiteBatch();
+      B.add(mergeParts([
+        { geo: GEO.cyl, color: 0x4a3524, pos: [0, 0.95, 0], scale: [0.16, 1.9, 0.16] },
+        { geo: GEO.cyl, color: 0x3a2a1e, pos: [0, 0.05, 0], scale: [0.3, 0.12, 0.3] },
+      ]), 0, 0, 0, 0, 1);
+      B.add(C.G('torch', 1.6), 0, 1.75, 0, 0, 1);
+      return (C._torch = B.geometry());
+    },
+    // Teil in einen Ort setzen (Höhe vom Boden, dy darunter)
+    put(B, geo, x, z, ry, s, t, dy) { B.add(geo, x, gh(x, z) - (dy === undefined ? 0.05 : dy), z, ry, s, t); },
+    glow(x, y, z, size, color, a, flicker) { decoGlow(x, y, z, size, color, a, flicker); },
+  };
+  // Orte: zuerst der Ort fürs Titelbild (D.hero, fester Platz im Blick der Menükamera) mit freier Sicht
+  // dorthin, dann die übrigen
+  if (D.hero) {
+    const h = D.hero;
+    MAP_SITES[h.kind](C, 1, [h.x, h.z], h.ry);
+    const s = C.sites[C.sites.length - 1], hx = s ? s.x : h.x, hz = s ? s.z : h.z, len = Math.hypot(hx, hz);
+    for (let d = 15; d < len - (s ? s.r : 8); d += 5) addObstacle((hx / len) * d, (hz / len) * d, 3 + d * 0.06, -1);
+  }
+  for (const kind in D.sites) MAP_SITES[kind](C, D.sites[kind] - (D.hero && D.hero.kind === kind ? 1 : 0));
+  // --- Bäume ---
+  const sumW = D.trees.reduce((a, t) => a + t.w, 0), total = D.groves * (D.grovePer[0] + D.grovePer[1]) / 2 + D.scatter + D.border;
+  const kinds = D.trees.map((t) => {
+    const geo = C.paint(C.G(t.key, t.s), t.paint);
+    const dead = t.key.startsWith('deadTree');
+    return { t: decoMesh(geo, C.treeMat, Math.ceil((total * t.w) / sumW * 1.5) + 20, true), w: t.w, dead, r: dead ? 0.4 : 0.42 };
+  });
+  const pickKind = (list) => {
+    let r = rng() * list.reduce((a, k) => a + k.w, 0);
+    for (const k of list) { r -= k.w; if (r <= 0) return k; }
+    return list[list.length - 1];
+  };
+  const placeTree = (x, z, collide, k) => {
+    const s = 0.8 + rng() * 0.6, y = gh(x, z) - 0.08;
+    decoAdd(k.t, x, y, z, rng() * TAU, s, s * (0.9 + rng() * 0.3), s, jitter(1));
+    if (collide) { addObstacle(x, z, k.r * s + 0.15, 99); decoBlob(x, z, (k.dead ? 1.2 : 1.6) * s, 0.75); }
+  };
+  for (let k = 0; k < D.groves; k++) {
+    const cx = (rng() * 2 - 1) * (H - 10), cz = (rng() * 2 - 1) * (H - 10);
+    if (Math.hypot(cx, cz) < 28) continue;
+    // ein Hain besteht meist aus einer Art, mit ein paar anderen dazwischen
+    const main = pickKind(kinds), n = D.grovePer[0] + Math.floor(rng() * (D.grovePer[1] - D.grovePer[0] + 1));
+    for (let i = 0; i < n; i++) {
+      const x = cx + (rng() * 2 - 1) * 9, z = cz + (rng() * 2 - 1) * 9;
+      if (Math.abs(x) < H - 3 && Math.abs(z) < H - 3 && free(x, z, 2.2)) placeTree(x, z, true, rng() < 0.75 ? main : pickKind(kinds));
+    }
+  }
+  for (let i = 0; i < D.scatter; i++) {
+    const x = (rng() * 2 - 1) * (H - 4), z = (rng() * 2 - 1) * (H - 4);
+    if (free(x, z, 3)) placeTree(x, z, true, pickKind(kinds));
+  }
+  const borderKinds = D.borderMix.map((i) => kinds[i]).filter(Boolean);
+  for (let i = 0; i < D.border; i++) {
+    const side = Math.floor(rng() * 4), t = (rng() * 2 - 1) * (CONFIG.WORLD_HALF - 6);
+    const off = H + 6 + rng() * 26;
+    const x = side === 0 ? off : side === 1 ? -off : t, z = side === 2 ? off : side === 3 ? -off : t;
+    const y = gh(x, z);
+    if (y < (W.map === 'frost' ? 24 : 14) && y > WL + 0.3) placeTree(x, z, false, borderKinds[Math.floor(rng() * borderKinds.length)]);
+  }
+  // --- Baumstümpfe ---
+  const snowy = W.map === 'frost';
+  const stumps = decoMesh(C.paint(C.G('stump', 3.2), snowy ? 'snow' : null), C.still, D.stumps + 4, false, midR);
+  for (let i = 0; i < 400 && stumps.count < D.stumps; i++) {
+    const x = (rng() * 2 - 1) * (H - 4), z = (rng() * 2 - 1) * (H - 4);
+    if (!free(x, z, 1.5)) continue;
+    const s = 0.7 + rng() * 0.5;
+    decoAdd(stumps, x, gh(x, z) - 0.1, z, rng() * TAU, s, s * (0.6 + rng() * 0.5), s, jitter(1));
+    addObstacle(x, z, 0.3 * s, 0.8 * s); decoBlob(x, z, 0.6 * s, 0.6);
+  }
+  // --- Büsche: Kugelhaufen in den Farben der Karte (Frost: verschneit) ---
+  const bc = D.bushes.colors;
+  const bushOf = (lobe) => mergeParts([
+    { geo: lobe, color: bc[0], pos: [0, 0.42, 0], scale: [1.5, 1.05, 1.35] },
+    { geo: lobe, color: bc[1], pos: [0.5, 0.62, 0.18], scale: [0.95, 0.85, 0.95], rot: [0, 0.7, 0] },
+    { geo: lobe, color: bc[2], pos: [-0.48, 0.42, -0.25], scale: [0.95, 0.75, 0.85], rot: [0, 1.9, 0] },
+    { geo: lobe, color: bc[3], pos: [0.05, 0.82, -0.05], scale: [0.7, 0.55, 0.7], rot: [0, 0.4, 0] },
+  ]);
+  const lobe = new THREE.SphereGeometry(0.5, 7, 4), lobeLow = new THREE.SphereGeometry(0.5, 5, 3);
+  let bushGeo = bushOf(lobe), bushLow = bushOf(lobeLow);
+  lobe.dispose(); lobeLow.dispose();
+  if (D.bushes.snow) {
+    const a = paintGeo(bushGeo, 'snow'), b = paintGeo(bushLow, 'snow');
+    bushGeo.dispose(); bushLow.dispose(); bushGeo = a; bushLow = b;
+  }
+  const bushes = decoMesh(bushGeo, C.bushMat, D.bushes.n + 20, true, midR, { geo: bushLow, dist: GFX.hq ? 40 : 30 });
+  for (let i = 0; i < D.bushes.n * 2 && bushes.count < D.bushes.n; i++) {
+    const x = (rng() * 2 - 1) * (H - 3), z = (rng() * 2 - 1) * (H - 3);
+    if (!free(x, z, 1.2)) continue;
+    const s = 0.7 + rng() * 0.7;
+    decoAdd(bushes, x, gh(x, z) - 0.1, z, rng() * TAU, s, s * (0.8 + rng() * 0.4), s, jitter(1));
+    decoBlob(x, z, 1.0 * s, 0.55);
+  }
+  // --- Felsen (kleine kann man überspringen) ---
+  const rockPaint = snowy ? 'frost' : W.map === 'moor' ? 'dark' : null;
+  const rockKinds = [
+    { t: decoMesh(C.paint(C.G('rockA', 6), rockPaint), C.still, Math.ceil(D.rocks * 0.45) + 4, true, midR), r: 0.9, h: 1.15 },
+    { t: decoMesh(C.paint(C.G('rockB', 6), rockPaint), C.still, Math.ceil(D.rocks * 0.35) + 4, true, midR), r: 1.15, h: 1.15 },
+    { t: decoMesh(C.paint(C.G('rockC', 6), rockPaint), C.still, Math.ceil(D.rocks * 0.35) + 4, true, midR), r: 0.8, h: 0.95 },
+  ];
+  let rocks = 0;
+  for (let i = 0; i < D.rocks * 6 && rocks < D.rocks; i++) {
+    const x = (rng() * 2 - 1) * (H - 4), z = (rng() * 2 - 1) * (H - 4);
+    const s = 0.5 + rng() * rng() * (snowy ? 2.2 : 1.6);
+    if (!free(x, z, s + 1.5)) continue;
+    const kind = rockKinds[rocks % 3];
+    decoAdd(kind.t, x, gh(x, z) - 0.12 * s, z, rng() * TAU, s, s * (0.85 + rng() * 0.3), s, jitter(1));
+    addObstacle(x, z, kind.r * s, kind.h * s);
+    decoBlob(x, z, kind.r * s * 1.5, 0.75);
+    rocks++;
+  }
+  // --- Kleinzeug: Blumen, Pilze (im Moor leuchtend), Laub ---
+  if (D.flowers) {
+    const flowerGeo = mergeParts([
+      { geo: GEO.cone, color: 0x6f7a2c, pos: [0, 0.2, 0], scale: [0.06, 0.4, 0.06] },
+      { geo: GEO.ball, color: 0xffffff, pos: [0, 0.45, 0], scale: [0.32, 0.12, 0.32], flat: true },
+      { geo: GEO.ball, color: 0xffd23f, pos: [0, 0.5, 0], scale: [0.13, 0.1, 0.13], flat: true },
+    ]);
+    const flowers = decoMesh(flowerGeo, C.stillNear, D.flowers.n * 4 + 8, false, nearR);
+    const fcols = D.flowers.colors.map((h) => new THREE.Color(h));
+    for (let i = 0; i < D.flowers.n; i++) {
+      const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
+      if (!dry(cx, cz, 0.5) || !obstacleFree(cx, cz, 1)) continue;
+      const col = fcols[Math.floor(rng() * fcols.length)];
+      for (let k = 0; k < 4; k++) {
+        const x = cx + (rng() - 0.5) * 3, z = cz + (rng() - 0.5) * 3;
+        decoAdd(flowers, x, gh(x, z), z, rng() * TAU, 1, 0.8 + rng() * 0.5, 1, col);
+      }
+    }
+  }
+  if (D.shrooms) {
+    const glowing = !!D.glowShrooms;
+    const capCols = glowing ? [0x63f0ff, 0xb98cff, 0x8dffb0] : [0xe2453f, 0xc98a4a, 0xe2453f];
+    const shroomGeo = mergeParts([
+      { geo: GEO.cyl12, color: glowing ? 0xcfd8e6 : 0xf3ead2, pos: [0, 0.18, 0], scale: [0.14, 0.36, 0.14] },
+      { geo: GEO.ball1, color: 0xffffff, pos: [0, 0.38, 0], scale: [0.42, 0.26, 0.42], flat: true },
+      { geo: GEO.ball, color: glowing ? 0xe6fbff : 0xffffff, pos: [0.1, 0.48, 0.08], scale: [0.08, 0.05, 0.08] },
+    ]);
+    const shrooms = decoMesh(shroomGeo, C.stillNear, D.shrooms * 3 + 8, false, nearR);
+    const cc = capCols.map((h) => new THREE.Color(h));
+    for (let i = 0; i < D.shrooms; i++) {
+      const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
+      if (!dry(cx, cz) || !obstacleFree(cx, cz, 0.8)) continue;
+      const col = cc[Math.floor(rng() * cc.length)], n = 2 + Math.floor(rng() * 2);
+      for (let k = 0; k < n; k++) {
+        const x = cx + (rng() - 0.5) * 1.6, z = cz + (rng() - 0.5) * 1.6, s = 0.7 + rng() * 0.8;
+        decoAdd(shrooms, x, gh(x, z), z, rng() * TAU, s, s, s, col);
+      }
+      if (glowing && i % 2 === 0) decoGlow(cx, gh(cx, cz) + 0.45, cz, 1.5, col.getHex(), 0.4, 0.15);
+    }
+  }
+  if (D.litter) {
+    // Laubhaufen: ein paar flache Blätter, schräg am Hang liegend
+    const lp = [];
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * TAU + (i % 2) * 0.4, d = 0.15 + (i % 3) * 0.28;
+      lp.push({ geo: GEO.ball, color: 0xffffff, pos: [Math.cos(a) * d, 0.03, Math.sin(a) * d], scale: [0.34, 0.04, 0.2], rot: [0, a * 1.7, 0] });
+    }
+    const litter = decoMesh(mergeParts(lp), C.stillNear, D.litter.n * 2 + 8, false, nearR);
+    const lc = D.litter.colors.map((h) => new THREE.Color(h)), nrm = new THREE.Vector3();
+    for (let i = 0; i < D.litter.n; i++) {
+      const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
+      if (!dry(cx, cz, 0.4) || !obstacleFree(cx, cz, 0.6)) continue;
+      for (let k = 0; k < 2; k++) {
+        const x = cx + (rng() - 0.5) * 2.2, z = cz + (rng() - 0.5) * 2.2, s = 0.8 + rng() * 0.7;
+        const it = decoAdd(litter, x, gh(x, z) + 0.01, z, rng() * TAU, s, 1, s, lc[Math.floor(rng() * lc.length)]);
+        if (it) { const e = 0.5; it.n = nrm.set(gh(x - e, z) - gh(x + e, z), 2 * e, gh(x, z - e) - gh(x, z + e)).normalize().clone(); }
+      }
+    }
+  }
+  // --- Ufer: Schilf und Seerosen (im Frost alles zugefroren) ---
+  if (D.reeds) {
+    const reeds = decoMesh(C.paint(C.G('reed', 6), W.map === 'moor' ? 'night' : W.map === 'autumn' ? 'gold' : null), C.reedMat, D.reeds + 10, false, nearR);
+    for (let i = 0; i < 9000 && reeds.count < D.reeds; i++) {
+      const x = (rng() * 2 - 1) * H, z = (rng() * 2 - 1) * H, y = gh(x, z);
+      if (y < WL - 0.25 || y > WL + 0.35) continue;
+      const s = 0.8 + rng() * 0.5;
+      decoAdd(reeds, x, y - 0.08, z, rng() * TAU, s, s * (0.8 + rng() * 0.5), s, jitter(1));
+    }
+  }
+  if (D.lilies) {
+    const lilies = decoMesh(C.paint(C.G('lily', 5), W.map === 'moor' ? 'night' : null), C.stillNear, D.lilies + 10, false, nearR);
+    for (let i = 0; i < 9000 && lilies.count < D.lilies; i++) {
+      const x = (rng() * 2 - 1) * H, z = (rng() * 2 - 1) * H;
+      if (gh(x, z) > WL - 0.4) continue;
+      const s = 0.7 + rng() * 0.6;
+      decoAdd(lilies, x, WL + 0.04, z, rng() * TAU, s, 1, s, jitter(1));
+    }
+  }
+  W.ruins = C.sites.filter((s) => s.kind === 'ruin').map((s) => [s.x, s.z]);
+  finalizeDeco();
+  buildObstacleGrid();
+}
+
+// ---------- Orte der Karten ----------
+// Jede Funktion baut n Orte (at: fester Platz für den ersten, ry: dessen Drehung). Feste Teile eines Ortes
+// werden zu einem Mesh zusammengebacken (SiteBatch, ein Draw Call); Lichter sind Leuchtpunkte (decoGlow)
+// und Lichtkreise am Boden (decoPool). L(lx, lz): Punkt im Ort (lokal, Tür bzw. Vorderseite nach +z) in der Welt.
+function siteFrame(cx, cz, rot) {
+  const c = Math.cos(rot), s = Math.sin(rot);
+  return (lx, lz) => [cx + lx * c + lz * s, cz - lx * s + lz * c];
+}
+// Zaunfeld (Länge len, läuft entlang der eigenen x-Achse) zwischen zwei Punkten des Ortes, dem Hang nach
+// geneigt; Hindernisse in 0,8-m-Schritten
+function siteFence(C, B, L, geo, rot, lx, lz, along, len, s, oh) {
+  const [x, z] = L(lx, lz), h = len / 2;
+  const [ax, az] = along ? L(lx, lz - h) : L(lx - h, lz), [bx, bz] = along ? L(lx, lz + h) : L(lx + h, lz);
+  const ya = C.gh(ax, az), yb = C.gh(bx, bz);
+  B.add(geo, x, (ya + yb) / 2 - 0.06, z, rot + (along ? -Math.PI / 2 : 0), s, null, Math.atan2(yb - ya, len));
+  for (let i = -2; i <= 2; i++) { const [ox, oz] = along ? L(lx, lz + i * 0.8) : L(lx + i * 0.8, lz); addObstacle(ox, oz, 0.3, oh); }
+}
+const MAP_SITES = {
+  // Herbstwald: Hof mit Haus, Garten hinter einem Holzzaun, Heuballen, Säcken, Holzstapel, Vogelscheuche
+  farm(C, n, at, ry0) {
+    const { rng, gh, G, jitter } = C;
+    const houseKK = G('house', 7), roofs = [null, 'roofBrown', 'roofBlue'];
+    // Holzzaun im Paket: läuft entlang z bei x = −1 → mittig, entlang x
+    const fence = G('fenceWood', 1).clone().translate(1, 0, 0).rotateY(Math.PI / 2);
+    const pumpkin = G('pumpkin', 0.8), pumpkinY = C.paint(G('pumpkin', 0.8), 'pumpkinY'), sack = G('sack', 9), lumber = G('lumber', 6), well = G('well', 3.6);
+    const bale = hayBale(), scare = scarecrow(C);
+    for (let k = 0; k < n; k++) {
+      const spot = at && k === 0 ? C.spot(30, 11, 2.2, at) : C.spot(30, 11, 2.2);
+      if (!spot) continue;
+      const [cx, cz] = spot, rot = at && k === 0 ? ry0 : rng() * TAU, L = siteFrame(cx, cz, rot);
+      C.claim(cx, cz, 13, 'farm');
+      const B = new SiteBatch();
+      // Haus (Tür nach vorn), auf dem tiefsten Punkt seiner Grundfläche
+      C.put(B, C.paint(houseKK, roofs[k % 3]), cx, cz, rot, 1, null, gh(cx, cz) - C.low(cx, cz, 3.2) + 0.08);
+      for (const [hx, hz] of [[-1.4, -1.5], [1.4, -1.5], [-1.4, 1.4], [1.4, 1.4]]) { const [x, z] = L(hx, hz); addObstacle(x, z, 1.75, 99); }
+      decoBlob(cx, cz, 4.6, 0.7);
+      // Garten rechts vom Haus: Holzzaun (vorn und links offen), Kürbisreihen, Vogelscheuche
+      for (const [lx, lz, along] of [[7, -4, false], [11, -4, false], [11, 4, false], [13, -2, true], [13, 2, true], [5, -2, true]]) siteFence(C, B, L, fence, rot, lx, lz, along, 3.9, [3.4, 2.0, 2.2], 1.1);
+      for (let lx = 6.4; lx < 12.2; lx += 1.6) {
+        for (let lz = -2.7; lz < 3.2; lz += 1.9) {
+          if (rng() < 0.3 || (Math.abs(lx - 9) < 1 && Math.abs(lz) < 1)) continue;
+          const [x, z] = L(lx + (rng() - 0.5) * 0.5, lz + (rng() - 0.5) * 0.5);
+          C.put(B, rng() < 0.3 ? pumpkinY : pumpkin, x, z, rng() * TAU, 0.6 + rng() * 0.7, null, 0.04);
+        }
+      }
+      { const [x, z] = L(9, 0.2); C.put(B, scare, x, z, rot + 0.3, 1, null, 0.05); addObstacle(x, z, 0.3, 99); }
+      // Heuballen, Säcke und Holzstapel links vom Haus, Brunnen vorn
+      for (let i = 0; i < 3; i++) {
+        const [x, z] = L(-5.2 - (i % 2) * 1.5, 1.5 + i * 1.7);
+        C.put(B, bale, x, z, rot + Math.PI / 2 + (rng() - 0.5) * 0.5, 1, jitter(1), 0.08);
+        addObstacle(x, z, 0.8, 1.2); decoBlob(x, z, 1.2, 0.6);
+      }
+      for (let i = 0; i < 3; i++) { const [x, z] = L(2.6 + i * 0.6, 3.6 + (i % 2) * 0.4); C.put(B, sack, x, z, rng() * TAU, 1, jitter(1), 0.02); }
+      { const [x, z] = L(-4.6, -2.6); C.put(B, lumber, x, z, rot + 0.2, 1, jitter(1), 0.02); addObstacle(x, z, 1.4, 1.0); decoBlob(x, z, 1.8, 0.6); }
+      if (k % 2 === 0) { const [x, z] = L(-1.8, 6.4); C.put(B, well, x, z, rng() * TAU, 1, null, 0.1); addObstacle(x, z, 1.2, 99); decoBlob(x, z, 1.7, 0.7); }
+      addSite(B.build(C.still), 'farm', cx, cz);
+    }
+  },
+  // Windmühle; die Flügel drehen sich (eigenes Mesh in Deco.extra, gedreht über Deco.spin)
+  mill(C, n, at, ry0) {
+    const { rng, G } = C;
+    const body = C.kk ? G('windmill', 7, { skip: 'building_windmill_top_fan_red' }) : G('windmill', 7);
+    const fan0 = C.kk ? G('windmill', 7, { part: 'building_windmill_top_fan_red' }) : G('windmillFan', 7);
+    // Flügel um die Nabe drehbar machen: Mitte in den Ursprung, dünnste Seite nach z (Drehachse)
+    if (!fan0.boundingBox) fan0.computeBoundingBox();
+    const hub = new THREE.Vector3(), size = new THREE.Vector3();
+    fan0.boundingBox.getCenter(hub); fan0.boundingBox.getSize(size);
+    if (!C.kk) hub.set(0, 7.6, 2.05);
+    const fan = C.kk ? fan0.clone().translate(-hub.x, -hub.y, -hub.z) : fan0.clone();
+    fan.userData = {};
+    const sideways = C.kk && size.x < size.z; // Flügel zeigen zur Seite (x): um 90° gedreht einbauen
+    if (sideways) fan.rotateY(Math.PI / 2);
+    const sack = G('sack', 9), bale = hayBale();
+    for (let k = 0; k < n; k++) {
+      const spot = at && k === 0 ? C.spot(34, 7, 2.2, at) : C.spot(34, 7, 2.2);
+      if (!spot) continue;
+      const [cx, cz] = spot, rot = at && k === 0 ? ry0 : rng() * TAU;
+      C.claim(cx, cz, 9, 'mill');
+      const B = new SiteBatch(), y0 = C.low(cx, cz, 3.4) - 0.15;
+      B.add(body, cx, y0, cz, rot, 1);
+      addObstacle(cx, cz, 3.0, 99); decoBlob(cx, cz, 5, 0.75);
+      for (let i = 0; i < 4; i++) {
+        const a = rot + 2.2 + i * 0.5, x = cx + Math.sin(a) * 5.4, z = cz + Math.cos(a) * 5.4;
+        if (i < 2) { C.put(B, bale, x, z, a + Math.PI / 2, 1, C.jitter(1), 0.08); addObstacle(x, z, 0.8, 1.2); decoBlob(x, z, 1.2, 0.6); }
+        else C.put(B, sack, x, z, rng() * TAU, 1.2, C.jitter(1), 0.02);
+      }
+      addSite(B.build(C.still), 'mill', cx, cz);
+      const pivot = new THREE.Group(), hw = hub.clone().applyAxisAngle(_up, rot);
+      pivot.position.set(cx + hw.x, y0 + hw.y, cz + hw.z);
+      pivot.rotation.y = rot - (sideways ? Math.PI / 2 : 0);
+      const blades = new THREE.Mesh(fan, C.still);
+      blades.castShadow = GFX.shadows;
+      blades.userData.speed = 0.5 + rng() * 0.25;
+      pivot.add(blades);
+      W.scene.add(pivot);
+      Deco.extra.push(pivot); Deco.spin.push(blades);
+    }
+  },
+  // Kürbisfeld mit Vogelscheuche und Heuballen
+  patch(C, n) {
+    const { rng, G } = C;
+    const pumpkin = G('pumpkin', 0.8), pumpkinY = C.paint(G('pumpkin', 0.8), 'pumpkinY'), jack = G('jack', 0.75), bale = hayBale(), scare = scarecrow(C);
+    for (let k = 0; k < n; k++) {
+      const spot = C.spot(24, 6, 2.0);
+      if (!spot) continue;
+      const [cx, cz] = spot, rot = rng() * TAU;
+      C.claim(cx, cz, 7, 'patch');
+      const B = new SiteBatch();
+      for (let i = 0; i < 16; i++) {
+        const a = rng() * TAU, d = 1.5 + Math.sqrt(rng()) * 4.5, x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d;
+        const big = rng() < 0.2;
+        C.put(B, big ? jack : rng() < 0.35 ? pumpkinY : pumpkin, x, z, rng() * TAU, big ? 0.9 : 0.6 + rng() * 0.9, null, 0.04);
+        if (big) addObstacle(x, z, 0.6, 0.9);
+      }
+      C.put(B, scare, cx, cz, rot, 1, null, 0.05); addObstacle(cx, cz, 0.3, 99);
+      for (let i = 0; i < 2; i++) {
+        const a = rot + i * 2.6, x = cx + Math.cos(a) * 6.4, z = cz + Math.sin(a) * 6.4;
+        C.put(B, bale, x, z, a, 1, C.jitter(1), 0.08); addObstacle(x, z, 0.8, 1.2); decoBlob(x, z, 1.2, 0.6);
+      }
+      addSite(B.build(C.still), 'patch', cx, cz);
+    }
+  },
+  // Säulenkreis wie auf den Grünen Hügeln, in den Farben der Karte (Frost verschneit, Moor mit Fackel)
+  ruin(C, n) {
+    const { rng, gh, G, jitter } = C;
+    const p = C.map === 'frost' ? 'frost' : null;
+    const pillarG = C.paint(G('pillar', 1.15), p), brokenG = C.paint(G('pillarBroken', 2.0), p), archG = C.paint(G('arch', 1.1), p);
+    const rubbleG = C.paint(G('rockC', 6), p), deadG = C.paint(G('deadTree', 1.05), p);
+    for (let k = 0; k < n; k++) {
+      const spot = C.spot(28, 7, 3);
+      if (!spot) continue;
+      const [cx, cz] = spot;
+      C.claim(cx, cz, 8, 'ruin');
+      const B = new SiteBatch();
+      const m = 5 + Math.floor(rng() * 3), rot = rng() * TAU, archAt = k % 2 === 0 ? Math.floor(rng() * m) : -1;
+      for (let i = 0; i < m; i++) {
+        const a = rot + (i / m) * TAU, x = cx + Math.cos(a) * 6, z = cz + Math.sin(a) * 6;
+        if (!C.dry(x, z)) continue;
+        if (i === archAt) {
+          const ry = -a - Math.PI / 2, tx = -Math.sin(a), tz = Math.cos(a), w = 1.85;
+          B.add(archG, x, gh(x, z) - 0.15, z, ry, 1, jitter(1));
+          for (const sgn of [-1, 1]) { addObstacle(x + tx * w * sgn, z + tz * w * sgn, 0.5, 99); decoBlob(x + tx * w * sgn, z + tz * w * sgn, 1.1, 0.7); }
+          continue;
+        }
+        if (rng() < 0.18) continue;
+        const broken = rng() < 0.4;
+        B.add(broken ? brokenG : pillarG, x, gh(x, z) - 0.15, z, rng() * TAU, broken ? 1 : 0.95 + rng() * 0.1, jitter(1));
+        addObstacle(x, z, 0.72, broken ? 2.9 : 5);
+        decoBlob(x, z, 1.35, 0.85);
+      }
+      for (let i = 0; i < 2 + Math.floor(rng() * 3); i++) {
+        const a = rng() * TAU, d = 2 + rng() * 5, x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d, s = 0.3 + rng() * 0.35;
+        B.add(rubbleG, x, gh(x, z) - 0.05, z, rng() * TAU, s, jitter(1));
+        addObstacle(x, z, 0.85 * s, 0.95 * s);
+      }
+      if (rng() < 0.5) {
+        const a = rng() * TAU, x = cx + Math.cos(a) * 3.2, z = cz + Math.sin(a) * 3.2;
+        B.add(deadG, x, gh(x, z) - 0.2, z, rng() * TAU, 0.9 + rng() * 0.25, jitter(1));
+        addObstacle(x, z, 0.4, 99); decoBlob(x, z, 1.5, 0.6);
+      }
+      if (C.map === 'moor') torchAt(C, B, cx + 1.2, cz - 0.8);
+      addSite(B.build(C.still), 'ruin', cx, cz);
+    }
+  },
+  // Geistermoor: Krypta hinter einem Friedhof mit Zaun, Grabreihen, Laternen, Fackeln, Kürbislaternen
+  crypt(C, n, at, ry0) {
+    const { rng, gh, G, jitter } = C;
+    const crypt = G('crypt', 0.75), fence = G('fence', 1), post = G('fencePost', 1);
+    const graves = [G('gravestone', 1), G('graveB', 0.9), G('grave', 0.95), G('cross', 1.05)];
+    const lantern = G('lantern', 1), jack = G('jack', 0.75), candles = G('candles', 1), dead = G('deadTree', 1.05);
+    const lampBox = C.kk ? Props.geo('lantern', 1, { part: 'post_lantern_lantern' }).boundingBox : new THREE.Box3(new THREE.Vector3(-0.2, 2.5, 0.8), new THREE.Vector3(0.2, 3.0, 1.2));
+    const lampY = (lampBox.min.y + lampBox.max.y) / 2, lampZ = (lampBox.min.z + lampBox.max.z) / 2;
+    for (let k = 0; k < n; k++) {
+      const spot = at && k === 0 ? C.spot(36, 12, 2.4, at) : C.spot(36, 12, 2.4);
+      if (!spot) continue;
+      const [cx, cz] = spot, rot = at && k === 0 ? ry0 : rng() * TAU, L = siteFrame(cx, cz, rot);
+      C.claim(cx, cz, 14, 'crypt');
+      const B = new SiteBatch();
+      // Krypta hinten in der Mitte, Tür nach vorn
+      {
+        const [x, z] = L(0, -5.2);
+        B.add(crypt, x, C.low(x, z, 3) - 0.1, z, rot, 1);
+        for (const [hx, hz] of [[-1.2, -6.6], [1.2, -6.6], [-1.2, -3.9], [1.2, -3.9]]) { const [ox, oz] = L(hx, hz); addObstacle(ox, oz, 1.6, 99); }
+        decoBlob(x, z, 4.2, 0.8);
+      }
+      for (const sgn of [-1, 1]) { const [x, z] = L(sgn * 2.5, -1.4); torchAt(C, B, x, z); }
+      // Zaun ringsum (vorn ein Tor), Pfosten an Ecken und Tor
+      const hx = 10, hz = 8;
+      for (const [lx, lz] of [[-hx, -hz], [hx, -hz], [-hx, hz], [hx, hz], [-2, hz], [2, hz]]) { const [x, z] = L(lx, lz); C.put(B, post, x, z, rot, 1, jitter(0.95), 0.1); addObstacle(x, z, 0.36, 99); }
+      for (const lx of [-8, -4, 4, 8]) siteFence(C, B, L, fence, rot, lx, hz, false, 4, 1, 1.7);
+      for (const lx of [-8, -4, 0, 4, 8]) siteFence(C, B, L, fence, rot, lx, -hz, false, 4, 1, 1.7);
+      for (const lz of [-6, -2, 2, 6]) { siteFence(C, B, L, fence, rot, -hx, lz, true, 4, 1, 1.7); siteFence(C, B, L, fence, rot, hx, lz, true, 4, 1, 1.7); }
+      // Laternen am Tor
+      for (const sgn of [-1, 1]) {
+        const lx = sgn * 2.9, lz = hz + 0.9, [x, z] = L(lx, lz);
+        C.put(B, lantern, x, z, rot + (sgn < 0 ? Math.PI / 2 : -Math.PI / 2), 1);
+        addObstacle(x, z, 0.3, 99);
+        const [gx, gz] = L(lx - sgn * lampZ, lz);
+        C.glow(gx, gh(x, z) + lampY, gz, 2.8, 0xffb347, 0.6, 0.25);
+        decoPool(gx, gz, 4.2, 0.8);
+      }
+      // Gräber in Reihen vor der Krypta (Mittelgang frei), Kerzen dazwischen, Kürbislaternen am Zaun
+      for (const lz of [0.8, 3.5, 6.0]) {
+        for (let lx = -7.6; lx <= 7.7; lx += 2.6) {
+          if (Math.abs(lx) < 1.6 || rng() < 0.2) continue;
+          const [x, z] = L(lx + (rng() - 0.5) * 0.5, lz + (rng() - 0.5) * 0.4), gi = Math.floor(rng() * graves.length);
+          C.put(B, graves[gi], x, z, rot + (rng() - 0.5) * 0.3, 0.85 + rng() * 0.25, jitter(1));
+          addObstacle(x, z, gi === 2 ? 0.85 : 0.55, 1.3); decoBlob(x, z, 1.0, 0.6);
+          if (rng() < 0.22) {
+            const [qx, qz] = L(lx + 0.8, lz + 0.7);
+            C.put(B, candles, qx, qz, rng() * TAU, 1);
+            C.glow(qx, gh(qx, qz) + 0.45, qz, 0.9, 0xffc46b, 0.55, 0.3);
+          }
+        }
+      }
+      for (let i = 0; i < 4; i++) {
+        const [x, z] = L((i % 2 ? -1 : 1) * (8.4 + rng() * 0.6), -6 + i * 3.6 + rng());
+        C.put(B, jack, x, z, rot + (rng() - 0.5) * 0.8, 0.9);
+        C.glow(x, gh(x, z) + 0.5, z, 2.0, 0xff9a3a, 0.55, 0.35);
+        decoPool(x, z, 2.6, 0.6);
+      }
+      { const [x, z] = L(rng() < 0.5 ? -7.6 : 7.6, -6.2); C.put(B, dead, x, z, rng() * TAU, 1.15, jitter(1), 0.2); addObstacle(x, z, 0.45, 99); decoBlob(x, z, 1.8, 0.6); }
+      addSite(B.build(C.still), 'crypt', cx, cz);
+    }
+  },
+  // Kleine Grabgruppen um einen toten Baum, mit einer Kürbislaterne
+  graves(C, n) {
+    const { rng, gh, G, jitter } = C;
+    const graves = [G('gravestone', 1), G('graveB', 0.9), G('cross', 1.05), G('grave', 0.95)], dead = G('deadTreeB', 1.1), jack = G('jack', 0.75);
+    for (let k = 0; k < n; k++) {
+      const spot = C.spot(20, 5, 2.2);
+      if (!spot) continue;
+      const [cx, cz] = spot, rot = rng() * TAU;
+      C.claim(cx, cz, 6, 'graves');
+      const B = new SiteBatch();
+      C.put(B, dead, cx, cz, rng() * TAU, 1 + rng() * 0.2, jitter(1), 0.2); addObstacle(cx, cz, 0.45, 99); decoBlob(cx, cz, 1.6, 0.6);
+      const m = 3 + Math.floor(rng() * 3);
+      for (let i = 0; i < m; i++) {
+        const a = rot + (i / m) * Math.PI * 1.3, d = 2.6 + rng() * 1.4, x = cx + Math.cos(a) * d, z = cz + Math.sin(a) * d, gi = Math.floor(rng() * graves.length);
+        C.put(B, graves[gi], x, z, -a + Math.PI / 2 + (rng() - 0.5) * 0.4, 0.85 + rng() * 0.2, jitter(1));
+        addObstacle(x, z, gi === 3 ? 0.85 : 0.55, 1.3); decoBlob(x, z, 1.0, 0.55);
+      }
+      const a = rot - 0.9, x = cx + Math.cos(a) * 3.2, z = cz + Math.sin(a) * 3.2;
+      C.put(B, jack, x, z, rng() * TAU, 0.85);
+      C.glow(x, gh(x, z) + 0.5, z, 2.0, 0xff9a3a, 0.55, 0.35);
+      decoPool(x, z, 2.6, 0.6);
+      addSite(B.build(C.still), 'graves', cx, cz);
+    }
+  },
+  // Fackeln an den Pfaden (eine Deko-Art, gezeichnet nur in Reichweite)
+  torches(C, n) {
+    const { rng, gh } = C;
+    const t = decoMesh(C.torch(), C.stillFar, n + 4, false);
+    const P = PATH, cand = [];
+    for (let k = 0; k < 15; k++) {
+      const u = -91 + k * 13 + (rng() - 0.5) * 3, side = k % 2 ? 2.9 : -2.9;
+      cand.push([u, Math.sin(u * P[0]) * P[1] + side], [Math.cos(u * P[2]) * P[3] + P[4] - side, u]);
+    }
+    let placed = 0;
+    for (const [x, z] of cand) {
+      if (placed >= n) break;
+      if (Math.max(Math.abs(x), Math.abs(z)) > C.H - 6 || Math.hypot(x, z) < 22 || !C.dry(x, z, 0.4) || !obstacleFree(x, z, 1.2)) continue;
+      decoAdd(t, x, gh(x, z) - 0.05, z, rng() * TAU, 1, 1, 1);
+      addObstacle(x, z, 0.25, 99);
+      C.glow(x, gh(x, z) + 2.75, z, 2.4, 0xffa040, 0.65, 0.35);
+      decoPool(x, z, 4.5, 0.85);
+      placed++;
+    }
+  },
+  // Riesenschädel, halb im Boden versunken, mit Kerzen davor
+  skull(C, n) {
+    const { rng, gh, G } = C;
+    const skull = G('skull', 4.5), candles = G('candles', 1);
+    for (let k = 0; k < n; k++) {
+      const spot = C.spot(30, 4, 2.0);
+      if (!spot) continue;
+      const [cx, cz] = spot, rot = rng() * TAU;
+      C.claim(cx, cz, 5, 'skull');
+      const B = new SiteBatch();
+      B.add(skull, cx, C.low(cx, cz, 1.6) - 0.6, cz, rot, 1);
+      addObstacle(cx, cz, 1.9, 99); decoBlob(cx, cz, 3.0, 0.7);
+      for (let i = 0; i < 3; i++) {
+        const a = rot - 0.5 + i * 0.5, x = cx + Math.sin(a) * 2.9, z = cz + Math.cos(a) * 2.9;
+        C.put(B, candles, x, z, rng() * TAU, 1.1);
+        C.glow(x, gh(x, z) + 0.45, z, 1.0, 0xffc46b, 0.6, 0.3);
+      }
+      decoPool(cx + Math.sin(rot) * 2.9, cz + Math.cos(rot) * 2.9, 3.2, 0.6);
+      addSite(B.build(C.still), 'skull', cx, cz);
+    }
+  },
+  // Frostgipfel: Lager mit Lagerfeuer, Zelten, Holzstapel und Vorräten
+  camp(C, n, at, ry0) {
+    const { rng, gh, G, jitter } = C;
+    const stone = C.paint(G('rockC', 6), 'frost'), log = G('lumber', 6), crate = C.paint(G('crate', 0.8), 'frost'), barrel = C.paint(G('barrel', 0.95), 'frost');
+    const tent = tentShape(), sack = G('sack', 9);
+    for (let k = 0; k < n; k++) {
+      const spot = at && k === 0 ? C.spot(30, 7, 2.2, at) : C.spot(30, 7, 2.2);
+      if (!spot) continue;
+      const [cx, cz] = spot, rot = at && k === 0 ? ry0 : rng() * TAU, L = siteFrame(cx, cz, rot);
+      C.claim(cx, cz, 9, 'camp');
+      const B = new SiteBatch();
+      // Feuerstelle: Steinkreis, gekreuzte Scheite, Glut
+      for (let i = 0; i < 7; i++) { const a = (i / 7) * TAU, x = cx + Math.cos(a) * 1.05, z = cz + Math.sin(a) * 1.05; C.put(B, stone, x, z, rng() * TAU, 0.22, jitter(1), 0.02); }
+      C.put(B, log, cx, cz, rot, [0.35, 0.5, 0.35], null, 0);
+      C.put(B, log, cx, cz, rot + Math.PI / 2, [0.33, 0.5, 0.33], null, -0.12);
+      addObstacle(cx, cz, 1.2, 0.6);
+      C.glow(cx, gh(cx, cz) + 0.7, cz, 3.2, 0xff8a2a, 0.75, 0.45);
+      C.glow(cx, gh(cx, cz) + 1.3, cz, 1.6, 0xffd36a, 0.6, 0.5);
+      decoPool(cx, cz, 6.5, 1.0);
+      for (const [lx, lz, r] of [[-3.6, -2.2, 0.5], [3.4, -2.6, -0.4]]) {
+        const [x, z] = L(lx, lz);
+        C.put(B, tent, x, z, rot + r, 1, jitter(1), 0.05);
+        addObstacle(x, z, 1.5, 99); decoBlob(x, z, 2.2, 0.6);
+      }
+      { const [x, z] = L(0.5, -4.8); C.put(B, log, x, z, rot + 0.1, 1, jitter(1), 0.02); addObstacle(x, z, 1.4, 1.0); }
+      { const [x, z] = L(4.6, 1.8); C.put(B, crate, x, z, rot, 1, jitter(1)); addObstacle(x, z, 0.75, 1.2); }
+      { const [x, z] = L(5.4, 3.0); C.put(B, barrel, x, z, rng() * TAU, 1, jitter(1)); addObstacle(x, z, 0.5, 1.0); }
+      for (let i = 0; i < 3; i++) { const [x, z] = L(-4.6 + i * 0.6, 2.4 + (i % 2) * 0.5); C.put(B, sack, x, z, rng() * TAU, 1, jitter(1), 0.02); }
+      addSite(B.build(C.still), 'camp', cx, cz);
+    }
+  },
+  // Eiskristalle: Gruppen schräg aus dem Schnee ragender, glänzender Spitzen
+  crystals(C, n) {
+    const { rng, gh } = C;
+    const parts = [];
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * TAU, d = i ? 0.9 + (i % 2) * 0.5 : 0, h = i ? 1.6 + (i % 3) * 0.7 : 3.4;
+      parts.push({ geo: GEO.oct, color: i % 2 ? 0xbfe9ff : 0x9fdcff, pos: [Math.cos(a) * d, h * 0.42, Math.sin(a) * d], scale: [0.7, h, 0.7], dir: [Math.cos(a) * d * 0.35, 1, Math.sin(a) * d * 0.35], flat: true });
+    }
+    const t = decoMesh(mergeParts(parts), decoMat(0, 0.3, C.farR), n + 4, true);
+    for (let k = 0; k < n; k++) {
+      const spot = C.spot(14, 2.5, 2.4);
+      if (!spot) continue;
+      const [x, z] = spot, s = 0.8 + rng() * 0.7;
+      C.claim(x, z, 3, 'crystals');
+      decoAdd(t, x, gh(x, z) - 0.3, z, rng() * TAU, s, s, s, C.jitter(1));
+      addObstacle(x, z, 1.1 * s, 99); decoBlob(x, z, 2.0 * s, 0.6);
+      if (k % 2 === 0) C.glow(x, gh(x, z) + 1.6 * s, z, 3.2 * s, 0x9fe4ff, 0.25, 0.1);
+    }
+  },
+};
+// Heuballen (gerollt, liegend) und Zelt aus Grundformen; Vogelscheuche mit Kürbiskopf
+function hayBale() {
+  return mergeParts([
+    { geo: GEO.cyl12, color: 0xd9b45a, pos: [0, 0.62, 0], scale: [1.25, 1.5, 1.25], rot: [0, 0, Math.PI / 2] },
+    { geo: GEO.cyl12, color: 0xc49a45, pos: [0.76, 0.62, 0], scale: [1.05, 0.03, 1.05], rot: [0, 0, Math.PI / 2] },
+    { geo: GEO.cyl12, color: 0xc49a45, pos: [-0.76, 0.62, 0], scale: [1.05, 0.03, 1.05], rot: [0, 0, Math.PI / 2] },
+  ]);
+}
+function tentShape() {
+  return mergeParts([
+    { geo: GEO.box, color: 0xb9a27c, pos: [0.62, 0.95, 0], scale: [0.08, 2.3, 3.0], rot: [0, 0, 0.58] },
+    { geo: GEO.box, color: 0xa88f68, pos: [-0.62, 0.95, 0], scale: [0.08, 2.3, 3.0], rot: [0, 0, -0.58] },
+    { geo: GEO.cyl, color: 0x6b4226, pos: [0, 1.95, 0], scale: [0.1, 3.3, 0.1], rot: [Math.PI / 2, 0, 0] },
+    { geo: GEO.box, color: 0xeef3f8, pos: [0.67, 1.02, 0], scale: [0.08, 1.9, 2.7], rot: [0, 0, 0.58] },
+    { geo: GEO.box, color: 0xe4ebf3, pos: [-0.67, 1.02, 0], scale: [0.08, 1.9, 2.7], rot: [0, 0, -0.58] },
+  ]);
+}
+function scarecrow(C) {
+  const B = new SiteBatch();
+  B.add(mergeParts([
+    { geo: GEO.cyl, color: 0x6b4226, pos: [0, 1.0, 0], scale: [0.14, 2.0, 0.14] },
+    { geo: GEO.cyl, color: 0x6b4226, pos: [0, 1.45, 0], scale: [0.11, 1.7, 0.11], rot: [0, 0, Math.PI / 2] },
+    { geo: GEO.box, color: 0x7a5a9a, pos: [0, 1.25, 0], scale: [0.55, 0.7, 0.3] },
+    { geo: GEO.cone, color: 0xc9a24a, pos: [0, 2.35, 0], scale: [0.75, 0.42, 0.75] },
+  ]), 0, 0, 0, 0, 1);
+  B.add(C.G('jack', 0.75), 0, 1.72, 0, 0, 0.42);
+  return B.geometry();
+}
+// Fackel auf einem Pfahl in einen Ort setzen: Glut als Leuchtpunkt, Lichtkreis am Boden
+function torchAt(C, B, x, z) {
+  B.add(C.torch(), x, C.gh(x, z) - 0.05, z, 0, 1);
+  addObstacle(x, z, 0.25, 99);
+  C.glow(x, C.gh(x, z) + 2.75, z, 2.4, 0xffa040, 0.65, 0.35);
+  decoPool(x, z, 4.5, 0.85);
+}
+
+// Warmup: alle Fassungen der Deko-Programme vorab übersetzen, auch die der Karten, die beim Laden nicht
+// stehen (Windstärken, mit/ohne Instanzen, Kontaktschatten, Lichtkreise, Wasser, Wetter)
+function mapProgramProbe() {
+  const g = new THREE.Group(), far = decoReach('mittel');
+  const amounts = Props.ok() ? [0, 0.02, 0.03, 0.1] : [0, 0.02, 0.03, 0.035, 0.045, 0.1, 0.12];
+  const box = GEO.box;
+  for (const a of amounts) {
+    const m = decoMat(a, 0.9, far);
+    const im = new THREE.InstancedMesh(box, m, 1);
+    im.setColorAt(0, _white);
+    g.add(im, new THREE.Mesh(box, m));
+  }
+  if (!Props.ok()) {
+    // Grüne Hügel aus Grundformen: Felsen mit harten Kanten
+    const m = mat({ vertexColors: true, rough: 0.95, flat: true });
+    addWind(m, 0, far);
+    const im = new THREE.InstancedMesh(box, m, 1);
+    im.setColorAt(0, _white);
+    g.add(im);
+  }
+  const plane = new THREE.PlaneGeometry(2, 2);
+  plane.setAttribute('aStrength', new THREE.InstancedBufferAttribute(new Float32Array(1), 1));
+  g.add(new THREE.InstancedMesh(plane, blobMaterial(), 1), new THREE.InstancedMesh(plane, poolMaterial(), 1));
+  const wg = new THREE.BufferGeometry();
+  wg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+  wg.setAttribute('depth', new THREE.BufferAttribute(new Float32Array(3), 1));
+  g.add(new THREE.Mesh(wg, waterMaterial()));
+  return g;
 }
 
 // ---------- Truhen und Schreine ----------

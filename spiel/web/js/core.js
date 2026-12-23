@@ -52,6 +52,12 @@ function mulberry32(seed) {
 
 // ---------- Gelände ----------
 // Sanfte Hügel, flache Lichtung in der Mitte, Gebirge am Rand.
+// Bodenform der Karte; setMap (world.js) setzt sie aus MAP_LOOKS (maps.js). Ohne eigene Wellen (own) sind
+// es die Grünen Hügel. own: 19 Zahlen (vier Wellen und eine Grundhöhe, siehe unten), rim: Höhe des
+// Randwalls, peak: Gipfel auf dem Randwall, lake: wie tief Teiche werden (Anteil; Frostgipfel fast 0, dort
+// läuft man auf dem Eis). Um die Mitte (Podest, Menü, Start) ist der Boden auf jeder Karte genau wie auf den
+// Grünen Hügeln.
+const GROUND = { own: null, rim: 20, peak: 0, lake: 0.3 };
 function groundHeight(x, z) {
   let h = Math.sin(x * 0.045) * Math.cos(z * 0.05) * 2.4
     + Math.sin(x * 0.11 + 1.3) * Math.sin(z * 0.09 + 0.7) * 1.1
@@ -59,11 +65,25 @@ function groundHeight(x, z) {
     + Math.cos(x * 0.021 - z * 0.033) * 1.4;
   const d = Math.hypot(x, z);
   h *= 0.25 + 0.75 * smoothstep(5, 26, d);
+  const w = GROUND.own;
+  if (w !== null && d > 8) {
+    const o = w[0] * Math.sin(x * w[1] + w[2]) * Math.cos(z * w[3] + w[4])
+      + w[5] * Math.sin(x * w[6] + w[7]) * Math.sin(z * w[8] + w[9])
+      + w[10] * Math.sin(x * w[11] + z * w[12] + w[13])
+      + w[14] * Math.cos(x * w[15] - z * w[16] + w[17]) + w[18];
+    h += (o - h) * smoothstep(8, 24, d);
+  }
   const e = Math.max(Math.abs(x), Math.abs(z));
-  h += smoothstep(CONFIG.MAP_HALF - 2, CONFIG.MAP_HALF + 30, e) * 20;
+  const rim = smoothstep(CONFIG.MAP_HALF - 2, CONFIG.MAP_HALF + 30, e);
+  h += rim * GROUND.rim;
+  // Gipfel: zackige Kämme auf dem Randwall (nur Karten mit peak)
+  if (GROUND.peak !== 0 && rim > 0) {
+    const k = Math.abs(Math.sin(x * 0.083 + Math.sin(z * 0.05) * 2.1)) * Math.abs(Math.sin(z * 0.091 + Math.sin(x * 0.043) * 1.7));
+    h += rim * rim * GROUND.peak * (0.35 + 0.65 * Math.sqrt(k));
+  }
   // Teiche flach halten, damit man hindurchwaten kann
   const wl = CONFIG.WATER_LEVEL;
-  if (h < wl) h = wl - (wl - h) * 0.3;
+  if (h < wl) h = wl - (wl - h) * GROUND.lake;
   return h;
 }
 

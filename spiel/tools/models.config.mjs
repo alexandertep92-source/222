@@ -23,6 +23,8 @@ const SKEL_CLIPS = [
 const HEX = 'KayKit-Medieval-Hexagon-Pack-1.0/addons/kaykit_medieval_hexagon_pack/Assets/gltf/decoration/nature/';
 const HAL = 'KayKit-Halloween-Bits-1.0/addons/kaykit_halloween_bits/Assets/gltf/';
 const DUN = 'KayKit-Dungeon-Remastered-1.0/addons/kaykit_dungeon_remastered/Assets/gltf/';
+const HXB = 'KayKit-Medieval-Hexagon-Pack-1.0/addons/kaykit_medieval_hexagon_pack/Assets/gltf/buildings/';
+const HXP = 'KayKit-Medieval-Hexagon-Pack-1.0/addons/kaykit_medieval_hexagon_pack/Assets/gltf/decoration/props/';
 const WORLD_PROPS = {
   // Natur (Medieval Hexagon)
   pine: HEX + 'tree_single_A.gltf', pineRound: HEX + 'tree_single_B.gltf',
@@ -40,6 +42,15 @@ const WORLD_PROPS = {
   // Truhe, Säulenstumpf und Vorräte (Dungeon Remastered); chestFar: gleiche Truhe ohne Gold darin, für die Ferne
   chest: DUN + 'chest_gold.glb', chestFar: DUN + 'chest.glb', column: DUN + 'column.gltf.glb', barrel: DUN + 'barrel_small.gltf.glb',
   crate: DUN + 'box_large.gltf.glb',
+  // Herbstwald: Hof mit Haus, Mühle (Flügel als eigenes Teil), Brunnen, Holzzaun, Säcke und Holzstapel
+  // (weitere Baum-, Kürbis- und Dachfarben entstehen im Spiel durch Umfärben – kostet kein Paket)
+  house: HXB + 'red/building_home_A_red.gltf', windmill: HXB + 'red/building_windmill_red.gltf',
+  well: HXB + 'yellow/building_well_yellow.gltf', fenceWood: HXB + 'neutral/fence_wood_straight.gltf',
+  sack: HXP + 'sack.gltf', lumber: HXP + 'resource_lumber.gltf',
+  // Geistermoor: kleiner toter Baum, Krypta, zweites Grab, Fackel, Schädel
+  deadTreeS: HAL + 'tree_dead_small.gltf', crypt: HAL + 'crypt.gltf', graveB: HAL + 'grave_B.gltf',
+  torch: DUN + 'torch_lit.gltf.glb', skull: HAL + 'skull.gltf',
+  // Frostgipfel braucht keine eigenen Modelle: Schnee und Eis färbt das Spiel auf die vorhandenen
 };
 const body = (p, extra) => [`${p}_ArmLeft`, `${p}_ArmRight`, `${p}_Body`, `${p}_LegLeft`, `${p}_LegRight`, ...extra];
 
