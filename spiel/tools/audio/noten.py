@@ -1,4 +1,4 @@
-"""Rumms! – die Musik als Noten (eigens komponiert).
+"""Arschhero – die Musik als Noten (eigens komponiert).
 
 Leitmotiv, das in jedem Stück wiederkehrt: D A C | H A F | G im Rhythmus 3+3+2, beantwortet vom
 „Ta-RUMMS“ (Auftakt auf der Quinte, Schlag auf dem Grundton). Runde: D dorisch, Titel und Sieg: D-Dur,

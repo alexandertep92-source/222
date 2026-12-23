@@ -1,4 +1,4 @@
-"""Rumms! – prüft die Noten rechnerisch: Tonart, Reibungen, Stimmführung, Umfang, Tonsprünge.
+"""Arschhero – prüft die Noten rechnerisch: Tonart, Reibungen, Stimmführung, Umfang, Tonsprünge.
 
     python3 theorie.py            alle Stücke; Rückgabewert 1, wenn etwas auffällt
 """

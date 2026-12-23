@@ -1,4 +1,4 @@
-"""Rumms! – spielt die Noten aus noten.py, mischt sie und schneidet sie in Teile fürs Spiel.
+"""Arschhero – spielt die Noten aus noten.py, mischt sie und schneidet sie in Teile fürs Spiel.
 
 Runde und Boss bestehen aus gleich langen, taktgenauen Ebenen, die das Spiel weich ein- und ausblendet.
 Jede Ebene ist in Teile von vier Takten geschnitten. Die Teile überlappen sich um 12 ms mit gegenläufigen

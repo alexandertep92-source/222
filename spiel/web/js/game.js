@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Spielablauf: Runde, Eingabe, Kamera, Gegnerwellen, Truhen, Schreine, Level-ups, Hauptschleife.
+// Arschhero – Spielablauf: Runde, Eingabe, Kamera, Gegnerwellen, Truhen, Schreine, Level-ups, Hauptschleife.
 
 let G = null; // Zustand der laufenden Runde
 const App = { state: 'loading', lastT: 0, menuT: 0, fps: 60, frameAcc: 0, frames: 0, autoQ: 0, acc: 0, slowAcc: 0, slowState: null, redraw: false,
@@ -184,7 +184,7 @@ function newRunState(charDef, daily, saved) {
     gold: 0, goldEarned: 0, kills: 0, totalDamage: 0, damageTaken: 0, hurtBy: {}, seen: {}, killsBy: {}, bossIds: [], revives: 0,
     map, mapDef: MAPS[map], lvlId: level, owed: null, meta: metaBonus(), diff: daily ? runRules('normal', 'hills') : runRules(level, map), nightmare: level === 'nightmare', starsEarned: 0, newAch: [], chestsOpened: 0, bossesKilled: 0,
     daily: daily || null, mut, rank: heroRank(charDef.id), rankBonus: rankBonus(charDef.id), extraRewards: [], dailyStars: 0,
-    spawnAcc: 0, nextHorde: mut.hordes ? 60 : 75, miniIdx: 0, finalSpawned: false, relocateT: 0, alive: 0, nextElite: CONFIG.ELITE_FROM, nextFood: 0, shotTok: 0,
+    spawnAcc: 0, nextHorde: mut.hordes ? 60 : 75, miniIdx: 0, finalSpawned: false, relocateT: 0, alive: 0, nextElite: CONFIG.ELITE_FROM, nextLoot: CONFIG.LOOT_FIRST + rand(-15, 15), loot: null, nextFood: 0, shotTok: 0,
     camYaw: 0, camYawT: 0, camPitch: 0.5, camPitchT: 0.5, camT: new THREE.Vector3(), camTouched: 0, shake: 0, camKick: 0, camFov: 60,
     look: new THREE.Vector2(),
     bossBar: null, choice: null, endT: 0, victory: false, god: false,
@@ -495,7 +495,7 @@ function updateSpawner(dt) {
   if (G.relocateT <= 0) {
     G.relocateT = 0.5;
     for (const e of G.enemies) {
-      if (!e.alive || e.elite) continue;
+      if (!e.alive || e.elite || e.def.loot) continue;
       if ((e.x - p.x) ** 2 + (e.z - p.z) ** 2 > 48 * 48) {
         const [x, z] = spawnPos(26, 34);
         e.x = x; e.z = z; e.kvx = e.kvz = 0;
@@ -519,6 +519,8 @@ function updateSpawner(dt) {
     UI.banner('Horde!', `${ENEMIES[type].name}-Schwarm kreist dich ein.`, 2);
     Sound.boss();
   }
+  // Schatzkobold (nicht mitten im Bosskampf)
+  if (!G.loot && t >= G.nextLoot && t < CONFIG.ROUND_SECONDS - 20 && !G.bosses.some((b) => b.alive) && !Treasure.spawn()) G.nextLoot = t + 2;
   // Zwischenbosse
   const mb = CONFIG.MINI_BOSSES[G.miniIdx];
   if (mb && t >= mb.t) { G.miniIdx++; spawnBoss(mb.id); Foes.meetBoss(mb.id); }
@@ -761,6 +763,7 @@ function grantRewards(rec) {
   T.runs = (T.runs || 0) + 1;
   T.kills = (T.kills || 0) + G.kills;
   T.bomber = (T.bomber || 0) + (G.killsBy.bomber || 0);
+  T.treasure = (T.treasure || 0) + (G.killsBy.treasure || 0);
   Foes.add(G.killsBy, G.bossIds);
   if (G.victory) { const M = Profile.mapWins || (Profile.mapWins = {}); M[G.map] = (M[G.map] || 0) + 1; }
   G.starsEarned = starsForRun();
@@ -1387,6 +1390,9 @@ const Overlay = {
     if (gold) arrow(gold, gd, '#ffd23f');
     free.sort((a, b) => a[0] - b[0]);
     for (let i = 0; i < Math.min(3, free.length); i++) arrow(free[i][1], free[i][0], '#d9b8ff');
+    // Schatzkobold: größer und mit der Zeit, die noch bleibt
+    const L = G.loot;
+    if (L && L.alive) this.edgeArrow(ctx, L.x, L.y + 1, L.z, '#ffa826', `${Math.max(0, Math.ceil(L.healT))} s`, 0.9 + Math.sin(performance.now() / 110) * 0.1);
   },
   drawMinimap(ctx, W2) {
     const p = G.player, R = W2 < 700 ? 46 : 56;
@@ -1433,6 +1439,7 @@ const Overlay = {
     for (const s of G.shrines) if (!s.used) dot(s.x, s.z, 3.5, '#c58bff', true);
     const price = chestPrice();
     for (const c of G.chests) if (!c.opened) dot(c.x, c.z, 3.5, c.free ? '#d9b8ff' : G.gold >= price ? '#ffd23f' : '#a08a4a', true);
+    if (G.loot) dot(G.loot.x, G.loot.z, 4.5 + Math.sin(performance.now() / 110), '#ffa826', true);
     for (const b of G.bosses) if (b.alive) dot(b.x, b.z, 5, '#ff4d5a', true);
     ctx.restore();
     ctx.save(); ctx.translate(cx, cy); ctx.rotate(Math.PI - (p.facing - yaw));

@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Waffenverhalten und Geschosse der Spielfigur.
+// Arschhero – Waffenverhalten und Geschosse der Spielfigur.
 
 const Projectiles = { list: [], inst: {}, zones: [] };
 

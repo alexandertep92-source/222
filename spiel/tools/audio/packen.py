@@ -1,4 +1,4 @@
-"""Rumms! – baut die Klangpakete für das Spiel.
+"""Arschhero – baut die Klangpakete für das Spiel.
 
     python3 packen.py geraeusche     alle Geräusche rechnen, einpegeln, als audio/g-*.js ablegen
     python3 packen.py musik          alle Musikstücke rechnen und als audio/m-*.js ablegen

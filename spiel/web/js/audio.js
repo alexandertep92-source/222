@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Ton: Geräusche, Musik und Mischpult.
+// Arschhero – Ton: Geräusche, Musik und Mischpult.
 //
 // Geräusche und Musik liegen als Ogg Opus (Base64) in audio/*.js, erzeugt von tools/audio/packen.py, und
 // werden im Hintergrund über <script>-Tags geladen – wie die 3D-Modelle, denn fetch() geht unter

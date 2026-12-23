@@ -1,4 +1,4 @@
-"""Rumms! – Messen und Ansehen: Lautheit, Spitzen, Klangfarbe, Spektrogramme.
+"""Arschhero – Messen und Ansehen: Lautheit, Spitzen, Klangfarbe, Spektrogramme.
 
 Hören kann ein Skript nicht, aber messen: Es meldet Übersteuerung, Gleichanteil, abgeschnittene
 Enden, zu viel Bass oder Schärfe und Ausreißer in der Lautheit.

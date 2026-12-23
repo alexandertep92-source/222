@@ -1,6 +1,6 @@
 Ton in diesem Ordner
 
-Alle Dateien (g-*.js: Geräusche, m-*.js: Musik) sind eigene, bearbeitete Mischungen für „Rumms!“,
+Alle Dateien (g-*.js: Geräusche, m-*.js: Musik) sind eigene, bearbeitete Mischungen für „Arschhero“ (bis Dezember 2026: „Rumms!“),
 erzeugt mit spiel/tools/audio/ (dort liegen auch die benutzten Originale und die vollen Lizenztexte).
 Sie enthalten Teile aus diesen Quellen:
 
@@ -27,7 +27,7 @@ Sie enthalten Teile aus diesen Quellen:
    Lizenz: MIT (Teile gemeinfrei oder CC0). Voller Text mit Urheberangaben am Ende dieser Datei.
    Damit wurden Orchesterklänge gerechnet; der SoundFont selbst ist nicht enthalten.
 
-Die Musik ist eigens für „Rumms!“ komponiert (Noten: spiel/tools/audio/noten.py).
+Die Musik ist eigens für „Arschhero“ komponiert (Noten: spiel/tools/audio/noten.py).
 
 ----------------------------------------------------------------------------------------------------
 Licence:

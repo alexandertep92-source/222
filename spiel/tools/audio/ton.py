@@ -1,4 +1,4 @@
-"""Rumms! – Werkzeugkasten für den Ton: Laden, Filtern, Erzeugen, Mischen, Messen.
+"""Arschhero – Werkzeugkasten für den Ton: Laden, Filtern, Erzeugen, Mischen, Messen.
 
 Alles rechnet mit 48 kHz und Gleitkommazahlen. Mono-Klänge sind Felder der Form (n,),
 Stereo-Klänge (n, 2). Zufall kommt immer aus einem festen Startwert, damit jeder Bau

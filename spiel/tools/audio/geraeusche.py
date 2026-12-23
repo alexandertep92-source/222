@@ -1,4 +1,4 @@
-"""Rumms! – Rezepte für alle Geräusche.
+"""Arschhero – Rezepte für alle Geräusche.
 
 Jedes Geräusch besteht aus Schichten: Anschlag (kurz, hell), Körper (Ton und Masse) und
 Ausklang. Aufnahmen (Kenney CC0, Oculus Audio Pack CC BY 4.0) liefern das echte Material,

@@ -1,4 +1,4 @@
-"""Rumms! – Instrumente für die Musik.
+"""Arschhero – Instrumente für die Musik.
 
 Drei Arten von Klangquellen:
   Proben      echte Einzelaufnahmen (E-Bass, Stahlsaiten- und Nylongitarre, CC0): nächste Aufnahme suchen,

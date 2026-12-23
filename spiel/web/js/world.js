@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Spielwelt: Gelände, Teiche, Gras, Bäume, Ruinen, Friedhöfe, Hindernisse, Truhen und Schreine.
+// Arschhero – Spielwelt: Gelände, Teiche, Gras, Bäume, Ruinen, Friedhöfe, Hindernisse, Truhen und Schreine.
 // Bäume, Felsen, Ruinen, Friedhöfe, Truhen und Wolken sind KayKit-Modelle (assets/props_world.js,
 // CC0, Kay Lousberg). Fehlt das Paket, baut die Welt dieselben Dinge aus einfachen Grundformen.
 
