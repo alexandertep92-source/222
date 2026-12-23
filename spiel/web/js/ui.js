@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Menüs, HUD und Dialoge (DOM).
+// Arschhero – Menüs, HUD und Dialoge (DOM).
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -46,7 +46,15 @@ const UI = {
     press($('#btn-pause'), () => pauseGame());
 
     const click = (sel, fn) => $(sel).addEventListener('click', (e) => { Sound.init(); fn(e); });
-    click('#btn-play', () => this.showScreen('select'));
+    click('#btn-play', () => { if (!this.askResume()) this.showScreen('select'); });
+    click('#btn-continue', () => {
+      const s = RunSave.load();
+      this.closeModal('resume');
+      if (!s) { this.showScreen('select'); return; }
+      this.tryFullscreen();
+      withMap(s.map, () => startRun(s.char, s.daily, s));
+    });
+    click('#btn-discard', () => { RunSave.clear(); this.closeModal('resume'); this.showScreen('select'); });
     click('#btn-settings', () => this.openModal('settings'));
     click('#btn-help', () => this.openModal('help'));
     click('#btn-shop', () => this.openModal('shop'));
@@ -191,7 +199,20 @@ const UI = {
     return src ? `<img class="portrait ${cls}" src="${src}" alt="">` : `<span class="portrait ${cls}">${CHARACTERS.find((c) => c.id === id).icon}</span>`;
   },
 
-  // ---------- Kartenwahl ----------
+  // ---------- Unterbrochene Runde (save.js) ----------
+  // Liegt eine vor, fragen, ob es weitergehen soll
+  askResume() {
+    const s = RunSave.load();
+    if (!s) return false;
+    const c = CHARACTERS.find((x) => x.id === s.char);
+    $('#resume-body').innerHTML = `<div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">${s.daily ? 'Tagesaufgabe' : esc(MAPS[s.map].name)}${s.lvl === 'normal' ? '' : ` · ${esc(DIFFICULTY[s.lvl].name)}`}</span>`
+      + `<b>${esc(c.title)} ${esc(c.name)}</b><small>${fmtTime(s.g.time)} überlebt · Stufe ${s.g.level} · ${fmtNum(s.g.kills)} besiegt</small></div></div>`
+      + `<div class="resume-weapons">${s.weapons.map((w) => `<span class="wslot${w.evo ? ' evo' : ''}">${Icons.weapon(w.id)}<b class="wlvl">${w.level}</b></span>`).join('')}</div>`;
+    this.openModal('resume');
+    return true;
+  },
+
+  // ---------- Landkarte wählen ----------
   // mapView ist die gerade gezeigte Karte: Gesperrte darf man sich ansehen, gespielt wird auf mapId()
   mapView: 'hills',
   showMap(id) {
@@ -383,10 +404,14 @@ const UI = {
     }
     const retro = $('#set-retro');
     retro.addEventListener('change', () => { Settings.pixel = retro.checked; saveSettings(); applyResolution(); });
-    const ptr = $('#set-pointers');
-    ptr.addEventListener('change', () => { Settings.pointers = ptr.checked; saveSettings(); });
+    for (const key of ['pointers', 'shake']) {
+      const el = $(`#set-${key}`);
+      el.addEventListener('change', () => { Settings[key] = el.checked; saveSettings(); });
+    }
+    const lefty = $('#set-lefty');
+    lefty.addEventListener('change', () => { Settings.lefty = lefty.checked; saveSettings(); Input.reset(); this.syncSettings(); });
     const sens = $('#set-sens');
-    sens.addEventListener('input', () => { Settings.sensitivity = parseFloat(sens.value); saveSettings(); $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)} %`; });
+    sens.addEventListener('input', () => { Settings.sensitivity = parseFloat(sens.value); saveSettings(); $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)}\u00a0%`; });
   },
   syncSettings() {
     $('#set-quality').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.q === Settings.quality));
@@ -394,9 +419,11 @@ const UI = {
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.l === (Settings.landscape || 'auto')));
     for (const key of ['music', 'sfx', 'vibrate', 'numbers', 'autoCam']) $(`#set-${key}`).checked = !!Settings[key];
     $('#set-retro').checked = Settings.pixel === true;
-    $('#set-pointers').checked = Settings.pointers !== false; // alte Spielstände: an
+    for (const key of ['pointers', 'shake']) $(`#set-${key}`).checked = Settings[key] !== false; // alte Spielstände: an
+    $('#set-lefty').checked = Settings.lefty === true;
+    document.body.classList.toggle('lefty', Settings.lefty === true);
     $('#set-sens').value = Settings.sensitivity;
-    $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)} %`;
+    $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)}\u00a0%`;
   },
 
   // ---------- HUD ----------
@@ -488,7 +515,7 @@ const UI = {
     }
     if (App.state === 'playing') Guide.update(dt);
   },
-  // Rumms-Serie: Besiegte, die weniger als 2 s Spielzeit auseinanderliegen, zählen zusammen
+  // Arschtritt-Serie: Besiegte, die weniger als 2 s Spielzeit auseinanderliegen, zählen zusammen
   updateCombo(now) {
     const h = this.hud;
     if (!h.combo) { h.combo = $('#combo'); h.comboNum = $('#combo-num'); h.comboBar = $('#combo-bar'); }
@@ -502,7 +529,7 @@ const UI = {
       COMBO_STEPS.forEach((m, i) => {
         if (prev >= m || G.combo < m) return;
         // wichtigere Meldungen (Boss, Horde) nicht überdecken
-        if (this.bannerT <= 1 || /^RUMMS/.test($('#banner strong')?.textContent || '')) this.banner(`RUMMS-SERIE ×${m}!`, COMBO_TEXT[i], 1.8);
+        if (this.bannerT <= 1 || /^ARSCHTRITT/.test($('#banner strong')?.textContent || '')) this.banner(`ARSCHTRITT-SERIE ×${m}!`, COMBO_TEXT[i], 1.8);
         Sound.reveal(Math.min(4, i + 1)); vibrate(25);
       });
       if (G.combo >= 10 && now - this.comboBumpAt > 150) {
@@ -720,10 +747,10 @@ const UI = {
   },
 };
 
-// Rumms-Serie: Abstand in Sekunden Spielzeit und Meilensteine mit Jubel
+// Arschtritt-Serie: Abstand in Sekunden Spielzeit und Meilensteine mit Jubel
 const COMBO_GAP = 2;
 const COMBO_STEPS = [50, 100, 250, 500, 1000];
-const COMBO_TEXT = ['Gut gerummst!', 'Rumms auf Rumms!', 'Nicht zu bremsen!', 'Wahnsinn!', 'Legendär!'];
+const COMBO_TEXT = ['Das hat gesessen!', 'Tritt auf Tritt!', 'Nicht zu bremsen!', 'Wahnsinn!', 'Du bist der Arschhero!'];
 // Kartenarten, die die Vorher-nachher-Zeile kennen; alle anderen gelten als Sonderkarte
 const KNOWN_CARDS = ['newWeapon', 'weaponUp', 'tome', 'blessing', 'gold', 'heal'];
 const numDe = (v, d) => v.toFixed(d).replace('.', ',');

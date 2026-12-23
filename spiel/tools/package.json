@@ -1,7 +1,7 @@
 {
   "name": "rumms-tools",
   "private": true,
-  "description": "Werkzeuge für Rumms!: erzeugen js/vendor/three-addons.js und die Modell-Pakete unter web/assets/. Zur Laufzeit wird nichts davon gebraucht.",
+  "description": "Werkzeuge für Arschhero: erzeugen js/vendor/three-addons.js und die Modell-Pakete unter web/assets/. Zur Laufzeit wird nichts davon gebraucht.",
   "type": "module",
   "scripts": {
     "vendor": "node build-vendor.mjs",

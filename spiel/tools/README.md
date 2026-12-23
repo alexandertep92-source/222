@@ -1,4 +1,4 @@
-# Werkzeuge für Rumms!
+# Werkzeuge für Arschhero
 
 Zur Laufzeit braucht das Spiel nichts aus diesem Ordner – hier liegen nur die Skripte,
 mit denen die fertigen Dateien in `web/` erzeugt wurden.

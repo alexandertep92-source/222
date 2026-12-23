@@ -1,4 +1,4 @@
-// Zeichnet die Bilder für das Gegnerbuch: web/assets/foes.webp (6 × 4 Felder, Reihenfolge wie FOE_LIST
+// Zeichnet die Bilder für das Gegnerbuch: web/assets/foes.webp (6 Felder je Zeile, Reihenfolge wie FOE_LIST
 // in js/guide.js: erst alle ENEMIES, dann alle BOSSES). Nach Änderungen an den Gegnermodellen neu aufrufen:
 //   cd spiel/tools && node render-foes.mjs            (braucht Playwright mit Chromium)
 // Gezeichnet wird mit dem Spiel selbst, je einmal auf Schwarz und auf Weiß: Aus dem Unterschied ergibt
@@ -27,6 +27,9 @@ page.on('pageerror', (e) => console.error('Fehler:', e.message));
 await page.addInitScript(() => localStorage.setItem('rumms.settings.v1', JSON.stringify({ quality: 'high', qualityPicked: true, music: false, sfx: false })));
 await page.goto(`http://localhost:${srv.address().port}/index.html`);
 await page.waitForFunction(() => window.__rumms && window.__rumms.App.state === 'title' && document.getElementById('loading').hidden, null, { timeout: 120000 });
+// Skelett-Gegner stellen erst um, wenn ihre Waffen geladen und die Detailstufen gerechnet sind
+await page.waitForFunction(() => !Crowd.ok || Object.keys(ENEMY_SKINS).every((id) => Enemies.skins[id] && Enemies.far[id]), null, { timeout: 60000 });
+await page.waitForTimeout(500);
 const url = await page.evaluate(({ CELL, SS, COLS }) => {
   /* global W, G, App, THREE, Enemies, ENEMIES, BOSSES, FOE_LIST, startRun, buildBossModel, addOutline, groundHeight */
   window.loop = () => {}; window.renderFrame = () => {};
@@ -36,6 +39,9 @@ const url = await page.evaluate(({ CELL, SS, COLS }) => {
   R.setPixelRatio(1); R.setSize(S, S, false);
   scene.fog = null;
   const cam = new THREE.PerspectiveCamera(26, 1, 0.1, 200), gx = 0, gz = 0, gy = groundHeight(gx, gz);
+  // Enemies.render zeichnet nur, was die Spielkamera sieht, und wählt danach Detailstufe und Umriss:
+  // sie auf den Platz richten, an dem die Gegner stehen
+  W.camera.position.set(gx, gy + 7, gz + 9); W.camera.lookAt(gx, gy + 1, gz); W.camera.updateMatrixWorld();
   const shot = document.createElement('canvas'); shot.width = shot.height = S;
   const ctx = shot.getContext('2d', { willReadFrequently: true });
   const sheet = document.createElement('canvas'); sheet.width = COLS * CELL; sheet.height = Math.ceil(FOE_LIST.length / COLS) * CELL;
@@ -56,6 +62,9 @@ const url = await page.evaluate(({ CELL, SS, COLS }) => {
       scene.add(model);
     } else {
       G.time = 1;
+      // Skelett-Gegner mit dem vollen Modell (im Spiel zeigen sie auch nah eine vereinfachte Fassung)
+      const sk = Enemies.skins && Enemies.skins[id], cm = Enemies.inst[id];
+      if (sk && cm.mesh.geometry.attributes.position !== sk.T.geo.attributes.position) cm.setGeometry(sk.T.geo);
       const e = Enemies.spawn(id, gx, gz, { instant: true });
       Object.assign(e, { spawnT: 0, px: gx, pz: gz, rot: 0.45, prot: 0.45, awake: true });
       if ('vrot' in e) { e.vrot = e.pvrot = 0.45; }
@@ -94,6 +103,13 @@ const url = await page.evaluate(({ CELL, SS, COLS }) => {
     ctx.clearRect(0, 0, S, S);
     for (const o of hidden) o.visible = true;
     if (model) scene.remove(model);
+  });
+  // Selbstprüfung: kein Feld darf leer sein
+  FOE_LIST.forEach((id, i) => {
+    const px = out.getImageData((i % COLS) * CELL, Math.floor(i / COLS) * CELL, CELL, CELL).data;
+    let n = 0;
+    for (let k = 3; k < px.length; k += 4) if (px[k] > 128) n++;
+    if (n < CELL) throw new Error(`Leeres Feld: ${id}`);
   });
   return sheet.toDataURL('image/webp', 0.88);
 }, { CELL, SS, COLS });

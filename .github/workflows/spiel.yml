@@ -1,7 +1,7 @@
 name: Spiel
 
-# Baut das Spiel "Rumms!" (spiel/) als Android-App und veröffentlicht die APK
-# immer unter demselben Release "rumms".
+# Baut das Spiel "Arschhero" (spiel/) als Android-App und veröffentlicht die APK
+# immer unter demselben Release "rumms" (früherer Name des Spiels, damit der Link gültig bleibt).
 on:
   push:
     branches: ["**"]
@@ -45,25 +45,25 @@ jobs:
         env:
           BUILD_NUMBER: ${{ github.run_number }}
         run: gradle assembleRelease --no-daemon --stacktrace
-      - run: cp spiel/android/app/build/outputs/apk/release/app-release.apk Rumms.apk
+      - run: cp spiel/android/app/build/outputs/apk/release/app-release.apk Arschhero.apk
       - name: Signatur anzeigen
         run: |
           apksigner=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
-          "$apksigner" verify --print-certs Rumms.apk | grep -i "SHA-256"
+          "$apksigner" verify --print-certs Arschhero.apk | grep -i "SHA-256"
       - uses: actions/upload-artifact@v4
         with:
-          name: Rumms-apk
-          path: Rumms.apk
+          name: Arschhero-apk
+          path: Arschhero.apk
       - name: Release "rumms" aktualisieren
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete rumms --yes --cleanup-tag || true
-          gh release create rumms Rumms.apk \
-            --title "Rumms! (Build ${{ github.run_number }})" \
+          gh release create rumms Arschhero.apk \
+            --title "Arschhero (Build ${{ github.run_number }})" \
             --target "${{ github.sha }}" \
             --latest=false \
-            --notes "**Android:** \`Rumms.apk\` auf dem Handy herunterladen und öffnen (einmalig „Installation aus unbekannten Quellen“ erlauben). Neue Versionen lassen sich einfach darüber installieren.
+            --notes "**Android:** \`Arschhero.apk\` auf dem Handy herunterladen und öffnen (einmalig „Installation aus unbekannten Quellen“ erlauben). Neue Versionen lassen sich einfach darüber installieren.
 
           Branch \`${{ github.ref_name }}\`, Commit ${{ github.sha }}."
