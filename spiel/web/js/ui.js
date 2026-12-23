@@ -46,7 +46,15 @@ const UI = {
     press($('#btn-pause'), () => pauseGame());
 
     const click = (sel, fn) => $(sel).addEventListener('click', (e) => { Sound.init(); fn(e); });
-    click('#btn-play', () => this.showScreen('select'));
+    click('#btn-play', () => { if (!this.askResume()) this.showScreen('select'); });
+    click('#btn-continue', () => {
+      const s = RunSave.load();
+      this.closeModal('resume');
+      if (!s) { this.showScreen('select'); return; }
+      this.tryFullscreen();
+      withMap(s.map, () => startRun(s.char, s.daily, s));
+    });
+    click('#btn-discard', () => { RunSave.clear(); this.closeModal('resume'); this.showScreen('select'); });
     click('#btn-settings', () => this.openModal('settings'));
     click('#btn-help', () => this.openModal('help'));
     click('#btn-shop', () => this.openModal('shop'));
@@ -55,7 +63,9 @@ const UI = {
     click('#btn-daily-go', () => { this.closeModal('daily'); this.tryFullscreen(); startDaily(); });
     click('#btn-rotate', () => this.cycleRotation());
     click('#btn-back', () => this.showScreen('title'));
-    click('#btn-start', () => { this.tryFullscreen(); startRun(this.selected); });
+    click('#btn-start', () => { this.tryFullscreen(); withMap(mapId(), () => startRun(this.selected)); });
+    click('#map-prev', () => this.stepMap(-1));
+    click('#map-next', () => this.stepMap(1));
     click('#btn-reroll', () => rerollChoice());
     click('#btn-skip', () => skipChoice());
     click('#btn-resume', () => resumeGame());
@@ -69,10 +79,11 @@ const UI = {
       const id = G ? G.char.id : this.selected, d = G && G.daily;
       this.closeModal('over');
       if (d) startDaily(d.forced ? d.mutators : undefined, d.forced ? id : undefined); // Tagesaufgabe nochmal
-      else startRun(id);
+      else withMap(mapId(), () => startRun(id));
     });
     click('#btn-heroes', () => { this.closeModal('over'); quitToMenu(); this.showScreen('select'); });
     click('#btn-menu', () => { this.closeModal('over'); quitToMenu(); });
+    for (const t of ['ach', 'foes']) click(`#tab-${t}`, () => { this.showAch(t); Sound.pick(); });
     document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => this.closeModal(b.dataset.close)));
 
     this.buildHeroList();
@@ -155,7 +166,8 @@ const UI = {
     if (name === 'title' || name === 'select') {
       App.state = name;
       showPreview();
-      if (name === 'select') { this.buildHeroList(); this.showHero(this.selected); }
+      withMap(mapId()); // nach der Tagesaufgabe oder dem Ansehen einer gesperrten Karte zurück zur eigenen
+      if (name === 'select') { this.showMap(mapId()); this.buildHeroList(); this.showHero(this.selected); }
     }
     this.updateRotateHint();
   },
@@ -187,6 +199,46 @@ const UI = {
     return src ? `<img class="portrait ${cls}" src="${src}" alt="">` : `<span class="portrait ${cls}">${CHARACTERS.find((c) => c.id === id).icon}</span>`;
   },
 
+  // ---------- Unterbrochene Runde (save.js) ----------
+  // Liegt eine vor, fragen, ob es weitergehen soll
+  askResume() {
+    const s = RunSave.load();
+    if (!s) return false;
+    const c = CHARACTERS.find((x) => x.id === s.char);
+    $('#resume-body').innerHTML = `<div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">${s.daily ? 'Tagesaufgabe' : esc(MAPS[s.map].name)}${s.lvl === 'normal' ? '' : ` · ${esc(DIFFICULTY[s.lvl].name)}`}</span>`
+      + `<b>${esc(c.title)} ${esc(c.name)}</b><small>${fmtTime(s.g.time)} überlebt · Stufe ${s.g.level} · ${fmtNum(s.g.kills)} besiegt</small></div></div>`
+      + `<div class="resume-weapons">${s.weapons.map((w) => `<span class="wslot${w.evo ? ' evo' : ''}">${Icons.weapon(w.id)}<b class="wlvl">${w.level}</b></span>`).join('')}</div>`;
+    this.openModal('resume');
+    return true;
+  },
+
+  // ---------- Landkarte wählen ----------
+  // mapView ist die gerade gezeigte Karte: Gesperrte darf man sich ansehen, gespielt wird auf mapId()
+  mapView: 'hills',
+  showMap(id) {
+    const M = MAPS[id], ok = mapUnlocked(id);
+    this.mapView = id;
+    $('#map-pick').hidden = typeof setMap !== 'function';
+    $('#map-pick').classList.toggle('locked', !ok);
+    $('#map-name').innerHTML = `${ok ? '' : Icons.misc('lock')}<span>${esc(M.name)}</span>${Profile.mapWins && Profile.mapWins[id] ? Icons.misc('check') : ''}`;
+    $('#map-info').textContent = !ok ? M.needText : M.stars === 1 ? M.info : `${M.info} · Sterne ×${numDe(M.stars, 1)}`;
+    this.syncStart();
+  },
+  stepMap(d) {
+    const ids = Object.keys(MAPS), id = ids[(ids.indexOf(this.mapView) + d + ids.length) % ids.length];
+    if (mapUnlocked(id)) { Profile.map = id; saveProfile(); }
+    Sound.pick();
+    this.showMap(id);
+    withMap(id);
+  },
+  // Startknopf passend zu Karte und Schwierigkeit
+  syncStart() {
+    const b = $('#btn-start'), ok = mapUnlocked(this.mapView), lvl = difficultyId();
+    b.disabled = !ok;
+    b.textContent = !ok ? 'Noch gesperrt' : lvl === 'normal' ? 'Los geht\'s' : `Los geht's – ${DIFFICULTY[lvl].name}`;
+    b.classList.toggle('nightmare', ok && lvl === 'nightmare');
+  },
+
   // ---------- Heldenauswahl ----------
   buildHeroList() {
     const list = $('#hero-list');
@@ -216,8 +268,9 @@ const UI = {
     }).join('');
     const bars = Object.entries(HERO_BARS[c.id]).map(([k, v]) => `<div class="bar"><span>${k}</span><i style="--v:${v / 5}"></i></div>`).join('');
     const hats = this.hatList(), hat = Profile.hats[c.id] || 'none';
-    const hatText = hats.length > 1 ? `Hut: ${hat === 'none' ? 'ohne' : HATS[hat].name}` : 'Hüte: über Erfolge';
-    const nm = nightmareUnlocked() ? `<button id="btn-nm" class="btn ghost small nm${Profile.nightmare ? ' on' : ''}">Albtraum: ${Profile.nightmare ? 'an' : 'aus'}</button>` : '';
+    const hatText = hat === 'none' ? 'Hut' : HATS[hat].name;
+    const lvl = difficultyId();
+    const levels = Object.keys(DIFFICULTY).map((k) => `<button type="button" role="radio" data-lvl="${k}" aria-checked="${k === lvl}"${k === 'nightmare' && !nightmareUnlocked() ? ' class="lock"' : ''}>${DIFFICULTY[k].name}</button>`).join('');
     const rk = rankInfo(c.id);
     const d = $('#hero-detail');
     d.style.setProperty('--hero', c.color);
@@ -228,19 +281,29 @@ const UI = {
       <p class="hd-passive"><span class="label">Passiv</span> ${esc(c.passive)}</p>
       <div class="hd-rank" style="--v:${rk.progress.toFixed(3)}"><p><b>Rang ${rk.rank}</b> · ${esc(rk.text)}</p><i></i></div>
       <ul class="hd-weapons">${weapons}</ul>
-      <div class="hd-extra"><button id="btn-hat" class="btn ghost small"${hats.length > 1 ? '' : ' disabled'}>${Icons.misc('hat')}${esc(hatText)}</button>${nm}</div>
+      <div class="hd-extra"><div class="seg" role="radiogroup" aria-label="Schwierigkeit">${levels}</div><button id="btn-hat" class="btn ghost small${hats.length > 1 ? '' : ' off'}" aria-label="Hut wechseln, jetzt: ${hat === 'none' ? 'ohne' : esc(HATS[hat].name)}">${Icons.misc('hat')}<span>${esc(hatText)}</span></button></div>
+      <p id="lvl-info" class="lvl-info">${esc(DIFFICULTY[lvl].info)}</p>
       <p class="hd-record"><span class="label">Rekord</span> ${esc(recText)}</p>`;
     d.classList.remove('swap'); void d.offsetWidth; d.classList.add('swap');
     $('#btn-hat').addEventListener('click', () => this.cycleHat(c.id));
-    if (nm) $('#btn-nm').addEventListener('click', () => { Profile.nightmare = !Profile.nightmare; saveProfile(); Sound.pick(); this.showHero(c.id); });
-    const nmOn = Profile.nightmare && nightmareUnlocked();
-    $('#btn-start').textContent = nmOn ? 'Los geht\'s – Albtraum' : 'Los geht\'s';
-    $('#btn-start').classList.toggle('nightmare', nmOn);
+    d.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => this.setDifficulty(b.dataset.lvl)));
+    this.setDifficulty(lvl, true);
+  },
+  // Kurzer Hinweis in der Zeile unter der Schwierigkeit
+  heroNote(text) { const info = $('#lvl-info'); info.textContent = text; this.replay(info, 'nudge'); },
+  // Schwierigkeit wählen (quiet: nur anzeigen, was schon eingestellt ist)
+  setDifficulty(id, quiet) {
+    if (id === 'nightmare' && !nightmareUnlocked()) { this.heroNote('Albtraum gibt es nach deinem ersten Sieg.'); return; }
+    if (!quiet) { Profile.level = id; saveProfile(); Sound.pick(); }
+    document.querySelectorAll('#hero-detail .seg button').forEach((b) => b.setAttribute('aria-checked', b.dataset.lvl === id));
+    const info = $('#lvl-info');
+    info.className = 'lvl-info'; info.textContent = DIFFICULTY[id].info;
+    this.syncStart();
   },
   hatList() { return ['none', ...Object.keys(HATS).filter(hatUnlocked)]; },
   cycleHat(id) {
     const list = this.hatList();
-    if (list.length < 2) return;
+    if (list.length < 2) { this.heroNote('Hüte bekommst du über Erfolge.'); return; }
     const cur = Profile.hats[id] || 'none';
     const next = list[(list.indexOf(cur) + 1) % list.length];
     Profile.hats[id] = next; saveProfile();
@@ -279,7 +342,12 @@ const UI = {
     Sound.chest(); vibrate(30);
     this.showShop(); this.refreshTitle();
   },
-  showAch() {
+  showAch(tab = 'ach') {
+    for (const t of ['ach', 'foes']) {
+      $(`#tab-${t}`).setAttribute('aria-selected', t === tab);
+      $(`#pane-${t}`).hidden = t !== tab;
+    }
+    Foes.render();
     const rec = Store.get(RECORDS_KEY, {});
     const done = ACHIEVEMENTS.filter((a) => Profile.ach[a.id]).length;
     $('#ach-count').textContent = `${done} / ${ACHIEVEMENTS.length}`;
@@ -309,7 +377,7 @@ const UI = {
       ? `<p class="daily-status done">${Icons.misc('check')}<span>Heute schon geschafft! Nochmal spielen geht trotzdem.</span></p>`
       : `<p class="daily-status">Halte mindestens 5 Minuten durch, dann ist die Tagesaufgabe geschafft.</p>`;
     $('#daily-body').innerHTML = `
-      <div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">Heute spielst du</span><b>${esc(c.title)} ${esc(c.name)}</b><small>Rang ${heroRank(c.id)}${nightmareUnlocked() ? ' · ohne Albtraum-Modus' : ''}</small></div></div>
+      <div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">Heute spielst du</span><b>${esc(c.title)} ${esc(c.name)}</b><small>Karte: ${esc(MAPS[info.map].name)} · immer auf Normal</small></div></div>
       <h3>Regeln für heute</h3>
       <ul class="daily-rules">${rules}</ul>
       <h3>Belohnung</h3>
@@ -336,10 +404,14 @@ const UI = {
     }
     const retro = $('#set-retro');
     retro.addEventListener('change', () => { Settings.pixel = retro.checked; saveSettings(); applyResolution(); });
-    const ptr = $('#set-pointers');
-    ptr.addEventListener('change', () => { Settings.pointers = ptr.checked; saveSettings(); });
+    for (const key of ['pointers', 'shake']) {
+      const el = $(`#set-${key}`);
+      el.addEventListener('change', () => { Settings[key] = el.checked; saveSettings(); });
+    }
+    const lefty = $('#set-lefty');
+    lefty.addEventListener('change', () => { Settings.lefty = lefty.checked; saveSettings(); Input.reset(); this.syncSettings(); });
     const sens = $('#set-sens');
-    sens.addEventListener('input', () => { Settings.sensitivity = parseFloat(sens.value); saveSettings(); $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)} %`; });
+    sens.addEventListener('input', () => { Settings.sensitivity = parseFloat(sens.value); saveSettings(); $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)}\u00a0%`; });
   },
   syncSettings() {
     $('#set-quality').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.q === Settings.quality));
@@ -347,9 +419,11 @@ const UI = {
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.l === (Settings.landscape || 'auto')));
     for (const key of ['music', 'sfx', 'vibrate', 'numbers', 'autoCam']) $(`#set-${key}`).checked = !!Settings[key];
     $('#set-retro').checked = Settings.pixel === true;
-    $('#set-pointers').checked = Settings.pointers !== false; // alte Spielstände: an
+    for (const key of ['pointers', 'shake']) $(`#set-${key}`).checked = Settings[key] !== false; // alte Spielstände: an
+    $('#set-lefty').checked = Settings.lefty === true;
+    document.body.classList.toggle('lefty', Settings.lefty === true);
     $('#set-sens').value = Settings.sensitivity;
-    $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)} %`;
+    $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)}\u00a0%`;
   },
 
   // ---------- HUD ----------
@@ -439,6 +513,7 @@ const UI = {
       this.bannerT -= dt;
       if (this.bannerT <= 0) $('#banner').classList.remove('show', 'show2');
     }
+    if (App.state === 'playing') Guide.update(dt);
   },
   // Rumms-Serie: Besiegte, die weniger als 2 s Spielzeit auseinanderliegen, zählen zusammen
   updateCombo(now) {
@@ -650,7 +725,7 @@ const UI = {
       ? `${G.char.title} ${G.char.name} hat den Großen Rummser bezwungen.`
       : G.time >= CONFIG.ROUND_SECONDS ? 'So knapp! Der Endboss war zu stark.' : `Durchgehalten: ${fmtTime(G.time)} von ${fmtTime(CONFIG.ROUND_SECONDS)}`;
     $('#over-best').hidden = !G.newBest;
-    let rw = `<div class="reward stars">${Icons.misc('star')}<b>+${G.starsEarned}</b><span>Sterne${G.nightmare ? ` (Albtraum ×${numDe(NIGHTMARE.stars, NIGHTMARE.stars % 1 ? 1 : 0)})` : ''}</span></div>`;
+    let rw = `<div class="reward stars">${Icons.misc('star')}<b>+${G.starsEarned}</b><span>Sterne${G.diff.stars !== 1 ? ` (${esc(G.diff.label)} ×${G.diff.stars.toLocaleString('de-DE')})` : ''}</span></div>`;
     for (const a of G.newAch) {
       const extra = [`+${a.stars} Sterne`, a.hat ? `neuer Hut: ${HATS[a.hat].name}` : '', a.extra ? `${a.extra} freigeschaltet` : ''].filter(Boolean).join(' · ');
       rw += `<div class="reward ach">${Icons.misc('check')}<b>${esc(a.name)}</b><span>${esc(extra)}</span></div>`;

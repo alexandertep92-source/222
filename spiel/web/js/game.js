@@ -74,10 +74,10 @@ const Input = {
     if (App.state !== 'playing') return;
     if (e.pointerType === 'touch') this.touchUsed = true;
     const [gx, gy] = View.toGame(e.clientX, e.clientY);
-    const w = View.w;
-    if (gx < w * 0.45 && this.joy.id === null) {
+    const w = View.w, L = Settings.lefty; // Linkshänder: laufen rechts, Kamera und Knöpfe links
+    if ((L ? gx > w * 0.55 : gx < w * 0.45) && this.joy.id === null) {
       this.joy.id = e.pointerId; this.joy.active = true;
-      this.joy.ox = clamp(gx, 70, w * 0.45); this.joy.oy = clamp(gy, 70, View.h - 60);
+      this.joy.ox = L ? clamp(gx, w * 0.55, w - 70) : clamp(gx, 70, w * 0.45); this.joy.oy = clamp(gy, 70, View.h - 60);
       this.joy.x = gx; this.joy.y = gy;
     } else if (this.cam.id === null) {
       this.cam.id = e.pointerId; this.cam.lx = gx; this.cam.ly = gy;
@@ -145,10 +145,36 @@ function metaBonus() {
   return b;
 }
 function nightmareUnlocked() { return !!Profile.ach.firstWin; }
+// Gewählte Schwierigkeit. Albtraum erst nach dem ersten Sieg; ältere Spielstände kennen nur nightmare: true/false.
+function difficultyId() {
+  const id = Profile.level || (Profile.nightmare ? 'nightmare' : 'normal');
+  return !DIFFICULTY[id] || (id === 'nightmare' && !nightmareUnlocked()) ? 'normal' : id;
+}
 
-// daily: { key, mutators } bei der Tagesaufgabe (meta.js), sonst leer
-function newRunState(charDef, daily) {
-  const mut = {};
+// ---------- Karten (Regeln: MAPS in data.js, Aussehen: setMap) ----------
+function mapUnlocked(id) { const M = MAPS[id]; return !!M && (!M.need || !!Profile.ach[M.need]); }
+function mapId() { return mapUnlocked(Profile.map) ? Profile.map : 'hills'; }
+// Steht eine andere Karte, kurz abblenden, umbauen und dann weiter mit done()
+function withMap(id, done) {
+  clearTimeout(withMap.t);
+  const app = document.getElementById('app');
+  if (typeof setMap !== 'function' || W.map === id) { app.classList.remove('map-fade'); if (done) done(); return; }
+  app.classList.add('map-fade');
+  withMap.t = setTimeout(() => { setMap(id); if (done) done(); requestAnimationFrame(() => app.classList.remove('map-fade')); }, 170);
+}
+// Schwierigkeit und Karte zusammengerechnet
+function runRules(level, map) {
+  const D = DIFFICULTY[level], M = MAPS[map], r2 = (v) => Math.round(v * 100) / 100;
+  return Object.assign({}, D, {
+    hp: D.hp * M.hp, dmg: D.dmg * M.dmg, bossHp: D.bossHp * M.hp, bossDmg: D.bossDmg * M.dmg, stars: r2(D.stars * M.stars),
+    label: [level !== 'normal' ? D.name : '', M.stars !== 1 ? M.name : ''].filter(Boolean).join(' · '),
+  });
+}
+
+// daily: { key, mutators, map } bei der Tagesaufgabe (meta.js), sonst leer; saved: gesicherte Runde (save.js)
+function newRunState(charDef, daily, saved) {
+  const mut = {}, level = saved ? saved.lvl : daily ? 'normal' : difficultyId(); // Tagesaufgabe: für alle gleich schwer
+  const map = saved ? saved.map : daily ? (MAPS[daily.map] ? daily.map : 'hills') : mapId();
   if (daily) for (const id of daily.mutators) mut[id] = true;
   return {
     state: 'playing', char: charDef, time: 0, timeScale: 1,
@@ -156,9 +182,9 @@ function newRunState(charDef, daily) {
     player: null, weapons: [], tomes: {}, enemies: [], bosses: [], chests: [], shrines: [],
     level: 1, xp: 0, xpNeed: xpForLevel(1), pendingLevels: 0, rerolls: CONFIG.REROLLS,
     gold: 0, goldEarned: 0, kills: 0, totalDamage: 0, damageTaken: 0, hurtBy: {}, seen: {}, killsBy: {}, bossIds: [], revives: 0,
-    meta: metaBonus(), nightmare: !daily && !!Profile.nightmare && nightmareUnlocked(), starsEarned: 0, newAch: [], chestsOpened: 0, bossesKilled: 0,
+    map, mapDef: MAPS[map], lvlId: level, owed: null, meta: metaBonus(), diff: daily ? runRules('normal', 'hills') : runRules(level, map), nightmare: level === 'nightmare', starsEarned: 0, newAch: [], chestsOpened: 0, bossesKilled: 0,
     daily: daily || null, mut, rank: heroRank(charDef.id), rankBonus: rankBonus(charDef.id), extraRewards: [], dailyStars: 0,
-    spawnAcc: 0, nextHorde: mut.hordes ? 60 : 75, miniIdx: 0, finalSpawned: false, relocateT: 0, alive: 0,
+    spawnAcc: 0, nextHorde: mut.hordes ? 60 : 75, miniIdx: 0, finalSpawned: false, relocateT: 0, alive: 0, nextElite: CONFIG.ELITE_FROM, nextFood: 0, shotTok: 0,
     camYaw: 0, camYawT: 0, camPitch: 0.5, camPitchT: 0.5, camT: new THREE.Vector3(), camTouched: 0, shake: 0, camKick: 0, camFov: 60,
     look: new THREE.Vector2(),
     bossBar: null, choice: null, endT: 0, victory: false, god: false,
@@ -170,7 +196,7 @@ function recalcStats() {
   const mu = G.mut, rb = G.rankBonus; // Regeländerungen der Tagesaufgabe, Boni des Heldenrangs
   G.stats = {
     maxHp: (c.maxHp + m.maxHp + mb.maxHp) * (mu.glass ? 0.6 : 1),
-    regen: (c.regen || 0) + m.regen + mb.regen,
+    regen: CONFIG.BASE_REGEN + (c.regen || 0) + m.regen + mb.regen,
     armor: Math.min(0.7, (c.armor || 0) + m.armor + mb.armor),
     evasion: Math.min(0.6, (c.evasion || 0) + m.evasion),
     speed: c.speed * (1 + m.speed + mb.speed) * (mu.tailwind ? 1.25 : 1),
@@ -214,13 +240,16 @@ function cleanupRun() {
 }
 
 // daily: siehe newRunState; die Tagesaufgabe ändert den gewählten Helden in der Auswahl nicht
-function startRun(charId, daily) {
+// saved: gesicherte Runde fortsetzen (save.js)
+function startRun(charId, daily, saved) {
   cleanupRun();
   hidePreview();
+  if (typeof setMap === 'function') setMap(saved ? saved.map : daily ? daily.map : mapId()); // tut nichts, wenn die Karte schon steht (withMap)
   const charDef = CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
   // falls bereits ein Lauf aktiv war, Kamera und Takt zurücksetzen
   if (!daily) { Settings.char = charDef.id; saveSettings(); }
-  G = newRunState(charDef, daily);
+  if (!saved) RunSave.clear(); // sonst bleibt der alte Stand liegen, bis der nächste ihn ersetzt
+  G = newRunState(charDef, daily, saved);
   G.player = createPlayer(charDef);
   recalcStats();
   G.player.hp = G.stats.maxHp;
@@ -234,7 +263,7 @@ function startRun(charId, daily) {
     w0.mods[key] += WEAPON_UPGRADES[key].base; w0.level++; w0.dirty = true;
   }
   // Bücherwurm: zwei zufällige Bücher (ungewöhnlich) zum Start
-  if (G.mut.bookworm) {
+  if (G.mut.bookworm && !saved) {
     const ids = Object.keys(TOMES).filter((id) => !TOMES[id].int);
     for (let k = 0; k < 2; k++) {
       const id = ids.splice(Math.floor(Math.random() * ids.length), 1)[0], T = TOMES[id];
@@ -242,8 +271,9 @@ function startRun(charId, daily) {
     }
     recalcStats(); G.player.hp = G.stats.maxHp;
   }
-  placeChestsAndShrines();
-  G.camT.set(0, G.player.y + 1.4, 0);
+  if (saved) RunSave.restore(saved);
+  placeChestsAndShrines(saved);
+  G.camT.set(G.player.x, G.player.y + 1.4, G.player.z);
   App.acc = 0;
   App.resT = 0; App.lowN = 0; App.highN = 0; // Ladehänger am Rundenstart nicht mitzählen
   Input.reset();
@@ -252,9 +282,11 @@ function startRun(charId, daily) {
   Sound.init();
   Music.intensity = 0; Music.start();
   UI.showHud(true);
+  Guide.start();
   UI.rebuildWeapons();
-  if (daily) UI.banner('Tagesaufgabe', daily.mutators.map((id) => MUTATORS[id].name).join(' · '), 3);
-  else UI.banner(`${charDef.title} ${charDef.name}`, G.nightmare ? 'Albtraum-Modus: Die Gegner sind viel stärker!' : 'Überlebe 15 Minuten und besiege den Endboss!', 2.6);
+  if (saved) UI.banner('Weiter geht\'s!', `${charDef.name} · ${fmtTime(G.time)} · Stufe ${G.level}`, 2.6);
+  else if (daily) UI.banner('Tagesaufgabe', daily.mutators.map((id) => MUTATORS[id].name).join(' · '), 3);
+  else UI.banner(G.map === 'hills' ? `${charDef.title} ${charDef.name}` : G.mapDef.name, G.nightmare ? 'Albtraum: Die Gegner sind viel stärker!' : 'Überlebe 15 Minuten und besiege den Endboss!', 2.6);
   requestWakeLock();
 }
 
@@ -265,26 +297,49 @@ function addWeapon(id) {
   UI.rebuildWeapons();
 }
 
-function placeChestsAndShrines() {
+// Freier, trockener Platz? Im Teich wären Schreinkreis und Truhe unter Wasser.
+function goodSpot(x, z, r) {
+  if (!obstacleFree(x, z, 2.5)) return false;
+  for (let i = 0; i < 8; i++) if (groundHeight(x + Math.sin(i * TAU / 8) * r, z + Math.cos(i * TAU / 8) * r) < CONFIG.WATER_LEVEL + 0.12) return false;
+  return groundHeight(x, z) > CONFIG.WATER_LEVEL + 0.12;
+}
+function placeShrine(x, z, used) {
+  const mesh = buildShrine();
+  mesh.position.set(x, groundHeight(x, z) - 0.1, z);
+  W.scene.add(mesh);
+  const s = { x, z, mesh, charge: 0, used: !!used };
+  if (used) dimShrine(s);
+  G.shrines.push(s);
+  addObstacle(x, z, 0.6, 99);
+  for (let k = 0; k < 4; k++) {
+    const a = (k / 4) * TAU + Math.PI / 4;
+    addObstacle(x + Math.cos(a) * 3.4, z + Math.sin(a) * 3.4, 0.35, 99);
+  }
+}
+// benutzter Schrein: Kristall erlischt
+function dimShrine(s) {
+  const u = s.mesh.userData;
+  u.crystalMat.color.set(0x77737f); u.crystalMat.emissive.set(0x111111); u.crystalMat.emissiveIntensity = 0.2;
+  u.ring.material.opacity = 0.1; u.fill.visible = false;
+}
+function placeChestsAndShrines(saved) {
   // Schreine sind Hindernisse nur für diese Runde: Liste auf die feste Deko zurücksetzen.
   if (W.baseObstacles === undefined) W.baseObstacles = W.obstacles.length;
   W.obstacles.length = W.baseObstacles;
+  if (saved) { // fortgesetzte Runde: alles steht, wo es stand
+    for (const [x, z, used] of saved.shrines) placeShrine(x, z, used);
+    for (const [x, z, free, rar] of saved.chests) spawnChest(x, z, !!free, rar);
+    buildObstacleGrid();
+    return;
+  }
   const H = CONFIG.MAP_HALF - 6, spots = [];
-  const ok = (x, z, minD) => Math.hypot(x, z) > 16 && obstacleFree(x, z, 2.5) && spots.every((s) => Math.hypot(s[0] - x, s[1] - z) > minD);
+  const ok = (x, z, minD, r) => Math.hypot(x, z) > 16 && goodSpot(x, z, r) && spots.every((s) => Math.hypot(s[0] - x, s[1] - z) > minD);
   for (let i = 0; i < CONFIG.SHRINES; i++) {
     for (let t = 0; t < 80; t++) {
       const x = rand(-H, H), z = rand(-H, H);
-      if (ok(x, z, 30)) {
+      if (ok(x, z, 30, 3.8)) {
         spots.push([x, z]);
-        const mesh = buildShrine();
-        mesh.position.set(x, groundHeight(x, z) - 0.1, z);
-        W.scene.add(mesh);
-        G.shrines.push({ x, z, mesh, charge: 0, used: false });
-        addObstacle(x, z, 0.6, 99);
-        for (let k = 0; k < 4; k++) {
-          const a = (k / 4) * TAU + Math.PI / 4;
-          addObstacle(x + Math.cos(a) * 3.4, z + Math.sin(a) * 3.4, 0.35, 99);
-        }
+        placeShrine(x, z, false);
         break;
       }
     }
@@ -293,7 +348,7 @@ function placeChestsAndShrines() {
   for (let i = 0; i < chests; i++) {
     for (let t = 0; t < 80; t++) {
       const x = rand(-H, H), z = rand(-H, H);
-      if (ok(x, z, 16)) { spots.push([x, z]); spawnChest(x, z, false); break; }
+      if (ok(x, z, 16, 1.4)) { spots.push([x, z]); spawnChest(x, z, false); break; }
     }
   }
   buildObstacleGrid();
@@ -314,12 +369,13 @@ function respawnChest() {
   const p = G.player, H = CONFIG.MAP_HALF - 6;
   for (let t = 0; t < 60; t++) {
     const x = rand(-H, H), z = rand(-H, H);
-    if (Math.hypot(x - p.x, z - p.z) > 35 && obstacleFree(x, z, 2.5) && G.chests.every((c) => Math.hypot(c.x - x, c.z - z) > 14)) { spawnChest(x, z, false); return; }
+    if (Math.hypot(x - p.x, z - p.z) > 35 && goodSpot(x, z, 1.4) && G.chests.every((c) => Math.hypot(c.x - x, c.z - z) > 14)) { spawnChest(x, z, false); return; }
   }
 }
 function chestPrice() {
   const k = (1 - G.meta.chestDiscount) * (G.mut.goldRush ? 1.5 : 1); // Feilscher, Goldrausch
-  return Math.round((CONFIG.CHEST_BASE_PRICE + CONFIG.CHEST_PRICE_STEP * G.chestsOpened) * (1 + 0.05 * G.time / 60) * k);
+  const n = G.chestsOpened, base = CONFIG.CHEST_BASE_PRICE + CONFIG.CHEST_PRICE_STEP * n + CONFIG.CHEST_PRICE_CURVE * n ** 3;
+  return Math.round(base * (1 + 0.05 * G.time / 60) * k);
 }
 
 function updateWorldObjects(dt) {
@@ -372,8 +428,7 @@ function updateWorldObjects(dt) {
     u.fill.scale.setScalar(Math.max(0.001, s.charge));
     if (s.charge >= 1) {
       s.used = true;
-      u.crystalMat.color.set(0x77737f); u.crystalMat.emissive.set(0x111111); u.crystalMat.emissiveIntensity = 0.2;
-      u.ring.material.opacity = 0.1; u.fill.visible = false;
+      dimShrine(s);
       Sound.chest();
       ringFx(s.x, s.z, 6, 0xc58bff, 0.6, 0.2);
       spawnBurst(s.x, groundHeight(s.x, s.z) + 2.5, s.z, 24, 0xc58bff, 7, 0.5);
@@ -385,7 +440,7 @@ function updateWorldObjects(dt) {
 
 // ---------- Gegnerwellen ----------
 function pickSpawnType() {
-  const w = spawnWeights(G.time);
+  const w = spawnWeights(G.time, G.mapDef);
   return weightedPick(Object.keys(w), (k) => w[k]);
 }
 function spawnPos(minD, maxD) {
@@ -405,9 +460,13 @@ function updateSpawner(dt) {
   let rate = spawnRate(Math.min(m, 15));
   if (t > CONFIG.ROUND_SECONDS) rate *= 1.35 + (t - CONFIG.ROUND_SECONDS) / 90;
   if (G.bosses.some((b) => b.alive && !b.def.final)) rate *= 0.45;
-  if (G.nightmare) rate *= NIGHTMARE.rate;
-  G.spawnAcc += rate * dt;
-  const eliteChance = (t < 120 ? 0 : 0.006 + m * 0.0008) * (G.nightmare ? NIGHTMARE.elite : 1) * (mu.elites ? 2.5 : 1);
+  // Nachschub passt sich an: Wer schnell aufräumt, bekommt mehr Gegner; wer untergeht, etwas Luft
+  const full = alive / (crowdTarget(Math.min(m, 15)) * G.diff.crowd);
+  rate *= full < 1 ? lerp(CONFIG.REFILL[0], 1, full) : Math.max(CONFIG.REFILL[1], 2 - full);
+  G.spawnAcc += rate * G.diff.rate * dt;
+  G.shotTok = Math.min(4 + m * 0.4, G.shotTok + (CONFIG.SHOT_RATE[0] + CONFIG.SHOT_RATE[1] * m) * dt); // siehe mayShoot
+  // Elite-Gegner kommen im Takt, nicht nach Zufall: Sonst fluten sie das Ende mit Gratistruhen
+  const eliteGap = lerp(CONFIG.ELITE_GAP[0], CONFIG.ELITE_GAP[1], Math.min(1, m / 15)) / (G.diff.elite * (mu.elites ? 2.5 : 1));
   // Höchstzahl lebender Elite-Gegner (jeder lässt eine Gratistruhe fallen)
   const eliteCap = (3 + Math.floor(m / 3) + (G.nightmare ? 2 : 0)) * (mu.elites ? 2 : 1);
   const hpMul = mu.rapid ? 1.3 : 1; // Dauerfeuer: zähere Gegner
@@ -418,7 +477,7 @@ function updateSpawner(dt) {
     const type = pickSpawnType(), def = ENEMIES[type];
     if (!G.seen[type]) {
       G.seen[type] = true;
-      if (def.hint) UI.banner(`Neu: ${def.name}`, def.hint, 2.8);
+      Foes.meet(type);
     }
     if (def.swarm) {
       // Schwärme kommen gemeinsam aus einer Richtung
@@ -426,7 +485,8 @@ function updateSpawner(dt) {
       for (let k = 0; k < n && alive < CONFIG.MAX_ENEMIES; k++, alive++) Enemies.spawn(type, x + rand(-1.6, 1.6), z + rand(-1.6, 1.6), { hpMul });
       continue;
     }
-    const elite = !def.noElite && elites < eliteCap && Math.random() < eliteChance;
+    const elite = !def.noElite && elites < eliteCap && t >= G.nextElite;
+    if (elite) G.nextElite = t + eliteGap * rand(0.7, 1.3);
     Enemies.spawn(type, x, z, { elite, hpMul });
     alive++; if (elite) elites++;
   }
@@ -448,7 +508,8 @@ function updateSpawner(dt) {
     let type = pickSpawnType();
     for (let i = 0; i < 6 && ENEMIES[type].noHorde; i++) type = pickSpawnType();
     if (ENEMIES[type].noHorde) type = 'skeleton';
-    const n = Math.round(Math.min(22 + Math.floor(m * 3.6), 70) * (mu.hordes ? 1.5 : 1));
+    // Ist das Feld schon voll, kommen weniger: Die Höchstzahl gilt (fast) auch für Horden
+    const n = Math.min(Math.round(Math.min(22 + Math.floor(m * 3.6), 70) * (mu.hordes ? 1.5 : 1)), Math.max(20, CONFIG.MAX_ENEMIES + 30 - alive));
     G.lastHorde = n;
     for (let k = 0; k < n; k++) {
       const a = (k / n) * TAU;
@@ -460,11 +521,12 @@ function updateSpawner(dt) {
   }
   // Zwischenbosse
   const mb = CONFIG.MINI_BOSSES[G.miniIdx];
-  if (mb && t >= mb.t) { G.miniIdx++; spawnBoss(mb.id); }
+  if (mb && t >= mb.t) { G.miniIdx++; spawnBoss(mb.id); Foes.meetBoss(mb.id); }
   // Endboss
   if (!G.finalSpawned && t >= CONFIG.ROUND_SECONDS) {
     G.finalSpawned = true;
     spawnBoss('finalBoss');
+    Foes.meetBoss('finalBoss');
     Music.intensity = 3;
   }
   Music.intensity = t > CONFIG.ROUND_SECONDS ? 3 : t > 600 ? 2 : t > 180 ? 1 : 0;
@@ -656,6 +718,7 @@ function closeChoice() {
 
 // ---------- Pause, Ende ----------
 function pauseGame() {
+  RunSave.save();
   if (App.state !== 'playing') return;
   App.state = 'paused';
   Input.reset();
@@ -669,6 +732,7 @@ function resumeGame() {
 }
 function endRun(victory) {
   if (!G || G.state === 'ending' || G.state === 'over') return;
+  RunSave.clear();
   G.state = 'ending'; G.victory = victory; G.endT = victory ? 2.2 : 1.4;
   App.state = 'ending';
   Input.reset();
@@ -690,20 +754,22 @@ function endRun(victory) {
 function starsForRun() {
   const minutes = Math.floor(Math.min(G.time, CONFIG.ROUND_SECONDS) / 60);
   const s = minutes + G.bossIds.length * 4 + Math.floor(G.kills / 400) + (G.victory ? 15 : 0);
-  return Math.round(s * (G.nightmare ? NIGHTMARE.stars : 1));
+  return Math.round(s * G.diff.stars);
 }
 function grantRewards(rec) {
   const T = Profile.totals;
   T.runs = (T.runs || 0) + 1;
   T.kills = (T.kills || 0) + G.kills;
   T.bomber = (T.bomber || 0) + (G.killsBy.bomber || 0);
+  Foes.add(G.killsBy, G.bossIds);
+  if (G.victory) { const M = Profile.mapWins || (Profile.mapWins = {}); M[G.map] = (M[G.map] || 0) + 1; }
   G.starsEarned = starsForRun();
   // Tagesaufgabe und Heldenruhm (meta.js): füllen G.extraRewards für den Endbildschirm
   const daily = dailyRewards();
   G.dailyStars = daily.stars;
   addFame(G.char.id, G.starsEarned + daily.stars);
   const run = {
-    victory: G.victory, nightmare: G.nightmare, level: G.level, kills: G.kills, bosses: G.bossIds,
+    victory: G.victory, nightmare: G.nightmare, map: G.map, level: G.level, kills: G.kills, bosses: G.bossIds,
     shrines: G.shrines.filter((s) => s.used).length, char: G.char.id, daily: !!G.daily, dailyDone: daily.done,
   };
   G.newAch = [];
@@ -718,6 +784,7 @@ function grantRewards(rec) {
 }
 function hatUnlocked(id) { return ACHIEVEMENTS.some((a) => a.hat === id && Profile.ach[a.id]); }
 function quitToMenu() {
+  RunSave.clear();
   Music.stop();
   cleanupRun();
   UI.showHud(false);
@@ -767,7 +834,7 @@ function updateCamera(dt, a) {
   if (over < 0.8) cy = minY + 0.8 * Math.exp((over - 0.8) / 0.8);
   // Wackeln: weiches Rauschen statt Zufallssprüngen
   G.shake = Math.max(0, G.shake - dt * 1.6);
-  if (G.shake > 0) {
+  if (G.shake > 0 && Settings.shake !== false) {
     const s = G.shake * G.shake * 0.9, t = performance.now() / 1000;
     cx += (Math.sin(t * 37) + Math.sin(t * 23.3)) * 0.5 * s;
     cy += (Math.sin(t * 31.7) + Math.sin(t * 19.1)) * 0.5 * s;
@@ -1038,6 +1105,7 @@ function loop(now) {
     if (n >= maxSteps) App.acc = Math.min(App.acc, SIM_DT);
     alpha = App.alpha = clamp(App.acc / SIM_DT, 0, 1);
     if (G && G.state === 'playing' && G.pendingLevels > 0) openChoice('level', 0);
+    if (G && G.state === 'playing') RunSave.tick(dt);
     if (G && App.state === 'ending') {
       G.endT -= dt;
       if (G.endT <= 0) { G.state = 'over'; App.state = 'over'; Music.stop(); UI.showGameOver(); }
@@ -1247,7 +1315,7 @@ const Overlay = {
         const dx = j.x - j.ox, dy = j.y - j.oy, d = Math.hypot(dx, dy), k = d > 56 ? 56 / d : 1;
         this.drawStick(ctx, j.ox, j.oy, j.ox + dx * k, j.oy + dy * k, 1);
       } else if (coarse) {
-        const x = 112 + UI.safeLeft(), y = H2 - 108;
+        const x = Settings.lefty ? W2 - 112 - UI.safeRight() : 112 + UI.safeLeft(), y = H2 - 108;
         this.drawStick(ctx, x, y, x, y, 0.4);
       }
     }
@@ -1524,10 +1592,15 @@ Warmup.add(() => buildChest(false));
 Warmup.add(() => buildChest(true));
 Warmup.add(() => buildShrine());
 Warmup.add(() => heroMarker());
+Warmup.add(() => { // Silhouette des Helden (siehe heroGhost)
+  const h = buildHero(CHARACTERS[0].id), k = h.userData.kay;
+  if (k) heroGhost(k).visible = true;
+  return h;
+});
 Warmup.add(() => {
   const g = new THREE.Group();
   for (const id in BOSSES) {
-    try { const m = buildBossModel(BOSSES[id].model); addOutline(m, 0.08); g.add(m); } catch (_) { /* überspringen */ }
+    try { g.add(bossModel(id)); } catch (_) { /* überspringen */ }
   }
   return g;
 });

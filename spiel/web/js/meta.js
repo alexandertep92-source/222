@@ -27,14 +27,15 @@ function dailyInfo(date = new Date()) {
   const a = Math.floor(rnd() * ids.length);
   let b = Math.floor(rnd() * (ids.length - 1));
   if (b >= a) b++;
-  return { key: dayKey(date), date, hero, mutators: [ids[a], ids[b]] };
+  const maps = Object.keys(MAPS), map = maps[Math.floor(rnd() * maps.length)]; // auch noch gesperrte Karten: ein Vorgeschmack
+  return { key: dayKey(date), date, hero, mutators: [ids[a], ids[b]], map: typeof setMap === 'function' ? map : 'hills' };
 }
 // forced: feste Regeländerungen (Testhilfe); die Tagesaufgabe läuft nie im Albtraum-Modus.
 function startDaily(forced, heroId) {
   const info = dailyInfo();
-  const daily = { key: info.key, mutators: info.mutators };
+  const daily = { key: info.key, mutators: info.mutators, map: info.map };
   if (Array.isArray(forced)) { daily.mutators = forced.filter((id) => MUTATORS[id]); daily.forced = true; }
-  startRun(heroId || info.hero, daily);
+  withMap(daily.map, () => startRun(heroId || info.hero, daily));
 }
 function dailyDone(key = todayKey()) { return Profile.daily.last === key; }
 // Aktuelle Serie: verfällt, sobald ein Tag ohne geschaffte Tagesaufgabe vergangen ist
