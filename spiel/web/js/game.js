@@ -862,7 +862,9 @@ function measureMenu(select) {
 }
 // Aufstellung im Titelbild [x, z]: zwei Reihen, die drei mit den breiten Umrissen (Schild, Zauberhut,
 // Bärenfell) hinten, damit sie niemanden verdecken
-const MENU_SPOTS = [[-2.05, -0.45], [-1.04, 0.45], [0, -0.45], [1.04, 0.45], [2.05, -0.45]];
+const MENU_SPOTS = [[-2.05, -0.45], [-1.04, 0.45], [0, -0.45], [1.02, 0.45], [2.1, -0.48]];
+// Zusätzliche Drehung, damit Stab und Axt der hinteren Reihe zwischen den vorderen Helden durch zeigen
+const MENU_TURN = { mage: 0.42, dwarf: 0.5 };
 const MENU_STAGE = [[0, 0]];
 // Stellt die Kamera so, dass alle Figuren (Zylinder mit Halbmesser r von lo bis hi über y an den Plätzen
 // spots) in die freie Fläche passen, und zwar über den ganzen Schwenk (±sway): Der Abstand bleibt dabei
@@ -911,7 +913,7 @@ function updateMenuScene(dt) {
     } else {
       h.visible = true;
       [x, z] = MENU_SPOTS[i % MENU_SPOTS.length];
-      ry = -x * 0.13 + Math.sin(t * 0.6 + u.phase) * 0.25;
+      ry = -x * 0.13 + (MENU_TURN[c.id] || 0) + Math.sin(t * 0.6 + u.phase) * 0.18;
     }
     const y = select ? Menu.pedestal.position.y + 0.3 : groundHeight(x, z);
     if (u.kay) {
