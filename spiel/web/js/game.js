@@ -460,7 +460,8 @@ function updateSpawner(dt) {
     let type = pickSpawnType();
     for (let i = 0; i < 6 && ENEMIES[type].noHorde; i++) type = pickSpawnType();
     if (ENEMIES[type].noHorde) type = 'skeleton';
-    const n = Math.round(Math.min(22 + Math.floor(m * 3.6), 70) * (mu.hordes ? 1.5 : 1));
+    // Ist das Feld schon voll, kommen weniger: Die Höchstzahl gilt (fast) auch für Horden
+    const n = Math.min(Math.round(Math.min(22 + Math.floor(m * 3.6), 70) * (mu.hordes ? 1.5 : 1)), Math.max(20, CONFIG.MAX_ENEMIES + 30 - alive));
     G.lastHorde = n;
     for (let k = 0; k < n; k++) {
       const a = (k / n) * TAU;
