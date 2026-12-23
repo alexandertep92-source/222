@@ -160,11 +160,82 @@ function saveSettings() { Store.set(SETTINGS_KEY, Settings); }
 const PROFILE_KEY = 'rumms.profile.v1';
 const Profile = Store.get(PROFILE_KEY, { stars: 0, starsTotal: 0, shop: {}, ach: {}, hats: {}, totals: {}, nightmare: false });
 function saveProfile() { Store.set(PROFILE_KEY, Profile); }
+// minPR: so weit darf die automatische Auflösung höchstens sinken (darunter wird es nur noch matschig)
 const QUALITY = {
-  low: { pixelRatio: 0.85, particles: 160, numbers: 24, grass: 0, glow: 500 },
-  mid: { pixelRatio: 1.5, particles: 300, numbers: 40, grass: 4200, glow: 1200 },
-  high: { pixelRatio: 2, particles: 480, numbers: 60, grass: 8000, glow: 1800 },
+  low: { pixelRatio: 0.85, minPR: 0.6, particles: 160, numbers: 24, grass: 0, glow: 500 },
+  mid: { pixelRatio: 1.5, minPR: 0.9, particles: 300, numbers: 40, grass: 4200, glow: 1200 },
+  high: { pixelRatio: 2, minPR: 1.1, particles: 480, numbers: 60, grass: 8000, glow: 1800 },
 };
+
+// ---------- Grafikstufe beim ersten Start passend zum Gerät ----------
+// Nur solange der Spieler selbst keine Stufe gewählt hat (Settings.qualityPicked). Erkannt wird einmal;
+// das Ergebnis steht in Settings.qualityAuto. Ältere Spielstände kennen den Merker nicht: Steht dort
+// „niedrig“ oder „hoch“, war das eine eigene Wahl und bleibt; „mittel“ war die alte Voreinstellung.
+// Software-Grafik (Testumgebungen) bleibt bei der Voreinstellung.
+const AutoQuality = {
+  gpu: '', tier: -1,
+  // 0 = schwach, 1 = mittel, 2 = stark, -1 = unbekannt
+  classify(name) {
+    const g = name.toLowerCase();
+    let m;
+    if ((m = g.match(/adreno[^0-9]*(\d{3})/))) {
+      const n = +m[1];
+      if (n < 530 || (n >= 600 && n <= 613) || (n >= 700 && n < 710)) return 0;
+      if (n >= 730 || (n >= 650 && n < 700)) return 2;
+      return 1;
+    }
+    if (/mali-?(4|t)/.test(g)) return 0;
+    if ((m = g.match(/mali-?g(\d+)/))) {
+      const n = +m[1];
+      if (n === 31 || n === 51 || n === 52 || n === 310) return 0;
+      if (n >= 710) return 2;
+      return 1;
+    }
+    if (/immortalis/.test(g)) return 2;
+    if ((m = g.match(/xclipse[^0-9]*(\d{3})/))) return +m[1] >= 900 ? 2 : 1;
+    if (/powervr/.test(g)) return /ge8|g6|sgx/.test(g) ? 0 : 1;
+    if (/apple/.test(g)) return 2;
+    if (/nvidia|geforce|radeon|\barc\b/.test(g)) return 2;
+    if (/intel|uhd|iris/.test(g)) return 1;
+    return -1;
+  },
+  detect() {
+    let gl = null, webgl2 = false, halfFloat = false;
+    try {
+      const c = document.createElement('canvas');
+      gl = c.getContext('webgl2');
+      webgl2 = !!gl;
+      if (!gl) gl = c.getContext('webgl');
+      if (!gl) return null;
+      let name = String(gl.getParameter(gl.RENDERER) || '');
+      if (!/\d/.test(name) || /webkit|mozilla/i.test(name)) {
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        if (ext) name = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || name);
+      }
+      this.gpu = name;
+      // Bloom (Stufe Hoch) zeichnet in Halbfloat-Puffer: ohne diese Erweiterung nie „hoch“ wählen
+      halfFloat = webgl2 && !!(gl.getExtension('EXT_color_buffer_float') || gl.getExtension('EXT_color_buffer_half_float'));
+    } catch (_) { return null; } finally {
+      try { const lose = gl && gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext(); } catch (_) { /* egal */ }
+    }
+    if (!this.gpu || /swiftshader|llvmpipe|softpipe|software|basic render/i.test(this.gpu)) return null;
+    let tier = this.classify(this.gpu);
+    const mem = navigator.deviceMemory || 0;
+    if (mem && mem <= 2) tier = 0;
+    if (tier === 2 && ((mem && mem < 6) || !halfFloat)) tier = 1;
+    this.tier = tier;
+    return tier === 0 ? 'low' : tier === 2 ? 'high' : tier === 1 ? 'mid' : null;
+  },
+  apply() {
+    if (Settings.qualityPicked || Settings.qualityAuto) return;
+    if (Settings.quality !== 'mid') { Settings.qualityPicked = true; saveSettings(); return; }
+    const q = this.detect();
+    Settings.qualityAuto = q || 'mid';
+    if (q && QUALITY[q]) Settings.quality = q;
+    saveSettings();
+  },
+};
+AutoQuality.apply();
 
 // ---------- Ton ----------
 // Alle Geräusche werden mit der Web-Audio-API erzeugt, es gibt keine Audiodateien.

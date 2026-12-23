@@ -184,25 +184,31 @@ span.portrait { display: grid; place-items: center; font-size: 28px; }
 /* ---------- HUD ---------- */
 #hud { position: absolute; inset: 0; z-index: 10; pointer-events: none; }
 .xpbar { position: absolute; left: 0; right: 0; top: 0; height: calc(10px + var(--st)); background: rgba(27, 21, 48, 0.8); border-bottom: 2px solid var(--ink); }
-#xp-fill { height: 100%; width: 0; background: linear-gradient(180deg, #a8f6ff, var(--xp) 50%, #18a6d4); transition: width 160ms ease-out; box-shadow: 0 0 12px rgba(62, 224, 255, 0.7); }
+/* Balken wachsen per transform (läuft auf der Grafikkarte, ohne Neuberechnung des Layouts) */
+#xp-fill { height: 100%; width: 100%; transform: scaleX(0); transform-origin: left center; background: linear-gradient(180deg, #a8f6ff, var(--xp) 50%, #18a6d4); transition: transform 160ms ease-out; box-shadow: 0 0 12px rgba(62, 224, 255, 0.7); }
 .hud-left { position: absolute; left: calc(12px + var(--sl)); top: calc(18px + var(--st)); display: flex; flex-direction: column; gap: 8px; }
 .hp-row { display: flex; align-items: center; gap: 8px; }
 .hud-hero { position: relative; width: 52px; height: 52px; flex: 0 0 auto; }
 #hud-portrait { width: 100%; height: 100%; border-radius: 50%; overflow: hidden; border: 3px solid var(--ink); background: radial-gradient(circle at 50% 30%, #6a5ab0, #2b2150); box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35); }
 .lvl { position: absolute; right: -6px; bottom: -6px; min-width: 24px; height: 24px; padding: 0 5px; display: grid; place-items: center; font-family: var(--display); font-size: 15px; background: linear-gradient(180deg, #a8f6ff, var(--xp)); color: var(--ink); border: 2.5px solid var(--ink); border-radius: 12px; }
 .lvl.up { animation: lvlup 0.5s cubic-bezier(.3, 1.8, .5, 1); }
+.lvl.up2 { animation: lvlup2 0.5s cubic-bezier(.3, 1.8, .5, 1); }
+/* je zwei gleiche Keyframes: UI.replay wechselt zwischen ihnen und startet so ohne Layout-Zwang neu */
 @keyframes lvlup { 0% { transform: scale(1); } 40% { transform: scale(1.6); } 100% { transform: scale(1); } }
+@keyframes lvlup2 { 0% { transform: scale(1); } 40% { transform: scale(1.6); } 100% { transform: scale(1); } }
 .hp-col { display: flex; flex-direction: column; gap: 4px; }
 .hpbar { position: relative; width: clamp(140px, 24cqw, 230px); height: 22px; background: rgba(27, 21, 48, 0.85); border: 2.5px solid var(--ink); border-radius: 11px; overflow: hidden; box-shadow: 0 3px 0 rgba(0, 0, 0, 0.3); }
-#hp-lag { position: absolute; inset: 0 auto 0 0; width: 100%; background: #ffd6a0; transition: width 0.6s ease 0.25s; }
-#hp-fill { position: absolute; inset: 0 auto 0 0; width: 100%; background: linear-gradient(180deg, #ff9aa2 0%, var(--hp) 55%, #d62839 100%); transition: width 120ms ease; box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35); }
+#hp-lag { position: absolute; inset: 0 auto 0 0; width: 100%; transform-origin: left center; background: #ffd6a0; transition: transform 0.6s ease 0.25s; }
+#hp-fill { position: absolute; inset: 0 auto 0 0; width: 100%; transform-origin: left center; background: linear-gradient(180deg, #ff9aa2 0%, var(--hp) 55%, #d62839 100%); transition: transform 120ms ease; box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.35); }
 .hpbar.low #hp-fill { animation: lowhp 0.8s ease-in-out infinite; }
 @keyframes lowhp { 50% { filter: brightness(1.6); } }
 #hp-text { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; font-weight: 900; text-shadow: 0 1px 0 var(--ink), 0 0 3px var(--ink); font-variant-numeric: tabular-nums; }
 .counters { display: flex; gap: 14px; font-size: 15px; font-weight: 900; text-shadow: 0 2px 0 var(--ink), 0 0 4px var(--ink); font-variant-numeric: tabular-nums; }
 .counter { display: inline-flex; align-items: center; gap: 5px; }
 .counter.bump { animation: goldBump 0.28s cubic-bezier(.3, 1.8, .5, 1); }
+.counter.bump2 { animation: goldBump2 0.28s cubic-bezier(.3, 1.8, .5, 1); }
 @keyframes goldBump { 40% { transform: scale(1.3); color: #ffe27a; } }
+@keyframes goldBump2 { 40% { transform: scale(1.3); color: #ffe27a; } }
 .coin { width: 15px; height: 15px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #fff1a8, #ffd23f 45%, #c99400); border: 2px solid var(--ink); display: inline-block; }
 .skull { width: 15px; height: 15px; border-radius: 50% 50% 35% 35%; background: var(--cream); border: 2px solid var(--ink); display: inline-block; position: relative; }
 .skull::after { content: ''; position: absolute; left: 2.5px; top: 4px; width: 2.5px; height: 3px; background: var(--ink); box-shadow: 4px 0 0 var(--ink); }
@@ -221,13 +227,15 @@ span.portrait { display: grid; place-items: center; font-size: 28px; }
 .bossbar { margin-top: 6px; width: clamp(200px, 42cqw, 440px); }
 .boss-name { text-align: center; font-family: var(--display); font-size: 17px; color: var(--hp); -webkit-text-stroke: 1.5px var(--ink); paint-order: stroke fill; text-shadow: 0 2px 0 var(--ink); }
 .boss-hp { height: 15px; border: 2.5px solid var(--ink); border-radius: 9px; background: rgba(27, 21, 48, 0.85); overflow: hidden; box-shadow: 0 3px 0 rgba(0, 0, 0, 0.3); }
-#boss-fill { height: 100%; width: 100%; background: linear-gradient(180deg, #ffb08a, #ff6a3a 50%, #c8221a); transition: width 120ms linear; box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.3); }
+#boss-fill { height: 100%; width: 100%; transform-origin: left center; background: linear-gradient(180deg, #ffb08a, #ff6a3a 50%, #c8221a); transition: transform 120ms linear; box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.3); }
 .hud-btn {
   position: absolute; right: calc(14px + var(--sr)); top: calc(18px + var(--st)); width: 46px; height: 42px;
   pointer-events: auto; display: flex; align-items: center; justify-content: center; gap: 6px;
   background: linear-gradient(180deg, rgba(61, 48, 112, 0.92), rgba(27, 21, 48, 0.92)); border: 2.5px solid var(--ink); border-radius: 13px; box-shadow: 0 3px 0 rgba(0, 0, 0, 0.35);
 }
 .hud-btn span { width: 6px; height: 16px; background: var(--cream); border-radius: 2px; }
+.hud-btn { transition: transform 70ms ease; }
+.hud-btn:active { transform: translateY(2px) scale(0.93); }
 .act {
   position: absolute; pointer-events: auto; border-radius: 50%; border: 3px solid var(--ink);
   font-family: var(--display); color: var(--ink); display: grid; place-items: center; align-content: center; gap: 0; padding: 0;
@@ -252,13 +260,17 @@ body:not(.coarse) .act { opacity: 0.8; }
 .combo[data-tier='3'] b { color: var(--hp); }
 .combo[data-tier='4'] b, .combo[data-tier='5'] b { color: #d9b8ff; }
 .combo.bump b { animation: comboBump 0.22s cubic-bezier(.3, 1.8, .5, 1); }
+.combo.bump2 b { animation: comboBump2 0.22s cubic-bezier(.3, 1.8, .5, 1); }
 @keyframes comboBump { 40% { transform: scale(1.25); } }
+@keyframes comboBump2 { 40% { transform: scale(1.25); } }
 /* Wenig LP: roter Rand pulsiert */
 #hud.low::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 45%, rgba(255, 30, 50, 0.62) 100%); animation: lowVig 1.1s ease-in-out infinite; }
 @keyframes lowVig { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 #vignette { position: absolute; inset: 0; pointer-events: none; z-index: 9; opacity: 0; background: radial-gradient(ellipse at center, transparent 55%, rgba(255, 40, 60, 0.55) 100%); }
 #vignette.hit { animation: hit 0.45s ease-out; }
+#vignette.hit2 { animation: hit2 0.45s ease-out; }
 @keyframes hit { 0% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes hit2 { 0% { opacity: 1; } 100% { opacity: 0; } }
 
 #banner {
   position: absolute; left: 50%; top: calc(108px + var(--st)); z-index: 15; transform: translate(-50%, 0) scale(0.6); transform-origin: 50% 0; opacity: 0;
@@ -267,15 +279,27 @@ body:not(.coarse) .act { opacity: 0.8; }
 #banner strong { font-family: var(--display); font-weight: 400; font-size: clamp(30px, 8cqmin, 56px); background: linear-gradient(180deg, #fff3b0, var(--bonk) 50%, #f39a12); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; filter: drop-shadow(0 4px 0 var(--ink)); }
 #banner span { font-size: 15px; text-shadow: 0 2px 0 var(--ink), 0 0 4px var(--ink); }
 #banner.show { animation: banner 0.45s cubic-bezier(.2, 1.6, .4, 1) forwards; }
+#banner.show2 { animation: banner2 0.45s cubic-bezier(.2, 1.6, .4, 1) forwards; }
 @keyframes banner { to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+@keyframes banner2 { to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
 
-/* Kreis-Blende beim Rundenstart */
-#wipe { position: absolute; inset: 0; z-index: 45; pointer-events: none; background: var(--ink); opacity: 0; clip-path: circle(150% at 50% 50%); }
-#wipe.go { animation: wipe 0.7s cubic-bezier(.6, 0, .3, 1) forwards; }
-@keyframes wipe { 0% { opacity: 1; clip-path: circle(150% at 50% 50%); } 100% { opacity: 1; clip-path: circle(0% at 50% 50%); } }
+/* Kreis-Blende beim Rundenstart: eine dunkle Scheibe schrumpft zur Mitte. Nur transform, damit sie auch
+   dann flüssig läuft, wenn der Rundenstart den Prozessor kurz auslastet. */
+#wipe { position: absolute; inset: 0; z-index: 45; pointer-events: none; overflow: hidden; opacity: 0; }
+/* Größe wie der frühere clip-path-Kreis (150 %): Halbmesser ≈ 1,18 × längere Seite. Gezeichnet wird nur der
+   sichtbare Ausschnitt (#wipe schneidet ab). */
+#wipe::before { content: ''; position: absolute; left: 50%; top: 50%; width: 236cqmax; height: 236cqmax; margin: -118cqmax 0 0 -118cqmax; border-radius: 50%; background: var(--ink); }
+#wipe.go, #wipe.go2 { opacity: 1; }
+#wipe.go::before { animation: wipe 0.7s cubic-bezier(.6, 0, .3, 1) forwards; }
+#wipe.go2::before { animation: wipe2 0.7s cubic-bezier(.6, 0, .3, 1) forwards; }
+@keyframes wipe { from { transform: scale(1); } to { transform: scale(0); } }
+@keyframes wipe2 { from { transform: scale(1); } to { transform: scale(0); } }
 
 /* ---------- Dialoge ---------- */
-.modal { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; padding: calc(12px + var(--st)) calc(16px + var(--sr)) calc(12px + var(--sb)) calc(16px + var(--sl)); background: rgba(14, 10, 28, 0.62); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+.modal { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; padding: calc(12px + var(--st)) calc(16px + var(--sr)) calc(12px + var(--sb)) calc(16px + var(--sl)); background: rgba(14, 10, 28, 0.62); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); animation: fadeIn 0.2s ease-out; }
+@keyframes fadeIn { from { opacity: 0; } }
+/* Grafik „niedrig“: kein Weichzeichner hinter Dialogen (kostet auf schwachen Handys viel) */
+.q-low .modal { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(14, 10, 28, 0.74); }
 .panel {
   width: min(460px, 100%); max-height: 100%; overflow-y: auto; box-sizing: border-box; background: linear-gradient(180deg, #2f2458, var(--ink) 60%); border: 3px solid #000; border-radius: 22px;
   padding: 16px 18px; box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.1), 0 8px 0 rgba(0, 0, 0, 0.45), 0 20px 40px rgba(0, 0, 0, 0.4);
@@ -384,7 +408,34 @@ body:not(.coarse) .act { opacity: 0.8; }
 .choice-foot { display: flex; justify-content: center; gap: 12px; margin-top: 18px; flex-wrap: wrap; }
 
 .rotate-hint { position: absolute; left: 50%; bottom: calc(12px + var(--sb)); transform: translateX(-50%); z-index: 40; pointer-events: none; background: var(--bonk); color: var(--ink); border: 2.5px solid var(--ink); border-radius: 12px; padding: 6px 12px; font-size: 13px; width: max-content; max-width: calc(100cqw - 32px); text-align: center; }
-.loading { position: absolute; inset: 0; z-index: 50; display: grid; place-items: center; background: radial-gradient(circle at 50% 40%, #3a2d6a, var(--ink)); font-family: var(--display); font-size: 28px; color: var(--bonk); padding: 16px; text-align: center; }
+/* ---------- Ladebildschirm ---------- */
+.loading {
+  position: absolute; inset: 0; z-index: 50; display: grid; place-items: center; padding: 16px; text-align: center;
+  background: radial-gradient(circle at 50% 40%, #3a2d6a, var(--ink));
+  transition: opacity 0.45s ease, visibility 0s linear 0.45s;
+}
+.loading.done { opacity: 0; visibility: hidden; pointer-events: none; }
+.ld-box { display: flex; flex-direction: column; align-items: center; gap: 16px; width: min(420px, 78cqw); transition: transform 0.45s cubic-bezier(.5, 0, .75, 0); }
+.loading.done .ld-box { transform: scale(1.12); }
+.ld-logo {
+  font-family: var(--display); font-size: clamp(54px, 15cqmin, 104px); line-height: 0.9; white-space: nowrap; margin-bottom: 6px;
+  background: linear-gradient(180deg, #fff3b0 0%, var(--bonk) 45%, #f39a12 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+  -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill;
+  filter: drop-shadow(0 5px 0 var(--bonk-deep)) drop-shadow(0 4px 0 var(--ink));
+  transform: rotate(-4deg); opacity: 0; transition: opacity 0.3s ease;
+}
+.ld-logo em { font-style: normal; display: inline-block; transform: rotate(10deg) translateY(-4px); background: linear-gradient(180deg, #ff9a9a, var(--hp)); -webkit-background-clip: text; background-clip: text; }
+/* Logo erst zeigen, wenn die Schrift da ist – sonst springt es von der Ersatzschrift um */
+.loading.fonts .ld-logo { opacity: 1; animation: ldBob 2.4s ease-in-out infinite; }
+@keyframes ldBob { 50% { transform: rotate(-4deg) translateY(-6px); } }
+.ld-bar { position: relative; width: 100%; height: 22px; box-sizing: border-box; border: 3px solid var(--ink); border-radius: 12px; background: rgba(27, 21, 48, 0.85); overflow: hidden; box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35); }
+#ld-fill { position: absolute; inset: 0; transform: scaleX(0); transform-origin: left center; background: linear-gradient(180deg, #fff1a8, var(--bonk) 50%, var(--bonk-deep)); box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.45); transition: transform 0.35s ease-out; }
+.ld-bar::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 35%, rgba(255, 255, 255, 0.28) 50%, transparent 65%); transform: translateX(-100%); animation: ldShine 1.5s ease-in-out infinite; }
+@keyframes ldShine { to { transform: translateX(100%); } }
+.ld-text { margin: 0; min-height: 1.25em; font-family: var(--display); font-size: 20px; color: var(--bonk); text-shadow: 0 2px 0 var(--ink); }
+.ld-tip { position: absolute; left: 50%; bottom: calc(16px + var(--sb)); transform: translateX(-50%); width: min(560px, 88cqw); margin: 0; font-size: 14px; line-height: 1.4; color: var(--muted); }
+.loading.error .ld-bar { display: none; }
+.loading.error .ld-text { font-family: var(--ui); font-size: 16px; color: var(--danger); max-width: 40ch; }
 
 /* ---------- Kleine Spielflächen ---------- */
 @container app (max-height: 430px) {
@@ -468,13 +519,13 @@ body:not(.coarse) .act { opacity: 0.8; }
   .combo { top: calc(162px + var(--st)); width: 92px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .combo.bump b, #hud.low::before { animation: none; }
+  .combo.bump b, .combo.bump2 b, #hud.low::before { animation: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .logo, .timer.final, .hpbar.low #hp-fill, .card.shiny::before { animation: none; }
   .card, .panel, .choice-box h2 { animation: none; }
-  .modal.choice.reveal::before, .modal.choice.reveal::after, .modal.choice.reveal .card, .counter.bump { animation: none; }
-  #wipe.go { animation-duration: 0.01s; }
+  .modal.choice.reveal::before, .modal.choice.reveal::after, .modal.choice.reveal .card, .counter.bump, .counter.bump2 { animation: none; }
+  #wipe.go::before, #wipe.go2::before { animation-duration: 0.01s; }
 }
 
 /* ---------- Tagesaufgabe und Heldenränge ---------- */
@@ -526,4 +577,39 @@ body:not(.coarse) .act { opacity: 0.8; }
 }
 @container app (max-width: 640px) {
   .daily-rules { grid-template-columns: 1fr; }
+}
+
+/* ---------- Auftritte und Druck-Rückmeldung ---------- */
+/* Nur transform und opacity: läuft auf der Grafikkarte und ruckelt nicht mit dem Spiel mit.
+   Ein Bildschirm, der sichtbar wird, spielt seine Auftritte von vorn. Solange der Ladebildschirm
+   noch liegt (#app.booting), warten sie – sonst wären sie vorbei, bevor man sie sieht. */
+@keyframes riseIn { from { opacity: 0; transform: translateY(16px); } }
+@keyframes slideInR { from { opacity: 0; transform: translateX(28px); } }
+@keyframes logoIn { from { opacity: 0; transform: rotate(-14deg) scale(0.4); } 70% { opacity: 1; transform: rotate(-2deg) scale(1.06); } to { transform: rotate(-4deg) scale(1); } }
+#scr-title .logo { animation: logoIn 0.6s cubic-bezier(.2, 1.1, .4, 1) backwards, bonk 2.6s ease-in-out 0.6s infinite; }
+#scr-title .tagline { animation: riseIn 0.45s ease-out 0.16s backwards; }
+#scr-title .title-buttons > * { animation: riseIn 0.45s cubic-bezier(.2, 1.3, .4, 1) 0.24s backwards; }
+#scr-title .title-buttons > * + * { animation-delay: 0.32s; }
+#scr-title .title-buttons > * + * + * { animation-delay: 0.4s; }
+#scr-title .title-top { animation: fadeIn 0.5s ease-out 0.3s backwards; }
+.sel-head { animation: riseIn 0.35s ease-out backwards; }
+.sel-panel { animation: slideInR 0.4s cubic-bezier(.2, 1.2, .4, 1) 0.05s backwards; }
+.hero-list { animation: riseIn 0.4s cubic-bezier(.2, 1.3, .4, 1) 0.12s backwards; }
+/* HUD beim Rundenstart */
+@keyframes dropIn { from { opacity: 0; transform: translate(-50%, -24px); } }
+@keyframes slideInL { from { opacity: 0; transform: translateX(-28px); } }
+@keyframes popIn { from { opacity: 0; transform: scale(0.5); } }
+#hud .hud-left { animation: slideInL 0.4s cubic-bezier(.2, 1.2, .4, 1) 0.35s backwards; }
+#hud .hud-center { animation: dropIn 0.4s cubic-bezier(.2, 1.2, .4, 1) 0.45s backwards; }
+#hud .act, #hud .hud-btn { animation: popIn 0.35s cubic-bezier(.3, 1.6, .5, 1) 0.5s backwards; }
+#app.booting .screen, #app.booting .screen * { animation-play-state: paused; }
+/* Druck-Rückmeldung für Knöpfe ohne eigene */
+.hero-chip:active { transform: translateY(1px) scale(0.95); }
+.hero-chip.active:active { transform: translateY(-2px) scale(1.0); }
+.seg button { transition: filter 90ms ease, transform 90ms ease; }
+.seg button:active { filter: brightness(1.25); }
+@media (prefers-reduced-motion: reduce) {
+  #scr-title .logo, #scr-title .tagline, #scr-title .title-buttons > *, #scr-title .title-top,
+  .sel-head, .sel-panel, .hero-list, #hud .hud-left, #hud .hud-center, #hud .act, #hud .hud-btn,
+  .modal, .ld-bar::after, .loading.fonts .ld-logo { animation: none; }
 }

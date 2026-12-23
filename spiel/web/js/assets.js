@@ -6,7 +6,7 @@
 // file:///android_asset/, wo fetch() auf .glb-Dateien nicht geht.
 //
 // Benutzung:
-//   await Assets.load(['hero_knight', 'skel_minion'], (done, total) => …);
+//   await Assets.load(['hero_knight', 'skel_minion'], (done, total) => …); // done/total nach Gewicht
 //   const fig = Assets.instance('hero_knight');   // { root, mixer, actions, clips, bones, parts }
 //   Assets.has('hero_knight')                      // true, wenn geladen und benutzbar
 // Schlägt das Laden fehl, bleibt Assets.has() false und das Spiel nutzt die eingebauten
@@ -28,9 +28,13 @@ const Assets = {
     const anims = window.RUMMS_ASSET_ANIMS || {};
     const all = [];
     for (const n of names) { if (anims[n] && !all.includes(anims[n])) all.push(anims[n]); if (!all.includes(n)) all.push(n); }
-    let done = 0;
-    const tick = () => { done++; if (onProgress) onProgress(done, all.length); };
-    return Promise.all(all.map((n) => this.loadOne(n).then(tick, tick))).then(() => names.every((n) => this.has(n)));
+    // Fortschritt nach ungefährer Dateigröße: Animationspakete sind etwa dreimal so groß wie eine Figur,
+    // sonst springt der Ladebalken am Anfang und steht am Ende lange still.
+    const weight = (n) => (n.startsWith('anim_') ? 3 : 1);
+    let done = 0, total = 0;
+    for (const n of all) total += weight(n);
+    const tick = (n) => () => { done += weight(n); if (onProgress) onProgress(done, total); };
+    return Promise.all(all.map((n) => { const t = tick(n); return this.loadOne(n).then(t, t); })).then(() => names.every((n) => this.has(n)));
   },
 
   loadOne(name) {

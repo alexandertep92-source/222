@@ -3,7 +3,8 @@
 
 let G = null; // Zustand der laufenden Runde
 const App = { state: 'loading', lastT: 0, menuT: 0, fps: 60, frameAcc: 0, frames: 0, autoQ: 0, acc: 0, slowAcc: 0, slowState: null, redraw: false,
-  steady: 0, resT: 0, lowN: 0, highN: 0, upBlock: 0, lastUp: false };
+  steady: 0, resT: 0, lowN: 0, highN: 0, upBlock: 0, lastUp: false,
+  alpha: 1, cpuAcc: 0, cpuMs: 0, downBlock: 0, probe: null, resKey: '', running: false };
 
 // ---------- Bildschirm: Querformat erzwingen, auch wenn die App im Hochformat bleibt ----------
 // Im erzwungenen Querformat wird #app um 90° gedreht. Alle Koordinaten im Spiel
@@ -874,18 +875,17 @@ function savePrev() {
 }
 function step(h) {
   // Jedes System prüft erneut: Sieg, Niederlage oder eine Kartenwahl beenden den Schritt.
-  const on = () => G.state === 'playing';
-  if (on()) {
+  if (G.state === 'playing') {
     G.time += h;
     updatePlayer(h);
   }
   Enemies.update(h);
   updateBosses(h);
-  if (on()) updateWeapons(h); else updateProjectiles(h);
-  if (on()) updateEnemyShots(h);
-  if (on()) updatePickups(h);
-  if (on()) updateWorldObjects(h);
-  if (on()) updateSpawner(h);
+  if (G.state === 'playing') updateWeapons(h); else updateProjectiles(h);
+  if (G.state === 'playing') updateEnemyShots(h);
+  if (G.state === 'playing') updatePickups(h);
+  if (G.state === 'playing') updateWorldObjects(h);
+  if (G.state === 'playing') updateSpawner(h);
   Enemies.removeDead();
 }
 
@@ -895,6 +895,7 @@ const SLOW_STATES = { paused: true, choice: true, over: true };
 const SLOW_DT = 0.095; // knapp unter 0,1 s, damit es bei 60 Hz genau jedes 6. Bild ist
 function loop(now) {
   requestAnimationFrame(loop);
+  const t0 = performance.now(); // Rechenzeit dieses Bildes (für die Auflösungsanpassung)
   let dt = (now - App.lastT) / 1000;
   App.lastT = now;
   if (!(dt > 0)) dt = 0;
@@ -926,19 +927,26 @@ function loop(now) {
       if (G.state === 'choice') { App.acc = 0; break; }
     }
     if (n >= maxSteps) App.acc = Math.min(App.acc, SIM_DT);
-    alpha = clamp(App.acc / SIM_DT, 0, 1);
+    alpha = App.alpha = clamp(App.acc / SIM_DT, 0, 1);
     if (G && G.state === 'playing' && G.pendingLevels > 0) openChoice('level', 0);
     if (G && App.state === 'ending') {
       G.endT -= dt;
       if (G.endT <= 0) { G.state = 'over'; App.state = 'over'; Music.stop(); UI.showGameOver(); }
     }
-  } else if (G) vdt = 0;
+  } else if (G) { vdt = 0; alpha = App.alpha; } // Pause/Kartenwahl: Bild bleibt genau stehen, kein Sprung
   FX.dt = SIM_DT;
   if (G) {
     updateParticles(vdt);
     Effects.update(vdt);
     updatePopups(vdt);
-    renderGameObjects(alpha, vdt);
+    // Beim Zeichnen enthält G.time auch den noch nicht gerechneten Rest (App.acc). So laufen Wippen,
+    // Blinken und Drehungen, die an G.time hängen, auch bei 90/120 Hz oder schwankender Bildrate
+    // gleichmäßig weiter statt nur in 1/60-s-Sprüngen. Vorwärts statt rückwärts versetzt, damit „Zeit seit
+    // Treffer“ (G.time − hitAt) nie negativ wird. Nur während die Zeit läuft; danach gilt wieder die
+    // echte Spielzeit (die Spiellogik sieht den Wert nie).
+    const simT = G.time, lerpT = G.state === 'playing' && App.state === 'playing';
+    if (lerpT) G.time = simT + alpha * SIM_DT;
+    try { renderGameObjects(alpha, vdt); } finally { if (G) G.time = simT; }
     updateCamera(dt, alpha);
     const p = G.player;
     updateSun(ilerp(p.px, p.x, alpha), ilerp(p.pz, p.z, alpha));
@@ -954,35 +962,62 @@ function loop(now) {
   const scaleU = W.renderer.getPixelRatio() * View.h / (2 * Math.tan((W.camera.fov * Math.PI) / 360));
   FX.glow.uniforms.scale.value = scaleU; FX.soft.uniforms.scale.value = scaleU;
   FX.glow.end(); FX.soft.end();
+  const tr = performance.now();
   renderFrame();
+  const tr2 = performance.now();
   Overlay.draw();
   if (G) UI.updateHud(dt);
+  // Rechenzeit ohne Zeichnen: Daran sieht trackFps, ob eine kleinere Auflösung überhaupt helfen kann
+  App.cpuAcc += performance.now() - t0 - (tr2 - tr);
 }
 
 // Passt die Auflösung an, wenn das Handy nicht hinterherkommt.
 // Gemessen wird nur beim Spielen in Sekundenfenstern. Geändert wird höchstens alle 6 s und in
 // großen Schritten (jede Änderung ruckelt kurz). Stabile ~30 Bilder/s senken die Auflösung nicht:
 // Dann ist die Bildrate gedeckelt (Stromsparmodus, 30-Hz-Anzeige) und das Handy hat noch Luft.
-const RES = { step: 0.16, min: -0.48, wait: 6, lowWin: 3, highWin: 6 };
+// Gesenkt wird nur, wenn es etwas bringen kann: Füllt die Rechenzeit (ohne Zeichnen) schon fast das
+// ganze Bild, bremst der Prozessor und nicht die Grafik. Nach dem Senken wird nachgemessen; wird es
+// nicht spürbar schneller, kommt die alte Auflösung zurück (lieber scharf als unnötig matschig).
+const RES = { step: 0.16, min: -0.48, wait: 6, lowWin: 3, highWin: 6, cpuLimit: 0.7, gain: 1.1, block: 120 };
 function trackFps(dt) {
-  if (App.state !== 'playing' || !G || G.timeScale !== 1) { App.frameAcc = 0; App.frames = 0; App.steady = 0; return; }
+  if (App.state !== 'playing' || !G || G.timeScale !== 1) { App.frameAcc = 0; App.frames = 0; App.steady = 0; App.cpuAcc = 0; return; }
   App.frameAcc += dt; App.frames++;
   if (Math.abs(dt - 1 / 30) < 0.005) App.steady++;
   App.resT += dt;
   if (App.upBlock > 0) App.upBlock -= dt;
+  if (App.downBlock > 0) App.downBlock -= dt;
   if (App.frameAcc < 1) return;
   App.fps = App.frames / App.frameAcc;
+  App.cpuMs = App.cpuAcc / App.frames;
   const capped30 = App.fps > 26 && App.fps < 35 && App.steady >= App.frames * 0.8;
-  App.frameAcc = 0; App.frames = 0; App.steady = 0;
-  if (App.fps < 42 && !capped30) { App.lowN++; App.highN = 0; }
+  const cpuBound = App.cpuMs > RES.cpuLimit * (1000 / App.fps);
+  App.frameAcc = 0; App.frames = 0; App.steady = 0; App.cpuAcc = 0;
+  if (App.fps < 42 && !capped30 && !cpuBound) { App.lowN++; App.highN = 0; }
   else if (App.fps > 56) { App.highN++; App.lowN = 0; }
   else { App.lowN = 0; App.highN = 0; }
+  // Nachmessen nach dem Senken (das erste Fenster mit dem Umschalt-Ruckler zählt nicht)
+  const pb = App.probe;
+  if (pb) {
+    if (App.resT > 1.5) { pb.sum += App.fps; pb.n++; }
+    if (pb.n < 2) return;
+    App.probe = null;
+    const after = pb.sum / pb.n;
+    if (after < pb.before * RES.gain && after < 55) {
+      App.autoQ = pb.q; App.downBlock = RES.block; App.lowN = 0; App.resT = 0;
+      applyResolution();
+    }
+    return;
+  }
   if (App.resT < RES.wait) return;
-  if (App.lowN >= RES.lowWin && App.autoQ > RES.min) {
+  if (App.lowN >= RES.lowWin && App.autoQ > RES.min && !(App.downBlock > 0)) {
+    const q = Math.max(RES.min, Math.round((App.autoQ - RES.step) * 100) / 100);
+    App.lowN = 0;
+    if (targetPixelRatio(q) >= targetPixelRatio(App.autoQ)) return; // schon an der Untergrenze
     // kurz nach dem Hochschalten wieder zu langsam: eine Weile nicht mehr hochschalten
     if (App.lastUp && App.resT < 20) App.upBlock = 90;
-    App.autoQ = Math.max(RES.min, Math.round((App.autoQ - RES.step) * 100) / 100);
-    App.resT = 0; App.lowN = 0; App.lastUp = false;
+    App.probe = { q: App.autoQ, before: App.fps, sum: 0, n: 0 };
+    App.autoQ = q;
+    App.resT = 0; App.lastUp = false;
     applyResolution();
   } else if (App.highN >= RES.highWin && App.autoQ < 0 && !(App.upBlock > 0)) {
     App.autoQ = Math.min(0, Math.round((App.autoQ + RES.step) * 100) / 100);
@@ -990,21 +1025,32 @@ function trackFps(dt) {
     applyResolution();
   }
 }
+// Pixeldichte der 3D-Zeichenfläche für eine Stufe der automatischen Anpassung
+function targetPixelRatio(autoQ) {
+  const q = QUALITY[Settings.quality] || QUALITY.mid;
+  const base = Math.min(window.devicePixelRatio || 1, q.pixelRatio);
+  let pr = Math.max(Math.min(base, q.minPR || 0.5), base * (1 + autoQ));
+  // Retro-Pixel-Look (wahlweise): höchstens ~320 Bildzeilen, kantig hochskaliert (spart nebenbei Leistung)
+  if (Settings.pixel === true) pr = Math.min(pr, Math.max(0.25, 320 / Math.max(1, View.h)));
+  return Math.round(pr * 1000) / 1000;
+}
+// Wird bei jeder Größenänderung aufgerufen (auch von der Android-Hülle, wenn sich nur die
+// Kamera-Aussparung meldet). Die Zeichenfläche wird nur neu angelegt, wenn sich wirklich etwas
+// ändert – jedes Neuanlegen leert sie und kostet einen kleinen Ruckler.
 function applyResolution() {
   View.update();
-  const q = QUALITY[Settings.quality];
-  const dpr = window.devicePixelRatio || 1;
-  let pr = Math.max(0.5, Math.min(dpr, q.pixelRatio) * (1 + App.autoQ));
-  // Retro-Pixel-Look (wahlweise): höchstens ~320 Bildzeilen, kantig hochskaliert (spart nebenbei Leistung)
-  const retro = Settings.pixel === true;
-  if (retro) pr = Math.min(pr, Math.max(0.25, 320 / Math.max(1, View.h)));
-  W.renderer.domElement.classList.toggle('retro', retro);
-  W.renderer.setPixelRatio(pr);
-  W.renderer.setSize(View.w, View.h, false);
-  Post.resize(View.w, View.h, pr);
+  const pr = targetPixelRatio(App.autoQ);
+  W.renderer.domElement.classList.toggle('retro', Settings.pixel === true);
+  document.body.classList.toggle('q-low', Settings.quality === 'low');
+  const key = `${View.w}x${View.h}@${pr}`;
+  if (key !== App.resKey) {
+    App.resKey = key;
+    W.renderer.setDrawingBufferSize(View.w, View.h, pr);
+    Post.resize(View.w, View.h, pr);
+    App.redraw = true; // Zeichenfläche ist jetzt leer: im nächsten Bild sofort neu zeichnen
+  }
   Overlay.resize();
   if (typeof UI !== 'undefined' && UI.measureSafe) UI.measureSafe();
-  App.redraw = true; // Zeichenfläche ist jetzt leer: im nächsten Bild sofort neu zeichnen
 }
 
 let wakeLock = null;
@@ -1016,18 +1062,24 @@ function requestWakeLock() {
 
 // ---------- Übersichtsebene: Joystick, Zahlen, Minikarte ----------
 const Overlay = {
-  canvas: null, ctx: null, dpr: 1, v: new THREE.Vector3(), fontSize: 0,
+  canvas: null, ctx: null, dpr: 1, v: new THREE.Vector3(), fontSize: 0, pt: [0, 0], grads: {},
   init(canvas) { this.canvas = canvas; this.ctx = canvas.getContext('2d'); this.resize(); },
   resize() {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.canvas.width = Math.round(View.w * this.dpr);
-    this.canvas.height = Math.round(View.h * this.dpr);
+    const w = Math.round(View.w * this.dpr), h = Math.round(View.h * this.dpr);
+    // Neu setzen leert und verwirft die Zeichenfläche – nur bei echter Größenänderung
+    if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; this.grads = {}; }
   },
+  // Bildschirmpunkt eines Weltpunkts; das Ergebnis-Feld wird wiederverwendet (sofort auslesen!)
   project(x, y, z) {
     const v = this.v.set(x, y, z).project(W.camera);
     if (v.z > 1) return null;
-    return [(v.x * 0.5 + 0.5) * View.w, (-v.y * 0.5 + 0.5) * View.h];
+    const pt = this.pt;
+    pt[0] = (v.x * 0.5 + 0.5) * View.w; pt[1] = (-v.y * 0.5 + 0.5) * View.h;
+    return pt;
   },
+  // Farbverläufe einmal anlegen und wiederverwenden (sonst jedes Bild neue Objekte)
+  grad(key, make) { return this.grads[key] || (this.grads[key] = make(this.ctx)); },
   label(ctx, txt, x, y, size, fill) {
     // Schrift nur bei geänderter Größe setzen: das Zerlegen des Schrift-Texts ist teuer
     if (size !== this.fontSize) { this.fontSize = size; ctx.font = `900 ${size}px Nunito, system-ui, sans-serif`; }
@@ -1082,28 +1134,37 @@ const Overlay = {
     if (App.state === 'playing' || App.state === 'paused' || App.state === 'choice') {
       const j = Input.joy;
       const coarse = Input.touchUsed || UI.coarse;
-      const drawStick = (ox, oy, kx, ky, alpha) => {
-        const g = ctx.createRadialGradient(ox, oy, 10, ox, oy, 60);
-        g.addColorStop(0, `rgba(27,21,48,${0.05 * alpha})`); g.addColorStop(1, `rgba(27,21,48,${0.35 * alpha})`);
-        ctx.fillStyle = g;
-        ctx.beginPath(); ctx.arc(ox, oy, 58, 0, TAU); ctx.fill();
-        ctx.lineWidth = 3; ctx.strokeStyle = `rgba(255,246,224,${0.5 * alpha})`;
-        ctx.beginPath(); ctx.arc(ox, oy, 58, 0, TAU); ctx.stroke();
-        const kg = ctx.createRadialGradient(kx - 8, ky - 8, 4, kx, ky, 28);
-        kg.addColorStop(0, `rgba(255,236,150,${0.95 * alpha})`); kg.addColorStop(1, `rgba(230,160,20,${0.9 * alpha})`);
-        ctx.fillStyle = kg;
-        ctx.beginPath(); ctx.arc(kx, ky, 27, 0, TAU); ctx.fill();
-        ctx.lineWidth = 3; ctx.strokeStyle = `rgba(27,21,48,${0.8 * alpha})`; ctx.stroke();
-      };
       if (j.active) {
         const dx = j.x - j.ox, dy = j.y - j.oy, d = Math.hypot(dx, dy), k = d > 56 ? 56 / d : 1;
-        drawStick(j.ox, j.oy, j.ox + dx * k, j.oy + dy * k, 1);
+        this.drawStick(ctx, j.ox, j.oy, j.ox + dx * k, j.oy + dy * k, 1);
       } else if (coarse) {
         const x = 112 + UI.safeLeft(), y = H2 - 108;
-        drawStick(x, y, x, y, 0.4);
+        this.drawStick(ctx, x, y, x, y, 0.4);
       }
     }
     this.drawMinimap(ctx, W2);
+  },
+  // Joystick: Verläufe liegen um den Ursprung und werden mit translate an ihren Platz geschoben
+  drawStick(ctx, ox, oy, kx, ky, alpha) {
+    const a = alpha === 1 ? 'a' : 'b';
+    ctx.save(); ctx.translate(ox, oy);
+    ctx.fillStyle = this.grad('base' + a, (c) => {
+      const g = c.createRadialGradient(0, 0, 10, 0, 0, 60);
+      g.addColorStop(0, `rgba(27,21,48,${0.05 * alpha})`); g.addColorStop(1, `rgba(27,21,48,${0.35 * alpha})`);
+      return g;
+    });
+    ctx.beginPath(); ctx.arc(0, 0, 58, 0, TAU); ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = alpha === 1 ? 'rgba(255,246,224,0.5)' : 'rgba(255,246,224,0.2)';
+    ctx.stroke();
+    ctx.translate(kx - ox, ky - oy);
+    ctx.fillStyle = this.grad('knob' + a, (c) => {
+      const g = c.createRadialGradient(-8, -8, 4, 0, 0, 28);
+      g.addColorStop(0, `rgba(255,236,150,${0.95 * alpha})`); g.addColorStop(1, `rgba(230,160,20,${0.9 * alpha})`);
+      return g;
+    });
+    ctx.beginPath(); ctx.arc(0, 0, 27, 0, TAU); ctx.fill();
+    ctx.lineWidth = 3; ctx.strokeStyle = alpha === 1 ? 'rgba(27,21,48,0.8)' : 'rgba(27,21,48,0.32)'; ctx.stroke();
+    ctx.restore();
   },
   // Pfeil am Bildschirmrand zu einem Punkt außerhalb des Bildes; false, wenn er im Bild liegt
   edgeArrow(ctx, x, y, z, color, label, size) {
@@ -1155,10 +1216,11 @@ const Overlay = {
     const cx = W2 - R - 14 - UI.safeRight(), cy = 66 + R;
     const scale = R / 62;
     const yaw = G.camYaw;
+    const c = Math.cos(yaw), sn = Math.sin(yaw), mp = this.pt;
     const toMap = (x, z) => {
       const dx = x - p.x, dz = z - p.z;
-      const c = Math.cos(yaw), s = Math.sin(yaw);
-      return [(dx * c - dz * s) * scale, (dx * s + dz * c) * scale];
+      mp[0] = (dx * c - dz * sn) * scale; mp[1] = (dx * sn + dz * c) * scale;
+      return mp;
     };
     ctx.save();
     ctx.beginPath(); ctx.arc(cx, cy, R + 2, 0, TAU);
@@ -1166,18 +1228,25 @@ const Overlay = {
     ctx.globalCompositeOperation = 'destination-out'; ctx.fillStyle = '#000'; ctx.fill();
     ctx.globalCompositeOperation = 'source-over';
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU);
-    const bg = ctx.createRadialGradient(cx, cy, 4, cx, cy, R);
-    bg.addColorStop(0, 'rgba(70,110,70,0.75)'); bg.addColorStop(1, 'rgba(27,21,48,0.8)');
-    ctx.fillStyle = bg; ctx.fill();
+    ctx.fillStyle = this.grad(`map${cx},${cy},${R}`, (c) => {
+      const bg = c.createRadialGradient(cx, cy, 4, cx, cy, R);
+      bg.addColorStop(0, 'rgba(70,110,70,0.75)'); bg.addColorStop(1, 'rgba(27,21,48,0.8)');
+      return bg;
+    });
+    ctx.fill();
     ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(27,21,48,0.95)'; ctx.stroke();
     ctx.clip();
     const H = CONFIG.MAP_HALF;
     ctx.strokeStyle = 'rgba(255,140,100,0.7)'; ctx.lineWidth = 2;
     ctx.beginPath();
-    [[-H, -H], [H, -H], [H, H], [-H, H]].forEach(([x, z], i) => { const m = toMap(x, z); if (i) ctx.lineTo(cx + m[0], cy + m[1]); else ctx.moveTo(cx + m[0], cy + m[1]); });
+    for (let i = 0; i < 4; i++) {
+      const m = toMap(i === 1 || i === 2 ? H : -H, i >= 2 ? H : -H);
+      if (i) ctx.lineTo(cx + m[0], cy + m[1]); else ctx.moveTo(cx + m[0], cy + m[1]);
+    }
     ctx.closePath(); ctx.stroke();
     const dot = (x, z, r, col, edge) => {
-      let [mx, my] = toMap(x, z);
+      const m = toMap(x, z);
+      let mx = m[0], my = m[1];
       const d = Math.hypot(mx, my);
       if (d > R - r - 2) { if (!edge) return; mx *= (R - r - 2) / d; my *= (R - r - 2) / d; }
       ctx.fillStyle = col; ctx.beginPath(); ctx.arc(cx + mx, cy + my, r, 0, TAU); ctx.fill();
@@ -1277,9 +1346,95 @@ function boot() {
   showPreview();
   App.state = 'title';
   UI.showScreen('title');
+  // Shader hinter dem Ladebildschirm übersetzen, erst dann die Schleife starten (siehe Warmup)
+  return Warmup.run().then(startLoop, startLoop);
+}
+function startLoop() {
+  if (App.running) return;
+  App.running = true;
   App.lastT = performance.now();
   requestAnimationFrame(loop);
+  // Sicherheitsnetz: Normalerweise startet index.html die Auftritte beim Ausblenden des Ladebildschirms
+  setTimeout(() => UI.enter(), 4000);
 }
+
+// ---------- Shader vorab übersetzen ----------
+// Jedes neue Material braucht beim ersten Zeichnen ein Shader-Programm. Das Übersetzen kostet auf dem
+// Handy oft 20–200 ms pro Programm – das Spiel bliebe kurz stehen (erstes Bild, erster Boss, erste
+// Truhe …). Deshalb wird hinter dem Ladebildschirm alles übersetzt, was vorkommen kann: die ganze Szene
+// (auch unsichtbare Vorräte) und Modelle, die erst im Spiel entstehen. Mit KHR_parallel_shader_compile
+// läuft das im Hintergrund, und der Ladebildschirm bleibt flüssig.
+// Weitere Modelle: Warmup.add(() => object3D) vor boot() aufrufen. Ein Erbauer, der scheitert, wird
+// stillschweigend übersprungen. Die Hilfsobjekte werden danach entfernt, nicht entsorgt: So bleiben die
+// fertigen Programme im Zwischenspeicher von three.js und werden später nur wiederverwendet.
+const Warmup = {
+  makers: [], ms: 0,
+  add(fn) { this.makers.push(fn); },
+  build() {
+    const g = new THREE.Group();
+    g.visible = false; // compile() erfasst auch Unsichtbares, gezeichnet wird es nie
+    for (const fn of this.makers) {
+      try { const o = fn(); if (o && o.isObject3D) g.add(o); } catch (_) { /* Erbauer passt nicht (mehr): überspringen */ }
+    }
+    return g;
+  },
+  run(maxMs = 6000) {
+    const R = W.renderer, t0 = performance.now();
+    if (!R.compile) return Promise.resolve();
+    const g = this.build();
+    W.scene.add(g);
+    let mats = null;
+    try {
+      // Stufe Hoch zeichnet die Szene erst in einen Zwischenpuffer (Bloom): für genau dieses Ziel übersetzen
+      R.setRenderTarget(GFX.bloom && Post.ready ? Post.rtScene : null);
+      mats = R.compile(W.scene, W.camera);
+    } catch (_) { mats = null; } finally { R.setRenderTarget(null); }
+    W.scene.remove(g);
+    // Mit KHR_parallel_shader_compile übersetzt der Treiber im Hintergrund: warten, bis alle fertig sind
+    // (höchstens maxMs). Ohne die Erweiterung wird nicht gewartet – die ersten Bilder hinter dem
+    // Ladebildschirm warten dann den Rest ab. (has() statt get(): get() warnt in der Konsole.)
+    const par = mats && R.properties && R.extensions && R.extensions.has('KHR_parallel_shader_compile');
+    return new Promise((resolve) => {
+      const end = () => { this.ms = Math.round(performance.now() - t0); resolve(); };
+      if (!par) { end(); return; }
+      const poll = () => {
+        try {
+          for (const m of mats) {
+            const prog = R.properties.get(m).currentProgram;
+            if (!prog || prog.isReady()) mats.delete(m);
+          }
+        } catch (_) { mats.clear(); }
+        if (mats.size === 0 || performance.now() - t0 > maxMs) end(); else setTimeout(poll, 16);
+      };
+      poll();
+    });
+  },
+};
+// Modelle, die erst während einer Runde gebaut werden
+Warmup.add(() => buildChest(false));
+Warmup.add(() => buildChest(true));
+Warmup.add(() => buildShrine());
+Warmup.add(() => heroMarker());
+Warmup.add(() => {
+  const g = new THREE.Group();
+  for (const id in BOSSES) {
+    try { const m = buildBossModel(BOSSES[id].model); addOutline(m, 0.08); g.add(m); } catch (_) { /* überspringen */ }
+  }
+  return g;
+});
+Warmup.add(() => { for (const k of ['ring', 'disc', 'slash']) Effects.get(k).visible = false; return null; });
+// KayKit-Figuren mit Skelett (gehäutete Meshes brauchen eigene Programme)
+Warmup.add(() => {
+  const g = new THREE.Group();
+  if (typeof Assets !== 'undefined') {
+    for (const n of Assets.PRELOAD) {
+      try { const f = Assets.has(n) && Assets.instance(n); if (f) g.add(f.root); } catch (_) { /* überspringen */ }
+    }
+  }
+  return g;
+});
+// einfache durchsichtige Fläche (z. B. Spielerschatten ohne Schattenwurf)
+Warmup.add(() => new THREE.Mesh(GEO.box, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false })));
 
 // Android-App: Zurück-Taste und Pausieren beim Verlassen.
 // Während einer Runde gibt sie immer true zurück, sonst schließt Android die App und die Runde ist weg.
