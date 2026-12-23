@@ -154,18 +154,66 @@ function addRim(m, strength) {
   m.customProgramCacheKey = () => 'rim' + (prev ? '+' : '');
 }
 
+// ---------- Durchblick ----------
+// Gerastert ausgeblendet wird, was der Kamera zu nahe kommt oder in einer Röhre um die Sichtlinie
+// Kamera → Spielfigur steht. So verdecken Bäume, Büsche, Ruinen, Schreine und Bosse nie die Spielfigur.
+// Braucht im Fragment-Shader uFocus und vWPos.
+const SEE_FRAG = `
+      {
+        float camD = distance(vWPos, cameraPosition);
+        float keep = smoothstep(3.0, 7.5, camD);
+        // Sichtlinie: nur zwischen Kamera und Figur (t < 1), zur Figur hin auslaufend
+        vec3 cf = uFocus - cameraPosition;
+        float t = dot(vWPos - cameraPosition, cf) / max(dot(cf, cf), 0.0001);
+        float lineD = distance(vWPos, cameraPosition + cf * clamp(t, 0.0, 1.0));
+        keep = min(keep, max(smoothstep(1.3, 2.3, lineD), smoothstep(0.86, 1.0, t)));
+        float dith = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        if (keep < dith) discard;
+      }`;
+const SEE_VERT = `
+      {
+        vec4 wq = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          wq = instanceMatrix * wq;
+        #endif
+        vWPos = (modelMatrix * wq).xyz;
+      }`;
+// Durchblick für ein ganzes Modell (Boss, Schrein), dessen Materialien ihm allein gehören. Vorhandene
+// Shader-Änderungen (Randlicht) bleiben. Konturen: addOutline(root, width, true).
+function seeThrough(root) {
+  const seen = new Set();
+  root.traverse((o) => {
+    const m = o.isMesh && !o.userData.outline ? o.material : null;
+    if (!m || Array.isArray(m) || m.transparent || m.isShaderMaterial || seen.has(m)) return;
+    seen.add(m);
+    if (m.userData.see) return;
+    m.userData.see = true;
+    const prev = m.onBeforeCompile, key = m.customProgramCacheKey();
+    m.onBeforeCompile = (sh, r) => {
+      if (prev) prev(sh, r);
+      sh.uniforms.uFocus = GFX.focusUniform;
+      sh.vertexShader = 'varying vec3 vWPos;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>' + SEE_VERT);
+      sh.fragmentShader = 'uniform vec3 uFocus;\nvarying vec3 vWPos;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + SEE_FRAG);
+    };
+    m.customProgramCacheKey = () => key + '|durch';
+  });
+  return root;
+}
+
 // ---------- Umrisse (Comic-Look) ----------
 // Dunkle Kontur um Helden, Gegner, Bosse und Truhen: eine aufgeblähte Kopie, von der nur
 // die Rückseiten gezeichnet werden. Die Breite gilt in Welteinheiten, egal wie groß oder
 // verzerrt ein Teil skaliert ist. Funktioniert für einzelne Meshes und InstancedMesh.
+// see: Kontur verschwindet mit dem Modell, wenn es die Spielfigur verdeckt (siehe seeThrough).
 const _outlineMats = {};
-function outlineMaterial(width) {
-  const key = width.toFixed(3);
+function outlineMaterial(width, see) {
+  const key = width.toFixed(3) + (see ? 's' : '');
   if (_outlineMats[key]) return _outlineMats[key];
   const m = new THREE.ShaderMaterial({
     side: THREE.BackSide, fog: true,
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { color: { value: new THREE.Color(0x1c1430) }, width: { value: width } }]),
     vertexShader: `uniform float width;
+      ${see ? 'varying vec3 vWPos;' : ''}
       #include <common>
       #include <fog_pars_vertex>
       void main(){
@@ -177,26 +225,30 @@ function outlineMaterial(width) {
           objectNormal = im * objectNormal;
           p = instanceMatrix * p;
         #endif
+        ${see ? 'vWPos = (modelMatrix * p).xyz;' : ''}
         vec4 mvPosition = modelViewMatrix * p;
         mvPosition.xyz += normalize(normalMatrix * objectNormal) * width;
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
     fragmentShader: `uniform vec3 color;
+      ${see ? 'uniform vec3 uFocus;\nvarying vec3 vWPos;' : ''}
       #include <common>
       #include <fog_pars_fragment>
       void main(){
+        ${see ? SEE_FRAG : ''}
         gl_FragColor = vec4(color, 1.0);
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
   });
+  if (see) m.uniforms.uFocus = GFX.focusUniform;
   _outlineMats[key] = m;
   return m;
 }
 // Hängt an jedes undurchsichtige Teil eines Modells eine Kontur. Winzige Teile (Augen, Knöpfe)
 // bleiben ohne, sonst wirken sie verschmiert. Mehrfacher Aufruf ergänzt nur neue Teile.
-function addOutline(root, width) {
+function addOutline(root, width, see) {
   if (!GFX.outline) return;
   root.updateMatrixWorld(true);
   const list = [], ws = new THREE.Vector3();
@@ -209,7 +261,7 @@ function addOutline(root, width) {
     if (o.geometry.boundingSphere.radius * Math.max(ws.x, ws.y, ws.z) < 0.09) return;
     list.push(o);
   });
-  const om = outlineMaterial(width);
+  const om = outlineMaterial(width, see);
   for (const o of list) {
     const ol = new THREE.Mesh(o.geometry, om);
     ol.userData.outline = true;
@@ -220,8 +272,7 @@ function addOutline(root, width) {
 }
 
 // Wind: wiegt Bäume und Büsche sanft (nur Vertex-Shader, Schatten bleiben ruhig).
-// Außerdem wird gerastert ausgeblendet, was der Kamera zu nahe kommt oder in einer Röhre um die
-// Sichtlinie Kamera → Spielfigur steht – so verdecken Bäume, Büsche und Ruinen nie die Spielfigur.
+// Dazu der Durchblick auf die Spielfigur (SEE_FRAG).
 // far (m): Exemplare schrumpfen auf den letzten 12 m vor dieser Entfernung zur Kamera weich weg – so
 // tauchen kleine Dinge, deren Deko-Kachel gerade dazukommt oder wegfällt, nie schlagartig auf.
 function addWind(m, amount, far) {
@@ -243,28 +294,8 @@ function addWind(m, amount, far) {
       transformed.z += cos(uTime * 1.1 + wp.y * 0.23) * ${(amount * 0.6).toFixed(3)} * hgt;
       #ifdef USE_INSTANCING
         transformed *= 1.0 - smoothstep(uFar.x - uFar.y, uFar.x, distance(wp, cameraPosition.xz));
-      #endif`).replace('#include <project_vertex>', `
-      #include <project_vertex>
-      {
-        vec4 wq = vec4(transformed, 1.0);
-        #ifdef USE_INSTANCING
-          wq = instanceMatrix * wq;
-        #endif
-        vWPos = (modelMatrix * wq).xyz;
-      }`);
-    sh.fragmentShader = 'uniform vec3 uFocus;\nvarying vec3 vWPos;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `
-      #include <clipping_planes_fragment>
-      {
-        float camD = distance(vWPos, cameraPosition);
-        float keep = smoothstep(3.0, 7.5, camD);
-        // Sichtlinie: nur zwischen Kamera und Figur (t < 1), zur Figur hin auslaufend
-        vec3 cf = uFocus - cameraPosition;
-        float t = dot(vWPos - cameraPosition, cf) / max(dot(cf, cf), 0.0001);
-        float lineD = distance(vWPos, cameraPosition + cf * clamp(t, 0.0, 1.0));
-        keep = min(keep, max(smoothstep(1.3, 2.3, lineD), smoothstep(0.86, 1.0, t)));
-        float dith = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-        if (keep < dith) discard;
-      }`);
+      #endif`).replace('#include <project_vertex>', '#include <project_vertex>' + SEE_VERT);
+    sh.fragmentShader = 'uniform vec3 uFocus;\nvarying vec3 vWPos;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + SEE_FRAG);
   };
   m.customProgramCacheKey = () => 'wind' + amount;
 }

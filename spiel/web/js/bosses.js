@@ -15,8 +15,8 @@ const BOSS_WIND = 0.55; // so lange vor einem Angriff holt der Boss sichtbar aus
 const BossPrep = { id: '', mesh: null, outline: false };
 function bossModel(id) {
   const m = buildBossModel(BOSSES[id].model);
-  addOutline(m, 0.08);
-  return m;
+  addOutline(m, 0.08, true);
+  return seeThrough(m); // steht er vor der Kamera, bleibt der Held trotzdem sichtbar
 }
 function bossPrepare() {
   if (!G || G.state !== 'playing') return;

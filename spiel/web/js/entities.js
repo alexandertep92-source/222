@@ -157,6 +157,7 @@ function createPlayer(charDef) {
   model.traverse((o) => { if (o.isMesh) o.renderOrder = HERO_ORDER; }); // nach dem Leuchtring zeichnen
   const ring = heroMarker();
   model.add(ring); // hängt am Modell: wird mit ihm aus der Szene entfernt
+  const ghost = model.userData.kay ? heroGhost(model.userData.kay) : null;
   const y = groundHeight(0, 0);
   return {
     x: 0, z: 0, y, px: 0, pz: 0, py: y, vx: 0, vz: 0, vy: 0,
@@ -166,7 +167,7 @@ function createPlayer(charDef) {
     animT: 0, blinkT: 2, airArm: 0, lean: 0,
     // Darstellung: Blickrichtung als Winkelfeder (yaw, yawV), Laufrichtung, Neigung, Ziel der Angriffsgeste
     yaw: 0, yawV: 0, moveYaw: 0, bank: 0, spd: 0, acc: 0, aimYaw: 0, aimT: 0, bowLook: 0, hitN: 0, hitSeen: 0, flipT: 0, lastJumps: 0, realT: 0,
-    model, shadow, ring,
+    model, shadow, ring, ghost, cover: 0,
   };
 }
 
@@ -190,6 +191,38 @@ function heroMarker() {
   });
   return g;
 }
+// Silhouette: Stehen Gegner zwischen Kamera und Held, leuchtet er hell durch sie hindurch. Eine Kopie
+// der Figur (gleiche Geometrie, gleiches Skelett), die nur dort zeichnet, wo schon etwas davor ist –
+// nach der Welt und vor dem Helden selbst. Unsichtbar, solange ihn nichts verdeckt.
+const HERO_GHOST = { mat: null };
+function heroGhost(k) {
+  if (!HERO_GHOST.mat) {
+    HERO_GHOST.mat = new THREE.MeshBasicMaterial({ color: 0xffe9a8, opacity: 0, fog: false, depthFunc: THREE.GreaterDepth, depthWrite: false,
+      blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
+  }
+  const g = new THREE.SkinnedMesh(k.mesh.geometry, HERO_GHOST.mat);
+  g.bind(k.mesh.skeleton, k.mesh.bindMatrix);
+  g.position.copy(k.mesh.position); g.quaternion.copy(k.mesh.quaternion); g.scale.copy(k.mesh.scale);
+  g.frustumCulled = false; g.visible = false; g.renderOrder = HERO_ORDER - 0.5;
+  k.mesh.parent.add(g);
+  return g;
+}
+// Wie stark verdecken Gegner den Helden gerade? 0 = gar nicht, ab etwa 1 = ganz
+let _covK = 0, _covX = 0, _covZ = 0, _covT = 0, _covP = null;
+function _coverBy(e) {
+  if (e.boss) return; // Bosse sind selbst durchscheinend
+  const p = _covP, dx = e.x - p.x, dz = e.z - p.z, s = dx * _covX + dz * _covZ; // s: Abstand zur Kamera hin
+  if (s < 0.15) return;
+  const top = (e.y + e.yOff + e.ay + e.h + (e.def.fly || 0) - p.y - 0.5 - s * _covT) / 1.1;
+  const side = (e.r * 1.15 + 0.3 - Math.abs(dx * _covZ - dz * _covX)) / 0.4;
+  if (top > 0 && side > 0) _covK += Math.min(1, top) * Math.min(1, side);
+}
+function heroCover(p) {
+  _covK = 0; _covP = p; _covX = Math.sin(G.camYaw); _covZ = Math.cos(G.camYaw); _covT = Math.tan(G.camPitch);
+  Grid.query(p.x + _covX * 1.7, p.z + _covZ * 1.7, 2.2, _coverBy);
+  return _covK;
+}
+
 // Ring an die Geländeneigung anlegen (er hängt am Modell, das sich um yaw dreht)
 const _ringN = new THREE.Vector3(), _ringUp = new THREE.Vector3(0, 1, 0);
 function tiltRing(ring, x, z, yaw) {
@@ -349,6 +382,12 @@ function renderPlayer(a, dt) {
     E.r += invK + hitK * 0.6; E.g += invK * 0.95 + hitK * 0.04; E.b += invK * 0.85 + hitK * 0.05;
   }
   if (p.slowT > 0 && dt > 0 && Math.random() < 0.4) spawnSpark(x + rand(-0.45, 0.45), y + rand(0.2, 1.6), z + rand(-0.45, 0.45), 0, -0.6, 0, 0.5, 0.32, 0xbff4ff, 0);
+  if (p.ghost) {
+    const want = ending ? 0 : smoothstep(0.25, 0.9, heroCover(p));
+    p.cover += (want - p.cover) * (1 - Math.exp(-rdt * (want > p.cover ? 14 : 7)));
+    p.ghost.visible = p.cover > 0.03;
+    p.ghost.material.opacity = 0.62 * p.cover;
+  }
   const gh = groundHeight(x, z);
   if (p.ring) {
     // Ring bleibt am Boden, auch beim Springen; bei wenig LP pulsiert er rot

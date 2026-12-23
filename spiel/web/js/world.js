@@ -1487,6 +1487,7 @@ function buildShrineKK() {
     B.items = B.items.filter((it) => it.geo !== Props.geo('candles', 1));
     ShrineKK.farGeo = B.geometry();
     ShrineKK.mat = mat({ vertexColors: true, rough: 0.9 });
+    addWind(ShrineKK.mat, 0); // nur der Durchblick: Pfosten verdecken nie die Spielfigur
     ShrineKK.ringGeo = new THREE.RingGeometry(3.25, 3.6, 48);
     ShrineKK.fillGeo = new THREE.CircleGeometry(3.25, 48);
   }

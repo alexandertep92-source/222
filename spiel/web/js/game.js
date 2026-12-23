@@ -297,6 +297,12 @@ function addWeapon(id) {
   UI.rebuildWeapons();
 }
 
+// Freier, trockener Platz? Im Teich wären Schreinkreis und Truhe unter Wasser.
+function goodSpot(x, z, r) {
+  if (!obstacleFree(x, z, 2.5)) return false;
+  for (let i = 0; i < 8; i++) if (groundHeight(x + Math.sin(i * TAU / 8) * r, z + Math.cos(i * TAU / 8) * r) < CONFIG.WATER_LEVEL + 0.12) return false;
+  return groundHeight(x, z) > CONFIG.WATER_LEVEL + 0.12;
+}
 function placeShrine(x, z, used) {
   const mesh = buildShrine();
   mesh.position.set(x, groundHeight(x, z) - 0.1, z);
@@ -327,11 +333,11 @@ function placeChestsAndShrines(saved) {
     return;
   }
   const H = CONFIG.MAP_HALF - 6, spots = [];
-  const ok = (x, z, minD) => Math.hypot(x, z) > 16 && obstacleFree(x, z, 2.5) && spots.every((s) => Math.hypot(s[0] - x, s[1] - z) > minD);
+  const ok = (x, z, minD, r) => Math.hypot(x, z) > 16 && goodSpot(x, z, r) && spots.every((s) => Math.hypot(s[0] - x, s[1] - z) > minD);
   for (let i = 0; i < CONFIG.SHRINES; i++) {
     for (let t = 0; t < 80; t++) {
       const x = rand(-H, H), z = rand(-H, H);
-      if (ok(x, z, 30)) {
+      if (ok(x, z, 30, 3.8)) {
         spots.push([x, z]);
         placeShrine(x, z, false);
         break;
@@ -342,7 +348,7 @@ function placeChestsAndShrines(saved) {
   for (let i = 0; i < chests; i++) {
     for (let t = 0; t < 80; t++) {
       const x = rand(-H, H), z = rand(-H, H);
-      if (ok(x, z, 16)) { spots.push([x, z]); spawnChest(x, z, false); break; }
+      if (ok(x, z, 16, 1.4)) { spots.push([x, z]); spawnChest(x, z, false); break; }
     }
   }
   buildObstacleGrid();
@@ -363,7 +369,7 @@ function respawnChest() {
   const p = G.player, H = CONFIG.MAP_HALF - 6;
   for (let t = 0; t < 60; t++) {
     const x = rand(-H, H), z = rand(-H, H);
-    if (Math.hypot(x - p.x, z - p.z) > 35 && obstacleFree(x, z, 2.5) && G.chests.every((c) => Math.hypot(c.x - x, c.z - z) > 14)) { spawnChest(x, z, false); return; }
+    if (Math.hypot(x - p.x, z - p.z) > 35 && goodSpot(x, z, 1.4) && G.chests.every((c) => Math.hypot(c.x - x, c.z - z) > 14)) { spawnChest(x, z, false); return; }
   }
 }
 function chestPrice() {
@@ -1586,10 +1592,15 @@ Warmup.add(() => buildChest(false));
 Warmup.add(() => buildChest(true));
 Warmup.add(() => buildShrine());
 Warmup.add(() => heroMarker());
+Warmup.add(() => { // Silhouette des Helden (siehe heroGhost)
+  const h = buildHero(CHARACTERS[0].id), k = h.userData.kay;
+  if (k) heroGhost(k).visible = true;
+  return h;
+});
 Warmup.add(() => {
   const g = new THREE.Group();
   for (const id in BOSSES) {
-    try { const m = buildBossModel(BOSSES[id].model); addOutline(m, 0.08); g.add(m); } catch (_) { /* überspringen */ }
+    try { g.add(bossModel(id)); } catch (_) { /* überspringen */ }
   }
   return g;
 });
