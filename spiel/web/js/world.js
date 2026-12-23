@@ -8,12 +8,14 @@ const W = {
   obstacles: [], obsGrid: null, obsCell: 8, obsN: 0,
   clouds: [], windMats: [],
 };
+// Ende des Nebels (m): Was weiter weg ist, hat genau die Farbe des Horizonts und wird gar nicht gezeichnet
+const FOG_END = 185;
 
 function initWorld(canvas) {
   setupRenderer(canvas);
   const scene = new THREE.Scene();
   W.scene = scene;
-  scene.fog = new THREE.Fog(GFX.fogColor.clone(), 55, 185);
+  scene.fog = new THREE.Fog(GFX.fogColor.clone(), 55, FOG_END);
   W.camera = new THREE.PerspectiveCamera(60, 1, 0.1, 270);
   GFX.dotTex = softDotTexture();
   GFX.puffTex = puffTexture();
@@ -207,21 +209,33 @@ function buildClouds() {
   W.cloudMeshes.push({ mesh: m, puffs });
   moveClouds(0);
 }
+// Wolken ziehen langsam; in den Puffer kommen nur die, die gerade im Sichtfeld sind (im Spiel blickt die
+// Kamera meist schräg nach unten – dann oft keine einzige).
+const _cloudBox = new Float32Array(6);
 function moveClouds(dt) {
   const cms = W.cloudMeshes;
   if (!cms) return;
-  const d = Instancer.dummy;
+  const d = Instancer.dummy, B = _cloudBox;
   for (const c of cms) {
     const m = c.mesh, list = c.puffs;
+    if (!c.r) { if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere(); c.r = m.geometry.boundingSphere.radius; }
+    let n = 0;
     for (let i = 0; i < list.length; i++) {
       const p = list[i];
       p.x += p.sp * dt;
       if (p.x > 200) p.x = -200;
+      if (GFX.cullReady) {
+        const r = c.r * Math.max(p.sx, p.sy, p.sz);
+        B[0] = p.x - r; B[1] = p.y - r; B[2] = p.z - r; B[3] = p.x + r; B[4] = p.y + r; B[5] = p.z + r;
+        if (!boxInView(B, 0, 0)) continue;
+      }
       d.position.set(p.x, p.y, p.z); d.rotation.set(0, p.ry, 0); d.scale.set(p.sx, p.sy, p.sz);
       d.updateMatrix();
-      m.setMatrixAt(i, d.matrix);
+      m.setMatrixAt(n++, d.matrix);
     }
-    m.instanceMatrix.needsUpdate = true;
+    m.count = n;
+    m.visible = n > 0;
+    if (n) m.instanceMatrix.needsUpdate = true;
   }
 }
 // ---------- Gelände ----------
@@ -265,25 +279,42 @@ const TC = {
   lakeBed: new THREE.Color(0x6f8a5a), rock: new THREE.Color(0x8f8a7e), snow: new THREE.Color(0xf4f7fb),
 };
 
-// Gelände in 4×4 Stücken (je 55×55 Zellen): Was hinter oder neben der Kamera liegt, fällt durch das
-// Sichtfeld-Culling weg (sonst immer alle 96 800 Dreiecke). Normalen kommen aus Höhenunterschieden,
-// damit an den Stücknähten keine Kanten entstehen; Gitter, UV und Farbrauschen wie beim ganzen Feld.
+// Gelände in 7×7 Stücken zu je 32×32 Zellen (1,25 m) mit drei Auflösungen: in der Nähe der Kamera voll,
+// weiter weg nur jede zweite bzw. vierte Gitterlinie. Stücke außerhalb des Sichtfelds oder hinter dem
+// Nebel werden gar nicht gezeichnet. Jedes Stück hat am Rand eine „Schürze“ (senkrechter Streifen nach
+// unten), damit zwischen Stücken verschiedener Auflösung keine Ritzen aufgehen. Normalen kommen aus
+// Höhenunterschieden, darum gibt es an den Nähten keine Kanten.
 function buildTerrain() {
-  const half = CONFIG.WORLD_HALF, seg = 220, N = 4, cs = seg / N, n1 = cs + 1, cell = (half * 2) / seg;
+  const half = CONFIG.WORLD_HALF, seg = 224, N = 7, cs = seg / N, n1 = cs + 1, cell = (half * 2) / seg;
+  const SKIRT = 2.5, nv = n1 * n1 + 4 * n1;
   const m = mat({ vertexColors: true, map: groundDetailTexture(), rough: 0.96 });
   const c = new THREE.Color(), e = cell;
-  const idx = [];
-  for (let j = 0; j < cs; j++) {
-    for (let i = 0; i < cs; i++) {
-      const a = j * n1 + i, b = (j + 1) * n1 + i, cc = (j + 1) * n1 + i + 1, d = j * n1 + i + 1;
-      idx.push(a, b, d, b, cc, d);
+  // Randpunkt t der Seite (0 Süd, 1 Nord, 2 West, 3 Ost) im Gitter und seine Kopie unten an der Schürze
+  const edge = (side, t) => (side === 0 ? t : side === 1 ? cs * n1 + t : side === 2 ? t * n1 : t * n1 + cs);
+  const skirt = (side, t) => n1 * n1 + side * n1 + t;
+  // Dreiecke je Auflösung (Schrittweite 1, 2, 4), für alle Stücke gleich
+  const lodIndex = [1, 2, 4].map((st) => {
+    const idx = [];
+    for (let j = 0; j < cs; j += st) {
+      for (let i = 0; i < cs; i += st) {
+        const a = j * n1 + i, b = (j + st) * n1 + i, cc = (j + st) * n1 + i + st, d = j * n1 + i + st;
+        idx.push(a, b, d, b, cc, d);
+      }
     }
-  }
-  const index = new THREE.BufferAttribute(new Uint16Array(idx), 1);
+    for (let side = 0; side < 4; side++) {
+      const ccw = side === 0 || side === 3; // so zeigt die Vorderseite jeweils nach außen
+      for (let t = 0; t < cs; t += st) {
+        const e0 = edge(side, t), e1 = edge(side, t + st), s0 = skirt(side, t), s1 = skirt(side, t + st);
+        if (ccw) idx.push(e0, e1, s0, e1, s1, s0); else idx.push(e0, s0, e1, e1, s0, s1);
+      }
+    }
+    return new THREE.BufferAttribute(new Uint16Array(idx), 1);
+  });
   W.terrainChunks = [];
   for (let cz = 0; cz < N; cz++) {
     for (let cx = 0; cx < N; cx++) {
-      const pos = new Float32Array(n1 * n1 * 3), nor = new Float32Array(n1 * n1 * 3), col = new Float32Array(n1 * n1 * 3), uv = new Float32Array(n1 * n1 * 2);
+      const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3), uv = new Float32Array(nv * 2);
+      let yMin = 1e9, yMax = -1e9;
       for (let j = 0; j <= cs; j++) {
         for (let i = 0; i <= cs; i++) {
           const gi = cx * cs + i, gj = cz * cs + j, k = j * n1 + i;
@@ -294,26 +325,65 @@ function buildTerrain() {
           nor[k * 3] = nx; nor[k * 3 + 1] = ny; nor[k * 3 + 2] = nz;
           uv[k * 2] = gi / seg; uv[k * 2 + 1] = 1 - gj / seg;
           groundColor(x, y, z, ny, c);
-          const gid = gj * (seg + 1) + gi; // Index im ganzen Feld: gleiches Farbrauschen wie vorher
+          const gid = gj * (seg + 1) + gi; // Index im ganzen Feld: Farbrauschen läuft über die Nähte weiter
           const v = 0.96 + (((Math.sin(gid * 12.9898) * 43758.5453) % 1) + 1) % 1 * 0.06;
           col[k * 3] = c.r * v; col[k * 3 + 1] = c.g * v; col[k * 3 + 2] = c.b * v;
+          yMin = Math.min(yMin, y); yMax = Math.max(yMax, y);
         }
       }
+      // Schürze: Kopie der Randpunkte, tiefer gesetzt (gleiche Normale und Farbe wie der Rand)
+      for (let side = 0; side < 4; side++) {
+        for (let t = 0; t <= cs; t++) {
+          const from = edge(side, t), to = skirt(side, t);
+          for (let q = 0; q < 3; q++) { pos[to * 3 + q] = pos[from * 3 + q]; nor[to * 3 + q] = nor[from * 3 + q]; col[to * 3 + q] = col[from * 3 + q]; }
+          pos[to * 3 + 1] -= SKIRT;
+          uv[to * 2] = uv[from * 2]; uv[to * 2 + 1] = uv[from * 2 + 1];
+        }
+      }
+      // Die Auflösung wechselt nur den Index (alle drei Index-Puffer teilen sich alle Stücke)
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
       geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
       geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-      geo.setIndex(index);
+      geo.setIndex(lodIndex[0]);
       geo.computeBoundingSphere();
+      const x0 = -half + cx * cs * cell, z0 = -half + cz * cs * cell;
       const mesh = new THREE.Mesh(geo, m);
       mesh.receiveShadow = GFX.shadows;
       mesh.matrixAutoUpdate = false;
+      mesh.frustumCulled = false; // eigenes Culling in updateTerrainCull
+      mesh.userData.lod = { idx: lodIndex, level: 0, box: new Float32Array([x0, yMin - SKIRT, z0, x0 + cs * cell, yMax, z0 + cs * cell]) };
       W.scene.add(mesh);
       W.terrainChunks.push(mesh);
     }
   }
   W.terrain = W.terrainChunks[0];
+}
+// Je Bild: Stücke außerhalb des Sichtfelds ausblenden, die übrigen je nach Abstand zur Kamera fein oder grob.
+// Gröber wird ein Stück erst 4 m hinter der Grenze, damit es an der Grenze nicht hin- und herspringt.
+// Im allerersten Bild (hinter dem Ladebildschirm) sind alle Stücke sichtbar: So liegen alle schon auf der
+// Grafikkarte, und später kommt nichts mehr dazu.
+function updateTerrainCull() {
+  const ch = W.terrainChunks;
+  if (!ch) return;
+  const cx = GFX.camPos.x, cz = GFX.camPos.z, near = GFX.hq ? 34 : 18, mid = GFX.hq ? 80 : 56, far = FOG_END + 6;
+  const all = !W.terrainShown;
+  W.terrainShown = true;
+  for (let i = 0; i < ch.length; i++) {
+    const mesh = ch[i], L = mesh.userData.lod, b = L.box;
+    const dx = Math.max(b[0] - cx, 0, cx - b[3]), dz = Math.max(b[2] - cz, 0, cz - b[5]), d = Math.sqrt(dx * dx + dz * dz);
+    const vis = all || (d < far && boxInView(b, 0, 1));
+    mesh.visible = vis;
+    if (!vis) continue;
+    let lv = d < near ? 0 : d < mid ? 1 : 2;
+    if (lv > L.level) {
+      const h = 4;
+      lv = d < near + h ? 0 : d < mid + h ? 1 : 2;
+      if (lv < L.level) lv = L.level;
+    }
+    if (lv !== L.level) { L.level = lv; mesh.geometry.setIndex(L.idx[lv]); }
+  }
 }
 
 // ---------- Teiche ----------
@@ -547,13 +617,29 @@ function obstacleFree(x, z, r) {
 
 // ---------- Deko ----------
 // Jede Deko-Art (Kiefer, Fels, Busch …) ist ein einziges InstancedMesh – ein Draw Call je Art.
+// Gezeichnet wird aber nur, was in Sicht ist: Die Exemplare liegen nach 20-m-Kacheln sortiert im Puffer,
+// und in den Puffer kommen nur Kacheln im Sichtfeld und in Reichweite der Art (Blumen, Pilze und Schilf
+// nur in der Nähe, Büsche und Felsen mittelweit, Bäume bis in den Nebel). Neu befüllt wird erst, wenn eine
+// gebrauchte Kachel fehlt – dann mit Reserve (größeres Sichtfeld und Reichweite), damit das selten passiert.
+// Kleines und Mittleres wird beim Befüllen einzeln nach Abstand ausgelesen und schrumpft vor der Grenze
+// weich weg (addWind); Büsche haben für die Ferne eine gröbere Fassung.
 // Schatten werfen nur die Exemplare in der Nähe des Spielers (eigene Kopie, die regelmäßig neu
 // befüllt wird und nur im Schattenbild gezeichnet wird). Weiche Bodenschatten (Kontaktschatten)
 // liegen unter allen Bäumen, Felsen und Ruinen – auch auf „Niedrig“, wo es keine Schattenkarte gibt.
-const DECO_SHADOW_LAYER = 1;
-const Deco = { types: [], lastX: 1e9, lastZ: 1e9, blobs: [], glows: [], sites: [], blobMesh: null };
-function decoMesh(geo, material, cap, shadow) {
-  const t = { geo, material, cap, shadow: shadow && GFX.shadows, items: [], count: 0, shadowMesh: null, mesh: null };
+const DECO_TILE = 20;
+const Deco = { types: [], lastX: 1e9, lastZ: 1e9, blobs: [], glows: [], sites: [], blobMesh: null, ranges: [], tileBox: null, nt: 0 };
+// Reichweiten der Deko (m Abstand zur Kamera, waagerecht): klein (Blumen, Pilze, Schilf, Seerosen),
+// mittel (Büsche, Felsen, Stümpfe), weit (Bäume, Säulen): bis zum Ende des Nebels – dahinter hätten sie
+// ohnehin genau die Farbe des Horizonts.
+function decoReach(kind) {
+  const low = !GFX.hq;
+  if (kind === 'klein') return low ? 36 : 50;
+  if (kind === 'mittel') return low ? 78 : 100;
+  return FOG_END + 8;
+}
+// lod: { geo, dist } – gröbere Fassung für Kacheln, die weiter als dist (m) von der Kamera liegen
+function decoMesh(geo, material, cap, shadow, reach, lod) {
+  const t = { geo, material, cap, shadow: shadow && GFX.shadows, items: [], count: 0, shadowMesh: null, mesh: null, far: reach || decoReach('weit'), lod: lod || null, lodMesh: null };
   Deco.types.push(t);
   return t;
 }
@@ -585,21 +671,70 @@ function decoGlow(x, y, z, size, color, a, flicker) {
   Deco.glows.push({ x, y, z, size, r: c.r, g: c.g, b: c.b, a, flicker: flicker || 0, ph: Math.random() * 10 });
 }
 function finalizeDeco() {
+  const WH = CONFIG.WORLD_HALF, nt = Math.ceil((WH * 2) / DECO_TILE), NT = nt * nt;
+  const box = new Float32Array(NT * 6);
+  for (let i = 0; i < NT; i++) { box.fill(1e9, i * 6, i * 6 + 3); box.fill(-1e9, i * 6 + 3, i * 6 + 6); }
+  Deco.nt = nt; Deco.tileBox = box; Deco.ranges = [];
+  const cellOf = (v) => clamp(Math.floor((v + WH) / DECO_TILE), 0, nt - 1);
   for (const t of Deco.types) {
     if (!t.items.length) continue;
+    // nach Kacheln sortieren; Kachel-Quader wachsen um die Ausmaße jedes Exemplars
+    if (!t.geo.boundingBox) t.geo.computeBoundingBox();
+    const bb = t.geo.boundingBox, rad = Math.max(-bb.min.x, bb.max.x, -bb.min.z, bb.max.z);
+    for (const it of t.items) {
+      it.tile = cellOf(it.z) * nt + cellOf(it.x);
+      const o = it.tile * 6, r = rad * Math.max(it.sx, it.sz);
+      box[o] = Math.min(box[o], it.x - r); box[o + 1] = Math.min(box[o + 1], it.y + bb.min.y * it.sy); box[o + 2] = Math.min(box[o + 2], it.z - r);
+      box[o + 3] = Math.max(box[o + 3], it.x + r); box[o + 4] = Math.max(box[o + 4], it.y + bb.max.y * it.sy); box[o + 5] = Math.max(box[o + 5], it.z + r);
+    }
+    t.items.sort((a, b) => a.tile - b.tile);
+    const start = t.start = new Int32Array(NT + 1);
+    for (const it of t.items) start[it.tile + 1]++;
+    for (let i = 0; i < NT; i++) start[i + 1] += start[i];
     const m = new THREE.InstancedMesh(t.geo, t.material, t.items.length);
     decoFill(m, t.items);
-    m.computeBoundingSphere();
+    // Vorrat aller Exemplare (sortiert); in den Puffer des Meshes kommt nur, was gerade gebraucht wird
+    t.allM = m.instanceMatrix.array.slice();
+    t.allC = m.instanceColor ? m.instanceColor.array.slice() : null;
+    m.frustumCulled = false; // eigenes Culling über die Kacheln
     m.castShadow = false;
     W.scene.add(m);
     t.mesh = m;
+    if (t.lod) {
+      const lm = new THREE.InstancedMesh(t.lod.geo, t.material, t.items.length);
+      decoFill(lm, t.items);
+      lm.frustumCulled = false; lm.castShadow = false;
+      W.scene.add(lm);
+      t.lodMesh = lm;
+    }
+    let R = null;
+    for (const r of Deco.ranges) if (r.far === t.far) R = r;
+    if (!R) {
+      // fine: kurze Reichweite – dann zählt beim Befüllen jedes Exemplar einzeln (Kacheln sind dafür zu grob),
+      // und nach ein paar Metern Kamerafahrt wird neu befüllt
+      R = { far: t.far, keep: new Uint8Array(NT), full: new Uint8Array(NT), lodDist: 0, types: [], need: true, margin: Math.min(14, Math.max(6, t.far * 0.1)), fine: t.far < 150, fx: 0, fz: 0 };
+      Deco.ranges.push(R);
+    }
+    if (t.lod) R.lodDist = Math.max(R.lodDist, t.lod.dist);
+    R.types.push(t);
     if (t.shadow) {
       const sm = new THREE.InstancedMesh(t.geo, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }), 140);
       sm.castShadow = true; sm.frustumCulled = false; sm.count = 0; sm.visible = false;
-      sm.layers.set(DECO_SHADOW_LAYER); // nur im Schattenbild, nicht im Hauptbild
       W.scene.add(sm);
       t.shadowMesh = sm;
     }
+  }
+  // Die Schattenwerfer-Kopien gehören nur ins Schattenbild. three.js sammelt beim Zeichnen zuerst, was ins
+  // Hauptbild kommt (dabei sind sie unsichtbar), und zeichnet danach die Schattenkarte. Dieser Schalter
+  // steht hinter ihnen in der Szene und wird beim Sammeln wie ein LOD „aktualisiert“ – genau dann macht er
+  // sie sichtbar. Nach dem Bild (und vor jedem neuen) sind sie wieder unsichtbar.
+  if (GFX.shadows && !Deco.casterSwitch) {
+    const sw = new THREE.Object3D();
+    sw.isLOD = true; sw.autoUpdate = true;
+    sw.update = () => { for (const t of Deco.types) if (t.shadowMesh) t.shadowMesh.visible = t.shadowMesh.count > 0; };
+    W.scene.add(sw);
+    W.scene.onAfterRender = hideDecoCasters;
+    Deco.casterSwitch = sw;
   }
   buildBlobs();
 }
@@ -609,14 +744,18 @@ function buildBlobs() {
   const geo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
   const strength = new Float32Array(n);
   geo.setAttribute('aStrength', new THREE.InstancedBufferAttribute(strength, 1));
+  // Kontaktschatten verschwinden weich vor der Reichweite von Büschen und Felsen (sonst lägen weit weg
+  // dunkle Flecken ohne Busch); unter Bäumen fällt das im Nebel nicht auf.
+  const fade = decoReach('mittel');
   const m = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, fog: true,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
-    uniforms: Object.assign({}, THREE.UniformsLib.fog, { uAmount: { value: GFX.shadows ? 0.42 : 0.6 } }),
-    vertexShader: `attribute float aStrength; varying vec2 vUv; varying float vA;
+    uniforms: Object.assign({}, THREE.UniformsLib.fog, { uAmount: { value: GFX.shadows ? 0.42 : 0.6 }, uFade: { value: new THREE.Vector2(fade - 14, fade - 2) } }),
+    vertexShader: `attribute float aStrength; uniform vec2 uFade; varying vec2 vUv; varying float vA;
       #include <fog_pars_vertex>
       void main(){
-        vUv = position.xz; vA = aStrength;
+        vUv = position.xz;
+        vA = aStrength * (1.0 - smoothstep(uFade.x, uFade.y, distance(instanceMatrix[3].xz, cameraPosition.xz)));
         vec4 mvPosition = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
@@ -649,6 +788,96 @@ function buildBlobs() {
   W.scene.add(mesh);
   Deco.blobMesh = mesh;
 }
+// Je Bild: Fehlt einer Reichweite eine Kachel, die jetzt im Sichtfeld liegt, wird sie neu befüllt.
+function updateDecoCull() {
+  const ranges = Deco.ranges, box = Deco.tileBox;
+  if (!box || !ranges.length) return;
+  const NT = Deco.nt * Deco.nt, cx = GFX.camPos.x, cz = GFX.camPos.z;
+  for (let ti = 0; ti < NT; ti++) {
+    const o = ti * 6;
+    if (box[o] > box[o + 3]) continue; // leere Kachel
+    const dx = Math.max(box[o] - cx, 0, cx - box[o + 3]), dz = Math.max(box[o + 2] - cz, 0, cz - box[o + 5]), d2 = dx * dx + dz * dz;
+    let vis = -1;
+    for (let r = 0; r < ranges.length; r++) {
+      const R = ranges[r];
+      if (R.need) continue;
+      if (R.fine && (cx - R.fx) ** 2 + (cz - R.fz) ** 2 > R.margin * R.margin * 0.25) { R.need = true; continue; }
+      // schon da – aber vielleicht nur grob, obwohl die Kamera inzwischen nahe ist
+      if (R.keep[ti]) { if (!R.full[ti] && d2 < R.lodDist * R.lodDist) R.need = true; continue; }
+      if (d2 > R.far * R.far) continue;
+      if (vis < 0) vis = boxInView(box, o, 0) ? 1 : 0;
+      if (vis) R.need = true;
+    }
+  }
+  for (let r = 0; r < ranges.length; r++) if (ranges[r].need) fillDecoRange(ranges[r], cx, cz);
+}
+// Kopiert die Exemplare der gewählten Kacheln (keep, und full === want, falls full gegeben) an den Anfang
+// des Puffers von m und lädt nur diesen Teil hoch. maxD2 > 0: nur Exemplare näher als √maxD2 an (cx, cz).
+function packDecoTiles(t, m, keep, full, want, cx, cz, maxD2) {
+  const NT = Deco.nt * Deco.nt, dm = m.instanceMatrix.array, sm = t.allM, ic = m.instanceColor, dc = ic && ic.array, sc = t.allC;
+  let n = 0;
+  for (let ti = 0; ti < NT; ti++) {
+    if (!keep[ti] || (full && full[ti] !== want)) continue;
+    const a = t.start[ti], b = t.start[ti + 1];
+    for (let i = a; i < b; i++) {
+      if (maxD2 > 0) { const dx = sm[i * 16 + 12] - cx, dz = sm[i * 16 + 14] - cz; if (dx * dx + dz * dz > maxD2) continue; }
+      for (let k = i * 16, e = k + 16, w = n * 16; k < e; k++, w++) dm[w] = sm[k];
+      if (dc) { dc[n * 3] = sc[i * 3]; dc[n * 3 + 1] = sc[i * 3 + 1]; dc[n * 3 + 2] = sc[i * 3 + 2]; }
+      n++;
+    }
+  }
+  m.count = n;
+  m.visible = n > 0;
+  if (!n) return;
+  m.instanceMatrix.updateRange.offset = 0; m.instanceMatrix.updateRange.count = n * 16; m.instanceMatrix.needsUpdate = true;
+  if (dc) { ic.updateRange.offset = 0; ic.updateRange.count = n * 3; ic.needsUpdate = true; }
+}
+function fillDecoRange(R, cx, cz) {
+  R.need = false;
+  const box = Deco.tileBox, NT = Deco.nt * Deco.nt, keep = R.keep, full = R.full, far = R.far + R.margin, lod = R.lodDist + R.margin;
+  for (let ti = 0; ti < NT; ti++) {
+    const o = ti * 6;
+    keep[ti] = 0; full[ti] = 0;
+    if (box[o] > box[o + 3]) continue;
+    const dx = Math.max(box[o] - cx, 0, cx - box[o + 3]), dz = Math.max(box[o + 2] - cz, 0, cz - box[o + 5]), d2 = dx * dx + dz * dz;
+    if (d2 <= far * far && boxInView(box, o, R.margin)) { keep[ti] = 1; full[ti] = d2 <= lod * lod ? 1 : 0; }
+  }
+  const d2 = R.fine ? far * far : 0;
+  R.fx = cx; R.fz = cz;
+  for (const t of R.types) {
+    if (t.lodMesh) { packDecoTiles(t, t.mesh, keep, full, 1, cx, cz, d2); packDecoTiles(t, t.lodMesh, keep, full, 0, cx, cz, d2); } else packDecoTiles(t, t.mesh, keep, null, 0, cx, cz, d2);
+  }
+}
+function hideDecoCasters() {
+  for (const t of Deco.types) if (t.shadowMesh) t.shadowMesh.visible = false; // siehe finalizeDeco
+}
+// Eigenes Culling der Welt, einmal je Bild (aus updateSun, nachdem die Kamera steht)
+function updateWorldCull() {
+  hideDecoCasters();
+  if (!GFX.cullReady) return;
+  updateTerrainCull();
+  updateDecoCull();
+  updateSiteCull();
+}
+// Ruinen und Friedhöfe: nur zeichnen, was im Sichtfeld und vor dem Ende des Nebels liegt – oder nahe genug
+// an der Spielfigur steht, um Schatten ins Bild zu werfen.
+const _siteBox = new Float32Array(6);
+function updateSiteCull() {
+  const cx = GFX.camPos.x, cz = GFX.camPos.z, f = GFX.focusUniform.value, B = _siteBox;
+  for (const m of Deco.sites) {
+    const g = m.geometry;
+    if (!g || !g.boundingBox) continue;
+    const bb = g.boundingBox;
+    B[0] = bb.min.x; B[1] = bb.min.y; B[2] = bb.min.z; B[3] = bb.max.x; B[4] = bb.max.y; B[5] = bb.max.z;
+    const dx = Math.max(B[0] - cx, 0, cx - B[3]), dz = Math.max(B[2] - cz, 0, cz - B[5]);
+    let vis = dx * dx + dz * dz < FOG_END * FOG_END && boxInView(B, 0, 1);
+    if (!vis && GFX.shadows) {
+      const fx = Math.max(B[0] - f.x, 0, f.x - B[3]), fz = Math.max(B[2] - f.z, 0, f.z - B[5]);
+      vis = fx * fx + fz * fz < 48 * 48;
+    }
+    m.visible = vis;
+  }
+}
 function updateDecoShadows(x, z) {
   if (!GFX.shadows || (x - Deco.lastX) ** 2 + (z - Deco.lastZ) ** 2 < 36) return;
   Deco.lastX = x; Deco.lastZ = z;
@@ -658,7 +887,6 @@ function updateDecoShadows(x, z) {
     near.length = 0;
     for (const it of t.items) if ((it.x - x) ** 2 + (it.z - z) ** 2 < 46 * 46 && near.length < 140) near.push(it);
     decoFill(t.shadowMesh, near);
-    t.shadowMesh.visible = near.length > 0;
   }
 }
 // Feste Leuchtpunkte (Laternen, Kürbisse) in der Nähe zeichnen – jedes Bild, flackernd
@@ -678,10 +906,12 @@ function buildDecorations() {
     try { buildDecorationsProps(); return; } catch (e) {
       // Paket kaputt oder unvollständig: aufräumen und die Formen-Welt bauen
       console.warn('Welt-Modelle nicht nutzbar:', e && e.message);
-      for (const t of Deco.types) if (t.mesh) W.scene.remove(t.mesh);
+      for (const t of Deco.types) { if (t.mesh) W.scene.remove(t.mesh); if (t.shadowMesh) W.scene.remove(t.shadowMesh); }
       for (const s of Deco.sites) W.scene.remove(s);
       if (Deco.blobMesh) W.scene.remove(Deco.blobMesh);
+      if (Deco.casterSwitch) W.scene.remove(Deco.casterSwitch);
       Deco.types.length = 0; Deco.sites.length = 0; Deco.blobs.length = 0; Deco.glows.length = 0; Deco.blobMesh = null;
+      Deco.ranges = []; Deco.casterSwitch = null;
       W.obstacles.length = 0;
       Props.broken = true;
     }
@@ -697,14 +927,21 @@ function buildDecorationsShapes() {
   const tint = new THREE.Color();
   const jitter = (base) => tint.setRGB(base * (0.85 + rng() * 0.3), base * (0.88 + rng() * 0.24), base * (0.85 + rng() * 0.3));
 
+  // Säulen und Bäume gibt es je zweimal: fein für die Nähe, aus gröberen Grundformen für Kacheln ab
+  // farLod (m) zur Kamera (ein Drittel bis die Hälfte der Dreiecke; dort sieht man den Unterschied nicht)
+  const farLod = GFX.hq ? 45 : 32;
+  const rboxLow = roundedBox(1, 1, 1, 0.18, 0);
+
   // Ruinen: Säulenkreise als Orientierungspunkte.
-  const pillarGeo = mergeParts([
-    { geo: GEO.rbox, color: 0xb3ab9a, pos: [0, 0.3, 0], scale: [1.6, 0.6, 1.6] },
-    { geo: GEO.cyl12, color: 0xddd5c3, pos: [0, 2.25, 0], scale: [1.05, 3.5, 1.05] },
-    { geo: GEO.cyl12, color: 0xcfc7b4, pos: [0, 0.75, 0], scale: [1.25, 0.3, 1.25] },
-    { geo: GEO.rbox, color: 0xb3ab9a, pos: [0, 4.15, 0], scale: [1.5, 0.45, 1.5] },
+  const pillarOf = (box, cyl) => mergeParts([
+    { geo: box, color: 0xb3ab9a, pos: [0, 0.3, 0], scale: [1.6, 0.6, 1.6] },
+    { geo: cyl, color: 0xddd5c3, pos: [0, 2.25, 0], scale: [1.05, 3.5, 1.05] },
+    { geo: cyl, color: 0xcfc7b4, pos: [0, 0.75, 0], scale: [1.25, 0.3, 1.25] },
+    { geo: box, color: 0xb3ab9a, pos: [0, 4.15, 0], scale: [1.5, 0.45, 1.5] },
     { geo: GEO.ball, color: 0x6fa34a, pos: [0.45, 4.42, 0.2], scale: [0.9, 0.35, 0.8] },
   ]);
+  const pillarGeo = pillarOf(GEO.rbox, GEO.cyl12), pillarLow = pillarOf(rboxLow, GEO.cyl);
+  rboxLow.dispose();
   const ruins = [];
   for (let k = 0; k < 7; k++) {
     for (let tries = 0; tries < 60; tries++) {
@@ -714,7 +951,7 @@ function buildDecorationsShapes() {
   }
   const pillarMat = vc({ rough: 0.9 });
   addWind(pillarMat, 0);
-  const pillars = decoMesh(pillarGeo, pillarMat, ruins.length * 7, true);
+  const pillars = decoMesh(pillarGeo, pillarMat, ruins.length * 7, true, 0, { geo: pillarLow, dist: farLod });
   for (const [cx, cz] of ruins) {
     const n = 5 + Math.floor(rng() * 3);
     for (let i = 0; i < n; i++) {
@@ -729,29 +966,33 @@ function buildDecorationsShapes() {
   W.ruins = ruins;
 
   // Bäume (wiegen sich im Wind)
-  const pineGeo = mergeParts([
-    { geo: GEO.cyl12, color: 0x7a4f2a, pos: [0, 0.9, 0], scale: [0.45, 1.8, 0.45] },
-    { geo: GEO.cone12, color: 0x2c7a3f, pos: [0, 2.3, 0], scale: [2.8, 2.2, 2.8] },
-    { geo: GEO.cone12, color: 0x379048, pos: [0, 3.4, 0], scale: [2.2, 2.0, 2.2] },
-    { geo: GEO.cone12, color: 0x45a556, pos: [0, 4.4, 0], scale: [1.5, 1.7, 1.5] },
+  const pineOf = (cyl, cone) => mergeParts([
+    { geo: cyl, color: 0x7a4f2a, pos: [0, 0.9, 0], scale: [0.45, 1.8, 0.45] },
+    { geo: cone, color: 0x2c7a3f, pos: [0, 2.3, 0], scale: [2.8, 2.2, 2.8] },
+    { geo: cone, color: 0x379048, pos: [0, 3.4, 0], scale: [2.2, 2.0, 2.2] },
+    { geo: cone, color: 0x45a556, pos: [0, 4.4, 0], scale: [1.5, 1.7, 1.5] },
   ]);
-  const roundGeo = mergeParts([
-    { geo: GEO.cyl12, color: 0x86592f, pos: [0, 1.0, 0], scale: [0.5, 2.0, 0.5] },
-    { geo: GEO.ball1, color: 0x4f9e3c, pos: [0, 2.9, 0], scale: [3.0, 2.5, 3.0] },
-    { geo: GEO.ball1, color: 0x63b447, pos: [0.7, 3.5, 0.4], scale: [2.0, 1.7, 2.0] },
-    { geo: GEO.ball1, color: 0x5aa842, pos: [-0.7, 3.3, -0.5], scale: [1.8, 1.6, 1.8] },
-    { geo: GEO.ball1, color: 0x76c255, pos: [0.1, 4.0, -0.1], scale: [1.4, 1.2, 1.4] },
+  const roundOf = (cyl, ball) => mergeParts([
+    { geo: cyl, color: 0x86592f, pos: [0, 1.0, 0], scale: [0.5, 2.0, 0.5] },
+    { geo: ball, color: 0x4f9e3c, pos: [0, 2.9, 0], scale: [3.0, 2.5, 3.0] },
+    { geo: ball, color: 0x63b447, pos: [0.7, 3.5, 0.4], scale: [2.0, 1.7, 2.0] },
+    { geo: ball, color: 0x5aa842, pos: [-0.7, 3.3, -0.5], scale: [1.8, 1.6, 1.8] },
+    { geo: ball, color: 0x76c255, pos: [0.1, 4.0, -0.1], scale: [1.4, 1.2, 1.4] },
   ]);
-  const bushGeo = mergeParts([
-    { geo: GEO.ball1, color: 0x4f9e3c, pos: [0, 0.45, 0], scale: [1.4, 1.0, 1.3] },
-    { geo: GEO.ball1, color: 0x63b447, pos: [0.5, 0.55, 0.2], scale: [0.9, 0.8, 0.9] },
-    { geo: GEO.ball1, color: 0x5aa842, pos: [-0.45, 0.4, -0.25], scale: [0.9, 0.7, 0.8] },
+  const pineGeo = pineOf(GEO.cyl12, GEO.cone12), pineLow = pineOf(GEO.cyl, GEO.cone);
+  const roundGeo = roundOf(GEO.cyl12, GEO.ball1), roundLow = roundOf(GEO.cyl, GEO.ball);
+  const bushOf = (ball) => mergeParts([
+    { geo: ball, color: 0x4f9e3c, pos: [0, 0.45, 0], scale: [1.4, 1.0, 1.3] },
+    { geo: ball, color: 0x63b447, pos: [0.5, 0.55, 0.2], scale: [0.9, 0.8, 0.9] },
+    { geo: ball, color: 0x5aa842, pos: [-0.45, 0.4, -0.25], scale: [0.9, 0.7, 0.8] },
   ]);
+  const bushGeo = bushOf(GEO.ball1), bushLow = bushOf(GEO.ball);
+  const nearR = decoReach('klein'), midR = decoReach('mittel');
   const pineMat = vc({ rough: 0.9 }), roundMat = vc({ rough: 0.85 }), bushMat = vc({ rough: 0.85 });
-  addWind(pineMat, 0.035); addWind(roundMat, 0.045); addWind(bushMat, 0.02);
-  const pines = decoMesh(pineGeo, pineMat, 460, true);
-  const rounds = decoMesh(roundGeo, roundMat, 220, true);
-  const bushes = decoMesh(bushGeo, bushMat, 260, true);
+  addWind(pineMat, 0.035); addWind(roundMat, 0.045); addWind(bushMat, 0.02, midR);
+  const pines = decoMesh(pineGeo, pineMat, 460, true, 0, { geo: pineLow, dist: farLod });
+  const rounds = decoMesh(roundGeo, roundMat, 220, true, 0, { geo: roundLow, dist: farLod });
+  const bushes = decoMesh(bushGeo, bushMat, 260, true, midR, { geo: bushLow, dist: GFX.hq ? 40 : 30 });
   const placeTree = (x, z, collide) => {
     const s = 0.8 + rng() * 0.6, y = groundHeight(x, z) - 0.2;
     if (rng() < 0.55 || !collide) decoAdd(pines, x, y, z, rng() * TAU, s, s * (0.9 + rng() * 0.3), s, jitter(1));
@@ -791,8 +1032,8 @@ function buildDecorationsShapes() {
     { geo: GEO.ball, color: 0x6fa34a, pos: [-0.1, 0.95, 0], scale: [1.3, 0.35, 1.1], flat: true },
   ]);
   const rockMat = vc({ rough: 0.95, flat: true });
-  addWind(rockMat, 0);
-  const rocks = decoMesh(rockGeo, rockMat, 90, true);
+  addWind(rockMat, 0, midR);
+  const rocks = decoMesh(rockGeo, rockMat, 90, true, midR);
   for (let i = 0; i < 500 && rocks.count < 90; i++) {
     const x = (rng() * 2 - 1) * (H - 4), z = (rng() * 2 - 1) * (H - 4);
     const s = 0.5 + rng() * rng() * 1.6;
@@ -807,7 +1048,9 @@ function buildDecorationsShapes() {
     { geo: GEO.ball, color: 0xffffff, pos: [0, 0.45, 0], scale: [0.32, 0.12, 0.32] },
     { geo: GEO.ball, color: 0xffd23f, pos: [0, 0.5, 0], scale: [0.13, 0.1, 0.13] },
   ]);
-  const flowers = decoMesh(flowerGeo, vc({ rough: 0.7 }), 520, false);
+  const flowerMat = vc({ rough: 0.7 });
+  addWind(flowerMat, 0, nearR);
+  const flowers = decoMesh(flowerGeo, flowerMat, 520, false, nearR);
   const fcols = [0xff6b9a, 0xffffff, 0xb28dff, 0xffd166, 0x6ec6ff, 0xff8a5a].map((h) => new THREE.Color(h));
   for (let i = 0; i < 160; i++) {
     const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
@@ -824,7 +1067,9 @@ function buildDecorationsShapes() {
     { geo: GEO.ball, color: 0xffffff, pos: [0.1, 0.48, 0.08], scale: [0.08, 0.05, 0.08] },
     { geo: GEO.ball, color: 0xffffff, pos: [-0.1, 0.46, -0.06], scale: [0.07, 0.05, 0.07] },
   ]);
-  const shrooms = decoMesh(shroomGeo, vc({ rough: 0.6 }), 120, false);
+  const shroomMat = vc({ rough: 0.6 });
+  addWind(shroomMat, 0, nearR);
+  const shrooms = decoMesh(shroomGeo, shroomMat, 120, false, nearR);
   for (let i = 0; i < 60; i++) {
     const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
     if (!dry(cx, cz)) continue;
@@ -837,11 +1082,12 @@ function buildDecorationsShapes() {
     { geo: GEO.cone, color: 0x5d8a3a, pos: [0, 0.6, 0], scale: [0.08, 1.2, 0.08] },
     { geo: GEO.cone, color: 0x6e9a42, pos: [0.15, 0.5, 0.05], scale: [0.07, 1.0, 0.07], rot: [0, 0, -0.15] },
     { geo: GEO.cone, color: 0x6e9a42, pos: [-0.12, 0.45, -0.05], scale: [0.07, 0.9, 0.07], rot: [0, 0, 0.18] },
-    { geo: GEO.capsule, color: 0x7a5232, pos: [0, 1.15, 0], scale: [0.07, 0.12, 0.07] },
+    // Kolben: gestreckte Kugel (20 Dreiecke) statt Kapsel (360) – bei 7 cm Breite sieht man keinen Unterschied
+    { geo: GEO.ball, color: 0x7a5232, pos: [0, 1.15, 0], scale: [0.07, 0.24, 0.07] },
   ]);
   const reedMat = vc({ rough: 0.9 });
-  addWind(reedMat, 0.12);
-  const reeds = decoMesh(reedGeo, reedMat, 260, false);
+  addWind(reedMat, 0.12, nearR);
+  const reeds = decoMesh(reedGeo, reedMat, 260, false, nearR);
   for (let i = 0; i < 8000 && reeds.count < 250; i++) {
     const x = (rng() * 2 - 1) * H, z = (rng() * 2 - 1) * H;
     const y = groundHeight(x, z);
@@ -868,8 +1114,11 @@ function buildDecorationsProps() {
   const tint = new THREE.Color();
   const jitter = (base) => tint.setRGB(base * (0.88 + rng() * 0.24), base * (0.9 + rng() * 0.2), base * (0.88 + rng() * 0.24));
   // Je Windstärke ein Material (gleicher Shader für alle Requisiten, Farben aus den Vertex-Farben)
-  const windMat = (amount, rough) => { const m = mat({ vertexColors: true, rough: rough || 0.9 }); addWind(m, amount); return m; };
-  const still = windMat(0), treeMat = windMat(0.03, 0.85), bushMat = windMat(0.02, 0.85), reedMat = windMat(0.1, 0.8);
+  // (gleiche Windstärke und Rauheit = gleiches Shader-Programm; die Reichweite ist nur ein Uniform)
+  const nearR = decoReach('klein'), midR = decoReach('mittel');
+  const windMat = (amount, rough, far) => { const m = mat({ vertexColors: true, rough: rough || 0.9 }); addWind(m, amount, far); return m; };
+  const still = windMat(0, 0.9, midR), stillNear = windMat(0, 0.9, nearR), treeMat = windMat(0.03, 0.85, decoReach('weit'));
+  const bushMat = windMat(0.02, 0.85, midR), reedMat = windMat(0.1, 0.8, nearR);
   const P = (k, s, o) => Props.geo(k, s, o);
 
   // --- Orte: Ruinen und Friedhöfe, je ein zusammengebackenes Mesh ---
@@ -1049,7 +1298,7 @@ function buildDecorationsProps() {
     if (gh(x, z) < 14) placeTree(x, z, false, rng() < 0.05);
   }
   // Baumstümpfe am Waldrand
-  const stumps = decoMesh(P('stump', 3.2), still, 40, false);
+  const stumps = decoMesh(P('stump', 3.2), still, 40, false, midR);
   for (let i = 0; i < 300 && stumps.count < 36; i++) {
     const x = (rng() * 2 - 1) * (H - 4), z = (rng() * 2 - 1) * (H - 4);
     if (!free(x, z, 1.5)) continue;
@@ -1060,15 +1309,17 @@ function buildDecorationsProps() {
 
   // Büsche: weich schattierte, grobe Kugelhaufen in den Farben der KayKit-Bäume
   // (eigene Kugel mit 7×4 Segmenten: 42 Dreiecke je Ballen statt 80 – bei 240 Büschen zählt das)
-  const lobe = new THREE.SphereGeometry(0.5, 7, 4);
-  const bushGeo = mergeParts([
+  // Weiter weg (ab etwa 40 m) dieselben Ballen mit 5×3 Segmenten: 80 statt 168 Dreiecke je Busch
+  const bushOf = (lobe) => mergeParts([
     { geo: lobe, color: 0x179c57, pos: [0, 0.42, 0], scale: [1.5, 1.05, 1.35] },
     { geo: lobe, color: 0x2ab568, pos: [0.5, 0.62, 0.18], scale: [0.95, 0.85, 0.95], rot: [0, 0.7, 0] },
     { geo: lobe, color: 0x128f52, pos: [-0.48, 0.42, -0.25], scale: [0.95, 0.75, 0.85], rot: [0, 1.9, 0] },
     { geo: lobe, color: 0x45c47a, pos: [0.05, 0.82, -0.05], scale: [0.7, 0.55, 0.7], rot: [0, 0.4, 0] },
   ]);
-  lobe.dispose();
-  const bushes = decoMesh(bushGeo, bushMat, 260, true);
+  const lobe = new THREE.SphereGeometry(0.5, 7, 4), lobeLow = new THREE.SphereGeometry(0.5, 5, 3);
+  const bushGeo = bushOf(lobe), bushLow = bushOf(lobeLow);
+  lobe.dispose(); lobeLow.dispose();
+  const bushes = decoMesh(bushGeo, bushMat, 260, true, midR, { geo: bushLow, dist: GFX.hq ? 40 : 30 });
   for (let i = 0; i < 400 && bushes.count < 240; i++) {
     const x = (rng() * 2 - 1) * (H - 3), z = (rng() * 2 - 1) * (H - 3);
     if (!free(x, z, 1.2)) continue;
@@ -1079,9 +1330,9 @@ function buildDecorationsProps() {
 
   // Felsen (kleine kann man überspringen)
   const rockKinds = [
-    { t: decoMesh(P('rockA', 6), still, 40, true), r: 0.9, h: 1.15 },
-    { t: decoMesh(P('rockB', 6), still, 30, true), r: 1.15, h: 1.15 },
-    { t: decoMesh(P('rockC', 6), still, 30, true), r: 0.8, h: 0.95 },
+    { t: decoMesh(P('rockA', 6), still, 40, true, midR), r: 0.9, h: 1.15 },
+    { t: decoMesh(P('rockB', 6), still, 30, true, midR), r: 1.15, h: 1.15 },
+    { t: decoMesh(P('rockC', 6), still, 30, true, midR), r: 0.8, h: 0.95 },
   ];
   let rocks = 0;
   for (let i = 0; i < 500 && rocks < 90; i++) {
@@ -1101,7 +1352,7 @@ function buildDecorationsProps() {
     { geo: GEO.ball, color: 0xffffff, pos: [0, 0.45, 0], scale: [0.32, 0.12, 0.32], flat: true },
     { geo: GEO.ball, color: 0xffd23f, pos: [0, 0.5, 0], scale: [0.13, 0.1, 0.13], flat: true },
   ]);
-  const flowers = decoMesh(flowerGeo, still, 520, false);
+  const flowers = decoMesh(flowerGeo, stillNear, 520, false, nearR);
   const fcols = [0xff6b9a, 0xffffff, 0xb28dff, 0xffd166, 0x6ec6ff, 0xff8a5a].map((h) => new THREE.Color(h));
   for (let i = 0; i < 160; i++) {
     const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
@@ -1118,7 +1369,7 @@ function buildDecorationsProps() {
     { geo: GEO.ball, color: 0xffffff, pos: [0.1, 0.48, 0.08], scale: [0.08, 0.05, 0.08] },
     { geo: GEO.ball, color: 0xffffff, pos: [-0.1, 0.46, -0.06], scale: [0.07, 0.05, 0.07] },
   ]);
-  const shrooms = decoMesh(shroomGeo, still, 120, false);
+  const shrooms = decoMesh(shroomGeo, stillNear, 120, false, nearR);
   for (let i = 0; i < 60; i++) {
     const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
     if (!dry(cx, cz)) continue;
@@ -1129,7 +1380,7 @@ function buildDecorationsProps() {
   }
 
   // Schilf am Ufer und Seerosen auf dem Wasser
-  const reeds = decoMesh(P('reed', 6), reedMat, 150, false);
+  const reeds = decoMesh(P('reed', 6), reedMat, 150, false, nearR);
   for (let i = 0; i < 8000 && reeds.count < 140; i++) {
     const x = (rng() * 2 - 1) * H, z = (rng() * 2 - 1) * H;
     const y = gh(x, z);
@@ -1137,7 +1388,7 @@ function buildDecorationsProps() {
     const s = 0.8 + rng() * 0.5;
     decoAdd(reeds, x, y - 0.08, z, rng() * TAU, s, s * (0.8 + rng() * 0.5), s, jitter(1));
   }
-  const lilies = decoMesh(P('lily', 5), still, 70, false);
+  const lilies = decoMesh(P('lily', 5), stillNear, 70, false, nearR);
   for (let i = 0; i < 8000 && lilies.count < 60; i++) {
     const x = (rng() * 2 - 1) * H, z = (rng() * 2 - 1) * H;
     if (gh(x, z) > WL - 0.4) continue;
@@ -1179,20 +1430,37 @@ function buildChestKK(free) {
     const purple = (h) => { if ((h.h < 0.095 || h.h > 0.96) && h.s > 0.2) { h.h = 0.77; h.s = Math.min(1, h.s * 1.15); h.l = Math.min(0.7, h.l * 1.1); return true; } return false; };
     ChestKK.normal = { body: Props.recolor(body, gold), lid: Props.recolor(lid, gold) };
     ChestKK.free = { body: Props.recolor(body, purple), lid: Props.recolor(lid, purple) };
+    // Ferne Stufe: dieselbe Truhe ohne Gold darin (halb so viele Dreiecke), Deckel geschlossen in einem
+    // Stück. Fehlt sie im Paket, nimmt die ferne Stufe die nahe Truhe.
+    const both = (a, b) => { const B = new SiteBatch(); B.add(a, 0, 0, 0, 0, 1); B.add(b, 0, 0, 0, 0, 1); return B.geometry(); };
+    let far;
+    try { far = both(Props.geo('chestFar', S, { skip: 'chest_lid' }), Props.geo('chestFar', S, { part: 'chest_lid' })); } catch (_) { far = both(body, lid0); }
+    ChestKK.normal.far = Props.recolor(far, gold); ChestKK.free.far = Props.recolor(far, purple);
     ChestKK.mat = mat({ vertexColors: true, rough: 0.55, metal: 0.15, rim: 0.2 });
     ChestKK.glowGeo = new THREE.CylinderGeometry(0.9, 0.9, 7, 16, 1, true);
   }
   const geos = free ? ChestKK.free : ChestKK.normal;
-  const g = new THREE.Group();
-  const body = new THREE.Mesh(geos.body, ChestKK.mat); body.castShadow = GFX.shadows; g.add(body);
-  const lid = new THREE.Group(); lid.position.copy(ChestKK.hinge); g.add(lid);
+  // Zwei Stufen: nah mit Umriss und beweglichem Deckel, ab 28 m zur Kamera die schlichte Truhe ohne Umriss
+  // (der wäre dort schmaler als ein Pixel) – ein Viertel der Dreiecke. THREE.LOD schaltet beim Zeichnen um.
+  const g = new THREE.LOD();
+  const near = new THREE.Group();
+  const body = new THREE.Mesh(geos.body, ChestKK.mat); body.castShadow = GFX.shadows; near.add(body);
+  const lid = new THREE.Group(); lid.position.copy(ChestKK.hinge); near.add(lid);
   const lidMesh = new THREE.Mesh(geos.lid, ChestKK.mat); lidMesh.castShadow = GFX.shadows; lid.add(lidMesh);
+  addOutline(near, 0.035);
+  g.addLevel(near, 0);
+  const far = new THREE.Mesh(geos.far, ChestKK.mat); far.castShadow = GFX.shadows;
+  g.addLevel(far, 28, 0.1);
+  // offene Truhe (Deckel klappt auf) immer in der nahen Stufe
+  g.update = function (camera) {
+    THREE.LOD.prototype.update.call(this, camera);
+    if (lid.rotation.x !== 0) { near.visible = true; far.visible = false; }
+  };
   // forceSinglePass: durchsichtig + beidseitig in einem Durchgang (sonst zwei Durchgänge mit needsUpdate je Bild)
   const glow = new THREE.Mesh(ChestKK.glowGeo,
     new THREE.MeshBasicMaterial({ color: free ? 0xc58bff : 0xffd75e, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, blending: THREE.AdditiveBlending }));
   glow.position.y = 3.5;
   g.add(glow);
-  addOutline(g, 0.035);
   g.userData = { lid, glow };
   return g;
 }
@@ -1215,12 +1483,17 @@ function buildShrineKK() {
       B.add(Props.geo('candles', 1), Math.cos(ca) * 0.95, 0.42, Math.sin(ca) * 0.95, -ca, 0.9);
     }
     ShrineKK.geo = B.geometry();
+    // ferne Stufe (ab 30 m zur Kamera): ohne die kleinen Kerzen – 40 % der Dreiecke
+    B.items = B.items.filter((it) => it.geo !== Props.geo('candles', 1));
+    ShrineKK.farGeo = B.geometry();
     ShrineKK.mat = mat({ vertexColors: true, rough: 0.9 });
     ShrineKK.ringGeo = new THREE.RingGeometry(3.25, 3.6, 48);
     ShrineKK.fillGeo = new THREE.CircleGeometry(3.25, 48);
   }
-  const g = new THREE.Group();
-  const base = new THREE.Mesh(ShrineKK.geo, ShrineKK.mat); base.castShadow = GFX.shadows; g.add(base);
+  const g = new THREE.LOD();
+  const base = new THREE.Mesh(ShrineKK.geo, ShrineKK.mat); base.castShadow = GFX.shadows;
+  const baseFar = new THREE.Mesh(ShrineKK.farGeo, ShrineKK.mat); baseFar.castShadow = GFX.shadows;
+  g.addLevel(base, 0); g.addLevel(baseFar, 30, 0.1);
   const crystalMat = new THREE.MeshStandardMaterial({ color: 0xc9a6ff, emissive: 0x7a3cf0, emissiveIntensity: 1.4, roughness: 0.2, flatShading: true });
   const crystal = part(g, GEO.oct, crystalMat, 0.9, 1.6, 0.9, 0, 2.9, 0);
   const ringMat = new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });

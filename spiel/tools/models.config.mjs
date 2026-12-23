@@ -37,8 +37,8 @@ const WORLD_PROPS = {
   gravestone: HAL + 'gravestone.gltf', grave: HAL + 'grave_A.gltf', cross: HAL + 'gravemarker_A.gltf',
   lantern: HAL + 'post_lantern.gltf', pumpkin: HAL + 'pumpkin_orange.gltf', jack: HAL + 'pumpkin_orange_jackolantern.gltf',
   candles: HAL + 'candle_triple.gltf',
-  // Truhe, Säulenstumpf und Vorräte (Dungeon Remastered)
-  chest: DUN + 'chest_gold.glb', column: DUN + 'column.gltf.glb', barrel: DUN + 'barrel_small.gltf.glb',
+  // Truhe, Säulenstumpf und Vorräte (Dungeon Remastered); chestFar: gleiche Truhe ohne Gold darin, für die Ferne
+  chest: DUN + 'chest_gold.glb', chestFar: DUN + 'chest.glb', column: DUN + 'column.gltf.glb', barrel: DUN + 'barrel_small.gltf.glb',
   crate: DUN + 'box_large.gltf.glb',
 };
 const body = (p, extra) => [`${p}_ArmLeft`, `${p}_ArmRight`, `${p}_Body`, `${p}_LegLeft`, `${p}_LegRight`, ...extra];

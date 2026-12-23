@@ -12,6 +12,8 @@ const GFX = {
   sunDir: new THREE.Vector3(0.55, 0.75, 0.36).normalize(),
   fogColor: new THREE.Color(0xd2e5ef),   // leicht warmer Dunst; zugleich Horizontfarbe des Himmels
   focusUniform: { value: new THREE.Vector3(0, -999, 0) }, // Spielfigur (Brusthöhe): Deko davor wird ausgeblendet
+  // Eigenes Sichtfeld-Culling (Deko-Kacheln, Geländestücke, Wolken): Kamera-Sichtfeld und -Ort dieses Bildes
+  frustum: new THREE.Frustum(), camPos: new THREE.Vector3(), cullReady: false,
 };
 
 function setupRenderer(canvas) {
@@ -50,8 +52,6 @@ function setupLights(scene) {
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.05;
     sun.shadow.radius = 3;
-    // Schattenwerfer der Deko liegen auf einer eigenen Ebene: nur im Schattenbild gezeichnet
-    sun.shadow.camera.layers.enable(DECO_SHADOW_LAYER);
   }
   W.sun = sun; W.hemi = hemi;
   // Achsen der Schattenkamera (Sonne steht fest): zum Einrasten am Texelraster
@@ -61,10 +61,40 @@ function setupLights(scene) {
   GFX.shadowC = new THREE.Vector3();
 }
 
-// Schattenkamera folgt dem Spieler (etwas in Blickrichtung vorgeschoben). Der Mittelpunkt rastet
-// im Lichtraum auf ganze Schatten-Texel ein – sonst flimmern die Schattenkanten beim Laufen.
+// Sichtfeld der Kamera für dieses Bild (nach dem Setzen der Kamera, vor dem Zeichnen). Das Seitenverhältnis
+// wird hier schon nachgezogen, damit das Culling auch im ersten Bild nach dem Drehen des Handys stimmt.
+const _cullM = new THREE.Matrix4();
+function updateCullView() {
+  const cam = W.camera;
+  if (typeof View !== 'undefined' && View.h > 0) {
+    const asp = View.w / View.h;
+    if (Math.abs(cam.aspect - asp) > 1e-4) { cam.aspect = asp; cam.updateProjectionMatrix(); }
+  }
+  cam.updateMatrixWorld();
+  _cullM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+  GFX.frustum.setFromProjectionMatrix(_cullM);
+  GFX.camPos.setFromMatrixPosition(cam.matrixWorld);
+  GFX.cullReady = true;
+}
+// Liegt der Quader b[o..o+5] (minX, minY, minZ, maxX, maxY, maxZ) im Sichtfeld? margin (m) erweitert es.
+// Je Ebene zählt nur die Ecke, die am weitesten auf der Innenseite liegt.
+function boxInView(b, o, margin) {
+  const planes = GFX.frustum.planes;
+  for (let i = 0; i < 6; i++) {
+    const p = planes[i], n = p.normal;
+    const x = n.x > 0 ? b[o + 3] : b[o], y = n.y > 0 ? b[o + 4] : b[o + 1], z = n.z > 0 ? b[o + 5] : b[o + 2];
+    if (n.x * x + n.y * y + n.z * z + p.constant < -margin) return false;
+  }
+  return true;
+}
+
+// Je Bild nach dem Setzen der Kamera: Sichtfeld und Culling der Welt; die Schattenkamera folgt dem Spieler
+// (etwas in Blickrichtung vorgeschoben). Ihr Mittelpunkt rastet im Lichtraum auf ganze Schatten-Texel
+// ein – sonst flimmern die Schattenkanten beim Laufen.
 function updateSun(x, z) {
   const sun = W.sun, cam = W.camera;
+  updateCullView();
+  updateWorldCull();
   GFX.focusUniform.value.set(x, groundHeight(x, z) + 1.1, z);
   if (GFX.shadows) {
     // Vorschieben in Blickrichtung (nur waagerecht), damit vor dem Helden mehr Schatten liegt
@@ -192,11 +222,15 @@ function addOutline(root, width) {
 // Wind: wiegt Bäume und Büsche sanft (nur Vertex-Shader, Schatten bleiben ruhig).
 // Außerdem wird gerastert ausgeblendet, was der Kamera zu nahe kommt oder in einer Röhre um die
 // Sichtlinie Kamera → Spielfigur steht – so verdecken Bäume, Büsche und Ruinen nie die Spielfigur.
-function addWind(m, amount) {
+// far (m): Exemplare schrumpfen auf den letzten 12 m vor dieser Entfernung zur Kamera weich weg – so
+// tauchen kleine Dinge, deren Deko-Kachel gerade dazukommt oder wegfällt, nie schlagartig auf.
+function addWind(m, amount, far) {
+  const farU = { value: new THREE.Vector2(far || 1e6, 12) };
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = GFX.timeUniform;
     sh.uniforms.uFocus = GFX.focusUniform;
-    sh.vertexShader = 'uniform float uTime;\nvarying vec3 vWPos;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
+    sh.uniforms.uFar = farU;
+    sh.vertexShader = 'uniform float uTime;\nuniform vec2 uFar;\nvarying vec3 vWPos;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       #ifdef USE_INSTANCING
         vec2 wp = instanceMatrix[3].xz;
@@ -206,7 +240,10 @@ function addWind(m, amount) {
       float hgt = max(position.y - 1.0, 0.0);
       float sway = sin(uTime * 1.4 + wp.x * 0.21 + wp.y * 0.17) + 0.4 * sin(uTime * 2.7 + wp.x * 0.5);
       transformed.x += sway * ${amount.toFixed(3)} * hgt;
-      transformed.z += cos(uTime * 1.1 + wp.y * 0.23) * ${(amount * 0.6).toFixed(3)} * hgt;`).replace('#include <project_vertex>', `
+      transformed.z += cos(uTime * 1.1 + wp.y * 0.23) * ${(amount * 0.6).toFixed(3)} * hgt;
+      #ifdef USE_INSTANCING
+        transformed *= 1.0 - smoothstep(uFar.x - uFar.y, uFar.x, distance(wp, cameraPosition.xz));
+      #endif`).replace('#include <project_vertex>', `
       #include <project_vertex>
       {
         vec4 wq = vec4(transformed, 1.0);
