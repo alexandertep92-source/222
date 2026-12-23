@@ -563,8 +563,20 @@ const ENEMY_GAIT = {
 // mindestens `batch` Dreiecke spart (darunter zeichnen die paar Fernen mit dem vollen Modell).
 const ENEMY_LOD = {
   low: 1.8, mid: 1.8, high: 2.0, band: 0.6, fade: 3, skinNear: 900, skinFar: 550, batch: 2500,
-  budget: { low: 185000, mid: 330000, high: 560000 },
+  budget: { low: 170000, mid: 310000, high: 560000 }, // Regler kommt ein Bild zu spät: Luft bis 200k/350k
 };
+// Trefferfunken und Todeswolken (hitFx/deathPuffFx) im Takt: Bei Hunderten Gegnern wäre es sonst ein
+// Dauerfeuerwerk, und jede Wolke legt einen eigenen Staubring (ein Draw-Call). Marken wachsen je
+// Sekunde nach (…Rate), höchstens …Max auf Vorrat; gezeigt wird nur, was im Bild ist.
+const EnemyFx = { hitRate: 14, hitMax: 5, puffRate: 5, puffMax: 3, hit: 0, puff: 0, t: 0 };
+function enemyFxRefill() {
+  const F = EnemyFx, dt = G.time - F.t;
+  if (dt === 0) return F;
+  F.t = G.time;
+  if (dt < 0 || dt > 1) { F.hit = F.hitMax; F.puff = F.puffMax; } // neue Runde oder lange Pause
+  else { F.hit = Math.min(F.hitMax, F.hit + dt * F.hitRate); F.puff = Math.min(F.puffMax, F.puff + dt * F.puffRate); }
+  return F;
+}
 // Punkt im Gegner-Modell (lokal ox/oy/oz) in Weltkoordinaten
 const _wp = { x: 0, y: 0, z: 0 };
 function enemyPoint(x, y, z, rot, s, ox, oy, oz) {
@@ -621,6 +633,8 @@ const Enemies = {
       if (id !== 'slime' && !ENEMY_SKINS[id] && this.inst[id].mesh.castShadow && !this.primed.includes('r')) { this.inst[id].prime(); this.primed += 'r'; }
     }
     this.view = { fru: new THREE.Frustum(), pv: new THREE.Matrix4(), sph: new THREE.Sphere() };
+    // Schockwelle der Bosse (entsteht erst im Kampf), siehe shockwaveMat
+    if (typeof Warmup !== 'undefined') Warmup.add(() => new THREE.Mesh(Effects.wallGeo, shockwaveMat()));
     this.shadows = new Instancer(new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }), CONFIG.MAX_ENEMIES + 80);
     // Skelett-Figuren: was schon geladen ist, sofort backen; Fehlendes (Waffen, ggf. Modelle)
@@ -760,7 +774,14 @@ const Enemies = {
             e.bumps++; e.kvx *= 0.7; e.kvz *= 0.7;
           });
         }
-        if (e.dyingT <= 0) e.dead = true;
+        if (e.dyingT <= 0) {
+          e.dead = true;
+          // eine Wolke, wo der Körper verschwindet, statt dass er einfach weg ist
+          if (e.vis && enemyFxRefill().puff >= 1) {
+            EnemyFx.puff--;
+            deathPuffFx(e.x, e.y + e.h * 0.35, e.z, clamp(e.r * 1.6, 0.7, 1.8));
+          }
+        }
         continue;
       }
       if (e.spawnT > 0) e.spawnT -= dt;
@@ -1298,7 +1319,12 @@ function damageEnemy(e, amount, w, dirX, dirZ, knock) {
   // Brandschaden (Glut) in Orange
   const tint = blocked ? '#a9bccf' : Evo.tint;
   addNumber(e.x, e.y + e.h + 0.2, e.z, dmg, crit, tint && Settings.numbers ? tint : undefined);
-  if (crit) sparkBurst(e.x, e.y + e.h * 0.6, e.z, 4, 0xffd23f, 4, 0.3);
+  // Trefferfunken an der getroffenen Seite, weg vom Angreifer (im Takt, siehe EnemyFx); kritisch in Gold
+  if (!blocked && (dirX || dirZ) && e.vis && enemyFxRefill().hit >= 1) {
+    EnemyFx.hit--;
+    const rr = (e.r * 0.8) / Math.hypot(dirX, dirZ);
+    hitFx(e.x - dirX * rr, e.y + e.h * 0.55, e.z - dirZ * rr, dirX, dirZ, crit ? 0xffd23f : 0xfff1d0, crit ? 6 : 4);
+  } else if (crit) sparkBurst(e.x, e.y + e.h * 0.6, e.z, 4, 0xffd23f, 4, 0.3);
   // Meisterwaffen: Glut, Frost, Funken
   if (w && w.evo) evoOnHit(e, w, amount, dirX, dirZ);
   if (e.hp <= 0) killEnemy(e, w, dirX, dirZ);
@@ -1491,9 +1517,14 @@ function updateEnemyShots(dt) {
     }
   }
 }
+// Jede Schockwelle hat ihr eigenes Material (sie verblasst für sich). Dasselbe Material meldet
+// Enemies.init bei Warmup an: Das Programm entsteht hinter dem Ladebildschirm und bleibt bestehen,
+// auch wenn eine Welle ihr Material am Ende freigibt.
+function shockwaveMat() {
+  return new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, blending: THREE.AdditiveBlending });
+}
 function addShockwave(x, z, maxR, speed, dmg) {
-  const m = new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, blending: THREE.AdditiveBlending });
-  const mesh = new THREE.Mesh(Effects.wallGeo, m);
+  const mesh = new THREE.Mesh(Effects.wallGeo, shockwaveMat());
   W.scene.add(mesh);
   EnemyShots.waves.push({ x, z, R: 0.5, maxR, speed, dmg, hit: false, mesh });
 }

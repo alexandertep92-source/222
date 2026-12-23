@@ -36,6 +36,9 @@ const url = await page.evaluate(({ CELL, SS, COLS }) => {
   R.setPixelRatio(1); R.setSize(S, S, false);
   scene.fog = null;
   const cam = new THREE.PerspectiveCamera(26, 1, 0.1, 200), gx = 0, gz = 0, gy = groundHeight(gx, gz);
+  // Enemies.render zeichnet nur, was die Spielkamera sieht, und wählt danach Detailstufe und Umriss:
+  // sie auf den Platz richten, an dem die Gegner stehen
+  W.camera.position.set(gx, gy + 7, gz + 9); W.camera.lookAt(gx, gy + 1, gz); W.camera.updateMatrixWorld();
   const shot = document.createElement('canvas'); shot.width = shot.height = S;
   const ctx = shot.getContext('2d', { willReadFrequently: true });
   const sheet = document.createElement('canvas'); sheet.width = COLS * CELL; sheet.height = Math.ceil(FOE_LIST.length / COLS) * CELL;
@@ -56,6 +59,9 @@ const url = await page.evaluate(({ CELL, SS, COLS }) => {
       scene.add(model);
     } else {
       G.time = 1;
+      // Skelett-Gegner mit dem vollen Modell (im Spiel zeigen sie auch nah eine vereinfachte Fassung)
+      const sk = Enemies.skins && Enemies.skins[id], cm = Enemies.inst[id];
+      if (sk && cm.mesh.geometry.attributes.position !== sk.T.geo.attributes.position) cm.setGeometry(sk.T.geo);
       const e = Enemies.spawn(id, gx, gz, { instant: true });
       Object.assign(e, { spawnT: 0, px: gx, pz: gz, rot: 0.45, prot: 0.45, awake: true });
       if ('vrot' in e) { e.vrot = e.pvrot = 0.45; }
