@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Waffenverhalten und Geschosse der Spielfigur.
+// Arschhero – Waffenverhalten und Geschosse der Spielfigur.
 
 const Projectiles = { list: [], inst: {}, zones: [] };
 
@@ -229,6 +229,7 @@ const WeaponTypes = {
     }
     p.swingT = 0.2;
     if (tgt) p.facing = base;
+    heroAttack(w, base); // Held-Animation
     Sound.swoosh();
   },
 
@@ -268,6 +269,7 @@ const WeaponTypes = {
         knock: st.knockback, spin: 0, size: st.area, yaw: a,
       });
     }
+    heroAttack(w, base); // Held-Animation
     Sound.swoosh();
   },
 
@@ -294,6 +296,7 @@ const WeaponTypes = {
         pierce: st.pierce, hit: [], explode: st.explode, knock: st.knockback, spin: 0,
       });
     }
+    heroAttack(w, base); // Held-Animation
     Sound.shoot();
   },
 
@@ -311,6 +314,7 @@ const WeaponTypes = {
         fx: Effects.add('ring', c.x, c.z, { color: 0x9df59d, dur: 0.35 + ticks * 0.25, r0: st.area, r1: st.area, op: 0.6 }),
       });
     }
+    heroAttack(w, ts[0]); // Held-Animation
   },
 
   chain(w, st, dt) {
@@ -335,6 +339,7 @@ const WeaponTypes = {
       }
       beamFx(pts, 0x7fe9ff);
     }
+    heroAttack(w, first); // Held-Animation
     Sound.zap();
   },
 
@@ -351,6 +356,7 @@ const WeaponTypes = {
       Projectiles.list.push({ mode: 'meteor', kind: 'meteor', tx: e.x, tz: e.z, t: 0, T, x: e.x, y: 30, z: e.z, w, dmg: st.damage, r: st.area, knock: st.knockback, spin: 0 });
       warnFx(e.x, e.z, st.area, T);
     }
+    heroAttack(w); // Held-Animation
   },
 
   orbit(w, st, dt) {
@@ -386,6 +392,7 @@ const WeaponTypes = {
       }
       Projectiles.list.push({ mode: 'lob', kind: 'bomb', sx: p.x, sz: p.z, tx, tz, t: -k * 0.12, T: 0.65, x: p.x, y: p.y + 1, z: p.z, w, dmg: st.damage, r: st.area, knock: st.knockback, spin: 0 });
     }
+    heroAttack(w); // Held-Animation
     Sound.swoosh();
   },
 
@@ -402,6 +409,7 @@ const WeaponTypes = {
     ringFx(p.x, p.z, st.area, 0xffa94d, 0.4, 0.15);
     Effects.add('disc', p.x, p.z, { color: 0xd9a066, dur: 0.3, r0: st.area * 0.3, r1: st.area, op: 0.4, ease: true });
     spawnBurst(p.x, p.y + 0.2, p.z, 16, 0xb08a5a, 9, 0.5);
+    heroAttack(w); // Held-Animation
     Sound.stomp();
     G.shake = Math.max(G.shake, 0.18);
   },
@@ -441,6 +449,7 @@ const WeaponTypes = {
       Effects.beamList.push({ x: p.x + dx * len / 2, y: p.y + 1.0, z: p.z + dz * len / 2, yaw: a, pitch: 0, len, w: 0.22 * st.area, life: 0.16, max: 0.16, r: 1.8, g: 1.7, b: 1.3 });
     }
     p.swingT = 0.2; p.facing = base;
+    heroAttack(w, base); // Held-Animation
     Sound.swoosh();
   },
 
@@ -458,6 +467,7 @@ const WeaponTypes = {
         x: p.x + Math.sin(a), y: p.y + 1, z: p.z + Math.cos(a), w, dmg: st.damage, r: 0.85 * st.area, size: st.area, knock: st.knockback, spin: 0,
       });
     }
+    heroAttack(w); // Held-Animation
     Sound.swoosh();
   },
 
@@ -492,6 +502,7 @@ const WeaponTypes = {
       Effects.add('ring', c.x, c.z, { color: 0x7cd36a, dur: 0.3 + ticks * interval, r0: r, r1: r, op: 0.55 });
       spawnBurst(c.x, groundHeight(c.x, c.z) + 0.3, c.z, 10, 0x6a8a3a, 5, 0.35);
     }
+    heroAttack(w, ts[0]); // Held-Animation
     Sound.stomp();
   },
 
@@ -508,6 +519,7 @@ const WeaponTypes = {
       Effects.add('disc', c.x, c.z, { color: 0x1a0630, dur: life, r0: st.area * 0.6, r1: st.area * 1.1, op: 0.5 });
       Effects.add('ring', c.x, c.z, { color: 0xc58bff, dur: life, r0: st.area * 1.35, r1: st.area * 0.4, op: 0.6 });
     }
+    heroAttack(w, ts[0]); // Held-Animation
     Sound.whoom();
   },
 
@@ -536,6 +548,7 @@ const WeaponTypes = {
     s.T = s.active = 1.5 * st.duration;
     s.a = s.prevA = Math.atan2(tgt.x - p.x, tgt.z - p.z) - 0.35;
     s.av = TAU / 1.5; s.n = st.amount; s.len = len; s.wd = 0.45 * st.area;
+    heroAttack(w, tgt); // Held-Animation
     Sound.hum();
   },
 
@@ -553,6 +566,7 @@ const WeaponTypes = {
       smokeBurst(x, gh + 0.5, z, 12, 0x8a86a0, st.area * 0.7, 4);
       Effects.add('ring', x, z, { color: 0xb6b0d0, dur: 0.5, r0: st.area * 0.4, r1: st.area, op: 0.6, ease: true });
     }
+    heroAttack(w); // Held-Animation
     Sound.puff();
   },
 
@@ -568,6 +582,7 @@ const WeaponTypes = {
       Projectiles.list.push({ mode: 'whirl', kind: 'sickle', a0, ang: a0, pang: a0, t: 0, T: 0.55, R: st.area, curR: 0, pR: 0, x: p.x, y: p.y + 1, z: p.z, w, dmg: st.damage, knock: st.knockback, hit: new Set(), spin: 0 });
     }
     Effects.add('ring', p.x, p.z, { color: 0xdfe9ff, dur: 0.55, r0: st.area, r1: st.area, op: 0.3, follow: p });
+    heroAttack(w); // Held-Animation
     Sound.swoosh();
   },
 
@@ -612,6 +627,7 @@ const WeaponTypes = {
         w, dmg: st.damage, r: 0.8 * st.area, size: 0.9 + 0.3 * st.area, pierce: st.pierce, hit: [], knock: st.knockback, spin: k * 0.3, yaw: Math.atan2(dx, dz),
       });
     }
+    heroAttack(w); // Held-Animation
     Sound.swoosh();
   },
 };
@@ -637,9 +653,10 @@ function canEvolve(w) {
   return !!ev && !w.evo && w.level >= CONFIG.WEAPON_MAX_LEVEL && (G.tomes[ev.tome] || 0) > 0;
 }
 
-function evolveWeapon(w) {
+// Werte der Meisterwaffe eintragen (ohne Feuerwerk, auch beim Fortsetzen einer Runde)
+function masterWeapon(w) {
   const ev = EVOLUTIONS[w.id];
-  if (!ev || w.evo) return false;
+  if (!ev || w.evo) return null;
   const old = w.def, d = Object.assign({}, old, { name: ev.name }), S = EVO_STATS;
   d.damage = old.damage * S.damage;
   d.cooldown = old.cooldown * S.cooldown;
@@ -650,6 +667,12 @@ function evolveWeapon(w) {
   w.def = d;
   w.evo = { name: ev.name, fx: ev.fx };
   w.dirty = true;
+  return { old, ev };
+}
+function evolveWeapon(w) {
+  const done = masterWeapon(w);
+  if (!done) return false;
+  const { old, ev } = done;
   // goldener Ring, Funkenregen, Fanfare
   const p = G.player, gy = groundHeight(p.x, p.z);
   ringFx(p.x, p.z, 6, 0xffd23f, 0.7, 0.1);

@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Spielfigur, Gegner, Sammelobjekte, Partikel, Effekte und Schadenszahlen.
+// Arschhero – Spielfigur, Gegner, Sammelobjekte, Partikel, Effekte und Schadenszahlen.
 // Die Simulation läuft in festen Schritten (60 pro Sekunde); gezeichnet wird mit
 // Zwischenwerten (px/py/pz = Position im letzten Schritt), damit alles flüssig wirkt.
 
@@ -122,6 +122,12 @@ function nearestEnemy(x, z, maxR, exclude, preferBoss) {
   };
   G.enemies.forEach(consider);
   G.bosses.forEach(consider);
+  // Schatzkobold in Reichweite: Er zählt als näher, sonst schießt man nur in die Horde um ihn herum
+  const L = G.loot;
+  if (L && L.alive && !(exclude && exclude.has(L))) {
+    const d = (L.x - x) ** 2 + (L.z - z) ** 2;
+    if (d < maxR * maxR && d * 0.35 < bd) return L;
+  }
   return best;
 }
 function randomEnemy(x, z, maxR, preferStrong) {
@@ -140,16 +146,24 @@ function randomEnemy(x, z, maxR, preferStrong) {
 // ---------- Spielfigur ----------
 const DASH_TIME = 0.26, DASH_CD = 1.6;
 function createPlayer(charDef) {
+  // GPU-Puffer der Figur aus der letzten Runde freigeben (sie ist längst aus der Szene entfernt)
+  if (createPlayer.last) { disposeHero(createPlayer.last); createPlayer.last = null; }
   const model = buildHero(charDef.id);
+  createPlayer.last = model;
   attachHat(model, charDef.id, Profile.hats[charDef.id]);
   W.scene.add(model);
-  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55, 20),
-    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }));
-  shadow.rotation.x = -Math.PI / 2;
+  if (!createPlayer.shadow) {
+    createPlayer.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55, 20),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }));
+    createPlayer.shadow.rotation.x = -Math.PI / 2;
+  }
+  const shadow = createPlayer.shadow; // einmal für alle Runden
   shadow.visible = !GFX.shadows;
   W.scene.add(shadow);
+  model.traverse((o) => { if (o.isMesh) o.renderOrder = HERO_ORDER; }); // nach dem Leuchtring zeichnen
   const ring = heroMarker();
   model.add(ring); // hängt am Modell: wird mit ihm aus der Szene entfernt
+  const ghost = model.userData.kay ? heroGhost(model.userData.kay) : null;
   const y = groundHeight(0, 0);
   return {
     x: 0, z: 0, y, px: 0, pz: 0, py: y, vx: 0, vz: 0, vy: 0,
@@ -157,21 +171,71 @@ function createPlayer(charDef) {
     hp: 100, iframes: 0, dashT: 0, dashCd: 0, dashX: 0, dashZ: 1,
     moving: false, flash: 0, swingT: 0, landK: 0, wet: false, splashT: 0, slowT: 0, slowAmt: 0,
     animT: 0, blinkT: 2, airArm: 0, lean: 0,
-    model, shadow, ring,
+    // Darstellung: Blickrichtung als Winkelfeder (yaw, yawV), Laufrichtung, Neigung, Ziel der Angriffsgeste
+    yaw: 0, yawV: 0, moveYaw: 0, bank: 0, spd: 0, acc: 0, aimYaw: 0, aimT: 0, bowLook: 0, hitN: 0, hitSeen: 0, flipT: 0, lastJumps: 0, realT: 0,
+    model, shadow, ring, ghost, cover: 0,
   };
 }
 
-// Leuchtring unter dem Helden: wird über allem gezeichnet, damit man ihn auch zwischen
-// vielen Gegnern, hinter Bäumen oder unter der schwebenden Hexe sofort wiederfindet.
-const HERO_RING = { geo: null, edge: null };
+// Leuchtring unter dem Helden: wird über der ganzen Welt gezeichnet, damit man ihn auch zwischen
+// vielen Gegnern, hinter Bäumen oder unter der schwebenden Hexe sofort wiederfindet – aber vor dem
+// Helden selbst, damit er dessen Beine nicht verdeckt. Dazu läuft er in der Liste der undurchsichtigen
+// Teile mit (transparent: false, Mischung von Hand), und der Held kommt mit HERO_ORDER direkt danach.
+const HERO_RING = { geo: null, edge: null, mats: null }, HERO_ORDER = 32;
 function heroMarker() {
-  if (!HERO_RING.geo) { HERO_RING.geo = new THREE.RingGeometry(0.7, 0.95, 40); HERO_RING.edge = new THREE.RingGeometry(0.61, 1.04, 40); }
+  if (!HERO_RING.geo) {
+    HERO_RING.geo = new THREE.RingGeometry(0.75, 0.95, 44); HERO_RING.edge = new THREE.RingGeometry(0.69, 1.01, 44);
+    HERO_RING.geo.rotateX(-Math.PI / 2); HERO_RING.edge.rotateX(-Math.PI / 2);
+    const rm = (color, opacity) => new THREE.MeshBasicMaterial({ color, opacity, depthTest: false, depthWrite: false,
+      blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
+    HERO_RING.mats = [rm(0x1b1530, 0.6), rm(0xffe25a, 0.92)];
+  }
   const g = new THREE.Group();
-  const edge = new THREE.Mesh(HERO_RING.edge, new THREE.MeshBasicMaterial({ color: 0x1b1530, transparent: true, opacity: 0.7, depthTest: false, depthWrite: false }));
-  const ring = new THREE.Mesh(HERO_RING.geo, new THREE.MeshBasicMaterial({ color: 0xffe25a, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }));
-  edge.renderOrder = 30; ring.renderOrder = 31;
-  for (const m of [edge, ring]) { m.rotation.x = -Math.PI / 2; m.frustumCulled = false; g.add(m); }
+  [HERO_RING.edge, HERO_RING.geo].forEach((geo, i) => {
+    const m = new THREE.Mesh(geo, HERO_RING.mats[i]);
+    m.renderOrder = HERO_ORDER - 2 + i; m.frustumCulled = false; g.add(m);
+  });
   return g;
+}
+// Silhouette: Stehen Gegner zwischen Kamera und Held, leuchtet er hell durch sie hindurch. Eine Kopie
+// der Figur (gleiche Geometrie, gleiches Skelett), die nur dort zeichnet, wo schon etwas davor ist –
+// nach der Welt und vor dem Helden selbst. Unsichtbar, solange ihn nichts verdeckt.
+const HERO_GHOST = { mat: null };
+function heroGhost(k) {
+  if (!HERO_GHOST.mat) {
+    HERO_GHOST.mat = new THREE.MeshBasicMaterial({ color: 0xffe9a8, opacity: 0, fog: false, depthFunc: THREE.GreaterDepth, depthWrite: false,
+      blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
+  }
+  const g = new THREE.SkinnedMesh(k.mesh.geometry, HERO_GHOST.mat);
+  g.bind(k.mesh.skeleton, k.mesh.bindMatrix);
+  g.position.copy(k.mesh.position); g.quaternion.copy(k.mesh.quaternion); g.scale.copy(k.mesh.scale);
+  g.frustumCulled = false; g.visible = false; g.renderOrder = HERO_ORDER - 0.5;
+  k.mesh.parent.add(g);
+  return g;
+}
+// Wie stark verdecken Gegner den Helden gerade? 0 = gar nicht, ab etwa 1 = ganz
+let _covK = 0, _covX = 0, _covZ = 0, _covT = 0, _covP = null;
+function _coverBy(e) {
+  if (e.boss) return; // Bosse sind selbst durchscheinend
+  const p = _covP, dx = e.x - p.x, dz = e.z - p.z, s = dx * _covX + dz * _covZ; // s: Abstand zur Kamera hin
+  if (s < 0.15) return;
+  const top = (e.y + e.yOff + e.ay + e.h + (e.def.fly || 0) - p.y - 0.5 - s * _covT) / 1.1;
+  const side = (e.r * 1.15 + 0.3 - Math.abs(dx * _covZ - dz * _covX)) / 0.4;
+  if (top > 0 && side > 0) _covK += Math.min(1, top) * Math.min(1, side);
+}
+function heroCover(p) {
+  _covK = 0; _covP = p; _covX = Math.sin(G.camYaw); _covZ = Math.cos(G.camYaw); _covT = Math.tan(G.camPitch);
+  Grid.query(p.x + _covX * 1.7, p.z + _covZ * 1.7, 2.2, _coverBy);
+  return _covK;
+}
+
+// Ring an die Geländeneigung anlegen (er hängt am Modell, das sich um yaw dreht)
+const _ringN = new THREE.Vector3(), _ringUp = new THREE.Vector3(0, 1, 0);
+function tiltRing(ring, x, z, yaw) {
+  const d = 0.7, sx = (groundHeight(x + d, z) - groundHeight(x - d, z)) / (2 * d), sz = (groundHeight(x, z + d) - groundHeight(x, z - d)) / (2 * d);
+  const c = Math.cos(yaw), n = Math.sin(yaw);
+  _ringN.set(-(sx * c - sz * n), 1, -(sx * n + sz * c)).normalize();
+  ring.quaternion.setFromUnitVectors(_ringUp, _ringN);
 }
 
 function updatePlayer(dt) {
@@ -198,6 +262,10 @@ function updatePlayer(dt) {
   const dvx = tx - p.vx, dvz = tz - p.vz, dl = Math.hypot(dvx, dvz), step = accel * dt;
   if (dl <= step) { p.vx = tx; p.vz = tz; } else { p.vx += (dvx / dl) * step; p.vz += (dvz / dl) * step; }
   if (p.moving) p.facing += angleDiff(p.facing, Math.atan2(mx, mz)) * Math.min(1, dt * 15);
+  // Laufrichtung fürs Modell: Eingaberichtung; bei winzigem Ausschlag (Daumen-Zittern) die Bewegungsrichtung
+  if (ml > 0.15) p.moveYaw = Math.atan2(mx, mz);
+  else if (p.vx * p.vx + p.vz * p.vz > 0.16) p.moveYaw = Math.atan2(p.vx, p.vz);
+  if (p.aimT > 0) p.aimT -= dt;
 
   // Sprint: kräftiger Start, sanft auslaufend
   p.dashCd -= dt;
@@ -277,12 +345,117 @@ function renderPlayer(a, dt) {
   const p = G.player, s = G.stats, m = p.model, u = m.userData;
   const x = ilerp(p.px, p.x, a), y = ilerp(p.py, p.y, a), z = ilerp(p.pz, p.z, a);
   m.position.set(x, y, z);
-  m.rotation.y = alerp(p.pfacing, p.facing, a);
   const dashing = p.dashT > 0;
-  const hs = dashing ? s.speed * 2 : Math.hypot(p.vx, p.vz);
-  const run = clamp(hs / s.speed, 0, 1.4);
-  p.animT += dt * (2 + hs * 1.75);
+  const ending = G.state === 'ending' || G.state === 'over';
+  // echte Zeit: Tod und Jubel am Rundenende laufen flüssig weiter, auch wenn die Welt in Zeitlupe steht
+  const now = performance.now(), rdt = p.realT ? clamp((now - p.realT) / 1000, 0, 0.1) : 0;
+  p.realT = now;
+  // Blickrichtung: kritisch gedämpfte Winkelfeder statt Sprung – schnell, aber ohne Ruck und ohne
+  // Überschwingen; exakt gelöst, darum gleich bei 30, 60 oder 120 Bildern pro Sekunde.
+  let target = p.moving ? p.moveYaw : p.facing;
+  if (!p.moving && p.aimT > 0) target = p.aimYaw; // im Stand zum Ziel drehen
+  if (ending && G.victory) target = G.camYaw; // zum Jubeln in die Kamera schauen
+  const ydt = ending ? rdt : dt, om = dashing ? 28 : p.moving ? 22 : 16;
+  const x0 = angleDiff(target, p.yaw), ex = Math.exp(-om * ydt), tmp = (p.yawV + om * x0) * ydt;
+  p.yawV = (p.yawV - om * tmp) * ex;
+  p.yaw = target + (x0 + tmp) * ex;
+  // Tempo und Beschleunigung (geglättet) für Neigung und Laufanimation
+  const hs = Math.hypot(p.vx, p.vz);
+  if (dt > 0) {
+    const sp0 = p.spd;
+    p.spd += ((dashing ? s.speed * 1.6 : hs) - p.spd) * (1 - Math.exp(-dt * 12));
+    p.acc += ((p.spd - sp0) / dt - p.acc) * (1 - Math.exp(-dt * 10));
+    // In Kurven nach innen neigen (proportional zur Drehgeschwindigkeit), beim Anlaufen nach vorn
+    const runK = clamp(p.spd / s.speed, 0, 1);
+    const bankT = p.grounded ? clamp(-p.yawV * 0.028 * runK, -0.28, 0.28) : 0;
+    const leanT = clamp(p.acc * 0.0045, -0.07, 0.11) + (dashing ? 0.1 : 0);
+    p.bank += (bankT - p.bank) * (1 - Math.exp(-dt * 12));
+    p.lean += (leanT - p.lean) * (1 - Math.exp(-dt * 10));
+  }
   const t = G.time;
+  if (u.kay) renderKayHero(p, u.kay, dt, ending, rdt, dashing);
+  else renderToyHero(p, u, dt, hs, dashing);
+  if (u.hat && u.hat.userData.spin) u.hat.userData.spin.rotation.y += dt * (6 + hs * 2);
+  // Treffer: kurz rot aufleuchten und ausklingen; solange der Held danach unverwundbar ist, pulsiert
+  // er sanft hell. (Früher wurde er im Takt ganz ausgeblendet – das sah aus wie Ruckeln.)
+  if (ending) p.flash -= rdt; // am Rundenende rechnet updatePlayer nicht mehr
+  const hitK = clamp(p.flash / 0.15, 0, 1);
+  const invK = ending || !(p.iframes > 0) ? 0 : (0.5 - 0.5 * Math.cos(p.iframes * TAU * 5)) * Math.min(1, p.iframes / 0.12) * (1 - hitK) * 0.15;
+  for (const mt of u.mats) {
+    if (!mt.userData.baseEmissive) mt.userData.baseEmissive = mt.emissive.clone();
+    const E = mt.emissive.copy(mt.userData.baseEmissive);
+    if (p.slowT > 0) E.setRGB(0.06, 0.2, 0.4);
+    E.r += invK + hitK * 0.6; E.g += invK * 0.95 + hitK * 0.04; E.b += invK * 0.85 + hitK * 0.05;
+  }
+  if (p.slowT > 0 && dt > 0 && Math.random() < 0.4) spawnSpark(x + rand(-0.45, 0.45), y + rand(0.2, 1.6), z + rand(-0.45, 0.45), 0, -0.6, 0, 0.5, 0.32, 0xbff4ff, 0);
+  if (p.ghost) {
+    const want = ending ? 0 : smoothstep(0.25, 0.9, heroCover(p));
+    p.cover += (want - p.cover) * (1 - Math.exp(-rdt * (want > p.cover ? 14 : 7)));
+    p.ghost.visible = p.cover > 0.03;
+    p.ghost.material.opacity = 0.62 * p.cover;
+  }
+  const gh = groundHeight(x, z);
+  if (p.ring) {
+    // Ring bleibt am Boden, auch beim Springen; bei wenig LP pulsiert er rot
+    p.ring.visible = !(ending && !G.victory);
+    p.ring.position.y = gh - y + 0.07;
+    tiltRing(p.ring, x, z, m.rotation.y);
+    const low = p.hp < s.maxHp * 0.3;
+    p.ring.children[1].material.color.setHex(low && Math.sin(t * 9) > 0 ? 0xff5a5a : 0xffe25a);
+  }
+  if (p.shadow.visible) {
+    p.shadow.position.set(x, gh + 0.06, z);
+    p.shadow.scale.setScalar(clamp(1 - (y - gh) / 6, 0.4, 1));
+  }
+}
+
+// KayKit-Figur: Skelett-Animation (models.js, HeroAnim) + Neigen, Stauchen und Salto
+const _heroAnimIn = { speed: 0, grounded: true, vy: 0, dashing: false, dead: false, victory: false };
+function renderKayHero(p, k, dt, ending, rdt, dashing) {
+  const an = k.anim, inp = _heroAnimIn;
+  inp.speed = Math.hypot(p.vx, p.vz); inp.grounded = p.grounded; inp.vy = p.vy; inp.dashing = dashing;
+  inp.dead = ending && !G.victory; inp.victory = ending && G.victory;
+  if (p.hitN !== p.hitSeen) { p.hitSeen = p.hitN; an.hurt(); }
+  if (k.cfg.shoot && !ending) drawBow(p, an);
+  // Oberkörper zum Ziel der letzten Angriffsgeste drehen, die Beine laufen weiter. Mit dem Bogen steht
+  // der Oberkörper schon seitlich, nach rechts bleibt darum weniger Spielraum.
+  an.twistT = p.aimT > 0 && !ending ? clamp(angleDiff(p.yaw, p.aimYaw), k.cfg.shoot ? -0.85 : -1.15, 1.15) : 0;
+  // Am Rundenende echte Zeit (Tod etwas langsamer, damit er in die Zeitlupe passt)
+  an.update(ending ? rdt * (G.victory ? 1 : 0.75) : dt, inp);
+  p.model.rotation.y = p.yaw + an.spinYaw;
+  // Doppelsprung: kleiner Vorwärtssalto um die Körpermitte
+  if (!p.grounded && p.jumpsLeft < p.lastJumps && p.flipT <= 0) p.flipT = 1e-4;
+  p.lastJumps = p.jumpsLeft;
+  if (p.flipT > 0) { p.flipT += dt / 0.48; if (p.flipT >= 1) p.flipT = 0; }
+  k.flip.rotation.x = p.flipT > 0 ? (1 - Math.pow(1 - p.flipT, 3)) * TAU : 0;
+  // Landen: leicht stauchen; Absprung: leicht strecken
+  p.landK *= Math.exp(-dt * 9);
+  let sy = 1 - p.landK * 0.1, sxz = 1 + p.landK * 0.06;
+  if (!p.grounded && p.vy > 3) { sy *= 1.04; sxz *= 0.98; }
+  k.tilt.scale.set(sxz, sy, sxz);
+  k.tilt.rotation.set(p.lean, 0, p.bank);
+}
+
+// Lyra spannt den Bogen schon vor dem Schuss, damit sie die Sehne genau dann loslässt, wenn der Pfeil
+// fliegt (nur Darstellung, der Schuss selbst bleibt in weapons.js).
+function drawBow(p, an) {
+  if (an.drawing()) return;
+  for (const w of G.weapons) {
+    if (w.def.visual !== 'arrow' || !w.st || w.timer <= 0 || w.timer > 0.3) continue;
+    if (G.time < p.bowLook) return;
+    const e = nearestEnemy(p.x, p.z, w.st.range);
+    if (!e) { p.bowLook = G.time + 0.12; return; } // kein Ziel: nicht in jedem Bild neu suchen
+    if (an.draw(w.timer)) { p.aimYaw = Math.atan2(e.x - p.x, e.z - p.z); p.aimT = Math.max(p.aimT, w.timer + 0.3); }
+    return;
+  }
+}
+
+// Formen-Modell (Ersatz ohne KayKit-Figuren): Glieder schwingen von Hand
+function renderToyHero(p, u, dt, hs, dashing) {
+  const s = G.stats, t = G.time;
+  p.model.rotation.y = p.yaw;
+  const run = clamp((dashing ? s.speed * 2 : hs) / s.speed, 0, 1.4);
+  p.animT += dt * (2 + (dashing ? s.speed * 2 : hs) * 1.75);
   const sw = Math.sin(p.animT);
   const legSw = p.grounded ? sw * 0.85 * Math.min(run, 1) : 0;
   u.legL.rotation.x = p.grounded ? legSw : -0.5;
@@ -295,9 +468,9 @@ function renderPlayer(a, dt) {
     const k = p.swingT / 0.2;
     u.armR.rotation.x = -2.6 * Math.sin(k * Math.PI);
   } else u.armR.rotation.x = legSw * 0.8;
-  // Körper: Wippen, Vorlehnen, Landen (Stauchen), Sprung (Strecken), Atmen
-  p.lean += ((dashing ? 0.45 : 0.16 * Math.min(run, 1)) - p.lean) * Math.min(1, dt * 10);
-  u.rig.rotation.x = p.lean;
+  // Körper: Wippen, Vorlehnen, Kurvenlage, Landen (Stauchen), Sprung (Strecken), Atmen
+  u.rig.rotation.x = p.lean + (dashing ? 0.35 : 0.16 * Math.min(run, 1));
+  u.rig.rotation.z = p.bank;
   p.landK *= Math.exp(-dt * 9);
   let sy = 1 - p.landK * 0.28, sxz = 1 + p.landK * 0.18;
   if (!p.grounded && p.vy > 3) { sy *= 1.08; sxz *= 0.95; }
@@ -311,27 +484,24 @@ function renderPlayer(a, dt) {
   if (p.blinkT < 0) p.blinkT = 2.2 + Math.random() * 3;
   for (const e of u.eyes) e.scale.y = blink ? 0.12 : 1;
   if (u.tails) u.tails.rotation.x = 0.4 * Math.min(run, 1) + Math.sin(t * 13) * 0.15;
-  if (u.hat && u.hat.userData.spin) u.hat.userData.spin.rotation.y += dt * (6 + hs * 2);
-  const flick = p.iframes > 0 && p.iframes < 0.55 && Math.floor(p.iframes * 18) % 2 === 0;
-  m.visible = !flick;
-  for (const mt of u.mats) {
-    if (!mt.userData.baseEmissive) mt.userData.baseEmissive = mt.emissive.clone();
-    if (p.flash > 0) mt.emissive.setRGB(0.9, 0.12, 0.12);
-    else if (p.slowT > 0) mt.emissive.setRGB(0.06, 0.2, 0.4);
-    else mt.emissive.copy(mt.userData.baseEmissive);
-  }
-  if (p.slowT > 0 && Math.random() < 0.4) spawnSpark(x + rand(-0.45, 0.45), y + rand(0.2, 1.6), z + rand(-0.45, 0.45), 0, -0.6, 0, 0.5, 0.32, 0xbff4ff, 0);
-  const gh = groundHeight(x, z);
-  if (p.ring) {
-    // Ring bleibt am Boden, auch beim Springen; bei wenig LP pulsiert er rot
-    p.ring.position.y = gh - y + 0.07;
-    const low = p.hp < s.maxHp * 0.3;
-    p.ring.children[1].material.color.setHex(low && Math.sin(G.time * 9) > 0 ? 0xff5a5a : 0xffe25a);
-  }
-  if (p.shadow.visible) {
-    p.shadow.position.set(x, gh + 0.06, z);
-    p.shadow.scale.setScalar(clamp(1 - (y - gh) / 6, 0.4, 1));
-  }
+}
+
+// Angriffsgeste beim Feuern einer Waffe (Aufruf aus weapons.js). aim: Gegner, Winkel oder leer.
+// Gedrosselt in HeroAnim.gesture; der Oberkörper dreht sich kurz zum Ziel.
+const HERO_WEAPON_GESTURE = {
+  swing: 'slash', thrust: 'stab', boomerang: 'throw', rain: 'shoot', chain: 'cast', strike: 'raise', vortex: 'raise',
+  beam: 'cast', lob: 'throw', toss: 'throw', nova: 'chop', whirl: 'spin', smoke: 'throw', root: 'cast', spiral: 'raise',
+};
+function heroAttack(w, aim) {
+  const p = G && G.player, k = p && p.model.userData.kay;
+  if (!k || !w || !w.def) return;
+  const d = w.def;
+  const kind = d.type === 'projectile' ? (d.visual === 'arrow' ? 'shoot' : d.visual === 'fireball' ? 'cast' : 'throw') : HERO_WEAPON_GESTURE[d.type];
+  if (!kind || !k.anim.gesture(kind)) return;
+  let yaw = null;
+  if (typeof aim === 'number') yaw = aim;
+  else if (aim && aim.x !== undefined) yaw = Math.atan2(aim.x - p.x, aim.z - p.z);
+  if (yaw !== null && isFinite(yaw)) { p.aimYaw = yaw; p.aimT = 0.5; }
 }
 
 function hurtPlayer(amount, src) {
@@ -343,7 +513,7 @@ function hurtPlayer(amount, src) {
     return;
   }
   const dmg = amount * (1 - G.stats.armor);
-  p.hp -= dmg; p.iframes = 0.6; p.flash = 0.15;
+  p.hp -= dmg; p.iframes = CONFIG.HIT_PAUSE; p.flash = 0.15; p.hitN++;
   G.damageTaken += dmg;
   if (src) G.hurtBy[src] = (G.hurtBy[src] || 0) + dmg;
   G.shake = Math.min(1, G.shake + 0.35);
@@ -390,8 +560,68 @@ function healPlayer(amount) {
 const ENEMY_COLORS = {
   slime: 0x6fdc5a, skeleton: 0xe9e4d4, bat: 0x7a55a0, spitter: 0xe85d9c, golem: 0x8e9199, ghost: 0xdff3ff, darkKnight: 0x4a4258,
   wisp: 0x8ff7ff, bomber: 0xe8423a, bigSlime: 0x5aa9ff, boar: 0x8a5a38, frost: 0x9fe6ff, shaman: 0x7cc35a, shieldBearer: 0x9aa3b5,
-  spider: 0x3a2a48, kobold: 0x9b6ae0, hedgehog: 0xc9a46a, lavaSlime: 0xff7a1a, troll: 0x7a8a5a, mimic: 0xffcf4a,
+  spider: 0x3a2a48, kobold: 0x9b6ae0, hedgehog: 0xc9a46a, lavaSlime: 0xff7a1a, troll: 0x7a8a5a, mimic: 0xffcf4a, treasure: 0xffcf33,
 };
+// Echte Skelett-Figuren (KayKit) für passende Gegnertypen: Modell, Waffen [Paket, Knochen], Clips, Aussehen.
+// Spielwerte und Trefferzonen bleiben die des Gegnertyps – nur das Bild ändert sich. Fehlt etwas
+// (keine Modelle, kein WebGL2), bleiben die Formen-Modelle aus models.js.
+const ENEMY_SKINS = {
+  skeleton: { model: 'skel_minion', run: 'Running_C', atk: '1H_Melee_Attack_Chop', size: 1.06, look: {} },
+  darkKnight: {
+    model: 'skel_rogue', gear: [['skel_axe', 'handslotr']], run: 'Running_C', atk: '1H_Melee_Attack_Slice_Diagonal', size: 1.04,
+    look: { tint: [0.7, 0.64, 0.84], recolor: [0.36, 0.2, 0.62, 1], eyes: 0xff4a3a },
+  },
+  shieldBearer: {
+    model: 'skel_warrior', gear: [['skel_blade', 'handslotr'], ['skel_shield', 'handslotl']], need: ['skel_shield'],
+    run: 'Run_Block', atk: '1H_Melee_Attack_Chop', block: 'Block_Hit', size: 1.0, look: { eyes: 0xffb347 },
+  },
+  frost: {
+    model: 'skel_mage', gear: [['skel_staff', 'handslotr']], run: 'Running_C', atk: 'Spellcast_Shoot', cast: 'Spellcast_Shoot', size: 1.06,
+    tip: 'skel_staff', look: { tint: [0.92, 0.98, 1.08], recolor: [0.32, 0.64, 1.0, 1], eyes: 0x8fe3ff },
+  },
+};
+// Die Waffen-Pakete (klein) schon beim Laden der Seite parallel zu den Figuren holen: Dann findet
+// Enemies.init meist alles vor und backt alle Skelett-Typen noch hinter dem Ladebildschirm.
+if (typeof Assets !== 'undefined') {
+  const gear = [];
+  for (const id in ENEMY_SKINS) for (const gr of ENEMY_SKINS[id].gear || []) if (!gear.includes(gr[0])) gear.push(gr[0]);
+  Assets.load(gear);
+}
+// Einmal-Animationen der Skelette (Art -> Vorrang; höherer Vorrang unterbricht niedrigeren)
+const EA_SPAWN = 1, EA_HIT = 2, EA_ATK = 3, EA_CAST = 4, EA_BLOCK = 5, EA_DEATH = 6, EA_CHEER = 7;
+const ENEMY_ANIM_PRIO = [0, 4, 1, 3, 3, 1, 9, 5];
+// Formen-Gegner: [Schrittlänge je Zyklus (m), Auf und Ab, Watscheln]; Flieger schlagen in festem Takt
+const ENEMY_GAIT = {
+  slime: [1.7, 0, 0], bigSlime: [2.4, 0, 0], lavaSlime: [2.0, 0, 0], skeleton: [1.3, 0.08, 0.08], bomber: [0.95, 0.1, 0.16],
+  spitter: [1.2, 0.1, 0.1], boar: [1.5, 0.08, 0.04], golem: [2.0, 0.1, 0.07], frost: [1.2, 0.06, 0.07], shaman: [1.15, 0.1, 0.1],
+  shieldBearer: [1.5, 0.06, 0.05], darkKnight: [1.6, 0.06, 0.05], spider: [1.0, 0.04, 0.05], kobold: [0.9, 0.1, 0.1],
+  treasure: [1.25, 0.13, 0.1], hedgehog: [0.8, 0.05, 0.08], troll: [2.4, 0.12, 0.06], mimic: [1.6, 0, 0], bat: [0, 0, 0], wisp: [0, 0, 0], ghost: [0, 0, 0],
+};
+// Detailstufen nach Abstand zur Kamera (Vielfache des Kameraabstands, damit es im Hoch- und
+// Querformat und beim Boss gleich aussieht): Bis Kameraabstand × Faktor der Grafikstufe zeigt ein
+// Gegner sein volles Modell mit Umriss, dahinter ein einfaches ohne. Der Wechsel hat `band` Meter
+// Spielraum, damit nichts hin und her springt, und der Umriss wird davor über `fade` Meter dünner –
+// beim Wechsel ist er schon weg. Skelett-Figuren: Dreiecke beider Stufen (im Hintergrund vereinfacht).
+// Bei sehr vielen Gegnern hält ein Dreiecks-Budget je Grafikstufe die Last in Grenzen: Wird es
+// überschritten, rückt die Schwelle langsam näher (die Hintersten werden zuerst einfacher).
+// Die einfache Stufe eines Typs kostet einen eigenen Draw-Call: Sie kommt erst zum Zug, wenn sie
+// mindestens `batch` Dreiecke spart (darunter zeichnen die paar Fernen mit dem vollen Modell).
+const ENEMY_LOD = {
+  low: 1.8, mid: 1.8, high: 2.0, band: 0.6, fade: 3, skinNear: 900, skinFar: 550, batch: 2500,
+  budget: { low: 170000, mid: 310000, high: 560000 }, // Regler kommt ein Bild zu spät: Luft bis 200k/350k
+};
+// Trefferfunken und Todeswolken (hitFx/deathPuffFx) im Takt: Bei Hunderten Gegnern wäre es sonst ein
+// Dauerfeuerwerk, und jede Wolke legt einen eigenen Staubring (ein Draw-Call). Marken wachsen je
+// Sekunde nach (…Rate), höchstens …Max auf Vorrat; gezeigt wird nur, was im Bild ist.
+const EnemyFx = { hitRate: 14, hitMax: 5, puffRate: 5, puffMax: 3, hit: 0, puff: 0, t: 0 };
+function enemyFxRefill() {
+  const F = EnemyFx, dt = G.time - F.t;
+  if (dt === 0) return F;
+  F.t = G.time;
+  if (dt < 0 || dt > 1) { F.hit = F.hitMax; F.puff = F.puffMax; } // neue Runde oder lange Pause
+  else { F.hit = Math.min(F.hitMax, F.hit + dt * F.hitRate); F.puff = Math.min(F.puffMax, F.puff + dt * F.puffRate); }
+  return F;
+}
 // Punkt im Gegner-Modell (lokal ox/oy/oz) in Weltkoordinaten
 const _wp = { x: 0, y: 0, z: 0 };
 function enemyPoint(x, y, z, rot, s, ox, oy, oz) {
@@ -399,48 +629,158 @@ function enemyPoint(x, y, z, rot, s, ox, oy, oz) {
   _wp.x = x + (ox * c + oz * sn) * s; _wp.y = y + oy * s; _wp.z = z + (-ox * sn + oz * c) * s;
   return _wp;
 }
+// Neues Gegner-Objekt mit ALLEN Feldern in einem Zug (auch denen, die erst später gesetzt werden:
+// warn, evoBurn, evoChill …). So behält V8 einen festen, schnellen Objektaufbau. Würde man die
+// Felder per Object.assign an ein kleines Objekt hängen, kippte es in den langsamen Wörterbuch-Modus –
+// dann kostet jede hineingeschriebene Zahl eine Allokation (Müllsammler-Ruckler).
+// Neue Felder hier UND in Enemies.spawn eintragen.
+function newEnemy() {
+  return {
+    type: '', def: null, x: 0, z: 0, y: 0, px: 0, pz: 0, py: 0, prot: 0,
+    vx: 0, vz: 0, kvx: 0, kvz: 0, vy: 0, yOff: 0, ay: 0, avy: 0,
+    hp: 0, maxHp: 0, r: 0, h: 0, scale: 1, speed: 0, dmg: 0, xp: 0, mass: 1,
+    elite: false, boss: false, alive: false, dying: false, dyingT: 0, dead: false,
+    rot: 0, flash: 0, slowT: 0, slow: 0, spin: 0, hitAt: -9, landAt: -9, hopCd: 0, crowdHop: false, bumps: 0,
+    spawnT: 0, shootT: 0, phase: 0,
+    fuseT: 0, warn: null, mode: 0, modeT: 0, cdx: 0, cdz: 1,
+    chargeCd: 0, hop: 0, sx: 0, sz: 0, tx: 0, tz: 0, trailT: 0, awake: true,
+    healT: 0, rootT: 0, confT: 0, confA: 0,
+    hitT: new Float32Array(4), evoBurn: null, evoChill: null,
+    // nur Darstellung (siehe animate/render)
+    vrot: 0, pvrot: 0, gait: 0,
+    castAt: -9, atkAt: -9, blockAt: -9, hitSeen: -9, castSeen: -9, atkSeen: -9, hitAnimAt: -9,
+    vrotV: 0, mv: 0, gaitR: 0, aT: 0, aR: 1, oK: 0, oT: 0, oR: 1, oW: 0, oOut: false, lod: 1, vis: 0, ol: 0,
+  };
+}
 const Enemies = {
   inst: {}, shadows: null, pool: [], queue: [],
+  lodK: 1,     // Faktor auf die Detail-Schwellen (Dreiecks-Budget, siehe ENEMY_LOD)
+  primed: '',  // Schatten-Programme vorbereitet für: 'r' Formen, 's' Skelette (siehe CrowdMesh.prime)
+  far: {},     // Typ -> einfache Fassung für entfernte Gegner (ohne Umriss)
+  view: null,  // Sichtkegel der Kamera (Hilfsobjekte, einmal angelegt)
+  skins: {},   // Typ -> gebackene Skelett-Figur (siehe applySkins)
   init() {
+    // Formen-Modelle mit Teile-Animation (Beine, Flügel, Ohren …) im Vertex-Shader
+    const hi = Settings.quality === 'high';
+    const outline = GFX.outline ? Crowd.outlineMaterial('rig', 0.05) : null;
     for (const id of Object.keys(ENEMIES)) {
       const ghost = id === 'ghost', wisp = id === 'wisp';
       const rough = id === 'slime' || id === 'bigSlime' ? 0.32 : id === 'golem' ? 0.95 : 0.7;
       const m = wisp ? new THREE.MeshBasicMaterial({ vertexColors: true })
         : mat({ vertexColors: true, rim: 0.3, rough, transparent: ghost, opacity: ghost ? 0.8 : 1 });
-      this.inst[id] = new Instancer(enemyGeometry(id), m, CONFIG.MAX_ENEMIES + 60, true, !ghost && !wisp && Settings.quality === 'high', !ghost && !wisp && 0.05);
+      Crowd.rigMaterial(m);
+      const solid = !ghost && !wisp;
+      this.inst[id] = new CrowdMesh(enemyGeometry(id, 0), m, CONFIG.MAX_ENEMIES + 60,
+        { shadow: solid && hi, depth: Crowd.rigDepthMaterial(), outline: solid && outline });
+      // fern: gleiches Material (kein neues Shader-Programm), weniger Ecken, kein Umriss
+      this.far[id] = new CrowdMesh(enemyGeometry(id, 1), m, CONFIG.MAX_ENEMIES + 60,
+        { shadow: solid && hi, depth: Crowd.rigDepthMaterial() });
+      if (id !== 'slime' && !ENEMY_SKINS[id] && this.inst[id].mesh.castShadow && !this.primed.includes('r')) { this.inst[id].prime(); this.primed += 'r'; }
     }
+    this.view = { fru: new THREE.Frustum(), pv: new THREE.Matrix4(), sph: new THREE.Sphere() };
+    // Schockwelle der Bosse (entsteht erst im Kampf), siehe shockwaveMat
+    if (typeof Warmup !== 'undefined') Warmup.add(() => new THREE.Mesh(Effects.wallGeo, shockwaveMat()));
     this.shadows = new Instancer(new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }), CONFIG.MAX_ENEMIES + 80);
+    // Skelett-Figuren: was schon geladen ist, sofort backen; Fehlendes (Waffen, ggf. Modelle)
+    // nachladen und dann umsteigen – meist noch im Hauptmenü.
+    Crowd.init();
+    if (Crowd.ok) {
+      const names = [];
+      for (const id in ENEMY_SKINS) {
+        const s = ENEMY_SKINS[id];
+        if (!names.includes(s.model)) names.push(s.model);
+        for (const gr of s.gear || []) if (!names.includes(gr[0])) names.push(gr[0]);
+      }
+      this.applySkins(false);
+      Crowd.loadGear(names, () => {
+        try { this.applySkins(true); } catch (err) { console.warn('Skelett-Gegner nicht umgestellt:', err && err.message); }
+      });
+    }
+  },
+  // Baut für jeden Skelett-Typ die gebackene Figur und tauscht das Formen-Modell aus.
+  // final: auch ohne Waffen bauen, die endgültig fehlen (sonst auf sie warten).
+  applySkins(final) {
+    const hi = Settings.quality === 'high';
+    for (const id in ENEMY_SKINS) {
+      if (this.skins[id] || !ENEMIES[id]) continue;
+      const cfg = ENEMY_SKINS[id];
+      if (!final && (cfg.gear || []).some((gr) => !Assets.has(gr[0]) && !Assets.failed[gr[0]])) continue;
+      const T = Crowd.build(cfg);
+      if (!T) continue;
+      const one = [];
+      one[EA_SPAWN] = T.clips.Spawn_Ground_Skeletons; one[EA_HIT] = T.clips.Hit_A; one[EA_ATK] = T.clips[cfg.atk];
+      one[EA_CAST] = cfg.cast ? T.clips[cfg.cast] : null; one[EA_BLOCK] = cfg.block ? T.clips[cfg.block] : null;
+      one[EA_DEATH] = T.clips.Death_C_Skeletons; one[EA_CHEER] = T.clips.Cheer;
+      const run = T.clips[cfg.run] || T.clips.Running_C, idle = T.clips.Idle;
+      if (!run || !idle) continue;
+      const cm = new CrowdMesh(T.geo, Crowd.skinMaterial(T, cfg.look || {}), CONFIG.MAX_ENEMIES + 60, {
+        skin: true, shadow: hi, depth: hi ? Crowd.depthMaterial(T) : null,
+        outline: GFX.outline ? Crowd.outlineMaterial('skin', 0.035, T.tex) : null,
+      });
+      const old = this.inst[id], oldFar = this.far[id];
+      this.inst[id] = cm;
+      if (cm.mesh.castShadow && !this.primed.includes('s')) { cm.prime(); this.primed += 's'; }
+      if (old) old.dispose();
+      // bis die vereinfachten Fassungen fertig sind, zeigen alle das volle Modell
+      this.far[id] = null;
+      if (oldFar) oldFar.dispose();
+      const useLod = (L) => {
+        if (this.inst[id] !== cm) return;
+        cm.setGeometry(L[0]);
+        this.far[id] = new CrowdMesh(L[1], cm.mesh.material, CONFIG.MAX_ENEMIES + 60,
+          { skin: true, shadow: cm.mesh.castShadow, depth: cm.mesh.customDepthMaterial });
+      };
+      if (T.lod) useLod(T.lod);
+      else Crowd.lods(T, [ENEMY_LOD.skinNear, ENEMY_LOD.skinFar], (L) => { T.lod = L; useLod(L); });
+      this.skins[id] = {
+        T, cfg, run, idle, one, scale: (ENEMIES[id].h / T.height) * (cfg.size || 1),
+        speed: Math.max(0.05, run.stride / run.dur), tip: cfg.tip && T.tips[cfg.tip],
+      };
+    }
+  },
+  // Einmal-Animation eines Skeletts starten (start: Clipzeit, rate: Tempo)
+  play(e, S, k, start, rate) {
+    if (!S.one[k]) return;
+    if (e.oK && !e.oOut && ENEMY_ANIM_PRIO[e.oK] > ENEMY_ANIM_PRIO[k]) return;
+    if (e.oK !== k || e.oOut) e.oW = k === EA_DEATH || k === EA_SPAWN ? 1 : e.oK ? e.oW : 0;
+    e.oK = k; e.oT = start; e.oR = rate; e.oOut = false;
   },
   spawn(typeId, x, z, opts = {}) {
     const def = ENEMIES[typeId];
     const m = G.time / 60;
-    const e = this.pool.pop() || { hitT: new Float32Array(4) };
+    const e = this.pool.pop() || newEnemy();
     const elite = !!opts.elite;
-    const nm = G.nightmare;
-    const hpMul = enemyHpScale(m) * (elite ? 5 : 1) * (opts.hpMul || 1) * (nm ? NIGHTMARE.hp : 1);
+    const hpMul = enemyHpScale(m) * (elite ? 5 : 1) * (opts.hpMul || 1) * G.diff.hp * (1 + G.diff.grow * Math.min(m, 15));
     const y = groundHeight(x, z) + (def.fly || 0);
-    Object.assign(e, {
-      type: typeId, def, x, z, y, px: x, pz: z, py: y, prot: 0,
-      vx: 0, vz: 0, kvx: 0, kvz: 0, vy: 0, yOff: 0, ay: 0, avy: 0,
-      hp: def.hp * hpMul, maxHp: def.hp * hpMul,
-      r: def.r * (elite ? 1.5 : 1), h: def.h * (elite ? 1.5 : 1), scale: elite ? 1.5 : 1,
-      speed: def.speed * (1 + Math.min(m, 15) * 0.012) * (elite ? 0.9 : 1) * rand(0.92, 1.08),
-      dmg: def.dmg * enemyDmgScale(m) * (elite ? 1.5 : 1) * (nm ? NIGHTMARE.dmg : 1),
-      xp: def.xp * (1 + m * 0.05) * (elite ? 6 : 1),
-      mass: def.mass * (elite ? 3 : 1),
-      elite, boss: false, alive: true, dying: false, dyingT: 0, dead: false,
-      rot: 0, flash: 0, slowT: 0, slow: 0, spin: 0, hitAt: -9, landAt: -9, hopCd: 0, crowdHop: false, bumps: 0,
-      spawnT: opts.instant ? 0 : 0.5,
-      shootT: def.ranged ? rand(1, def.ranged.cd) : def.spikes ? rand(1, def.spikes.cd) : def.lob ? rand(1.5, def.lob.cd) : 0,
-      phase: Math.random() * TAU,
-      fuseT: 0, warn: null, mode: 0, modeT: 0, cdx: 0, cdz: 1,
-      chargeCd: def.charge ? rand(1, def.charge.cd) : def.pounce ? rand(1, def.pounce.cd) : def.blink ? rand(2, def.blink.cd) : 0,
-      hop: 0, sx: 0, sz: 0, tx: 0, tz: 0, trailT: 0, awake: !def.mimic,
-      healT: def.heal ? rand(1.5, def.heal.cd) : 0,
-      rootT: 0, confT: 0, confA: 0,
-    });
+    // Felder einzeln setzen (nicht Object.assign), damit das Objekt schnell bleibt – siehe newEnemy
+    e.type = typeId; e.def = def; e.x = x; e.z = z; e.y = y; e.px = x; e.pz = z; e.py = y; e.prot = 0;
+    e.vx = 0; e.vz = 0; e.kvx = 0; e.kvz = 0; e.vy = 0; e.yOff = 0; e.ay = 0; e.avy = 0;
+    e.hp = def.hp * hpMul; e.maxHp = def.hp * hpMul;
+    e.r = def.r * (elite ? 1.5 : 1); e.h = def.h * (elite ? 1.5 : 1); e.scale = elite ? 1.5 : 1;
+    e.speed = def.speed * (1 + Math.min(m, 15) * 0.012) * (elite ? 0.9 : 1) * G.diff.speed * rand(0.92, 1.08);
+    e.dmg = def.dmg * enemyDmgScale(m) * (elite ? 1.5 : 1) * G.diff.dmg;
+    e.xp = def.xp * (1 + m * 0.05) * (elite ? 6 : 1);
+    e.mass = def.mass * (elite ? 3 : 1);
+    e.elite = elite; e.boss = false; e.alive = true; e.dying = false; e.dyingT = 0; e.dead = false;
+    e.rot = 0; e.flash = 0; e.slowT = 0; e.slow = 0; e.spin = 0; e.hitAt = -9; e.landAt = -9; e.hopCd = 0; e.crowdHop = false; e.bumps = 0;
+    e.spawnT = opts.instant ? 0 : 0.5;
+    e.shootT = def.ranged ? rand(1, def.ranged.cd) : def.spikes ? rand(1, def.spikes.cd) : def.lob ? rand(1.5, def.lob.cd) : 0;
+    e.phase = Math.random() * TAU;
+    e.fuseT = 0; e.warn = null; e.mode = 0; e.modeT = 0; e.cdx = 0; e.cdz = 1;
+    e.chargeCd = def.charge ? rand(1, def.charge.cd) : def.pounce ? rand(1, def.pounce.cd) : def.blink ? rand(2, def.blink.cd) : 0;
+    e.hop = 0; e.sx = 0; e.sz = 0; e.tx = 0; e.tz = 0; e.trailT = 0; e.awake = !def.mimic;
+    e.healT = def.heal ? rand(1.5, def.heal.cd) : 0;
+    e.rootT = 0; e.confT = 0; e.confA = 0;
+    // nur Darstellung (siehe animate/render)
+    e.castAt = -9; e.atkAt = -9; e.blockAt = -9; e.hitSeen = -9; e.castSeen = -9; e.atkSeen = -9; e.hitAnimAt = -9;
+    e.vrotV = 0; e.mv = 0; e.gaitR = 0; e.aT = 0; e.aR = 1; e.oK = 0; e.oT = 0; e.oR = 1; e.oW = 0; e.oOut = false; e.lod = 1; e.vis = 0; e.ol = 0;
     e.hitT.fill(0);
+    // gleich in Richtung Held schauen, statt sich nach dem Auftauchen erst umzudrehen
+    e.rot = e.prot = e.vrot = e.pvrot = Math.atan2(G.player.x - x, G.player.z - z);
+    e.gait = e.phase * 7.3 % TAU; e.aT = e.phase;
+    const S = this.skins[typeId];
+    if (S && !opts.instant) this.play(e, S, EA_SPAWN, 0.3, 1.8);
     G.enemies.push(e);
     if (!opts.instant && (x - G.player.x) ** 2 + (z - G.player.z) ** 2 < 45 * 45) smokeBurst(x, y + 0.2, z, 3, 0x9a8f7a, 1.2, 1.2);
     return e;
@@ -479,7 +819,14 @@ const Enemies = {
             e.bumps++; e.kvx *= 0.7; e.kvz *= 0.7;
           });
         }
-        if (e.dyingT <= 0) e.dead = true;
+        if (e.dyingT <= 0) {
+          e.dead = true;
+          // eine Wolke, wo der Körper verschwindet, statt dass er einfach weg ist
+          if (e.vis && enemyFxRefill().puff >= 1) {
+            EnemyFx.puff--;
+            deathPuffFx(e.x, e.y + e.h * 0.35, e.z, clamp(e.r * 1.6, 0.7, 1.8));
+          }
+        }
         continue;
       }
       if (e.spawnT > 0) e.spawnT -= dt;
@@ -523,7 +870,7 @@ const Enemies = {
       const tr = def.trail;
       if (tr && e.spawnT <= 0) {
         e.trailT -= dt;
-        if (e.trailT <= 0) { e.trailT = tr.every; addFire(e.x, e.z, tr.r * e.scale, tr.life, tr.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1)); }
+        if (e.trailT <= 0) { e.trailT = tr.every; addFire(e.x, e.z, tr.r * e.scale, tr.life, tr.dmg * enemyDmgScale(t / 60) * G.diff.dmg); }
       }
       // Mimik: schläft als Truhe, bis man ihr zu nahe kommt oder sie trifft
       if (def.mimic && !e.awake) {
@@ -532,6 +879,10 @@ const Enemies = {
           addText(e.x, e.y + e.h + 0.6, e.z, 'Mimik!', '#ffcf33');
           Sound.chest();
         } else { e.vx = e.vz = 0; continue; }
+      }
+      if (def.loot) { // Schatzkobold: läuft weg statt anzugreifen
+        if (!Treasure.steer(e, dt, d, dx, dz)) continue;
+        mx = Treasure.mx; mz = Treasure.mz; face = Treasure.face; sp = Treasure.sp * slowK;
       }
       if (e.rootT > 0) { e.rootT -= dt; sp = 0; }
       if (e.confT > 0) {
@@ -548,10 +899,10 @@ const Enemies = {
         }
         if (rg) {
           e.shootT -= dt;
-          if (e.shootT <= 0 && d < rg.range) {
+          if (e.shootT <= 0 && d < rg.range && mayShoot(e, 1)) {
             e.shootT = rg.cd * rand(0.85, 1.15);
-            fireEnemyOrb(e.x, e.y + 1.1, e.z, dx / d, dz / d, rg.speed, rg.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1), rg.color, rg.slow, rg.slowT);
-            e.hitAt = t - 0.05;
+            fireEnemyOrb(e.x, e.y + 1.1, e.z, dx / d, dz / d, rg.speed, rg.dmg * enemyDmgScale(t / 60) * G.diff.dmg, rg.color, rg.slow, rg.slowT);
+            e.castAt = t;
           }
         }
         // Irrlichter fliegen in Schlangenlinien
@@ -606,25 +957,25 @@ const Enemies = {
         const sk = def.spikes;
         if (sk) {
           e.shootT -= dt;
-          if (e.shootT <= 0 && d < sk.range && e.spawnT <= 0) {
+          if (e.shootT <= 0 && d < sk.range && e.spawnT <= 0 && mayShoot(e, 2)) {
             e.shootT = sk.cd * rand(0.85, 1.15);
-            const off = Math.random() * TAU, dm = sk.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1);
+            const off = Math.random() * TAU, dm = sk.dmg * enemyDmgScale(t / 60) * G.diff.dmg;
             for (let k = 0; k < sk.n; k++) {
               const a = off + (k / sk.n) * TAU;
               const o = fireEnemyOrb(e.x + Math.sin(a) * e.r, e.y + 0.5, e.z + Math.cos(a) * e.r, Math.sin(a), Math.cos(a), sk.speed, dm, 0xe8d29a);
               if (o) { o.low = true; o.r = 0.28; o.life = sk.range / sk.speed; o.src = 'hedgehog'; }
             }
-            e.hitAt = t - 0.05;
+            e.castAt = t;
           }
         }
         // Troll: wirft Felsbrocken mit Warnkreis
         const lb = def.lob;
         if (lb) {
           e.shootT -= dt;
-          if (e.shootT <= 0 && d < lb.range && d > lb.min && e.spawnT <= 0) {
+          if (e.shootT <= 0 && d < lb.range && d > lb.min && e.spawnT <= 0 && mayShoot(e, 1.5)) {
             e.shootT = lb.cd * rand(0.85, 1.2);
-            addRock(e.x, e.z, p.x + p.vx * 0.5, p.z + p.vz * 0.5, lb.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1), 1.8, 'troll');
-            e.hitAt = t - 0.05;
+            addRock(e.x, e.z, p.x + p.vx * 0.5, p.z + p.vz * 0.5, lb.dmg * enemyDmgScale(t / 60) * G.diff.dmg, 1.8, 'troll');
+            e.castAt = t;
           }
         }
       }
@@ -686,7 +1037,7 @@ const Enemies = {
                   // stark eingequetscht: der Leichtere klettert über den anderen hinweg
                   if (d < rr * 0.42 && t > a.hopCd && t > b.hopCd) {
                     const c = a.mass <= b.mass ? a : b;
-                    if (!c.def.fly && c.mode === 0 && c.spawnT <= 0) {
+                    if (!c.def.fly && !c.def.loot && c.mode === 0 && c.spawnT <= 0) {
                       c.crowdHop = true; c.ay = 0.001; c.avy = 5.5 + Math.random() * 1.5;
                       const px = p.x - c.x, pz = p.z - c.z, pd = Math.hypot(px, pz) || 1;
                       c.kvx = (px / pd) * 2.6; c.kvz = (pz / pd) * 2.6;
@@ -709,7 +1060,7 @@ const Enemies = {
       e.x = clamp(e.x, -H, H); e.z = clamp(e.z, -H, H);
       const gh = groundHeight(e.x, e.z);
       e.y = gh + e.ay + e.hop + (e.def.fly ? e.def.fly + Math.sin(t * 3 + e.phase) * 0.3 : 0);
-      if (e.ay > 0 || e.spawnT > 0 || e.confT > 0 || !e.awake) continue;
+      if (e.ay > 0 || e.spawnT > 0 || e.confT > 0 || !e.awake || e.def.loot) continue;
       const dx = e.x - p.x, dz = e.z - p.z, rr = e.r + pr;
       const d2 = dx * dx + dz * dz;
       if (d2 < (rr + 0.12) * (rr + 0.12)) {
@@ -722,6 +1073,7 @@ const Enemies = {
         }
       }
     }
+    this.animate(dt);
   },
   removeDead() {
     const list = G.enemies;
@@ -735,98 +1087,267 @@ const Enemies = {
       Grid.rebuild(list); // Indizes im Raster passen sonst nicht mehr zur Liste
     }
   },
+  // Nur Darstellung: Blickrichtung (Feder), Schrittphase und Animationen. Ändert keine Spielwerte.
+  animate(dt) {
+    const list = G.enemies, t = G.time, p = G.player;
+    const cheer = G.state === 'ending' && !G.victory;   // Held gefallen: die Skelette jubeln
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      // Blickrichtung folgt e.rot über eine kritisch gedämpfte Feder: kein Ruck bei Richtungswechseln
+      e.pvrot = e.vrot;
+      e.vrotV += (angleDiff(e.vrot, e.rot) * 196 - e.vrotV * 28) * dt;
+      e.vrot += e.vrotV * dt;
+      if (e.vrot > Math.PI) e.vrot -= TAU; else if (e.vrot < -Math.PI) e.vrot += TAU;
+      // Tempo (0..1) und Schrittphase
+      const air = e.ay > 0 && !e.dying;
+      const sp = e.dying ? 0 : Math.hypot(e.vx, e.vz);
+      const tgt = air ? 1 : e.mode === 3 ? 0.25 : Math.min(1.3, sp / Math.max(0.1, e.speed * 0.8));
+      e.mv += (tgt - e.mv) * Math.min(1, dt * 8);
+      const ty = e.type, gt = ENEMY_GAIT[ty];
+      if (ty === 'bat') e.gaitR = 15 + e.mv * 4;
+      else if (ty === 'wisp') e.gaitR = 7;
+      else if (ty === 'ghost') e.gaitR = 3.2;
+      else if (e.dying) e.gaitR *= 0.92;
+      else e.gaitR = air ? 16 : Math.min(26, (sp / (gt[0] * e.scale)) * TAU);
+      e.gait += e.gaitR * dt;
+      if (e.gait > 628.3185) e.gait -= 628.3185; // 100 volle Zyklen: Phase bleibt stetig
+      // Nahkampf: in Reichweite des Helden ausholen (Arme, Skelett-Hieb)
+      if (!e.dying && !air && e.awake && e.spawnT <= 0 && e.confT <= 0 && t - e.atkAt > 1.1) {
+        const dx = p.x - e.x, dz = p.z - e.z, rr = e.r + 1.35;
+        if (dx * dx + dz * dz < rr * rr) e.atkAt = t;
+      }
+      const S = this.skins[ty];
+      if (!S) continue;
+      // Skelett: Lauf-Clip im Tempo der Bewegung (Füße rutschen möglichst wenig)
+      const ms = sp / (S.scale * e.scale);
+      e.aR = Math.min(2.1, Math.max(0.65, ms / S.speed));
+      e.aT += e.aR * dt;
+      if (e.aT > S.run.dur * 500) e.aT -= S.run.dur * 500;
+      // Ereignisse -> Einmal-Animationen
+      if (e.dying) { if (e.oK !== EA_DEATH) this.play(e, S, EA_DEATH, 0, 1.25); }
+      else if (cheer && e.awake) { if (e.oK !== EA_CHEER) this.play(e, S, EA_CHEER, (e.phase % 1) * 0.6, 1); }
+      else {
+        if (e.hitAt !== e.hitSeen) {
+          e.hitSeen = e.hitAt;
+          if (t - e.hitAt < 0.1 && t - e.hitAnimAt > 0.5) {
+            e.hitAnimAt = t;
+            this.play(e, S, e.blockAt === e.hitAt && S.one[EA_BLOCK] ? EA_BLOCK : EA_HIT, e.blockAt === e.hitAt ? 0.25 : 0.05, 1.5);
+          }
+        }
+        if (e.castAt !== e.castSeen) { e.castSeen = e.castAt; if (S.one[EA_CAST]) this.play(e, S, EA_CAST, 0.15, 1.35); }
+        if (e.atkAt !== e.atkSeen) { e.atkSeen = e.atkAt; this.play(e, S, EA_ATK, 0.05, 1.3); }
+      }
+      if (e.oK) {
+        const k = e.oK, c = S.one[k];
+        e.oT += e.oR * dt;
+        // wann ausblenden: Auftauchen nach dem Landen, Treffer nach dem Zucken, sonst kurz vor Clipende
+        const end = k === EA_SPAWN ? 1.45 : k === EA_HIT || k === EA_BLOCK ? 0.5 : k === EA_DEATH ? 1e9 : k === EA_CHEER ? (cheer ? 1e9 : 0) : c.dur * 0.86;
+        if (e.oT >= end) e.oOut = true;
+        if (e.oOut) { e.oW -= dt * 5; if (e.oW <= 0) { e.oK = 0; e.oW = 0; } }
+        else e.oW = Math.min(k === EA_HIT ? 0.6 : 1, e.oW + dt * 9);
+      }
+    }
+  },
   render(a) {
-    const t = G.time;
+    const t = G.time, da = a * SIM_DT, fr = Crowd.fr;
     for (const k in this.inst) this.inst[k].begin();
-    const sh = this.shadows, blob = Settings.quality !== 'high';
+    for (const k in this.far) { const f = this.far[k]; if (f) f.begin(); }
+    const q = Settings.quality, sh = this.shadows, blob = q !== 'high';
     sh.begin();
+    // Nur zeichnen, was im Bild ist: Kamera des letzten Bildes (sie wird erst danach nachgeführt),
+    // darum mit Rand; auf Hoch größer, weil Gegner knapp außerhalb noch Schatten ins Bild werfen.
+    const V = this.view, cam = W.camera, cp = cam.position, sp = V.sph;
+    V.pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    V.fru.setFromProjectionMatrix(V.pv);
+    const margin = q === 'high' ? 3 : 1.2;
+    // Detailstufe nach Abstand zur Kamera (siehe ENEMY_LOD)
+    const nearD = (G.camDist || 11) * this.lodK * (ENEMY_LOD[q] || 1.4), band = ENEMY_LOD.band;
+    const in2 = (nearD - band) * (nearD - band), out2 = (nearD + band) * (nearD + band);
+    const ol = GFX.outline, olEnd = nearD - band, fade = ENEMY_LOD.fade;
+    const shadowX = q === 'high' && GFX.shadows ? 1 : 0;
+    let cost = 0;
+    for (const k in this.far) { const f = this.far[k]; if (f) f.want = 0; }
+    // Vorlauf: sichtbar? Detailstufe, Umriss-Stärke. Gegner mit Umriss kommen zuerst in die
+    // Instancer; der Umriss zeichnet dann nur diesen vorderen Teil (keine leeren Umrisse).
     for (const e of G.enemies) {
-      const inst = this.inst[e.type];
-      const x = ilerp(e.px, e.x, a), z = ilerp(e.pz, e.z, a);
-      let y = ilerp(e.py, e.y, a);
-      let sx = e.scale, sy = e.scale, sz = e.scale, tilt = 0, roll = 0;
-      const moveK = clamp(Math.hypot(e.vx, e.vz) / Math.max(e.speed, 0.1), 0, 1);
-      const ty = e.type, rot = ilerp(e.prot, e.rot, a);
-      let r = 1, g = 1, b = 1;
-      if (ty === 'mimic') {
-        if (e.awake) {
-          const hp = Math.abs(Math.sin(t * 9 + e.phase));
-          y += hp * 0.4; sy *= 0.9 + hp * 0.2; tilt = -0.12 + hp * 0.1;
-        } else { sy *= 0.97; }
-      } else if (ty === 'slime' || ty === 'bigSlime' || ty === 'lavaSlime') {
-        const big = ty !== 'slime', bb = Math.sin(t * (big ? 6 : 9) + e.phase);
-        if (ty === 'lavaSlime' && !e.dying) FX.glow.add(x, y + 1.1 * e.scale, z, 2.6 * e.scale, 1, 0.5, 0.15, 0.45);
-        sy *= 1 + bb * 0.14; sx *= 1 - bb * 0.07; sz *= 1 - bb * 0.07;
-        y += Math.max(0, bb) * (big ? 0.2 : 0.12) * moveK;
-      } else if (ty === 'bat') {
-        sx *= 0.75 + Math.abs(Math.sin(t * 16 + e.phase)) * 0.45;
-      } else if (ty === 'ghost') {
-        y += Math.sin(t * 2 + e.phase) * 0.2;
-        tilt = 0.15;
-      } else if (ty === 'wisp') {
-        y += Math.sin(t * 5 + e.phase) * 0.15;
-        roll = Math.sin(t * 3.2 + e.phase) * 0.4; tilt = 0.15;
-        if (!e.dying) FX.glow.add(x, y + 0.32, z, 1.7, 0.45, 0.95, 1, 0.5);
-      } else {
-        const fast = e.mode === 2 ? 2.2 : 1;
-        const st = t * (6 + e.speed * 1.5) * fast + e.phase;
-        y += Math.abs(Math.sin(st)) * 0.12 * Math.max(moveK, e.mode === 2 ? 1 : 0);
-        roll = Math.sin(st) * 0.1 * moveK;
-        tilt = e.mode === 2 ? 0.28 : 0.08 * moveK;
-        if (e.mode === 1) {
-          roll = Math.sin(t * 34) * 0.07; tilt = -0.12;
-          const pu = 0.5 + 0.5 * Math.sin(t * 22);
-          r = 1.3 + pu * 0.6; g = b = 0.75;
+      const x = ilerp(e.px, e.x, a), z = ilerp(e.pz, e.z, a), y = ilerp(e.py, e.y, a);
+      sp.center.set(x, y + e.h * 0.5, z); sp.radius = e.h * 0.75 + e.r + margin;
+      if (!V.fru.intersectsSphere(sp)) { e.vis = 0; continue; }
+      const dx = x - cp.x, dy = y - cp.y, dz = z - cp.z, d2 = dx * dx + dy * dy + dz * dz;
+      if (e.lod) { if (d2 < in2) e.lod = 0; } else if (d2 > out2) e.lod = 1;
+      const F = e.lod ? this.far[e.type] : null;
+      if (F) F.want++;
+      e.ol = ol && !e.lod ? clamp((olEnd - Math.sqrt(d2)) / fade, 0, 1) : 0;
+      e.vis = e.ol > 0 ? 1 : 2;
+    }
+    // ferne Stufe je Typ nur, wenn sie genug spart (mit Spielraum, damit sie nicht flackert)
+    for (const k in this.far) {
+      const f = this.far[k];
+      if (!f) continue;
+      const gain = f.want * (this.inst[k].tri - f.tri) * (1 + shadowX);
+      f.use = gain >= (f.use ? ENEMY_LOD.batch * 0.6 : ENEMY_LOD.batch);
+    }
+    for (let pass = 1; pass <= 2; pass++) {
+      if (pass === 2) {
+        for (const k in this.inst) this.inst[k].cut();
+        for (const k in this.far) { const f = this.far[k]; if (f) f.cut(); }
+      }
+      for (const e of G.enemies) {
+        if (e.vis !== pass) continue;
+        const x = ilerp(e.px, e.x, a), z = ilerp(e.pz, e.z, a);
+        let y = ilerp(e.py, e.y, a);
+        // wenige Ferne lohnen keinen eigenen Draw-Call: dann mit dem vollen Modell
+        const F = e.lod ? this.far[e.type] : null, far = F && F.use ? F : null;
+        const inst = far || this.inst[e.type], S = this.skins[e.type];
+        cost += inst.tri * (1 + shadowX + (pass === 1 && inst.outline ? 1 : 0));
+        let sx = e.scale, sy = e.scale, sz = e.scale, tilt = 0, roll = 0, act = 0;
+        const mv = Math.min(1, e.mv), ty = e.type, rot = alerp(e.pvrot, e.vrot, a);
+        const ph = e.gait + e.gaitR * da;
+        let r = 1, g = 1, b = 1;
+        // Ausholen (Nahkampf) bzw. Zaubern/Schießen: 0 -> 1 -> 0
+        const au = (t - Math.max(e.atkAt, e.castAt)) / 0.45;
+        if (au >= 0 && au < 1) act = Math.sin(au * Math.PI);
+        // in Kurven leicht hineinlegen
+        roll = clamp(-e.vrotV * 0.03, -0.2, 0.2) * (e.def.fly ? 1.6 : 1);
+        if (S) {
+          // Skelett: Gang und Gesten kommen aus den gebackenen Clips, hier nur ein leichtes Wiegen
+          tilt = 0.05 * mv;
+        } else if (ty === 'mimic') {
+          if (e.awake) {
+            // Hüpft und schnappt: der Deckel geht beim Sprung auf und beim Landen zu
+            const hp = Math.abs(Math.sin(t * 9 + e.phase));
+            y += hp * 0.4; sy *= 0.9 + hp * 0.2; tilt = -0.12 + hp * 0.1;
+            act = 0.15 + hp * 0.85;
+          } else { sy *= 0.97; act = 0.05 + Math.sin(t * 1.6 + e.phase) * 0.05; }
+        } else if (ty === 'slime' || ty === 'bigSlime' || ty === 'lavaSlime') {
+          const big = ty !== 'slime';
+          if (ty === 'lavaSlime' && !e.dying) FX.glow.add(x, y + 1.1 * e.scale, z, 2.6 * e.scale, 1, 0.5, 0.15, 0.45);
+          // Hüpfen: im Sprung gestreckt, bei der Landung platt; im Stand nur wabbeln
+          const s1 = Math.sin(ph), k = Math.min(1, e.mv * 1.4);
+          y += Math.max(0, s1) * (big ? 0.42 : 0.34) * k * e.scale;
+          const wob = Math.sin(t * (big ? 6 : 9) + e.phase);
+          const st = s1 * 0.17 * k + wob * 0.12 * (1 - k);
+          sy *= 1 + st; sx *= 1 - st * 0.55; sz *= 1 - st * 0.55;
+          tilt = Math.cos(ph) * 0.14 * k;
+        } else if (ty === 'bat') {
+          // Flügelschlag hebt den Körper; leicht nach vorn geneigt
+          y += Math.sin(ph + 0.9) * 0.12;
+          tilt = 0.12 + 0.14 * mv;
+        } else if (ty === 'ghost') {
+          y += Math.sin(t * 2 + e.phase) * 0.2;
+          tilt = 0.1 + 0.14 * mv; roll += Math.sin(t * 1.3 + e.phase) * 0.07;
+          act = Math.max(act, 0.25 + Math.sin(t * 2 + e.phase) * 0.12);
+        } else if (ty === 'wisp') {
+          y += Math.sin(t * 5 + e.phase) * 0.15;
+          roll += Math.sin(t * 3.2 + e.phase) * 0.4; tilt = 0.15;
+          if (!e.dying) FX.glow.add(x, y + 0.32, z, 1.7, 0.45, 0.95, 1, 0.5);
+        } else {
+          const gt = ENEMY_GAIT[ty], s2 = Math.sin(ph);
+          // Körper am höchsten, wenn das Standbein senkrecht steht; dazu Watscheln
+          y += Math.abs(Math.cos(ph)) * gt[1] * mv * e.scale;
+          roll += s2 * gt[2] * mv;
+          tilt = 0.07 * mv;
+          if (e.mode === 2) { tilt = 0.28; act = 0.6; }
+          if (e.mode === 1) {
+            roll = Math.sin(t * 34) * 0.07; tilt = -0.12; act = 0.7 + Math.sin(t * 30) * 0.2;
+            const pu = 0.5 + 0.5 * Math.sin(t * 22);
+            r = 1.3 + pu * 0.6; g = b = 0.75;
+          }
+          if (ty === 'spider' && e.mode === 3) tilt = e.modeT / e.def.pounce.time < 0.5 ? -0.45 : 0.35;
+          if (ty === 'treasure' && !e.dying) {
+            const wp = enemyPoint(x, y, z, rot, e.scale, 0, 1.1, -0.65);
+            FX.glow.add(wp.x, wp.y, wp.z, 2.4 + Math.sin(t * 5) * 0.3, 1, 0.78, 0.22, 0.4);
+            if (e.mode === TR_LAUGH) { // hüpft vor Lachen auf der Stelle
+              const j = Math.abs(Math.sin(t * 10.5));
+              y += j * 0.3; act = 0.35 + j * 0.65; tilt = -0.16 + j * 0.1; sy *= 0.94 + j * 0.1;
+            } else if (e.mode === TR_PORTAL) {
+              const k = clamp(e.modeT / Treasure.PORTAL, 0, 1), k2 = 1 - (1 - k) * (1 - k);
+              y += Math.sin(k * Math.PI) * 0.9; sx *= k2; sy *= k2; sz *= k2; act = 1;
+            }
+          }
+          if (ty === 'hedgehog') { const pf = 1 + act * 0.16; sx *= pf; sy *= pf; sz *= pf; }
+          if (ty === 'bomber' && !e.dying) {
+            const wp = enemyPoint(x, y, z, rot, e.scale, 0, 1.52, 0.05);
+            if (e.fuseT > 0) {
+              const k = 1 - e.fuseT / e.def.fuse.time, s3 = 1 + k * 0.35 + Math.sin(t * 40) * 0.04 * k;
+              sx *= s3; sy *= s3; sz *= s3; act = k;
+              if (Math.sin(t * (14 + k * 34)) > 0) { r = 2.3; g = b = 1.1; }
+              FX.glow.add(wp.x, wp.y, wp.z, 0.9 + Math.random() * 0.5, 1, 0.6, 0.2, 0.95);
+            } else FX.glow.add(wp.x, wp.y, wp.z, 0.45 + Math.random() * 0.2, 1, 0.7, 0.3, 0.7);
+          } else if (ty === 'frost' && !e.dying) {
+            const wp = enemyPoint(x, y, z, rot, e.scale, 0.44, 0.98, 0.46);
+            FX.glow.add(wp.x, wp.y, wp.z, 1.0 + act * 0.8, 0.55, 0.9, 1, 0.45);
+          } else if (ty === 'shaman' && !e.dying) {
+            const wp = enemyPoint(x, y, z, rot, e.scale, 0.46, 1.74, 0.22);
+            FX.glow.add(wp.x, wp.y, wp.z, 1.3 + Math.exp(-(t - e.castAt) * 4) * 2, 0.45, 1, 0.5, 0.55);
+          }
         }
-        if (ty === 'spider') {
-          roll = Math.sin(t * 22 + e.phase) * 0.06 * moveK;
-          if (e.mode === 3) tilt = e.modeT / e.def.pounce.time < 0.5 ? -0.45 : 0.35;
+        if (e.confT > 0 && !e.dying) {
+          const ca = t * 6 + e.phase;
+          FX.glow.add(x + Math.sin(ca) * 0.4, y + e.h + 0.25, z + Math.cos(ca) * 0.4, 0.4, 1, 0.9, 0.4, 0.9);
+          FX.glow.add(x - Math.sin(ca) * 0.4, y + e.h + 0.25, z - Math.cos(ca) * 0.4, 0.4, 1, 0.9, 0.4, 0.9);
         }
-        if (ty === 'bomber' && !e.dying) {
-          const wp = enemyPoint(x, y, z, rot, e.scale, 0, 1.52, 0.05);
-          if (e.fuseT > 0) {
-            const k = 1 - e.fuseT / e.def.fuse.time, s2 = 1 + k * 0.35 + Math.sin(t * 40) * 0.04 * k;
-            sx *= s2; sy *= s2; sz *= s2;
-            if (Math.sin(t * (14 + k * 34)) > 0) { r = 2.3; g = b = 1.1; }
-            FX.glow.add(wp.x, wp.y, wp.z, 0.9 + Math.random() * 0.5, 1, 0.6, 0.2, 0.95);
-          } else FX.glow.add(wp.x, wp.y, wp.z, 0.45 + Math.random() * 0.2, 1, 0.7, 0.3, 0.7);
-        } else if (ty === 'frost' && !e.dying) {
-          const wp = enemyPoint(x, y, z, rot, e.scale, 0.44, 0.98, 0.46);
-          FX.glow.add(wp.x, wp.y, wp.z, 1.0, 0.55, 0.9, 1, 0.45);
-        } else if (ty === 'shaman' && !e.dying) {
-          const wp = enemyPoint(x, y, z, rot, e.scale, 0.46, 1.74, 0.22);
-          FX.glow.add(wp.x, wp.y, wp.z, 1.3 + Math.exp(-(t - e.hitAt) * 4) * 2, 0.45, 1, 0.5, 0.55);
+        // Treffer: kurz zusammenquetschen; Landung: abfedern; Schuss: Rückstoß
+        const hk = Math.exp(-(t - e.hitAt) * 14), lk = Math.exp(-(t - e.landAt) * 10), ck = Math.exp(-(t - e.castAt) * 12);
+        const q = (hk * 0.22 + lk * 0.3 + ck * 0.1) * (S ? 0.35 : 1);
+        sy *= 1 - q; sx *= 1 + q * 0.6; sz *= 1 + q * 0.6;
+        // Auftauchen: aus dem Boden ploppen (Skelette graben sich per Animation heraus)
+        if (e.spawnT > 0 && !S) {
+          const k = 1 - e.spawnT / 0.5, u = k - 1, s = Math.max(0, 1 + 2.7 * u * u * u + 1.7 * u * u);
+          y -= (1 - Math.min(1, k * 1.5)) * e.h * 0.6; sx *= s; sy *= s; sz *= s;
         }
+        if (e.ay > 0 && !e.dying) tilt = S ? e.spin * 0.5 : e.spin;
+        let fl = e.flash > 0 ? 1 : 0;
+        if (e.dying) {
+          // erst fliegen (Skelette fallen dabei auseinander), am Ende zusammenschrumpfen
+          const k = Math.min(1, Math.max(0, e.dyingT / DYING_TIME) * 2.6);
+          tilt = S ? e.spin * 0.22 : e.spin; sx *= k; sy *= k; sz *= k;
+          if (DYING_TIME - e.dyingT < 0.09) fl = 1;
+          if (!S) { const st = clamp(e.vy * 0.018, -0.14, 0.14); sy *= 1 + st; sx *= 1 - st * 0.5; sz *= 1 - st * 0.5; }
+        }
+        if (fl) { r = g = b = S ? 1.08 : 1.5; } else if (e.elite) { r *= 1.5; g *= 1.2; b *= 0.45; }
+        if (S) {
+          const k = S.scale;
+          if (!inst.add(x, y, z, tilt, rot, roll, sx * k, sy * k, sz * k, r, g, b)) continue;
+          inst.fade(e.ol);
+          Crowd.frame(S.run, e.aT + e.aR * da, true);
+          let a0 = fr[0], a1 = fr[1], af = fr[2], w = 0, b0 = 0, b1 = 0, bf = 0;
+          if (e.oK) {
+            Crowd.frame(S.one[e.oK], e.oT + e.oR * da, e.oK === EA_CHEER);
+            w = e.oW;
+          } else {
+            // im Stand: in die Ruhe-Animation überblenden
+            w = 1 - Math.min(1, mv * 1.8);
+            if (w > 0.01) Crowd.frame(S.idle, t * 0.9 + e.phase, true);
+          }
+          if (w > 0.01) { b0 = fr[0]; b1 = fr[1]; bf = fr[2]; }
+          if (w > 0.99) { a0 = b0; a1 = b1; af = bf; w = 0; }
+          inst.anim(a0, a1, af, w, b0, b1, bf, fl);
+          // Leuchtende Stabspitze (Frostwicht): folgt der Hand
+          if (S.tip && !e.dying) {
+            const useB = w > 0.5, hp = Crowd.handPoint(S.T, useB ? b0 : a0, useB ? b1 : a1, useB ? bf : af, S.tip);
+            const wp = enemyPoint(x, y, z, rot, k * e.scale, hp[0], hp[1], hp[2]);
+            FX.glow.add(wp.x, wp.y, wp.z, 0.9 + act * 0.9, 0.55, 0.9, 1, 0.5);
+          }
+        } else {
+          if (!inst.add(x, y, z, tilt, rot, roll, sx, sy, sz, r, g, b)) continue;
+          inst.pose(ph, mv, act, fl);
+          inst.fade(e.ol);
+        }
+        if (blob && !e.dying) {
+          const s = e.r * 2.1;
+          sh.add(x, groundHeight(x, z) + 0.05, z, 0, 0, 0, s, 1, s);
+        }
+        if (e.elite && !e.dying) FX.glow.add(x, y + e.h * 0.6, z, e.r * 3.2, 1, 0.75, 0.2, 0.18);
       }
-      if (e.confT > 0 && !e.dying) {
-        const ca = t * 6 + e.phase;
-        FX.glow.add(x + Math.sin(ca) * 0.4, y + e.h + 0.25, z + Math.cos(ca) * 0.4, 0.4, 1, 0.9, 0.4, 0.9);
-        FX.glow.add(x - Math.sin(ca) * 0.4, y + e.h + 0.25, z - Math.cos(ca) * 0.4, 0.4, 1, 0.9, 0.4, 0.9);
-      }
-      // Treffer: kurz zusammenquetschen; Landung: abfedern; Auftauchen: aus dem Boden wachsen
-      const hk = Math.exp(-(t - e.hitAt) * 14), lk = Math.exp(-(t - e.landAt) * 10);
-      const q = hk * 0.22 + lk * 0.3;
-      sy *= 1 - q; sx *= 1 + q * 0.6; sz *= 1 + q * 0.6;
-      if (e.spawnT > 0) {
-        const k = 1 - e.spawnT / 0.5, s = 1 - (1 - k) * (1 - k);
-        y -= (1 - s) * e.h * 0.7; sx *= s; sy *= s; sz *= s;
-      }
-      if (e.ay > 0) { tilt = e.spin; }
-      if (e.dying) {
-        // erst fliegen, dann am Ende zusammenschrumpfen
-        const k = Math.min(1, Math.max(0, e.dyingT / DYING_TIME) * 2.6);
-        tilt = e.spin; sx *= k; sy *= k; sz *= k;
-      }
-      if (e.flash > 0) { r = g = b = 2.4; } else if (e.elite) { r *= 1.5; g *= 1.2; b *= 0.45; }
-      inst.add(x, y, z, tilt, rot, roll, sx, sy, sz, r, g, b);
-      if (blob && !e.dying) {
-        const s = e.r * 2.1;
-        sh.add(x, groundHeight(x, z) + 0.05, z, 0, 0, 0, s, 1, s);
-      }
-      if (e.elite && !e.dying) FX.glow.add(x, y + e.h * 0.6, z, e.r * 3.2, 1, 0.75, 0.2, 0.18);
     }
     for (const k in this.inst) this.inst[k].end();
+    for (const k in this.far) { const f = this.far[k]; if (f) f.end(); }
     sh.end();
+    // Budget halten: Schwelle weich nachführen (wirkt ab dem nächsten Bild)
+    const budget = ENEMY_LOD.budget[q] || ENEMY_LOD.budget.mid;
+    if (cost > budget) this.lodK = Math.max(0.35, this.lodK - 0.03);
+    else if (cost < budget * 0.85) this.lodK = Math.min(1, this.lodK + 0.01);
   },
 };
 
@@ -840,7 +1361,7 @@ function damageEnemy(e, amount, w, dirX, dirZ, knock) {
   let blocked = false;
   if (e.def.shield && !e.boss && e.ay <= 0 && e.confT <= 0 && (dirX || dirZ)) {
     if (dirX * Math.sin(e.rot) + dirZ * Math.cos(e.rot) < -0.3) {
-      dmg *= 1 - e.def.shield; knock = (knock || 0) * 0.35; blocked = true;
+      dmg *= 1 - e.def.shield; knock = (knock || 0) * 0.35; blocked = true; e.blockAt = G.time;
       if (Math.random() < 0.35) sparkBurst(e.x + Math.sin(e.rot) * 0.75 * e.scale, e.y + 1.1 * e.scale, e.z + Math.cos(e.rot) * 0.75 * e.scale, 3, 0xdfe9ff, 4, 0.3);
     }
   }
@@ -858,10 +1379,16 @@ function damageEnemy(e, amount, w, dirX, dirZ, knock) {
   // Brandschaden (Glut) in Orange
   const tint = blocked ? '#a9bccf' : Evo.tint;
   addNumber(e.x, e.y + e.h + 0.2, e.z, dmg, crit, tint && Settings.numbers ? tint : undefined);
-  if (crit) sparkBurst(e.x, e.y + e.h * 0.6, e.z, 4, 0xffd23f, 4, 0.3);
+  // Trefferfunken an der getroffenen Seite, weg vom Angreifer (im Takt, siehe EnemyFx); kritisch in Gold
+  if (!blocked && (dirX || dirZ) && e.vis && enemyFxRefill().hit >= 1) {
+    EnemyFx.hit--;
+    const rr = (e.r * 0.8) / Math.hypot(dirX, dirZ);
+    hitFx(e.x - dirX * rr, e.y + e.h * 0.55, e.z - dirZ * rr, dirX, dirZ, crit ? 0xffd23f : 0xfff1d0, crit ? 6 : 4);
+  } else if (crit) sparkBurst(e.x, e.y + e.h * 0.6, e.z, 4, 0xffd23f, 4, 0.3);
   // Meisterwaffen: Glut, Frost, Funken
   if (w && w.evo) evoOnHit(e, w, amount, dirX, dirZ);
   if (e.hp <= 0) killEnemy(e, w, dirX, dirZ);
+  else if (e.def.loot) Treasure.hit(e);
 }
 
 function killEnemy(e, w, dx, dz) {
@@ -896,14 +1423,118 @@ function killEnemy(e, w, dx, dz) {
   if (e.def.gold) gold += e.def.gold * (1 + m * 0.12);
   else if (Math.random() < 0.15 || e.elite) gold += e.elite ? 30 + m * 2 : (1 + Math.floor(m / 2)) * (e.def.xp >= 4 ? 2 : 1);
   dropCoins(e.x, e.z, gold);
-  if (Math.random() < 0.012) dropItem(e.x, e.z, 'food');
+  // Essen: Wer angeschlagen ist, findet eher etwas – im Massengetümmel aber nicht am laufenden Band
+  const F = CONFIG.FOOD, hp = G.player.hp / G.stats.maxHp;
+  if (G.time >= G.nextFood && Math.random() < F.base + F.hurt * Math.max(0, F.below - hp)) {
+    dropItem(e.x, e.z, 'food');
+    G.nextFood = G.time + F.pause + F.pausePerMin * m;
+  }
   else if (Math.random() < 0.0035) dropItem(e.x, e.z, 'magnet');
   if (e.elite) spawnChest(e.x, e.z, true);
+  if (e.def.loot) Treasure.caught(e);
 }
+
+// ---------- Schatzkobold ----------
+// Taucht alle anderthalb bis zwei Minuten vor dem Helden auf und rennt mit seinem Goldsack davon. Hat er
+// Vorsprung, bleibt er stehen und lacht ihn aus. Jeder kräftige Treffer schüttelt Münzen heraus, gefangen
+// regnet es Gold. Nach loot.stay Sekunden verschwindet er in einem Portal. G.loot: der Kobold, der gerade
+// unterwegs ist (höchstens einer). Felder am Gegner: healT Restzeit, modeT nächster Wechsel, cdx Seite,
+// cdz Beute, trailT nächste Schüttel-Schwelle.
+const TR_RUN = 0, TR_LAUGH = 4, TR_PORTAL = 5; // e.mode (1 bis 3 gehören Keiler und Spinne)
+const Treasure = {
+  PORTAL: 1.2, mx: 0, mz: 0, sp: 0, face: 0,
+  giggle() { if (Sound.giggle) Sound.giggle(); else Sound.reveal(1); },
+  spawn() {
+    const p = G.player, H = CONFIG.MAP_HALF - 6;
+    for (let i = 0; i < 40; i++) {
+      // im Bild vor dem Helden, nicht hinter der Kamera
+      const a = G.camYaw + Math.PI + rand(-0.7, 0.7) * (1 + i * 0.1), r = rand(10, 14);
+      const x = p.x + Math.sin(a) * r, z = p.z + Math.cos(a) * r;
+      if (Math.abs(x) > H || Math.abs(z) > H || !goodSpot(x, z, 0.6)) continue;
+      const e = Enemies.spawn('treasure', x, z), L = e.def.loot;
+      e.scale = 1.3; e.r *= 1.2; e.h *= 1.3; // auch aus der Ferne gut zu erkennen
+      e.healT = L.stay; e.mode = TR_LAUGH; e.modeT = 1.5; e.cdx = Math.random() < 0.5 ? -1 : 1;
+      e.cdz = chestPrice() * L.value; e.trailT = e.maxHp * (1 - L.every);
+      G.loot = e;
+      ringFx(x, z, 2.6, 0xffd23f, 0.6, 0.2);
+      sparkBurst(x, e.y + 1, z, 16, 0xffd23f, 5, 0.4);
+      Foes.meet('treasure');
+      this.giggle();
+      return e;
+    }
+    return null;
+  },
+  // Richtung und Tempo für diesen Schritt (in mx, mz, sp, face); false, wenn er gerade entwischt ist
+  steer(e, dt, d, dx, dz) {
+    e.healT -= dt; e.modeT -= dt;
+    this.face = Math.atan2(dx, dz); this.mx = this.mz = this.sp = 0;
+    if (Math.random() < dt * 10) spawnSpark(e.x + rand(-0.5, 0.5), e.y + rand(0.6, 1.7), e.z + rand(-0.5, 0.5), 0, 0.6, 0, 0.5, 0.2, 0xffe27a, 1.5);
+    if (e.mode === TR_PORTAL) {
+      this.face = e.rot + 2.6; // dreht sich hinein
+      if (e.modeT <= 0) { this.escape(e); return false; }
+      return true;
+    }
+    if (e.healT <= 0 && e.spawnT <= 0) {
+      e.mode = TR_PORTAL; e.modeT = this.PORTAL;
+      Effects.add('disc', e.x, e.z, { color: 0x8a5ad0, dur: this.PORTAL, r0: 0.3, r1: 1.7, op: 0.75, ease: true, y: 0.08 });
+      ringFx(e.x, e.z, 2, 0xc9a6ff, this.PORTAL, 1);
+      this.giggle();
+      return true;
+    }
+    if (e.mode === TR_LAUGH) {
+      if (e.modeT <= 0 || (d < 4.5 && e.modeT < 1)) { e.mode = TR_RUN; e.modeT = rand(2.4, 4); e.cdx = -e.cdx; }
+      return true;
+    }
+    if (e.modeT <= 0) {
+      if (d > 7) { e.mode = TR_LAUGH; e.modeT = rand(0.8, 1.2); this.giggle(); return true; }
+      e.modeT = rand(0.8, 1.6); e.cdx = -e.cdx; // eng verfolgt: Haken schlagen
+    }
+    // weg vom Helden und in Bögen zur Seite; vor dem Rand der Karte rechtzeitig abdrehen
+    const side = e.cdx * (0.6 + 0.35 * Math.sin(G.time * 2.3 + e.phase)), lim = CONFIG.MAP_HALF - 9;
+    let ax = -dx / d + (dz / d) * side, az = -dz / d - (dx / d) * side;
+    if (Math.abs(e.x) > lim) ax -= Math.sign(e.x) * (Math.abs(e.x) - lim) * 0.4;
+    if (Math.abs(e.z) > lim) az -= Math.sign(e.z) * (Math.abs(e.z) - lim) * 0.4;
+    const l = Math.hypot(ax, az) || 1;
+    this.mx = ax / l; this.mz = az / l; this.face = Math.atan2(ax, az);
+    // hängt man ihn ab, trödelt er; dicht auf den Fersen legt er zu
+    this.sp = e.speed * (e.spawnT > 0 ? 0.25 : d > 16 ? 0.4 : d < 3.5 ? 1.12 : 1);
+    return true;
+  },
+  // Münzen fallen aus dem Sack, sobald er wieder ein Stück Leben verloren hat
+  hit(e) {
+    const L = e.def.loot;
+    while (e.hp < e.trailT && e.trailT > 0) {
+      e.trailT -= e.maxHp * L.every;
+      dropCoins(e.x, e.z, e.cdz * L.shake);
+      sparkBurst(e.x, e.y + 1.3, e.z, 5, 0xffd23f, 4, 0.3);
+    }
+  },
+  caught(e) {
+    // was nicht schon herausgeschüttelt wurde, als Fontäne aus dem ganzen Sack
+    const L = e.def.loot, shaken = Math.max(0, Math.round((1 - e.trailT / e.maxHp) / L.every) - 1), v = e.cdz * (1 - Math.min(0.7, shaken * L.shake));
+    for (let i = 0; i < 5; i++) dropCoins(e.x + rand(-0.6, 0.6), e.z + rand(-0.6, 0.6), v / 5);
+    addText(e.x, e.y + 2.4, e.z, `+${Math.round(e.cdz * G.stats.gold).toLocaleString('de-DE')} Gold!`, '#ffd23f');
+    ringFx(e.x, e.z, 4.5, 0xffd23f, 0.6, 0.15); ringFx(e.x, e.z, 3, 0xfff1b0, 0.45, 0.1);
+    sparkBurst(e.x, e.y + 1, e.z, 34, 0xffd23f, 8, 0.5);
+    G.shake = Math.min(1, G.shake + 0.3);
+    vibrate(60);
+    if (Sound.jackpot) Sound.jackpot(); else Sound.chest();
+    this.gone();
+  },
+  escape(e) {
+    e.alive = false; e.dead = true;
+    addText(e.x, e.y + 1.6, e.z, 'Entwischt!', '#d9b8ff');
+    smokeBurst(e.x, e.y + 0.6, e.z, 9, 0x8a5ad0, 1.1, 2.4);
+    ringFx(e.x, e.z, 2.4, 0xb08aff, 0.4, 0.2);
+    Sound.puff();
+    this.gone();
+  },
+  gone() { G.loot = null; G.nextLoot = G.time + rand(CONFIG.LOOT_GAP[0], CONFIG.LOOT_GAP[1]); },
+};
 
 function bomberBlast(e) {
   const fu = e.def.fuse, r = fu.r * e.scale, p = G.player, gy = groundHeight(e.x, e.z);
-  if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60) * (G.nightmare ? NIGHTMARE.dmg : 1), 'bomber');
+  if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60) * G.diff.dmg, 'bomber');
   e.alive = false; e.dead = true;
   if (e.warn) { e.warn.done = true; e.warn = null; }
   ringFx(e.x, e.z, r, 0xff5a3a, 0.35);
@@ -926,10 +1557,17 @@ function shamanHeal(e, hl) {
   if ((e.x - G.player.x) ** 2 + (e.z - G.player.z) ** 2 < 400) Sound.heal();
   const wp = enemyPoint(e.x, e.y, e.z, e.rot, e.scale, 0.46, 1.74, 0.22);
   sparkBurst(wp.x, wp.y, wp.z, 6, 0x9dffa6, 3, 0.35);
-  e.hitAt = G.time - 0.05;
+  e.castAt = G.time;
 }
 
 // ---------- Gegner-Geschosse und Gefahren ----------
+// Fernkampf im Takt: Egal wie viele Schützen da sind, es fliegt nur so viel, wie man noch ausweichen
+// kann. Schussmarken (G.shotTok) wachsen nach, jeder Schuss kostet welche; ohne Marke wartet der Schütze.
+function mayShoot(e, cost) {
+  if (G.shotTok >= cost) { G.shotTok -= cost; return true; }
+  e.shootT = rand(0.3, 0.9);
+  return false;
+}
 const EnemyShots = { list: [], inst: null, waves: [], rocks: [], blasts: [], pools: [], fires: [] };
 // Eine gemeinsame Farbe pro Kugelfarbe (wird nur gelesen) statt einer neuen pro Schuss
 const _orbColors = {};
@@ -950,6 +1588,7 @@ function updateEnemyShots(dt) {
   const p = G.player, list = EnemyShots.list;
   for (let i = list.length - 1; i >= 0; i--) {
     const s = list[i];
+    if (!s) continue; // „Zweites Leben“ löscht alle Schüsse mitten in dieser Schleife
     s.px = s.x; s.py = s.y; s.pz = s.z;
     if (s.homing > 0) {
       // Verfolger lenken langsam zum Spieler und sinken auf Brusthöhe
@@ -1039,9 +1678,14 @@ function updateEnemyShots(dt) {
     }
   }
 }
+// Jede Schockwelle hat ihr eigenes Material (sie verblasst für sich). Dasselbe Material meldet
+// Enemies.init bei Warmup an: Das Programm entsteht hinter dem Ladebildschirm und bleibt bestehen,
+// auch wenn eine Welle ihr Material am Ende freigibt.
+function shockwaveMat() {
+  return new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, blending: THREE.AdditiveBlending });
+}
 function addShockwave(x, z, maxR, speed, dmg) {
-  const m = new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
-  const mesh = new THREE.Mesh(Effects.wallGeo, m);
+  const mesh = new THREE.Mesh(Effects.wallGeo, shockwaveMat());
   W.scene.add(mesh);
   EnemyShots.waves.push({ x, z, R: 0.5, maxR, speed, dmg, hit: false, mesh });
 }
@@ -1138,6 +1782,8 @@ function initPickups() {
   box(mag, mat({ color: 0xdfe6ee, metal: 0.6, rough: 0.3 }), 0.24, 0.2, 0.24, -0.35, 0.05, 0);
   box(mag, mat({ color: 0xdfe6ee, metal: 0.6, rough: 0.3 }), 0.24, 0.2, 0.24, 0.35, 0.05, 0);
   Pickups.magnetModel = mag;
+  // Essen und Magnet entstehen erst in der Runde: ihre Shader vorab übersetzen (Warmup gibt es mit Paket P)
+  if (typeof Warmup !== 'undefined') { Warmup.add(() => food.clone()); Warmup.add(() => mag.clone()); }
 }
 function updatePickups(dt) {
   const p = G.player, R = G.stats.pickup, R2 = R * R;
@@ -1205,6 +1851,15 @@ function gemTier(v) {
   for (const tt of GEM_TIERS) if (v < tt.max) return tt;
   return GEM_TIERS[GEM_TIERS.length - 1];
 }
+// Schleppe aus drei schwächer werdenden Leuchtpunkten entgegen der Flugrichtung (dx/dz: Weg im letzten Schritt)
+function pickupTrail(x, y, z, dx, dz, size, r, g, b) {
+  const l2 = dx * dx + dz * dz;
+  if (l2 < 0.01) return;
+  for (let k = 1; k <= 3; k++) {
+    const f = k * 0.75;
+    FX.glow.add(x - dx * f, y, z - dz * f, size * (2.3 - k * 0.5), r, g, b, 0.3 / k);
+  }
+}
 function renderPickups(a) {
   const gi = Pickups.gemInst, t = G.time;
   gi.begin();
@@ -1215,6 +1870,8 @@ function renderPickups(a) {
     const y = groundHeight(x, z) + 0.5 + Math.sin(g.t * 3) * 0.12 + pop;
     gi.add(x, y, z, 0, g.t * 2, 0, tier.size, tier.size * 1.35, tier.size, c.r * 1.3, c.g * 1.3, c.b * 1.3);
     FX.glow.add(x, y, z, tier.size * 2.4, c.r, c.g, c.b, 0.32);
+    // Vom Magneten gezogen: leuchtende Schleppe hinter dem Kristall
+    if (g.att) pickupTrail(x, y, z, g.x - g.px, g.z - g.pz, tier.size, c.r, c.g, c.b);
   }
   gi.end();
   const ci = Pickups.coinInst;
@@ -1223,6 +1880,7 @@ function renderPickups(a) {
     const x = ilerp(c.px, c.x, a), z = ilerp(c.pz, c.z, a), y = groundHeight(x, z) + ilerp(c.py, c.y, a) + Math.sin(c.t * 4) * 0.08;
     ci.add(x, y, z, 0, c.t * 4, 0, 1, 1, 1);
     if (Math.sin(c.t * 5) > 0.97) FX.glow.add(x + 0.15, y + 0.2, z, 0.6, 1, 0.9, 0.5, 0.8);
+    if (c.att) pickupTrail(x, y, z, c.x - c.px, c.z - c.pz, 0.32, 1, 0.78, 0.2);
   }
   ci.end();
   for (const it of Pickups.items) {
@@ -1235,46 +1893,97 @@ function renderPickups(a) {
 }
 
 // ---------- Partikel: Splitter (3D), Funken (leuchtend) und Rauch (weich) ----------
-const Particles = { list: [], inst: null, sparks: [], smoke: [] };
+// Funken sind Leuchtpunkte plus nach Geschwindigkeit gestreckte Striche (ein Draw-Call für alle);
+// jeder größere Funkenregen beginnt mit einem kurzen Aufblitzen. Rauch nutzt wolkige Flocken, die
+// schnell aufquellen und langsam verblassen. Teilchen-Objekte werden wiederverwendet (kein Müll pro Treffer).
+const Particles = { list: [], inst: null, sparks: [], smoke: [], streaks: null, pool: [], dustT: 0, airVy: 0, inAir: false };
 const FX = { glow: null, soft: null, dt: 1 / 60 };
 function initParticles() {
   Particles.inst = new Instancer(GEO.rbox, mat({ color: 0xffffff, rough: 0.7 }), 520, true);
+  Particles.streaks = new Instancer(GEO.box, new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+  }), 600, true);
+  Particles.streaks.mesh.renderOrder = 5;
   const q = QUALITY[Settings.quality];
   FX.glow = new PointCloud(q.glow, true);
   FX.soft = new PointCloud(400, false);
+  if (GFX.puffTex) FX.soft.uniforms.map.value = GFX.puffTex;
 }
 const _pc = new THREE.Color();
+// Ein Teilchen aus dem Vorrat holen (alle Arten haben dieselben Felder – gleichförmige Objekte)
+function _particle() {
+  return Particles.pool.pop() || { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 1, r: 1, g: 1, b: 1, grav: 0, rx: 0, ry: 0, flash: false };
+}
+function _setParticle(p, x, y, z, vx, vy, vz, life, size, r, g, b, grav) {
+  p.x = x; p.y = y; p.z = z; p.vx = vx; p.vy = vy; p.vz = vz;
+  p.life = life; p.max = life; p.size = size; p.r = r; p.g = g; p.b = b; p.grav = grav; p.flash = false;
+  return p;
+}
+// Entfernt Eintrag i (Tauschen mit dem letzten) und legt das Objekt zurück in den Vorrat
+function _retire(arr, i) {
+  const p = arr[i];
+  arr[i] = arr[arr.length - 1]; arr.pop();
+  if (Particles.pool.length < 1500) Particles.pool.push(p);
+}
 function spawnParticle(x, y, z, vx, vy, vz, life, size, r, g, b, grav = 0) {
   const max = QUALITY[Settings.quality].particles;
   if (Particles.list.length >= max) return;
-  Particles.list.push({ x, y, z, vx, vy, vz, life, max: life, size, r, g, b, grav, rx: Math.random() * 6, ry: Math.random() * 6 });
+  const p = _setParticle(_particle(), x, y, z, vx, vy, vz, life, size, r, g, b, grav);
+  p.rx = Math.random() * 6; p.ry = Math.random() * 6;
+  Particles.list.push(p);
 }
 function spawnBurst(x, y, z, n, color, speed, size) {
   _pc.set(color);
+  const r = _pc.r, g = _pc.g, b = _pc.b;
   for (let i = 0; i < n; i++) {
     const a = Math.random() * TAU, u = Math.random();
     spawnParticle(x, y, z, Math.cos(a) * speed * u, rand(0.5, 1.2) * speed, Math.sin(a) * speed * u,
-      rand(0.35, 0.65), size * rand(0.5, 1), _pc.r, _pc.g, _pc.b, 18);
+      rand(0.35, 0.65), size * rand(0.5, 1), r, g, b, 18);
   }
 }
 function spawnSpark(x, y, z, vx, vy, vz, life, size, color, grav = 6) {
-  if (Particles.sparks.length >= 600) return;
+  if (Particles.sparks.length >= 600) return null;
   _pc.set(color);
-  Particles.sparks.push({ x, y, z, vx, vy, vz, life, max: life, size, r: _pc.r, g: _pc.g, b: _pc.b, grav });
+  const p = _setParticle(_particle(), x, y, z, vx, vy, vz, life, size, _pc.r, _pc.g, _pc.b, grav);
+  Particles.sparks.push(p);
+  return p;
 }
 function sparkBurst(x, y, z, n, color, speed, size) {
+  // Aufblitzen am Einschlagpunkt (nur bei richtigen Treffern, nicht beim Einsammeln)
+  if (n >= 3) { const f = spawnSpark(x, y, z, 0, 0, 0, 0.09, size * 3.2, color, 0); if (f) f.flash = true; }
   for (let i = 0; i < n; i++) {
     const a = Math.random() * TAU, u = rand(0.3, 1);
     spawnSpark(x, y, z, Math.cos(a) * speed * u, rand(0.2, 1.1) * speed, Math.sin(a) * speed * u, rand(0.25, 0.55), size * rand(0.7, 1.3), color, 9);
   }
 }
+// Gerichteter Treffer: Aufblitzen und ein Funkenfächer weg vom Angreifer (dx/dz: Schlagrichtung).
+// Angebot für Waffen/Gegner-Code; kostet nur ein paar Funken.
+function hitFx(x, y, z, dx, dz, color, n = 4) {
+  const l = Math.hypot(dx, dz) || 1, ux = dx / l, uz = dz / l;
+  const f = spawnSpark(x, y, z, 0, 0, 0, 0.08, 1.1, color, 0); if (f) f.flash = true;
+  for (let i = 0; i < n; i++) {
+    const sp = rand(5, 9), side = rand(-0.7, 0.7);
+    spawnSpark(x, y, z, (ux - uz * side) * sp, rand(0.5, 3), (uz + ux * side) * sp, rand(0.15, 0.3), rand(0.25, 0.4), color, 12);
+  }
+}
+// Todeswolke: Puffs im Kreis, die nach außen quellen, plus heller Staubring am Boden
+function deathPuffFx(x, y, z, size, color = 0xf4efe6) {
+  _pc.set(color);
+  const n = 6;
+  for (let i = 0; i < n && Particles.smoke.length < 380; i++) {
+    const a = (i / n) * TAU + Math.random() * 0.5, sp = rand(1.6, 2.4) * size;
+    Particles.smoke.push(_setParticle(_particle(), x + Math.cos(a) * 0.2 * size, y, z + Math.sin(a) * 0.2 * size,
+      Math.cos(a) * sp, rand(0.4, 1.4), Math.sin(a) * sp, rand(0.45, 0.7), size * rand(0.8, 1.1), _pc.r, _pc.g, _pc.b, 0));
+  }
+  Effects.add('ring', x, z, { color: 0xf2ead8, dur: 0.3, r0: 0.3 * size, r1: 1.6 * size, op: 0.45, ease: true, y: 0.06 });
+}
 function smokeBurst(x, y, z, n, color, size, speed) {
   _pc.set(color);
   for (let i = 0; i < n; i++) {
     if (Particles.smoke.length >= 380) return;
-    const a = Math.random() * TAU, u = Math.random();
-    Particles.smoke.push({ x, y, z, vx: Math.cos(a) * speed * u, vy: rand(0.3, 1.2), vz: Math.sin(a) * speed * u,
-      life: rand(0.45, 0.8), max: 0.8, size: size * rand(0.7, 1.2), r: _pc.r, g: _pc.g, b: _pc.b });
+    const a = Math.random() * TAU, u = Math.random(), life = rand(0.5, 0.85);
+    Particles.smoke.push(_setParticle(_particle(), x, y, z, Math.cos(a) * speed * u, rand(0.3, 1.2), Math.sin(a) * speed * u,
+      life, size * rand(0.7, 1.2), _pc.r, _pc.g, _pc.b, 0));
   }
 }
 function splash(x, z, n) {
@@ -1285,13 +1994,36 @@ function splash(x, z, n) {
   }
   if (n > 3) Effects.add('ring', x, z, { color: 0xe8f8ff, dur: 0.5, r0: 0.3, r1: 1.4, op: 0.6, ease: true, y: CONFIG.WATER_LEVEL - groundHeight(x, z) + 0.04 });
 }
+// Staub unter den Füßen beim Rennen/Sprinten und ein Staubring nach hartem Aufkommen.
+// Liest nur den Zustand der Spielfigur, ändert nichts an ihr.
+function playerDustFx(dt) {
+  const pl = G.player;
+  if (!pl || dt <= 0) return;
+  if (!pl.grounded) { Particles.inAir = true; Particles.airVy = Math.min(Particles.airVy, pl.vy); return; }
+  if (Particles.inAir) {
+    if (Particles.airVy < -11 && !pl.wet) Effects.add('ring', pl.x, pl.z, { color: 0xeadfc4, dur: 0.35, r0: 0.4, r1: 1.9, op: 0.5, ease: true, y: 0.06 });
+    Particles.inAir = false; Particles.airVy = 0;
+  }
+  if (pl.wet) return;
+  const dx = pl.x - pl.px, dz = pl.z - pl.pz, sp = Math.hypot(dx, dz) / FX.dt;
+  if (sp < 4.5) { Particles.dustT = Math.min(Particles.dustT, 0.05); return; }
+  Particles.dustT -= dt * Math.min(2.2, sp / 7);
+  if (Particles.dustT > 0) return;
+  Particles.dustT = 0.14;
+  const ux = dx / (sp * FX.dt), uz = dz / (sp * FX.dt), gh = groundHeight(pl.x, pl.z);
+  const side = Math.random() < 0.5 ? -0.18 : 0.18;
+  const p = _setParticle(_particle(), pl.x - ux * 0.35 + uz * side, gh + 0.12, pl.z - uz * 0.35 - ux * side,
+    -ux * 0.8 + rand(-0.3, 0.3), rand(0.4, 0.9), -uz * 0.8 + rand(-0.3, 0.3), rand(0.35, 0.5), rand(0.35, 0.5) * (sp > 11 ? 1.4 : 1), 0.77, 0.68, 0.5, 0);
+  if (Particles.smoke.length < 380) Particles.smoke.push(p); else Particles.pool.push(p);
+}
 function updateParticles(dt) {
+  if (typeof G !== 'undefined' && G && G.player) playerDustFx(dt);
   const list = Particles.list, inst = Particles.inst;
   inst.begin();
   for (let i = list.length - 1; i >= 0; i--) {
     const p = list[i];
     p.life -= dt;
-    if (p.life <= 0) { list[i] = list[list.length - 1]; list.pop(); continue; }
+    if (p.life <= 0) { _retire(list, i); continue; }
     p.vy -= p.grav * dt;
     p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
     const gh = groundHeight(p.x, p.z);
@@ -1301,26 +2033,52 @@ function updateParticles(dt) {
     inst.add(p.x, p.y, p.z, p.rx, p.ry, 0, s, s, s, p.r, p.g, p.b);
   }
   inst.end();
-  const sp = Particles.sparks;
+  const sp = Particles.sparks, st = Particles.streaks;
+  st.begin();
+  const sma = st.mesh.instanceMatrix.array, sca = st.mesh.instanceColor.array;
   for (let i = sp.length - 1; i >= 0; i--) {
     const p = sp[i];
     p.life -= dt;
-    if (p.life <= 0) { sp[i] = sp[sp.length - 1]; sp.pop(); continue; }
+    if (p.life <= 0) { _retire(sp, i); continue; }
+    const k = p.life / p.max;
+    if (p.flash) {
+      // Aufblitzen: groß und hell, in wenigen Bildern weg
+      FX.glow.add(p.x, p.y, p.z, p.size * (0.6 + k * 0.6), p.r * 0.6 + 0.4, p.g * 0.6 + 0.4, p.b * 0.6 + 0.4, k);
+      continue;
+    }
     p.vy -= p.grav * dt;
     p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
-    const k = p.life / p.max;
-    FX.glow.add(p.x, p.y, p.z, p.size * (0.5 + k * 0.7), p.r, p.g, p.b, Math.min(1, k * 1.6));
+    const hs = Math.sqrt(p.vx * p.vx + p.vz * p.vz), v = Math.sqrt(hs * hs + p.vy * p.vy);
+    if (v > 1.2 && st.n < st.cap) {
+      // Strich entlang der Flugrichtung, Länge nach Tempo; heller Kern, wird zum Ende dünner.
+      // Matrix direkt schreiben (Achsen aus der Flugrichtung) statt Euler → Quaternion → Matrix.
+      const len = Math.min(1.2, v * 0.06) * (0.5 + 0.5 * k), w = p.size * 0.28 * (0.45 + 0.55 * k), iv = 1 / v;
+      const dx = p.vx * iv, dy = p.vy * iv, dz = p.vz * iv;
+      let xx = 1, xz = 0;
+      if (hs > 1e-4) { xx = p.vz / hs; xz = -p.vx / hs; }
+      const o = st.n * 16, q = st.n * 3;
+      sma[o] = xx * w; sma[o + 1] = 0; sma[o + 2] = xz * w; sma[o + 3] = 0;
+      sma[o + 4] = dy * xz * w; sma[o + 5] = (dz * xx - dx * xz) * w; sma[o + 6] = -dy * xx * w; sma[o + 7] = 0;
+      sma[o + 8] = dx * len; sma[o + 9] = dy * len; sma[o + 10] = dz * len; sma[o + 11] = 0;
+      sma[o + 12] = p.x - dx * len * 0.5; sma[o + 13] = p.y - dy * len * 0.5; sma[o + 14] = p.z - dz * len * 0.5; sma[o + 15] = 1;
+      sca[q] = p.r * 1.3 * k + 0.15; sca[q + 1] = p.g * 1.3 * k + 0.15; sca[q + 2] = p.b * 1.3 * k + 0.15;
+      st.n++;
+    }
+    FX.glow.add(p.x, p.y, p.z, p.size * (0.45 + k * 0.6), p.r, p.g, p.b, Math.min(1, k * 1.6));
   }
+  st.end();
   const sm = Particles.smoke;
+  const drag = Math.exp(-3 * dt);
   for (let i = sm.length - 1; i >= 0; i--) {
     const p = sm[i];
     p.life -= dt;
-    if (p.life <= 0) { sm[i] = sm[sm.length - 1]; sm.pop(); continue; }
-    const drag = Math.exp(-3 * dt);
-    p.vx *= drag; p.vz *= drag; p.vy *= drag;
+    if (p.life <= 0) { _retire(sm, i); continue; }
+    p.vx *= drag; p.vz *= drag; p.vy = p.vy * drag + 0.5 * dt; // leichter Auftrieb
     p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
-    const k = p.life / p.max;
-    FX.soft.add(p.x, p.y, p.z, p.size * (1.6 - k * 0.8), p.r, p.g, p.b, Math.min(0.55, k * 0.9));
+    const k = p.life / p.max, age = 1 - k;
+    // schnell aufquellen (ease-out), sanft ausblenden; erste Bilder kurz einblenden
+    const grow = 1 - k * k;
+    FX.soft.add(p.x, p.y, p.z, p.size * (0.6 + grow * 1.05), p.r, p.g, p.b, Math.min(0.62, k * 1.1) * Math.min(1, age * 12));
   }
 }
 
@@ -1359,7 +2117,9 @@ const Effects = {
     const pool = this.pools[kind] || (this.pools[kind] = []);
     let m = pool.find((x) => !x.visible);
     if (!m) {
-      const opts = { transparent: true, depthWrite: false, side: THREE.DoubleSide };
+      // forceSinglePass: durchsichtig + beidseitig zeichnet three.js sonst in zwei Durchgängen und
+      // setzt dabei jedes Bild needsUpdate (Müll und Programm-Prüfung pro Bild)
+      const opts = { transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true };
       if (kind === 'slash') { opts.map = GFX.slashTex; opts.blending = THREE.AdditiveBlending; }
       m = new THREE.Mesh(this.geos[kind], new THREE.MeshBasicMaterial(opts));
       m.renderOrder = 2;

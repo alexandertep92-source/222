@@ -7,12 +7,12 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Rumms!</title>
+<title>Arschhero</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="app">
+<div id="app" class="booting">
   <canvas id="gl" aria-label="Spielwelt"></canvas>
   <canvas id="overlay"></canvas>
   <div id="touch"></div>
@@ -43,11 +43,13 @@
         <div id="boss-name" class="boss-name"></div>
         <div class="boss-hp"><div id="boss-fill"></div></div>
       </div>
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
     </div>
-    <div id="combo" class="combo" hidden><b id="combo-num">×10</b><span>Rumms-Serie</span><i><i id="combo-bar"></i></i></div>
+    <div id="combo" class="combo" hidden><b id="combo-num">×10</b><span>Arschtritt-Serie</span><i><i id="combo-bar"></i></i></div>
     <button id="btn-pause" class="hud-btn" aria-label="Pause"><span></span><span></span></button>
     <button id="btn-dash" class="act dash" aria-label="Sprint">Sprint</button>
     <button id="btn-jump" class="act jump" aria-label="Springen">Sprung</button>
+    <div id="ghost-touch" aria-hidden="true"><i></i></div>
   </div>
 
   <div id="banner" role="status" aria-live="polite"></div>
@@ -61,7 +63,7 @@
       <button id="btn-settings" class="btn ghost small">Einstellungen</button>
     </div>
     <div class="title-wrap">
-      <h1 class="logo"><span>RUMMS</span><em>!</em></h1>
+      <h1 class="logo" aria-label="Arschhero"><span>ARSCH</span><em>HERO</em></h1>
       <p class="tagline">15 Minuten. Fünf Helden. Endlose Horden.<br>Und am Ende wartet der Große Rummser.</p>
       <div class="title-buttons">
         <div class="row play-row">
@@ -80,7 +82,14 @@
   <section id="scr-select" class="screen" hidden>
     <header class="sel-head">
       <button id="btn-back" class="btn ghost small">Zurück</button>
-      <h2>Wähle deinen Helden</h2>
+      <div class="sel-title">
+        <h2>Wähle deinen Helden</h2>
+        <div id="map-pick" class="map-pick" role="group" aria-label="Karte" hidden>
+          <button id="map-prev" type="button" aria-label="Vorherige Karte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5L8 12L15 19"/></svg></button>
+          <div aria-live="polite"><b id="map-name"></b><small id="map-info"></small></div>
+          <button id="map-next" type="button" aria-label="Nächste Karte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5L16 12L9 19"/></svg></button>
+        </div>
+      </div>
     </header>
     <div class="sel-body">
       <div class="sel-stage"></div>
@@ -130,6 +139,19 @@
     </div>
   </div>
 
+  <!-- Unterbrochene Runde -->
+  <div id="modal-resume" class="modal" hidden>
+    <div class="panel">
+      <h2>Weiterspielen?</h2>
+      <p class="muted">Deine letzte Runde wurde unterbrochen.</p>
+      <div id="resume-body"></div>
+      <div class="panel-foot">
+        <button id="btn-continue" class="btn">Weiterspielen</button>
+        <button id="btn-discard" class="btn ghost">Neue Runde</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Einstellungen -->
   <div id="modal-settings" class="modal" hidden>
     <div class="panel">
@@ -141,7 +163,7 @@
         </div>
       </div>
       <div class="setting">
-        <span>Grafik</span>
+        <span>Grafik <small id="q-auto" class="muted small" hidden>· passend zum Gerät</small></span>
         <div id="set-quality" class="seg">
           <button data-q="low">Niedrig</button><button data-q="mid">Mittel</button><button data-q="high">Hoch</button>
         </div>
@@ -152,8 +174,10 @@
       <label class="setting"><span>Vibration</span><input id="set-vibrate" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Schadenszahlen</span><input id="set-numbers" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Wegweiser zu Truhen und Schreinen</span><input id="set-pointers" type="checkbox" class="toggle"></label>
+      <label class="setting"><span>Bild wackelt bei Treffern</span><input id="set-shake" type="checkbox" class="toggle"></label>
+      <label class="setting"><span>Linkshänder <small class="muted small">· laufen rechts, Knöpfe links</small></span><input id="set-lefty" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Kamera folgt automatisch</span><input id="set-autoCam" type="checkbox" class="toggle"></label>
-      <label class="setting"><span>Kamera-Empfindlichkeit <b id="sens-val">100 %</b></span><input id="set-sens" type="range" min="0.4" max="2.2" step="0.1"></label>
+      <label class="setting"><span>Kamera-Empfindlichkeit <b id="sens-val">100&nbsp;%</b></span><input id="set-sens" type="range" min="0.4" max="2.2" step="0.1"></label>
       <p class="muted small">Schatten, Gras und Leuchteffekte ändern sich erst nach einem Neustart des Spiels.</p>
       <div class="panel-foot"><button class="btn" data-close="settings">Fertig</button></div>
     </div>
@@ -171,9 +195,17 @@
   <!-- Erfolge -->
   <div id="modal-ach" class="modal" hidden>
     <div class="panel wide">
-      <div class="panel-head"><h2>Erfolge</h2><span id="ach-count" class="count-badge big"></span></div>
-      <p class="muted">Jeder Erfolg bringt Sterne, die meisten auch einen Hut, den du in der Heldenauswahl aufsetzen kannst.</p>
-      <div id="ach-list" class="ach-list"></div>
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="tab-ach" aria-controls="pane-ach">Erfolge <span id="ach-count" class="count-badge"></span></button>
+        <button type="button" role="tab" id="tab-foes" aria-controls="pane-foes">Gegnerbuch <span id="foe-count" class="count-badge"></span></button>
+      </div>
+      <div id="pane-ach" role="tabpanel" aria-labelledby="tab-ach">
+        <p class="muted">Jeder Erfolg bringt Sterne, die meisten auch einen Hut, den du in der Heldenauswahl aufsetzen kannst.</p>
+        <div id="ach-list" class="ach-list"></div>
+      </div>
+      <div id="pane-foes" role="tabpanel" aria-labelledby="tab-foes" hidden>
+        <div id="foe-list" class="foe-list"></div>
+      </div>
       <div class="panel-foot"><button class="btn" data-close="ach">Fertig</button></div>
     </div>
   </div>
@@ -236,10 +268,21 @@
   </div>
 
   <div id="rotate-hint" class="rotate-hint" hidden>Hochkant-Modus aktiv. Über „Drehen“ kommst du zurück ins Querformat.</div>
-  <div id="loading" class="loading">Lade Welt …</div>
+  <!-- Ladebildschirm: Fortschritt aus dem Laden der Figuren, dem Aufbau der Welt und dem Vorab-Übersetzen der Shader -->
+  <div id="loading" class="loading" role="status" aria-live="polite">
+    <div class="ld-box">
+      <div class="ld-logo" aria-hidden="true"><span>ARSCH</span><em>HERO</em></div>
+      <div class="ld-bar" aria-hidden="true"><i id="ld-fill"></i></div>
+      <p id="ld-text" class="ld-text">Lade …</p>
+    </div>
+    <p id="ld-tip" class="ld-tip"></p>
+  </div>
 </div>
 
 <script src="js/three.min.js"></script>
+<script src="js/vendor/three-addons.js"></script>
+<script src="assets/manifest.js"></script>
+<script src="js/assets.js"></script>
 <script src="js/data.js"></script>
 <script src="js/core.js"></script>
 <script src="js/gfx.js"></script>
@@ -251,24 +294,76 @@
 <script src="js/game.js"></script>
 <script src="js/icons.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/guide.js"></script>
+<script src="js/save.js"></script>
 <script src="js/meta.js"></script>
+<script src="js/crowd.js"></script>
 <script>
-  // Erst starten, wenn die Schriften da sind (oder nach kurzer Wartezeit).
+  // Ablauf beim Start: Schriften (höchstens 1,5 s) und 3D-Figuren (höchstens 15 s) laden, dann die Welt
+  // bauen (boot) und die Shader vorab übersetzen. Erst wenn das erste Bild fertig ist, blendet der
+  // Ladebildschirm weich aus – so gibt es keinen Hänger direkt nach dem Laden.
+  // Fehlen Figuren, startet das Spiel trotzdem und nutzt die eingebauten Formen-Modelle.
   (function () {
-    var started = false;
+    var el = document.getElementById('loading'), fill = document.getElementById('ld-fill'), txt = document.getElementById('ld-text');
+    var tips = [
+      'Halte \u201eSprung\u201c gedrückt für einen hohen Sprung – so kommst du über Boss-Schockwellen.',
+      'Der Sprint ist ein kurzer, unverwundbarer Spurt.',
+      'Lila Truhen von Elite-Gegnern und Bossen sind gratis.',
+      'Bleib in einem Schrein-Kreis stehen, um einen Segen zu bekommen.',
+      'Eine Waffe auf Höchststufe wird mit ihrem passenden Buch zur Meisterwaffe.',
+      'Rechts wischen dreht die Kamera.',
+      'Tausche deine Sterne in der Werkstatt gegen dauerhafte Verbesserungen.',
+      'Zwischenbosse kommen nach 5, 10 und 12:30 Minuten, der Endboss nach 15 Minuten.',
+      'Tagesaufgabe: Wer 5 Minuten durchhält, bekommt Bonussterne.'
+    ];
+    document.getElementById('ld-tip').textContent = 'Tipp: ' + tips[Math.floor(Math.random() * tips.length)];
+    try { if (typeof View !== 'undefined') View.update(); } catch (_) { /* Drehen klappt dann erst in boot() */ }
+    var shown = 0, started = false, failed = false;
+    function bar(v, label) {
+      shown = Math.max(shown, Math.min(1, v));
+      fill.style.transform = 'scaleX(' + shown.toFixed(3) + ')';
+      if (label) txt.textContent = label;
+    }
+    function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    function frames(n) { return new Promise(function (r) { (function f() { if (n-- <= 0) r(); else requestAnimationFrame(f); })(); }); }
+    bar(0.04, 'Lade Figuren …');
+    // Achtung: const-Namen (Assets, UI, View …) hängen nicht an window – deshalb typeof statt window.X
+    var assets = typeof Assets !== 'undefined' ? Assets.load(Assets.PRELOAD, function (d, n) {
+      if (!started) bar(0.04 + 0.76 * (d / n));
+    }) : Promise.resolve();
+    var fonts = document.fonts && document.fonts.load
+      ? Promise.race([Promise.all([document.fonts.load('40px "Lilita One"'), document.fonts.load('900 16px Nunito')]), wait(1500)])
+      : Promise.resolve();
+    fonts.then(function () { el.classList.add('fonts'); }, function () { el.classList.add('fonts'); });
+    function fail(e) {
+      failed = true;
+      el.classList.add('error');
+      txt.textContent = 'Das Spiel konnte nicht starten: ' + (e && e.message ? e.message : e);
+    }
+    function hide() {
+      if (failed) return;
+      bar(1, 'Los geht\u2019s!');
+      el.classList.add('done');
+      if (typeof UI !== 'undefined' && UI.enter) UI.enter();
+      setTimeout(function () { el.hidden = true; }, 650);
+    }
+    function build() {
+      var ready;
+      try { ready = boot(); } catch (e) { fail(e); throw e; }
+      bar(0.9, 'Bereite die Grafik vor …');
+      Promise.resolve(ready).then(function () { return frames(2); }).then(hide, hide);
+    }
     function go() {
       if (started) return;
       started = true;
-      try { boot(); } catch (e) {
-        document.getElementById('loading').textContent = 'Das Spiel konnte nicht starten: ' + (e && e.message ? e.message : e);
-        throw e;
-      }
-      document.getElementById('loading').hidden = true;
+      bar(0.82, 'Baue die Welt …');
+      // Erst den neuen Stand zeigen lassen, dann rechnen (der Aufbau hält den Browser kurz an)
+      var once = false, run = function () { if (!once) { once = true; build(); } };
+      var t = setTimeout(run, 150);
+      requestAnimationFrame(function () { setTimeout(function () { clearTimeout(t); run(); }, 0); });
     }
-    if (document.fonts && document.fonts.load) {
-      Promise.all([document.fonts.load('40px "Lilita One"'), document.fonts.load('900 16px Nunito')]).then(go, go);
-      setTimeout(go, 1500);
-    } else go();
+    var ready = Promise.all([fonts.catch(function () {}), assets.catch(function () {})]);
+    Promise.race([ready, wait(15000)]).then(go, go);
   })();
 </script>
 </body>

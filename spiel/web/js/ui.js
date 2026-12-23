@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Menüs, HUD und Dialoge (DOM).
+// Arschhero – Menüs, HUD und Dialoge (DOM).
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -46,7 +46,15 @@ const UI = {
     press($('#btn-pause'), () => pauseGame());
 
     const click = (sel, fn) => $(sel).addEventListener('click', (e) => { Sound.init(); fn(e); });
-    click('#btn-play', () => this.showScreen('select'));
+    click('#btn-play', () => { if (!this.askResume()) this.showScreen('select'); });
+    click('#btn-continue', () => {
+      const s = RunSave.load();
+      this.closeModal('resume');
+      if (!s) { this.showScreen('select'); return; }
+      this.tryFullscreen();
+      withMap(s.map, () => startRun(s.char, s.daily, s));
+    });
+    click('#btn-discard', () => { RunSave.clear(); this.closeModal('resume'); this.showScreen('select'); });
     click('#btn-settings', () => this.openModal('settings'));
     click('#btn-help', () => this.openModal('help'));
     click('#btn-shop', () => this.openModal('shop'));
@@ -55,7 +63,9 @@ const UI = {
     click('#btn-daily-go', () => { this.closeModal('daily'); this.tryFullscreen(); startDaily(); });
     click('#btn-rotate', () => this.cycleRotation());
     click('#btn-back', () => this.showScreen('title'));
-    click('#btn-start', () => { this.tryFullscreen(); startRun(this.selected); });
+    click('#btn-start', () => { this.tryFullscreen(); withMap(mapId(), () => startRun(this.selected)); });
+    click('#map-prev', () => this.stepMap(-1));
+    click('#map-next', () => this.stepMap(1));
     click('#btn-reroll', () => rerollChoice());
     click('#btn-skip', () => skipChoice());
     click('#btn-resume', () => resumeGame());
@@ -69,10 +79,11 @@ const UI = {
       const id = G ? G.char.id : this.selected, d = G && G.daily;
       this.closeModal('over');
       if (d) startDaily(d.forced ? d.mutators : undefined, d.forced ? id : undefined); // Tagesaufgabe nochmal
-      else startRun(id);
+      else withMap(mapId(), () => startRun(id));
     });
     click('#btn-heroes', () => { this.closeModal('over'); quitToMenu(); this.showScreen('select'); });
     click('#btn-menu', () => { this.closeModal('over'); quitToMenu(); });
+    for (const t of ['ach', 'foes']) click(`#tab-${t}`, () => { this.showAch(t); Sound.pick(); });
     document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => this.closeModal(b.dataset.close)));
 
     this.buildHeroList();
@@ -132,10 +143,21 @@ const UI = {
   // Kurzer Übergang (Kreis-Blende) beim Rundenstart
   wipe() {
     const w = $('#wipe');
-    w.classList.remove('go'); void w.offsetWidth; w.classList.add('go');
+    this.replay(w, 'go');
     clearTimeout(this.wipeT);
-    this.wipeT = setTimeout(() => w.classList.remove('go'), 900);
+    this.wipeT = setTimeout(() => w.classList.remove('go', 'go2'), 900);
   },
+  // Startet eine CSS-Animation von vorn, ohne den Browser zum sofortigen Layout zu zwingen
+  // (früher: Klasse weg, offsetWidth lesen, Klasse dran – das kostet mitten im Spiel jedes Mal einen
+  // kompletten Layout-Durchlauf). Zu jeder Klasse gibt es eine zweite mit gleichen, aber anders
+  // benannten Keyframes („bump“/„bump2“); ein neuer Animationsname startet die Animation neu.
+  replay(el, cls) {
+    const alt = cls + '2';
+    if (el.classList.contains(cls)) { el.classList.remove(cls); el.classList.add(alt); }
+    else { el.classList.remove(alt); el.classList.add(cls); }
+  },
+  // Ladebildschirm ist weg: Auftritte des Titelbilds starten
+  enter() { document.getElementById('app').classList.remove('booting'); },
 
   showScreen(name) {
     document.querySelectorAll('.screen').forEach((s) => { s.hidden = s.id !== `scr-${name}`; });
@@ -144,13 +166,14 @@ const UI = {
     if (name === 'title' || name === 'select') {
       App.state = name;
       showPreview();
-      if (name === 'select') { this.buildHeroList(); this.showHero(this.selected); }
+      withMap(mapId()); // nach der Tagesaufgabe oder dem Ansehen einer gesperrten Karte zurück zur eigenen
+      if (name === 'select') { this.showMap(mapId()); this.buildHeroList(); this.showHero(this.selected); }
     }
     this.updateRotateHint();
   },
 
   openModal(name) {
-    $('#banner').classList.remove('show');
+    $('#banner').classList.remove('show', 'show2');
     this.bannerT = 0;
     const m = $(`#modal-${name}`);
     m.hidden = false;
@@ -174,6 +197,46 @@ const UI = {
   portraitImg(id, cls = '') {
     const src = Portraits[id];
     return src ? `<img class="portrait ${cls}" src="${src}" alt="">` : `<span class="portrait ${cls}">${CHARACTERS.find((c) => c.id === id).icon}</span>`;
+  },
+
+  // ---------- Unterbrochene Runde (save.js) ----------
+  // Liegt eine vor, fragen, ob es weitergehen soll
+  askResume() {
+    const s = RunSave.load();
+    if (!s) return false;
+    const c = CHARACTERS.find((x) => x.id === s.char);
+    $('#resume-body').innerHTML = `<div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">${s.daily ? 'Tagesaufgabe' : esc(MAPS[s.map].name)}${s.lvl === 'normal' ? '' : ` · ${esc(DIFFICULTY[s.lvl].name)}`}</span>`
+      + `<b>${esc(c.title)} ${esc(c.name)}</b><small>${fmtTime(s.g.time)} überlebt · Stufe ${s.g.level} · ${fmtNum(s.g.kills)} besiegt</small></div></div>`
+      + `<div class="resume-weapons">${s.weapons.map((w) => `<span class="wslot${w.evo ? ' evo' : ''}">${Icons.weapon(w.id)}<b class="wlvl">${w.level}</b></span>`).join('')}</div>`;
+    this.openModal('resume');
+    return true;
+  },
+
+  // ---------- Landkarte wählen ----------
+  // mapView ist die gerade gezeigte Karte: Gesperrte darf man sich ansehen, gespielt wird auf mapId()
+  mapView: 'hills',
+  showMap(id) {
+    const M = MAPS[id], ok = mapUnlocked(id);
+    this.mapView = id;
+    $('#map-pick').hidden = typeof setMap !== 'function';
+    $('#map-pick').classList.toggle('locked', !ok);
+    $('#map-name').innerHTML = `${ok ? '' : Icons.misc('lock')}<span>${esc(M.name)}</span>${Profile.mapWins && Profile.mapWins[id] ? Icons.misc('check') : ''}`;
+    $('#map-info').textContent = !ok ? M.needText : M.stars === 1 ? M.info : `${M.info} · Sterne ×${numDe(M.stars, 1)}`;
+    this.syncStart();
+  },
+  stepMap(d) {
+    const ids = Object.keys(MAPS), id = ids[(ids.indexOf(this.mapView) + d + ids.length) % ids.length];
+    if (mapUnlocked(id)) { Profile.map = id; saveProfile(); }
+    Sound.pick();
+    this.showMap(id);
+    withMap(id);
+  },
+  // Startknopf passend zu Karte und Schwierigkeit
+  syncStart() {
+    const b = $('#btn-start'), ok = mapUnlocked(this.mapView), lvl = difficultyId();
+    b.disabled = !ok;
+    b.textContent = !ok ? 'Noch gesperrt' : lvl === 'normal' ? 'Los geht\'s' : `Los geht's – ${DIFFICULTY[lvl].name}`;
+    b.classList.toggle('nightmare', ok && lvl === 'nightmare');
   },
 
   // ---------- Heldenauswahl ----------
@@ -205,8 +268,9 @@ const UI = {
     }).join('');
     const bars = Object.entries(HERO_BARS[c.id]).map(([k, v]) => `<div class="bar"><span>${k}</span><i style="--v:${v / 5}"></i></div>`).join('');
     const hats = this.hatList(), hat = Profile.hats[c.id] || 'none';
-    const hatText = hats.length > 1 ? `Hut: ${hat === 'none' ? 'ohne' : HATS[hat].name}` : 'Hüte: über Erfolge';
-    const nm = nightmareUnlocked() ? `<button id="btn-nm" class="btn ghost small nm${Profile.nightmare ? ' on' : ''}">Albtraum: ${Profile.nightmare ? 'an' : 'aus'}</button>` : '';
+    const hatText = hat === 'none' ? 'Hut' : HATS[hat].name;
+    const lvl = difficultyId();
+    const levels = Object.keys(DIFFICULTY).map((k) => `<button type="button" role="radio" data-lvl="${k}" aria-checked="${k === lvl}"${k === 'nightmare' && !nightmareUnlocked() ? ' class="lock"' : ''}>${DIFFICULTY[k].name}</button>`).join('');
     const rk = rankInfo(c.id);
     const d = $('#hero-detail');
     d.style.setProperty('--hero', c.color);
@@ -217,19 +281,29 @@ const UI = {
       <p class="hd-passive"><span class="label">Passiv</span> ${esc(c.passive)}</p>
       <div class="hd-rank" style="--v:${rk.progress.toFixed(3)}"><p><b>Rang ${rk.rank}</b> · ${esc(rk.text)}</p><i></i></div>
       <ul class="hd-weapons">${weapons}</ul>
-      <div class="hd-extra"><button id="btn-hat" class="btn ghost small"${hats.length > 1 ? '' : ' disabled'}>${Icons.misc('hat')}${esc(hatText)}</button>${nm}</div>
+      <div class="hd-extra"><div class="seg" role="radiogroup" aria-label="Schwierigkeit">${levels}</div><button id="btn-hat" class="btn ghost small${hats.length > 1 ? '' : ' off'}" aria-label="Hut wechseln, jetzt: ${hat === 'none' ? 'ohne' : esc(HATS[hat].name)}">${Icons.misc('hat')}<span>${esc(hatText)}</span></button></div>
+      <p id="lvl-info" class="lvl-info">${esc(DIFFICULTY[lvl].info)}</p>
       <p class="hd-record"><span class="label">Rekord</span> ${esc(recText)}</p>`;
     d.classList.remove('swap'); void d.offsetWidth; d.classList.add('swap');
     $('#btn-hat').addEventListener('click', () => this.cycleHat(c.id));
-    if (nm) $('#btn-nm').addEventListener('click', () => { Profile.nightmare = !Profile.nightmare; saveProfile(); Sound.pick(); this.showHero(c.id); });
-    const nmOn = Profile.nightmare && nightmareUnlocked();
-    $('#btn-start').textContent = nmOn ? 'Los geht\'s – Albtraum' : 'Los geht\'s';
-    $('#btn-start').classList.toggle('nightmare', nmOn);
+    d.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => this.setDifficulty(b.dataset.lvl)));
+    this.setDifficulty(lvl, true);
+  },
+  // Kurzer Hinweis in der Zeile unter der Schwierigkeit
+  heroNote(text) { const info = $('#lvl-info'); info.textContent = text; this.replay(info, 'nudge'); },
+  // Schwierigkeit wählen (quiet: nur anzeigen, was schon eingestellt ist)
+  setDifficulty(id, quiet) {
+    if (id === 'nightmare' && !nightmareUnlocked()) { this.heroNote('Albtraum gibt es nach deinem ersten Sieg.'); return; }
+    if (!quiet) { Profile.level = id; saveProfile(); Sound.pick(); }
+    document.querySelectorAll('#hero-detail .seg button').forEach((b) => b.setAttribute('aria-checked', b.dataset.lvl === id));
+    const info = $('#lvl-info');
+    info.className = 'lvl-info'; info.textContent = DIFFICULTY[id].info;
+    this.syncStart();
   },
   hatList() { return ['none', ...Object.keys(HATS).filter(hatUnlocked)]; },
   cycleHat(id) {
     const list = this.hatList();
-    if (list.length < 2) return;
+    if (list.length < 2) { this.heroNote('Hüte bekommst du über Erfolge.'); return; }
     const cur = Profile.hats[id] || 'none';
     const next = list[(list.indexOf(cur) + 1) % list.length];
     Profile.hats[id] = next; saveProfile();
@@ -268,7 +342,12 @@ const UI = {
     Sound.chest(); vibrate(30);
     this.showShop(); this.refreshTitle();
   },
-  showAch() {
+  showAch(tab = 'ach') {
+    for (const t of ['ach', 'foes']) {
+      $(`#tab-${t}`).setAttribute('aria-selected', t === tab);
+      $(`#pane-${t}`).hidden = t !== tab;
+    }
+    Foes.render();
     const rec = Store.get(RECORDS_KEY, {});
     const done = ACHIEVEMENTS.filter((a) => Profile.ach[a.id]).length;
     $('#ach-count').textContent = `${done} / ${ACHIEVEMENTS.length}`;
@@ -298,7 +377,7 @@ const UI = {
       ? `<p class="daily-status done">${Icons.misc('check')}<span>Heute schon geschafft! Nochmal spielen geht trotzdem.</span></p>`
       : `<p class="daily-status">Halte mindestens 5 Minuten durch, dann ist die Tagesaufgabe geschafft.</p>`;
     $('#daily-body').innerHTML = `
-      <div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">Heute spielst du</span><b>${esc(c.title)} ${esc(c.name)}</b><small>Rang ${heroRank(c.id)}${nightmareUnlocked() ? ' · ohne Albtraum-Modus' : ''}</small></div></div>
+      <div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">Heute spielst du</span><b>${esc(c.title)} ${esc(c.name)}</b><small>Karte: ${esc(MAPS[info.map].name)} · immer auf Normal</small></div></div>
       <h3>Regeln für heute</h3>
       <ul class="daily-rules">${rules}</ul>
       <h3>Belohnung</h3>
@@ -313,7 +392,8 @@ const UI = {
   // ---------- Einstellungen ----------
   buildSettings() {
     $('#set-quality').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
-      Settings.quality = b.dataset.q; saveSettings(); applyResolution(); this.syncSettings();
+      Settings.quality = b.dataset.q; Settings.qualityPicked = true; // ab jetzt keine automatische Wahl mehr
+      saveSettings(); applyResolution(); this.syncSettings();
     }));
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
       Settings.landscape = b.dataset.l; saveSettings(); applyResolution(); this.syncSettings(); this.updateRotateHint();
@@ -324,19 +404,26 @@ const UI = {
     }
     const retro = $('#set-retro');
     retro.addEventListener('change', () => { Settings.pixel = retro.checked; saveSettings(); applyResolution(); });
-    const ptr = $('#set-pointers');
-    ptr.addEventListener('change', () => { Settings.pointers = ptr.checked; saveSettings(); });
+    for (const key of ['pointers', 'shake']) {
+      const el = $(`#set-${key}`);
+      el.addEventListener('change', () => { Settings[key] = el.checked; saveSettings(); });
+    }
+    const lefty = $('#set-lefty');
+    lefty.addEventListener('change', () => { Settings.lefty = lefty.checked; saveSettings(); Input.reset(); this.syncSettings(); });
     const sens = $('#set-sens');
-    sens.addEventListener('input', () => { Settings.sensitivity = parseFloat(sens.value); saveSettings(); $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)} %`; });
+    sens.addEventListener('input', () => { Settings.sensitivity = parseFloat(sens.value); saveSettings(); $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)}\u00a0%`; });
   },
   syncSettings() {
     $('#set-quality').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.q === Settings.quality));
+    $('#q-auto').hidden = !!Settings.qualityPicked;
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.l === (Settings.landscape || 'auto')));
     for (const key of ['music', 'sfx', 'vibrate', 'numbers', 'autoCam']) $(`#set-${key}`).checked = !!Settings[key];
     $('#set-retro').checked = Settings.pixel === true;
-    $('#set-pointers').checked = Settings.pointers !== false; // alte Spielstände: an
+    for (const key of ['pointers', 'shake']) $(`#set-${key}`).checked = Settings[key] !== false; // alte Spielstände: an
+    $('#set-lefty').checked = Settings.lefty === true;
+    document.body.classList.toggle('lefty', Settings.lefty === true);
     $('#set-sens').value = Settings.sensitivity;
-    $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)} %`;
+    $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)}\u00a0%`;
   },
 
   // ---------- HUD ----------
@@ -344,7 +431,7 @@ const UI = {
     this.hud.root.hidden = !on;
     document.querySelectorAll('.screen').forEach((s) => { s.hidden = true; });
     this.screen = null;
-    this.cache = {};
+    this.cache = {}; this.wlv.length = 0;
     if (on && G) this.hud.portrait.innerHTML = this.portraitImg(G.char.id);
     if (!on) { this.hud.boss.hidden = true; }
     this.updateRotateHint();
@@ -354,53 +441,81 @@ const UI = {
     this.cache[key] = value;
     fn(el, value);
   },
+  // Wird jedes Bild aufgerufen: Werte werden als Zahlen verglichen, Texte und DOM nur bei Änderungen
+  // gebaut bzw. geschrieben (keine Zeichenketten oder Hilfsfunktionen pro Bild).
+  wlv: [],
   updateHud(dt) {
-    const h = this.hud, p = G.player, s = G.stats;
-    this.set('xp', h.xpFill, Math.round((G.xp / G.xpNeed) * 400) / 4, (el, v) => { el.style.width = `${v}%`; });
-    this.set('lvl', h.lvl, G.level, (el, v) => {
-      el.textContent = v;
-      el.classList.remove('up'); void el.offsetWidth; el.classList.add('up');
-    });
+    const h = this.hud, p = G.player, s = G.stats, c = this.cache;
+    const xp = Math.round((G.xp / G.xpNeed) * 400);
+    if (c.xp !== xp) { c.xp = xp; h.xpFill.style.transform = `scaleX(${clamp(xp / 400, 0, 1)})`; }
+    if (c.lvl !== G.level) { c.lvl = G.level; h.lvl.textContent = G.level; this.replay(h.lvl, 'up'); }
     const max = Math.round(s.maxHp), hp = Math.min(max, Math.ceil(p.hp));
-    this.set('hp', h.hpFill, `${hp}/${max}`, (el) => {
-      const w = `${clamp(hp / max, 0, 1) * 100}%`;
-      el.style.width = w; h.hpLag.style.width = w;
+    if (c.hp !== hp || c.hpMax !== max) {
+      c.hp = hp; c.hpMax = max;
+      const t = `scaleX(${clamp(hp / max, 0, 1)})`;
+      h.hpFill.style.transform = t; h.hpLag.style.transform = t;
       h.hpText.textContent = `${hp} / ${max}`;
-      el.parentElement.classList.toggle('low', hp / max < 0.3);
-      h.root.classList.toggle('low', hp / max < 0.3); // pulsierender roter Rand
-    });
-    this.set('gold', h.gold, Math.floor(G.gold), (el, v) => { el.textContent = v; });
+      const low = hp / max < 0.3;
+      if (c.hpLow !== low) {
+        c.hpLow = low;
+        h.hpFill.parentElement.classList.toggle('low', low);
+        h.root.classList.toggle('low', low); // pulsierender roter Rand
+      }
+    }
+    const gold = Math.floor(G.gold);
+    if (c.gold !== gold) { c.gold = gold; h.gold.textContent = gold; }
     const now = performance.now();
     if (this.goldBumpT > 0 && now - this.goldBumpAt > 160) {
       this.goldBumpT = 0; this.goldBumpAt = now;
-      const c = h.gold.parentElement;
-      c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump');
+      this.replay(h.gold.parentElement, 'bump');
     }
-    this.set('kills', h.kills, G.kills, (el, v) => { el.textContent = fmtNum(v); });
-    this.set('rev', h.revive, G.revives, (el, v) => { el.hidden = !v; });
+    if (c.kills !== G.kills) { c.kills = G.kills; h.kills.textContent = fmtNum(G.kills); }
+    if (c.rev !== G.revives) { c.rev = G.revives; h.revive.hidden = !G.revives; }
     const left = CONFIG.ROUND_SECONDS - G.time;
     const final = left <= 0;
-    this.set('timer', h.timer, final ? `+${fmtTime(-left)}` : fmtTime(Math.ceil(left)), (el, v) => { el.textContent = v; el.classList.toggle('final', final); el.classList.toggle('soon', !final && left < 60); });
-    let sub;
-    if (final) sub = G.bosses.some((b) => b.def.final && b.alive) ? 'Endboss!' : '';
-    else {
-      const mb = CONFIG.MINI_BOSSES[G.miniIdx];
-      sub = mb && mb.t - G.time < 30 ? `Zwischenboss in ${Math.ceil(mb.t - G.time)} s` : G.nightmare ? 'Albtraum · bis zum Endboss' : 'bis zum Endboss';
+    // Schlüssel: angezeigte Sekunde und Farbstufe (gelb unter 60 s, rot in der Verlängerung)
+    const tk = final ? -1 - Math.floor(-left) : Math.ceil(left) * 2 + (left < 60 ? 1 : 0);
+    if (c.timer !== tk) {
+      c.timer = tk;
+      h.timer.textContent = final ? `+${fmtTime(-left)}` : fmtTime(Math.ceil(left));
+      h.timer.classList.toggle('final', final); h.timer.classList.toggle('soon', !final && left < 60);
     }
-    this.set('tsub', h.timerSub, sub, (el, v) => { el.textContent = v; });
-    const b = G.bossBar;
-    this.set('bossOn', h.boss, !!(b && b.alive), (el, v) => { el.hidden = !v; if (v) h.bossName.textContent = b.def.name; });
-    if (b && b.alive) this.set('bossHp', h.bossFill, Math.round((b.hp / b.maxHp) * 1000), (el, v) => { el.style.width = `${Math.max(0, v / 10)}%`; });
-    const cd = clamp(p.dashCd / DASH_CD, 0, 1);
-    this.set('dash', h.dash, Math.round(cd * 40), (el, v) => { el.style.setProperty('--cd', v / 40); el.classList.toggle('cooling', v > 0); });
-    for (const w of G.weapons) this.set(`w${w.slot}`, null, w.level, () => { const el = $(`#wslot-${w.slot} .wlvl`); if (el) el.textContent = w.level; });
+    // Unterzeile: ebenfalls über einen Zahlenschlüssel, der Text entsteht nur beim Wechsel
+    let sk;
+    const mb = final ? null : CONFIG.MINI_BOSSES[G.miniIdx];
+    if (final) {
+      let alive = false;
+      for (const b of G.bosses) if (b.def.final && b.alive) { alive = true; break; }
+      sk = alive ? -2 : -3;
+    } else if (mb && mb.t - G.time < 30) sk = 1000 + Math.ceil(mb.t - G.time); // Countdown zum Zwischenboss
+    else sk = G.nightmare ? -4 : -5;
+    if (c.tsub !== sk) {
+      c.tsub = sk;
+      h.timerSub.textContent = sk > 0 ? `Zwischenboss in ${sk - 1000} s` : sk === -2 ? 'Endboss!' : sk === -3 ? ''
+        : sk === -4 ? 'Albtraum · bis zum Endboss' : 'bis zum Endboss';
+    }
+    const b = G.bossBar, bossOn = !!(b && b.alive);
+    if (c.bossOn !== bossOn) { c.bossOn = bossOn; h.boss.hidden = !bossOn; if (bossOn) h.bossName.textContent = b.def.name; }
+    if (bossOn) {
+      const v = Math.round((b.hp / b.maxHp) * 1000);
+      if (c.bossHp !== v) { c.bossHp = v; h.bossFill.style.transform = `scaleX(${clamp(v / 1000, 0, 1)})`; }
+    }
+    const cd = Math.round(clamp(p.dashCd / DASH_CD, 0, 1) * 40);
+    if (c.dash !== cd) { c.dash = cd; h.dash.style.setProperty('--cd', cd / 40); h.dash.classList.toggle('cooling', cd > 0); }
+    const wl = this.wlv;
+    for (const w of G.weapons) {
+      if (wl[w.slot] === w.level) continue;
+      wl[w.slot] = w.level;
+      const el = $(`#wslot-${w.slot} .wlvl`); if (el) el.textContent = w.level;
+    }
     this.updateCombo(now);
     if (this.bannerT > 0) {
       this.bannerT -= dt;
-      if (this.bannerT <= 0) $('#banner').classList.remove('show');
+      if (this.bannerT <= 0) $('#banner').classList.remove('show', 'show2');
     }
+    if (App.state === 'playing') Guide.update(dt);
   },
-  // Rumms-Serie: Besiegte, die weniger als 2 s Spielzeit auseinanderliegen, zählen zusammen
+  // Arschtritt-Serie: Besiegte, die weniger als 2 s Spielzeit auseinanderliegen, zählen zusammen
   updateCombo(now) {
     const h = this.hud;
     if (!h.combo) { h.combo = $('#combo'); h.comboNum = $('#combo-num'); h.comboBar = $('#combo-bar'); }
@@ -414,22 +529,29 @@ const UI = {
       COMBO_STEPS.forEach((m, i) => {
         if (prev >= m || G.combo < m) return;
         // wichtigere Meldungen (Boss, Horde) nicht überdecken
-        if (this.bannerT <= 1 || /^RUMMS/.test($('#banner strong')?.textContent || '')) this.banner(`RUMMS-SERIE ×${m}!`, COMBO_TEXT[i], 1.8);
+        if (this.bannerT <= 1 || /^ARSCHTRITT/.test($('#banner strong')?.textContent || '')) this.banner(`ARSCHTRITT-SERIE ×${m}!`, COMBO_TEXT[i], 1.8);
         Sound.reveal(Math.min(4, i + 1)); vibrate(25);
       });
       if (G.combo >= 10 && now - this.comboBumpAt > 150) {
         this.comboBumpAt = now;
-        h.combo.classList.remove('bump'); void h.combo.offsetWidth; h.combo.classList.add('bump');
+        this.replay(h.combo, 'bump');
       }
     } else if (G.combo && G.time - G.comboT >= COMBO_GAP) G.combo = 0;
-    const show = G.combo >= 10 ? G.combo : 0;
-    this.set('combo', h.combo, show, (el, v) => {
-      el.hidden = !v;
-      if (!v) return;
-      h.comboNum.textContent = `×${fmtNum(v)}`;
-      el.dataset.tier = COMBO_STEPS.filter((m) => v >= m).length;
-    });
-    if (show) this.set('comboT', h.comboBar, Math.round(clamp(1 - (G.time - G.comboT) / COMBO_GAP, 0, 1) * 24), (el, v) => { el.style.transform = `scaleX(${v / 24})`; });
+    const show = G.combo >= 10 ? G.combo : 0, c = this.cache;
+    if (c.combo !== show) {
+      c.combo = show;
+      h.combo.hidden = !show;
+      if (show) {
+        h.comboNum.textContent = `×${fmtNum(show)}`;
+        let tier = 0;
+        for (const m of COMBO_STEPS) if (show >= m) tier++;
+        h.combo.dataset.tier = tier;
+      }
+    }
+    if (show) {
+      const v = Math.round(clamp(1 - (G.time - G.comboT) / COMBO_GAP, 0, 1) * 24);
+      if (c.comboT !== v) { c.comboT = v; h.comboBar.style.transform = `scaleX(${v / 24})`; }
+    }
   },
   comboBumpAt: 0,
   rebuildWeapons() {
@@ -444,21 +566,16 @@ const UI = {
       d.innerHTML = w ? `${Icons.weapon(w.id)}<b class="wlvl">${w.level}</b>` : '';
       el.appendChild(d);
     }
-    for (const k of Object.keys(this.cache)) if (k[0] === 'w') delete this.cache[k];
+    this.wlv.length = 0;
   },
   banner(title, sub, dur) {
     const b = $('#banner');
     b.innerHTML = `<strong>${esc(title)}</strong>${sub ? `<span>${esc(sub)}</span>` : ''}`;
-    b.classList.remove('show');
-    void b.offsetWidth;
-    b.classList.add('show');
+    this.replay(b, 'show');
     this.bannerT = dur;
   },
   hurtFlash() {
-    const v = $('#vignette');
-    v.classList.remove('hit');
-    void v.offsetWidth;
-    v.classList.add('hit');
+    this.replay($('#vignette'), 'hit');
   },
 
   // ---------- Kartenwahl ----------
@@ -608,7 +725,7 @@ const UI = {
       ? `${G.char.title} ${G.char.name} hat den Großen Rummser bezwungen.`
       : G.time >= CONFIG.ROUND_SECONDS ? 'So knapp! Der Endboss war zu stark.' : `Durchgehalten: ${fmtTime(G.time)} von ${fmtTime(CONFIG.ROUND_SECONDS)}`;
     $('#over-best').hidden = !G.newBest;
-    let rw = `<div class="reward stars">${Icons.misc('star')}<b>+${G.starsEarned}</b><span>Sterne${G.nightmare ? ` (Albtraum ×${numDe(NIGHTMARE.stars, NIGHTMARE.stars % 1 ? 1 : 0)})` : ''}</span></div>`;
+    let rw = `<div class="reward stars">${Icons.misc('star')}<b>+${G.starsEarned}</b><span>Sterne${G.diff.stars !== 1 ? ` (${esc(G.diff.label)} ×${G.diff.stars.toLocaleString('de-DE')})` : ''}</span></div>`;
     for (const a of G.newAch) {
       const extra = [`+${a.stars} Sterne`, a.hat ? `neuer Hut: ${HATS[a.hat].name}` : '', a.extra ? `${a.extra} freigeschaltet` : ''].filter(Boolean).join(' · ');
       rw += `<div class="reward ach">${Icons.misc('check')}<b>${esc(a.name)}</b><span>${esc(extra)}</span></div>`;
@@ -630,10 +747,10 @@ const UI = {
   },
 };
 
-// Rumms-Serie: Abstand in Sekunden Spielzeit und Meilensteine mit Jubel
+// Arschtritt-Serie: Abstand in Sekunden Spielzeit und Meilensteine mit Jubel
 const COMBO_GAP = 2;
 const COMBO_STEPS = [50, 100, 250, 500, 1000];
-const COMBO_TEXT = ['Gut gerummst!', 'Rumms auf Rumms!', 'Nicht zu bremsen!', 'Wahnsinn!', 'Legendär!'];
+const COMBO_TEXT = ['Das hat gesessen!', 'Tritt auf Tritt!', 'Nicht zu bremsen!', 'Wahnsinn!', 'Du bist der Arschhero!'];
 // Kartenarten, die die Vorher-nachher-Zeile kennen; alle anderen gelten als Sonderkarte
 const KNOWN_CARDS = ['newWeapon', 'weaponUp', 'tome', 'blessing', 'gold', 'heal'];
 const numDe = (v, d) => v.toFixed(d).replace('.', ',');

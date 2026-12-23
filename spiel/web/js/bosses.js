@@ -1,5 +1,36 @@
 'use strict';
-// Rumms! – Zwischenbosse (5:00, 10:00, 12:30) und der Endboss nach 15 Minuten.
+// Arschhero – Zwischenbosse (5:00, 10:00, 12:30) und der Endboss nach 15 Minuten.
+
+// Auftritt je Modell: fällt vom Himmel, steigt aus dem Boden oder erscheint in einer Rauchwolke
+const BOSS_INTRO = { slimeKing: 'drop', golemLord: 'rise', witch: 'poof', finalBoss: 'drop' };
+const BOSS_INTRO_T = { drop: 0.55, rise: 1.0, poof: 0.6 };
+// Schrittlänge (m pro Doppelschritt) und Federhärte der Drehung (schwere Bosse drehen träger)
+const BOSS_GAIT = { slimeKing: [3.4, 8], golemLord: [3.8, 7], witch: [3.2, 8], finalBoss: [4.4, 7.5] };
+// Angriffe, die mit Magie angekündigt werden (lila), sonst mit Kraft (rot-orange)
+const BOSS_MAGIC = { burst: 1, spiral: 1, homing: 1, puddles: 1, summon: 1, blink: 1 };
+const BOSS_WIND = 0.55; // so lange vor einem Angriff holt der Boss sichtbar aus (nur Darstellung)
+
+// Das Modell des nächsten Bosses schon während des Countdowns („Zwischenboss in … s“, beim Endboss
+// die letzten 30 s) bauen: Der Auftritt selbst muss dann weder Modell noch Umriss erzeugen.
+const BossPrep = { id: '', mesh: null, outline: false };
+function bossModel(id) {
+  const m = buildBossModel(BOSSES[id].model);
+  addOutline(m, 0.08, true);
+  return seeThrough(m); // steht er vor der Kamera, bleibt der Held trotzdem sichtbar
+}
+function bossPrepare() {
+  if (!G || G.state !== 'playing') return;
+  const mb = CONFIG.MINI_BOSSES[G.miniIdx];
+  const id = mb && mb.t - G.time < 30 ? mb.id : !G.finalSpawned && CONFIG.ROUND_SECONDS - G.time < 30 ? 'finalBoss' : '';
+  if (!id || !BOSSES[id] || (BossPrep.id === id && BossPrep.outline === !!GFX.outline)) return;
+  BossPrep.id = id; BossPrep.outline = !!GFX.outline; BossPrep.mesh = null;
+  try { BossPrep.mesh = bossModel(id); } catch (_) { /* dann eben beim Auftritt bauen */ }
+}
+function bossTakeModel(id) {
+  const m = BossPrep.id === id && BossPrep.outline === !!GFX.outline ? BossPrep.mesh : null;
+  BossPrep.id = ''; BossPrep.mesh = null;
+  return m || bossModel(id);
+}
 
 function spawnBoss(id) {
   const def = BOSSES[id], p = G.player;
@@ -10,20 +41,25 @@ function spawnBoss(id) {
     z = clamp(p.z + Math.cos(a) * 24, -CONFIG.MAP_HALF + 4, CONFIG.MAP_HALF - 4);
     if (Math.hypot(x - p.x, z - p.z) > 16) break;
   }
-  const mesh = buildBossModel(def.model);
-  addOutline(mesh, 0.08);
+  const mesh = bossTakeModel(id);
   W.scene.add(mesh);
-  const hp = def.hp * (G.nightmare ? NIGHTMARE.bossHp : 1);
+  const hp = def.hp * G.diff.bossHp;
   const b = {
     boss: true, id, def, x, z, y: groundHeight(x, z), r: def.r, h: def.h,
-    hp, maxHp: hp, speed: def.speed, dmg: def.dmg * enemyDmgScale(G.time / 60) * 0.7 * (G.nightmare ? NIGHTMARE.bossDmg : 1),
+    hp, maxHp: hp, speed: def.speed, dmg: def.dmg * enemyDmgScale(G.time / 60) * 0.7 * G.diff.bossDmg,
     mass: 999, alive: true, dying: false, deathT: 0,
     state: 'walk', stateT: 0, atkCd: 3, atkIdx: 0, rot: Math.atan2(p.x - x, p.z - z),
     flash: 0, slowT: 0, slow: 0, hitT: new Float32Array(4), lift: 0, enraged: false,
     mesh, sx: 0, sz: 0, tx: 0, tz: 0, cx: 0, cz: 0, waves: 0, phase: 0,
     px: x, pz: z, pvy: groundHeight(x, z), prot: 0, hitAt: -9, emitT: 0, circle: Math.random() < 0.5 ? -1 : 1,
+    // nur Darstellung: Blickrichtung (Feder), Schritt, Auftritt, Landung, Tod
+    vrot: 0, pvrot: 0, vrotV: 0, gait: 0, mv: 0, introT: 0, landAt: -9, deathFx: 0,
   };
-  b.prot = b.rot;
+  b.prot = b.vrot = b.pvrot = b.rot;
+  mesh.userData.parts.rig.rotation.order = 'YXZ';
+  mesh.position.set(x, b.y, z);
+  if (BOSS_INTRO[def.model] === 'poof') { smokeBurst(x, b.y + 2, z, 12, 0x6a4a8a, 2.4, 3); ringFx(x, z, 4, 0xc58bff, 0.5, 0.2); }
+  if (BOSS_INTRO[def.model] === 'rise') smokeBurst(x, b.y + 0.4, z, 10, 0x8a7a66, 2.2, 2.5);
   G.bosses.push(b);
   G.bossBar = b;
   Sound.boss();
@@ -50,14 +86,27 @@ function startBossAttack(b) {
 
 function updateBosses(dt) {
   const p = G.player;
+  bossPrepare();
   for (let i = G.bosses.length - 1; i >= 0; i--) {
     const b = G.bosses[i];
     if (b.dying) {
+      // Taumeln (0–0,5 s), Umfallen (bis 1,1 s), Aufprall, Versinken (bis 1,5 s) – Bild in renderBosses
       b.deathT += dt;
-      b.mesh.position.y = b.y - b.deathT * 3;
-      b.mesh.rotation.z = Math.sin(b.deathT * 20) * 0.1;
-      b.mesh.scale.setScalar(Math.max(0.01, 1 - b.deathT * 0.6));
+      b.px = b.x; b.pz = b.z; b.pvy = b.y + b.lift; b.pvrot = b.vrot;
       if (Math.random() < 0.5) spawnBurst(b.x + rand(-2, 2), b.y + rand(1, b.h), b.z + rand(-2, 2), 4, 0xffc93c, 6, 0.6);
+      if (b.deathT >= 0.5 && !(b.deathFx & 1)) {
+        b.deathFx |= 1;
+        smokeBurst(b.x, b.y + 0.5, b.z, 8, 0xd8c9a8, b.r * 0.8, 2);
+      }
+      if (b.deathT >= 1.1 && !(b.deathFx & 2)) {
+        b.deathFx |= 2;
+        const purple = b.def.model === 'witch';
+        smokeBurst(b.x, b.y + 1, b.z, 14, purple ? 0x6a4a8a : 0xb0a58f, b.r * 1.2, 3);
+        spawnBurst(b.x, b.y + 1.5, b.z, 30, purple ? 0xc58bff : 0xffc93c, 11, 0.7);
+        ringFx(b.x, b.z, b.r + 4, purple ? 0xc58bff : 0xffd27a, 0.5, 0.2);
+        Sound.stomp(); vibrate(80);
+        G.shake = Math.max(G.shake, 0.55);
+      }
       if (b.deathT > 1.5) { W.scene.remove(b.mesh); G.bosses.splice(i, 1); }
       continue;
     }
@@ -100,6 +149,7 @@ function updateBosses(dt) {
           spawnBurst(b.x, b.y + 0.3, b.z, 24, 0xb08a5a, 10, 0.8);
           Sound.stomp(); vibrate(60);
           G.shake = Math.max(G.shake, 0.5);
+          b.landAt = G.time;
           b.state = 'walk'; b.atkCd = rand(2.0, 3.0) * cdMul;
         }
         break;
@@ -234,53 +284,204 @@ function updateBosses(dt) {
       p.x += (ddx / dd) * push; p.z += (ddz / dd) * push;
     }
     b.phase += dt * (b.state === 'charge' && b.stateT > 0.85 ? 14 : 5);
+    bossVisualStep(b, dt);
   }
 }
 
-// Darstellung mit Zwischenwerten (flüssig auch bei 90/120 Hz)
-function renderBosses(a) {
-  for (const b of G.bosses) {
-    if (b.dying) continue;
-    const m = b.mesh, parts = m.userData.parts;
-    m.position.set(ilerp(b.px, b.x, a), ilerp(b.pvy, b.y + b.lift, a), ilerp(b.pz, b.z, a));
-    m.rotation.y = alerp(b.prot, b.rot, a);
-    const hk = Math.exp(-(G.time - b.hitAt) * 16) * 0.05;
-    if (b.def.model === 'slimeKing') {
-      const s = Math.sin(b.phase * 1.5);
-      m.scale.set(1 - s * 0.05 + hk, 1 + s * 0.08 + (b.state === 'slam' ? 0.15 : 0) - hk, 1 - s * 0.05 + hk);
-      for (const e of parts.eyes) e.scale.y = Math.sin(G.time * 0.7) > 0.985 ? 0.15 : 1;
-    } else if (b.def.model === 'witch') {
-      const casting = b.state !== 'walk' && b.state !== 'blink';
-      parts.armR.rotation.x = casting ? -1.25 + Math.sin(G.time * 12) * 0.08 : -0.3 - Math.sin(b.phase) * 0.2;
-      parts.armL.rotation.x = Math.sin(b.phase) * 0.3;
-      parts.armL.rotation.z = casting ? -0.7 : -0.15;
-      m.rotation.z = Math.sin(b.phase * 0.7) * 0.05;
-      let s = 1;
-      if (b.state === 'blink') { const t = b.stateT; s = Math.max(0.02, t < 0.45 ? 1 - t / 0.45 : Math.min(1, (t - 0.45) / 0.45)); }
-      m.scale.set((1 + hk) * s, (1 - hk) * s, (1 + hk) * s);
-      m.updateMatrixWorld();
-      parts.staff.localToWorld(_bv.set(0, 2.45, 0));
-      FX.glow.add(_bv.x, _bv.y, _bv.z, (casting ? 4.5 : 3) * s, 0.75, 0.45, 1, 0.75);
-      if (Math.random() < 0.35) spawnSpark(_bv.x + rand(-0.4, 0.4), _bv.y, _bv.z + rand(-0.4, 0.4), 0, rand(0.5, 1.5), 0, 0.6, 0.4, 0xc58bff, 0);
-    } else {
-      if (parts.armL) parts.armL.rotation.x = Math.sin(b.phase) * 0.4;
-      if (parts.armR) parts.armR.rotation.x = b.state === 'slam' ? -2.4 * Math.sin(Math.min(1, b.stateT) * Math.PI) : -Math.sin(b.phase) * 0.4;
-      m.rotation.z = Math.sin(b.phase) * 0.04;
-      m.scale.set(1 + hk, 1 - hk, 1 + hk);
+// Nur Darstellung: Schrittphase, Tempo, weiche Drehung (Feder), Auftritt
+function bossVisualStep(b, dt) {
+  const gt = BOSS_GAIT[b.def.model] || BOSS_GAIT.golemLord;
+  const mvd = b.state === 'slam' ? 0 : Math.hypot(b.x - b.px, b.z - b.pz);
+  b.gait += (mvd / gt[0]) * TAU;
+  if (b.gait > 628.3185) b.gait -= 628.3185;
+  b.mv += (Math.min(1.5, mvd / dt / Math.max(0.1, b.def.speed)) - b.mv) * Math.min(1, dt * 6);
+  b.pvrot = b.vrot;
+  const w = gt[1];
+  b.vrotV += (angleDiff(b.vrot, b.rot) * w * w - b.vrotV * 2 * w) * dt;
+  b.vrot += b.vrotV * dt;
+  if (b.vrot > Math.PI) b.vrot -= TAU; else if (b.vrot < -Math.PI) b.vrot += TAU;
+  // Auftritt: Landung bzw. Ende des Aufsteigens mit Staub und Rumms
+  const kind = BOSS_INTRO[b.def.model], T = BOSS_INTRO_T[kind];
+  if (b.introT < T) {
+    b.introT += dt;
+    if (kind === 'rise' && Math.random() < dt * 12) smokeBurst(b.x + rand(-1.5, 1.5), b.y + 0.3, b.z + rand(-1.5, 1.5), 1, 0x8a7a66, 1.4, 2);
+    if (b.introT >= T && kind !== 'poof') {
+      b.landAt = G.time;
+      smokeBurst(b.x, b.y + 0.4, b.z, 12, 0xd8c9a8, b.r * 1.1, 3);
+      spawnBurst(b.x, b.y + 0.4, b.z, 16, kind === 'rise' ? 0x8a8e97 : 0xb08a5a, 8, 0.6);
+      ringFx(b.x, b.z, b.r + 3.5, 0xffd27a, 0.45, 0.2);
+      Sound.stomp(); vibrate(60);
+      G.shake = Math.max(G.shake, 0.45);
     }
-    if (parts.glowPts) {
-      m.updateMatrixWorld();
-      for (const g of parts.glowPts) {
-        _bv.set(g[0], g[1], g[2]).applyMatrix4(m.matrixWorld);
-        if (b.def.model === 'witch') FX.glow.add(_bv.x, _bv.y, _bv.z, 1.2, 0.75, 1, 0.3, 0.8);
-        else FX.glow.add(_bv.x, _bv.y, _bv.z, 1.6, 1, 0.75, 0.2, 0.7);
+  }
+}
+
+// Darstellung mit Zwischenwerten (flüssig auch bei 90/120 Hz). Alles hier ist nur Bild:
+// Gang (Beine, Arme, Wippen), Atmen, Ausholen vor Angriffen, Angriffs-Posen, Auftritt und Tod.
+function bossJoint(o, rx, ry, rz) {
+  if (!o) return;
+  const r = o.userData.rest;
+  o.rotation.set(r[3] + rx, r[4] + ry, r[5] + rz);
+}
+function renderBosses(a) {
+  const t = G.time;
+  for (const b of G.bosses) {
+    const m = b.mesh, P = m.userData.parts, rig = P.rig, model = b.def.model;
+    m.position.set(ilerp(b.px, b.x, a), ilerp(b.pvy, b.y + b.lift, a), ilerp(b.pz, b.z, a));
+    m.rotation.y = alerp(b.pvrot, b.vrot, a);
+    const mv = b.dying ? 0 : Math.min(1, b.mv), ph = b.gait, slime = model === 'slimeKing', witch = model === 'witch';
+    let ry = 0, sx = 1, sy = 1, sz = 1, tilt = 0, roll = 0, spin = 0;
+    let aL = 0, aR = 0, aLz = 0, aRz = 0, lL = 0, lR = 0, hx = 0, hy = 0, glowK = 1;
+    // Atmen
+    const br = Math.sin(t * 2.2 + b.circle);
+    sy += br * 0.025; sx -= br * 0.012; sz -= br * 0.012;
+    // Gang: Beine schwingen gegenläufig, Arme dagegen, Körper wippt und watschelt
+    if (slime) {
+      // Schleimkönig hüpft: gestreckt in der Luft, platt bei der Landung
+      const s1 = Math.sin(ph);
+      ry += Math.max(0, s1) * 0.55 * mv;
+      sy += s1 * 0.1 * mv; sx -= s1 * 0.05 * mv; sz -= s1 * 0.05 * mv;
+    } else {
+      const s1 = Math.sin(ph);
+      lL = s1 * 0.5 * mv; lR = -s1 * 0.5 * mv;
+      aL = -s1 * 0.4 * mv; aR = s1 * 0.4 * mv;
+      ry += Math.abs(Math.cos(ph)) * 0.16 * mv;
+      roll += s1 * 0.045 * mv;
+      tilt += 0.07 * mv;
+      hx = Math.sin(ph * 2) * 0.04 * mv;
+    }
+    if (witch) { aL = Math.sin(b.phase) * 0.3; aR = -0.3 - Math.sin(b.phase) * 0.2; roll += Math.sin(b.phase * 0.7) * 0.05; }
+    // in Kurven hineinlegen
+    roll += clamp(-b.vrotV * 0.05, -0.16, 0.16);
+    // Treffer: kurz stauchen und zurückzucken
+    const hk = Math.exp(-(t - b.hitAt) * 16) * 0.05;
+    sx += hk; sy -= hk; sz += hk; tilt -= hk * 1.5;
+    // Landung (Sprung, Auftritt): kräftig stauchen und nachfedern
+    const ld = t - b.landAt;
+    if (ld >= 0 && ld < 0.8) {
+      const lk = Math.exp(-ld * 6) * Math.cos(ld * 16);
+      sy -= lk * 0.22; sx += lk * 0.12; sz += lk * 0.12;
+    }
+    // Ankündigung: kurz vor dem nächsten Angriff sichtbar ausholen
+    let wu = 0, next = '';
+    if (b.state === 'walk' && !b.dying) {
+      next = b.def.attacks[b.atkIdx % b.def.attacks.length];
+      wu = clamp(1 - b.atkCd / BOSS_WIND, 0, 1);
+      wu = wu * wu * (3 - 2 * wu);
+    }
+    if (wu > 0) {
+      if (next === 'slam') { sy -= 0.14 * wu; sx += 0.07 * wu; sz += 0.07 * wu; aL -= 2.5 * wu; aR -= 2.5 * wu; tilt -= 0.12 * wu; }
+      else if (next === 'charge') { tilt += 0.22 * wu; hx += 0.3 * wu; aL += 0.6 * wu; aR += 0.6 * wu; roll += Math.sin(t * 30) * 0.03 * wu; }
+      else if (next === 'rocks') { aR += 1.3 * wu; roll -= 0.08 * wu; spin -= 0.25 * wu; }
+      else if (next === 'summon') { aL -= 2.7 * wu; aR -= 2.7 * wu; sy += 0.05 * wu; glowK += wu; }
+      else if (next === 'blink') { spin += wu * wu * 2.5; sy += 0.06 * wu; }
+      else if (next === 'homing' || next === 'puddles') { aR -= 1.5 * wu; hx -= 0.1 * wu; glowK += wu; }
+      else { const pf = 0.08 * wu; sx += pf; sy += pf; sz += pf; aLz -= 0.9 * wu; aRz += 0.9 * wu; glowK += wu; }
+    }
+    // Angriffs-Posen
+    const st = b.stateT;
+    switch (b.dying ? '' : b.state) {
+      case 'slam': {
+        const k = Math.min(1, st), up = Math.sin(k * Math.PI);
+        sy += 0.14 * up; sx -= 0.06 * up; sz -= 0.06 * up;
+        aL = aR = -2.5 * up - 0.2; lL = lR = -0.45 * up; tilt = 0.12 * (k - 0.5);
+        break;
+      }
+      case 'charge':
+        if (st < 0.85) { tilt = 0.2; hx = 0.3; lL = Math.sin(t * 22) * 0.4; lR = -lL; aL = aR = 0.5; roll += Math.sin(t * 30) * 0.04; }
+        else { tilt = 0.34; hx = 0.2; aL = aR = 0.8; }
+        break;
+      case 'burst': {
+        const pk = b.waves > 0 ? Math.exp(-Math.max(0, st - (0.4 + (b.waves - 1) * 0.5)) * 9) : 0;
+        const pf = 0.06 + pk * 0.1;
+        sx += pf; sy += pf * 0.6; sz += pf; aLz = -0.9; aRz = 0.9; glowK += 1 + pk;
+        break;
+      }
+      case 'rocks':
+        // ausholen, werfen, zurückschwingen
+        if (st < 0.35) aR = 1.4 * (st / 0.35);
+        else { const u = st - 0.35; aR = u < 0.15 ? 1.4 - 3.0 * (u / 0.15) : -1.6 * Math.exp(-(u - 0.15) * 4); }
+        spin = st < 0.35 ? -0.25 * (st / 0.35) : -0.25 + 0.5 * Math.min(1, (st - 0.35) / 0.2);
+        break;
+      case 'summon': {
+        const up = Math.min(1, st / 0.3), pk = st > 0.5 ? Math.exp(-(st - 0.5) * 7) : 0;
+        aL = aR = -2.7 * up; sy += 0.06 * up + pk * 0.12; glowK += 1 + pk * 2;
+        break;
+      }
+      case 'spiral':
+        // Hexe dreht sich beim Zaubern im Kreis
+        spin = st > 0.3 && st < 2.3 ? (st - 0.3) * 5 * b.circle : 0;
+        aLz = -0.8; aRz = 0.8; aR = -1.2; glowK += 1;
+        break;
+      case 'homing': aR = -2.0 + (st > 0.5 ? Math.min(1, (st - 0.5) * 4) * 1.2 : 0); glowK += 1.5; break;
+      case 'puddles': aR = st < 0.4 ? -1.4 : -1.4 + Math.min(1, (st - 0.4) * 6) * 1.6; hx = 0.15; break;
+      case 'blink': {
+        const s = Math.max(0.02, st < 0.45 ? 1 - st / 0.45 : Math.min(1, (st - 0.45) / 0.45));
+        sx *= s; sy *= s; sz *= s; spin = (st < 0.45 ? st : 0.9 - st) * 14;
+        break;
       }
     }
+    // Auftritt
+    const kind = BOSS_INTRO[model], IT = BOSS_INTRO_T[kind];
+    if (b.introT < IT && !b.dying) {
+      const k = clamp((b.introT + a * SIM_DT) / IT, 0, 1);
+      if (kind === 'drop') { ry += 15 * (1 - k * k); sy += 0.2 * (1 - k); sx -= 0.08 * (1 - k); sz -= 0.08 * (1 - k); }
+      else if (kind === 'rise') { ry -= b.h * 1.1 * (1 - k) * (1 - k); roll += Math.sin(t * 40) * 0.05 * (1 - k); tilt -= 0.25 * (1 - k); }
+      else { const u = k - 1, s = Math.max(0.02, 1 + 2.7 * u * u * u + 1.7 * u * u); sx *= s; sy *= s; sz *= s; spin += (1 - k) * (1 - k) * 9; }
+    }
+    // Tod: taumeln, umfallen (bzw. zerfließen/zerwirbeln), aufschlagen, versinken
+    let blink = false;
+    if (b.dying) {
+      const d = b.deathT, k1 = Math.min(1, d / 0.5);
+      blink = d < 0.6 && Math.sin(d * 30) > 0.3;
+      roll += Math.sin(d * 38) * 0.1 * (1 - k1 * 0.6);
+      aL = -1.3 * Math.abs(Math.sin(d * 9)); aR = -1.3 * Math.abs(Math.cos(d * 9));
+      const u = clamp((d - 0.5) / 0.6, 0, 1), e = u * u;
+      if (slime) { sy *= 1 - 0.72 * e; sx *= 1 + 0.45 * e; sz *= 1 + 0.45 * e; }
+      else if (witch) { spin = e * 14; ry += e * 1.6; const s = 1 - 0.5 * e; sx *= s; sy *= s; sz *= s; }
+      else if (model === 'golemLord') { tilt = e * 1.45; lL = lR = -0.3 * e; }
+      else { tilt = -e * 1.4; aL = aR = -2.2 * e - 0.3; lL = lR = -0.5 * e; }
+      const v = clamp((d - 1.1) / 0.4, 0, 1);
+      ry -= v * v * 2.5;
+      const s2 = Math.max(0.02, 1 - v * 0.95);
+      sx *= s2; sy *= s2; sz *= s2;
+    }
+    rig.position.set(0, ry, 0);
+    rig.rotation.set(tilt, spin, roll);
+    rig.scale.set(sx, sy, sz);
+    bossJoint(P.armL, aL, 0, aLz); bossJoint(P.armR, aR, 0, aRz);
+    bossJoint(P.legL, lL, 0, 0); bossJoint(P.legR, lR, 0, 0);
+    bossJoint(P.head, hx, hy, 0);
+    if (P.crown) bossJoint(P.crown, -tilt * 0.4 + Math.sin(t * 3.1) * 0.04, 0, -roll * 0.8);
+    if (P.hem) bossJoint(P.hem, -0.12 * mv + Math.sin(t * 2.1) * 0.05, 0, Math.sin(t * 1.7) * 0.06);
+    if (P.eyes) for (const e of P.eyes) e.scale.y = b.dying ? 0.3 : Math.sin(t * 0.7) > 0.985 ? 0.15 : 1;
+    m.updateMatrixWorld();
+    const alive = !b.dying;
+    if (witch && alive) {
+      P.staff.localToWorld(_bv.set(0, 2.45, 0));
+      const casting = b.state !== 'walk' && b.state !== 'blink';
+      FX.glow.add(_bv.x, _bv.y, _bv.z, (casting ? 4.5 : 3) * Math.min(1.6, sx) * (0.8 + glowK * 0.2), 0.75, 0.45, 1, 0.75);
+      if (Math.random() < 0.35) spawnSpark(_bv.x + rand(-0.4, 0.4), _bv.y, _bv.z + rand(-0.4, 0.4), 0, rand(0.5, 1.5), 0, 0.6, 0.4, 0xc58bff, 0);
+    }
+    if (P.glowPts && alive) {
+      const at = P.glowAt || m;
+      for (const g of P.glowPts) {
+        _bv.set(g[0], g[1], g[2]).applyMatrix4(at.matrixWorld);
+        if (witch) FX.glow.add(_bv.x, _bv.y, _bv.z, 1.2 * glowK, 0.75, 1, 0.3, 0.8);
+        else FX.glow.add(_bv.x, _bv.y, _bv.z, 1.6 * glowK, 1, 0.75, 0.2, 0.7);
+      }
+    }
+    // Leuchten: Treffer weiß, Ansturm rot, Ankündigung pulsierend (Kraft rot-orange, Magie lila), Tod blinkt
+    const pulse = wu * (0.6 + 0.4 * Math.sin(t * 18)) * 0.4, magic = BOSS_MAGIC[next];
     for (const mt of m.userData.mats) {
       if (!mt.userData.baseEmissive) mt.userData.baseEmissive = mt.emissive.clone();
       if (b.flash > 0) mt.emissive.setRGB(0.35, 0.35, 0.35);
+      else if (blink) mt.emissive.setRGB(0.3, 0.27, 0.22);
       else if (b.state === 'charge' && b.stateT < 0.85) mt.emissive.setRGB(0.7, 0.05, 0.05);
-      else mt.emissive.copy(mt.userData.baseEmissive);
+      else {
+        mt.emissive.copy(mt.userData.baseEmissive);
+        if (pulse > 0) { mt.emissive.r += pulse * (magic ? 0.6 : 1); mt.emissive.g += pulse * (magic ? 0.2 : 0.3); mt.emissive.b += pulse * (magic ? 1 : 0.05); }
+      }
     }
   }
 }

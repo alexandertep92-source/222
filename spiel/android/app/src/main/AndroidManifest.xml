@@ -4,11 +4,12 @@
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
-        android:label="Rumms!"
+        android:label="Arschhero"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/RummsTheme"
         android:hardwareAccelerated="true"
+        android:appCategory="game"
         android:allowBackup="true">
         <activity
             android:name=".MainActivity"
