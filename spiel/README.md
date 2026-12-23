@@ -54,11 +54,11 @@ anderer Helden gibt es nicht.
 
 | Held | Waffen | Passiv |
 |---|---|---|
-| **Ritter Bruno** (leicht) | Schwert, Heiliger Kreis, Schildwurf, Lanzenstoß, Himmelshämmer | +35 Max-LP, +8 % Rüstung |
-| **Jägerin Lyra** (mittel) | Langbogen, Pfeilregen, Wurfmesser, Falke, Dornenranken | +10 % Krit-Chance, +15 % Projektiltempo |
-| **Magier Zappo** (schwer) | Blitzstab, Feuerball, Meteor, Schwarzes Loch, Arkanstrahl | +20 % Erfahrung, +10 % Fläche |
-| **Ninja Kenji** (mittel) | Shuriken, Kunai, Drachenklinge, Rauchbombe, Kettensichel | Doppelsprung, +15 % Tempo, +8 % Ausweichen |
-| **Zwerg Grumbel** (leicht) | Bomben, Erdbeben, Minen, Kanonenturm, Spitzhacken | +15 % Fläche, +0,6 LP/s Regeneration |
+| **Ritter Bruno** (für Einsteiger) | Schwert, Heiliger Kreis, Schildwurf, Lanzenstoß, Himmelshämmer | +35 Max-LP, +8 % Rüstung |
+| **Jägerin Lyra** (für Geübte) | Langbogen, Pfeilregen, Wurfmesser, Falke, Dornenranken | +10 % Krit-Chance, +15 % Projektiltempo |
+| **Magier Zappo** (für Profis) | Blitzstab, Feuerball, Meteor, Schwarzes Loch, Arkanstrahl | +20 % Erfahrung, +10 % Fläche |
+| **Ninja Kenji** (für Geübte) | Shuriken, Kunai, Drachenklinge, Rauchbombe, Kettensichel | Doppelsprung, +15 % Tempo, +8 % Ausweichen |
+| **Zwerg Grumbel** (für Einsteiger) | Bomben, Erdbeben, Minen, Kanonenturm, Spitzhacken | +15 % Fläche, +0,6 LP/s Regeneration |
 
 Die neuen Waffen im Überblick:
 
@@ -118,31 +118,48 @@ Spezialeffekt:
 ## Gegner
 
 20 Gegnertypen. Die Mischung ändert sich im Lauf der Runde gleitend: Neue Arten
-kommen dazu, Schleime verschwinden nach und nach. Taucht ein Gegner mit
-besonderer Fähigkeit zum ersten Mal auf, erscheint ein kurzer Hinweis.
+kommen dazu, Schleime verschwinden nach und nach. Taucht in einer Runde ein
+Gegner mit besonderer Fähigkeit zum ersten Mal auf, stellt ihn eine kleine Karte
+mit Bild kurz vor. Jede Art, der du begegnet bist, steht danach im **Gegnerbuch**.
 
 | Gegner | ab | Besonderheit |
 |---|---|---|
 | Schleim | 0:00 | langsam, kommt in Massen |
 | Knochenkerl | 0:15 | der Standard-Gegner |
-| Irrlicht | 1:20 | fliegt in Schwärmen von 5–7 in Schlangenlinien |
+| Irrlicht | 1:10 | fliegt in Schwärmen von 5–7 in Schlangenlinien |
 | Fledermaus | 1:50 | schnell, fliegt |
-| Riesenspinne | 2:10 | springt dich aus einigen Metern Entfernung an |
-| Knallpilz | 2:40 | zündet neben dir seine Lunte – weg da! Abgeschossen explodiert er zwischen seinen Freunden |
+| Riesenspinne | 2:20 | springt dich aus einigen Metern Entfernung an |
 | Mimik | 2:40 | selten; sieht aus wie eine Truhe und beißt, wenn du ihr zu nahe kommst – lässt viel Gold fallen |
-| Spucker | 3:30 | hält Abstand und spuckt Kugeln |
-| Riesenschleim | 3:30 | zerfällt in drei kleine Schleime |
-| Kobold | 3:50 | teleportiert sich plötzlich direkt neben dich |
-| Keiler | 4:30 | scharrt (rotes Blinken, „!“) und stürmt dann geradeaus los – zur Seite ausweichen |
-| Stacheligel | 5:00 | schießt Stacheln in alle Richtungen – drüberspringen |
-| Steinklotz | 5:40 | sehr zäh |
-| Frostwicht | 5:40 | Eiskugeln verlangsamen dich |
-| Lavaschleim | 6:20 | hinterlässt brennende Pfützen |
-| Goblin-Schamane | 7:00 | heilt alle Gegner um sich herum – zuerst erledigen |
-| Geist | 8:10 | fliegt durch Hindernisse |
-| Felsentroll | 8:40 | wirft Felsbrocken mit Warnkreis |
-| Schildträger | 9:30 | blockt Treffer von vorn; Flächenschaden von oben (Meteor, Pfeilregen, Ranken …) trifft voll |
-| Schattenritter | 11:00 | stark und schnell |
+| Knallpilz | 3:00 | zündet neben dir seine Lunte – weg da! Abgeschossen explodiert er zwischen seinen Freunden |
+| Spucker | 3:35 | hält Abstand und spuckt Kugeln |
+| Riesenschleim | 4:10 | zerfällt in drei kleine Schleime |
+| Kobold | 4:50 | teleportiert sich plötzlich direkt neben dich |
+| Keiler | 5:35 | scharrt (rotes Blinken, „!“) und stürmt dann geradeaus los – zur Seite ausweichen |
+| Stacheligel | 6:20 | schießt Stacheln in alle Richtungen – drüberspringen |
+| Steinklotz | 7:05 | sehr zäh |
+| Frostwicht | 7:45 | Eiskugeln verlangsamen dich |
+| Lavaschleim | 8:25 | hinterlässt brennende Pfützen |
+| Goblin-Schamane | 9:05 | heilt alle Gegner um sich herum – zuerst erledigen |
+| Geist | 9:45 | fliegt durch Hindernisse |
+| Felsentroll | 10:30 | wirft Felsbrocken mit Warnkreis |
+| Schildträger | 11:20 | blockt Treffer von vorn; Flächenschaden von oben (Meteor, Pfeilregen, Ranken …) trifft voll |
+| Schattenritter | 12:15 | stark und schnell |
+
+## Schwierigkeit
+
+In der Heldenauswahl stehen drei Stufen, die Wahl bleibt gespeichert:
+
+| Stufe | Gegner | Bosse | Sterne |
+|---|---|---|---|
+| **Leicht** | 25 % weniger LP, 35 % weniger Schaden, etwas kleinere Horden | 30 % weniger LP, 35 % weniger Schaden | × 0,7 |
+| **Normal** | so ist das Spiel gedacht | | × 1 |
+| **Albtraum** (nach dem ersten Sieg) | gut doppelte LP, 50 % mehr Schaden, größere Horden, fast doppelt so viele Elite-Gegner | 80 % mehr LP, 35 % mehr Schaden | × 2 |
+
+Die Tagesaufgabe läuft immer auf *Normal*.
+
+**Einstieg:** In den ersten Runden erklären kleine Hinweise unter der Uhr die
+Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
+(Laufen, Kristalle, Kamera, Sprint, Sprung, Truhe, Schrein, Elite, Boss).
 
 ## Ablauf einer Runde
 
@@ -155,9 +172,12 @@ besonderer Fähigkeit zum ersten Mal auf, erscheint ein kurzer Hinweis.
   40 mehr, später in der Runde etwas teurer). Warten mehrere Stufenaufstiege,
   steht das im Titel („Stufe 23! (noch 2)“).
 - **Gold:** Jeder besiegte Gegner zerplatzt in einer kleinen Münzfontäne und gibt
-  mindestens 1 Gold, zähe Gegner mehr, Bosse und Mimiks besonders viel. Gold öffnet Truhen (jede weitere wird teurer, geöffnete
-  Truhen tauchen an anderer Stelle neu auf). Lila Truhen von Elite-Gegnern und
-  Bossen sind gratis.
+  mindestens 1 Gold, zähe Gegner mehr, Bosse und Mimiks besonders viel. Gold
+  öffnet Truhen (jede weitere wird teurer, geöffnete Truhen tauchen an anderer
+  Stelle neu auf). Lila Truhen von Elite-Gegnern und Bossen sind gratis.
+- **Elite-Gegner** kommen ab Minute 2 einzeln in festen Abständen: größer, zäher
+  und mit einer Gratistruhe als Belohnung.
+- **Essen** lassen Gegner selten fallen – öfter, wenn es dir schlecht geht.
 - **Truhen** zeigen beim Öffnen Lichtstrahlen in der Farbe der seltensten Karte.
 - **Physik:** Besiegte Gegner fliegen im hohen Bogen davon und kegeln andere um,
   eingequetschte Gegner klettern übereinander.
@@ -203,7 +223,7 @@ besonderer Fähigkeit zum ersten Mal auf, erscheint ein kurzer Hinweis.
   Angriffstempo, Gegner mit 30 % mehr LP). Wer mindestens 5 Minuten
   durchhält, hat sie geschafft (✓ im Titelbild): einmal am Tag +20 Sterne,
   +40 für den Sieg und ein Serienbonus von +5 Sternen pro Tag in Folge
-  (höchstens +25). Die Tagesaufgabe läuft nie im Albtraum-Modus.
+  (höchstens +25).
 - **Heldenränge:** Jeder Held sammelt **Ruhm** – so viele Punkte, wie er in
   seinen Runden Sterne verdient. Bei 25, 70, 150 und 300 Ruhm steigt er auf
   Rang 2 bis 5 und behält dauerhaft einen Bonus: Rang 2 +5 % Schaden, Rang 3
@@ -216,10 +236,10 @@ besonderer Fähigkeit zum ersten Mal auf, erscheint ein kurzer Hinweis.
   Teufelshörner), den du in der Heldenauswahl über **Hut** aufsetzt. Nur Sterne
   gibt es für *Tagwerk* (eine Tagesaufgabe schaffen),
   *Dranbleiber* (5 Tage in Folge) und *Meisterheld* (ein Held auf Rang 5).
-- **Albtraum-Modus:** nach dem ersten Sieg in der Heldenauswahl einschaltbar.
-  Gegner haben 75 % mehr LP und treffen härter (auch mit Kugeln, Stacheln,
-  Felsen und Feuer), es kommen mehr und öfter Elite-Gegner – dafür gibt es
-  doppelt so viele Sterne.
+- **Gegnerbuch** (Titelbild, *Erfolge*): Bild, Eigenart und Zahl der Besiegten
+  für alle 20 Gegner und 4 Bosse. Wen du noch nicht getroffen hast, siehst du nur
+  als Schatten.
+- **Albtraum:** die dritte Schwierigkeitsstufe, frei nach dem ersten Sieg.
 
 Fortschritt, Rekorde und Einstellungen werden im Browser bzw. in der App
 gespeichert.
@@ -248,6 +268,7 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/game.js` | Rundenablauf, Eingabe, Kamera, Gegnerwellen, Kartenwahl, Hauptschleife |
 | `web/js/icons.js` | Eigene Symbole (SVG) für Waffen, Bücher und Knöpfe |
 | `web/js/ui.js` | Menüs, HUD und Dialoge |
+| `web/js/guide.js` | Hinweise beim Einstieg, Vorstellung neuer Gegner, Gegnerbuch |
 | `web/js/meta.js` | Tagesaufgabe (Regeln, Serie, Belohnungen) und Heldenränge |
 | `android/` | Android-Hülle (WebView), baut `Rumms.apk` |
 

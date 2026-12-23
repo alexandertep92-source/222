@@ -468,7 +468,7 @@ function hurtPlayer(amount, src) {
     return;
   }
   const dmg = amount * (1 - G.stats.armor);
-  p.hp -= dmg; p.iframes = 0.6; p.flash = 0.15; p.hitN++;
+  p.hp -= dmg; p.iframes = CONFIG.HIT_PAUSE; p.flash = 0.15; p.hitN++;
   G.damageTaken += dmg;
   if (src) G.hurtBy[src] = (G.hurtBy[src] || 0) + dmg;
   G.shake = Math.min(1, G.shake + 0.35);
@@ -542,8 +542,7 @@ const Enemies = {
     const m = G.time / 60;
     const e = this.pool.pop() || { hitT: new Float32Array(4) };
     const elite = !!opts.elite;
-    const nm = G.nightmare;
-    const hpMul = enemyHpScale(m) * (elite ? 5 : 1) * (opts.hpMul || 1) * (nm ? NIGHTMARE.hp : 1);
+    const hpMul = enemyHpScale(m) * (elite ? 5 : 1) * (opts.hpMul || 1) * G.diff.hp;
     const y = groundHeight(x, z) + (def.fly || 0);
     Object.assign(e, {
       type: typeId, def, x, z, y, px: x, pz: z, py: y, prot: 0,
@@ -551,7 +550,7 @@ const Enemies = {
       hp: def.hp * hpMul, maxHp: def.hp * hpMul,
       r: def.r * (elite ? 1.5 : 1), h: def.h * (elite ? 1.5 : 1), scale: elite ? 1.5 : 1,
       speed: def.speed * (1 + Math.min(m, 15) * 0.012) * (elite ? 0.9 : 1) * rand(0.92, 1.08),
-      dmg: def.dmg * enemyDmgScale(m) * (elite ? 1.5 : 1) * (nm ? NIGHTMARE.dmg : 1),
+      dmg: def.dmg * enemyDmgScale(m) * (elite ? 1.5 : 1) * G.diff.dmg,
       xp: def.xp * (1 + m * 0.05) * (elite ? 6 : 1),
       mass: def.mass * (elite ? 3 : 1),
       elite, boss: false, alive: true, dying: false, dyingT: 0, dead: false,
@@ -648,7 +647,7 @@ const Enemies = {
       const tr = def.trail;
       if (tr && e.spawnT <= 0) {
         e.trailT -= dt;
-        if (e.trailT <= 0) { e.trailT = tr.every; addFire(e.x, e.z, tr.r * e.scale, tr.life, tr.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1)); }
+        if (e.trailT <= 0) { e.trailT = tr.every; addFire(e.x, e.z, tr.r * e.scale, tr.life, tr.dmg * enemyDmgScale(t / 60) * G.diff.dmg); }
       }
       // Mimik: schläft als Truhe, bis man ihr zu nahe kommt oder sie trifft
       if (def.mimic && !e.awake) {
@@ -673,9 +672,9 @@ const Enemies = {
         }
         if (rg) {
           e.shootT -= dt;
-          if (e.shootT <= 0 && d < rg.range) {
+          if (e.shootT <= 0 && d < rg.range && mayShoot(e, 1)) {
             e.shootT = rg.cd * rand(0.85, 1.15);
-            fireEnemyOrb(e.x, e.y + 1.1, e.z, dx / d, dz / d, rg.speed, rg.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1), rg.color, rg.slow, rg.slowT);
+            fireEnemyOrb(e.x, e.y + 1.1, e.z, dx / d, dz / d, rg.speed, rg.dmg * enemyDmgScale(t / 60) * G.diff.dmg, rg.color, rg.slow, rg.slowT);
             e.hitAt = t - 0.05;
           }
         }
@@ -731,9 +730,9 @@ const Enemies = {
         const sk = def.spikes;
         if (sk) {
           e.shootT -= dt;
-          if (e.shootT <= 0 && d < sk.range && e.spawnT <= 0) {
+          if (e.shootT <= 0 && d < sk.range && e.spawnT <= 0 && mayShoot(e, 2)) {
             e.shootT = sk.cd * rand(0.85, 1.15);
-            const off = Math.random() * TAU, dm = sk.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1);
+            const off = Math.random() * TAU, dm = sk.dmg * enemyDmgScale(t / 60) * G.diff.dmg;
             for (let k = 0; k < sk.n; k++) {
               const a = off + (k / sk.n) * TAU;
               const o = fireEnemyOrb(e.x + Math.sin(a) * e.r, e.y + 0.5, e.z + Math.cos(a) * e.r, Math.sin(a), Math.cos(a), sk.speed, dm, 0xe8d29a);
@@ -746,9 +745,9 @@ const Enemies = {
         const lb = def.lob;
         if (lb) {
           e.shootT -= dt;
-          if (e.shootT <= 0 && d < lb.range && d > lb.min && e.spawnT <= 0) {
+          if (e.shootT <= 0 && d < lb.range && d > lb.min && e.spawnT <= 0 && mayShoot(e, 1.5)) {
             e.shootT = lb.cd * rand(0.85, 1.2);
-            addRock(e.x, e.z, p.x + p.vx * 0.5, p.z + p.vz * 0.5, lb.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1), 1.8, 'troll');
+            addRock(e.x, e.z, p.x + p.vx * 0.5, p.z + p.vz * 0.5, lb.dmg * enemyDmgScale(t / 60) * G.diff.dmg, 1.8, 'troll');
             e.hitAt = t - 0.05;
           }
         }
@@ -1021,14 +1020,19 @@ function killEnemy(e, w, dx, dz) {
   if (e.def.gold) gold += e.def.gold * (1 + m * 0.12);
   else if (Math.random() < 0.15 || e.elite) gold += e.elite ? 30 + m * 2 : (1 + Math.floor(m / 2)) * (e.def.xp >= 4 ? 2 : 1);
   dropCoins(e.x, e.z, gold);
-  if (Math.random() < 0.012) dropItem(e.x, e.z, 'food');
+  // Essen: Wer angeschlagen ist, findet eher etwas – im Massengetümmel aber nicht am laufenden Band
+  const F = CONFIG.FOOD, hp = G.player.hp / G.stats.maxHp;
+  if (G.time >= G.nextFood && Math.random() < F.base + F.hurt * Math.max(0, F.below - hp)) {
+    dropItem(e.x, e.z, 'food');
+    G.nextFood = G.time + F.pause + F.pausePerMin * m;
+  }
   else if (Math.random() < 0.0035) dropItem(e.x, e.z, 'magnet');
   if (e.elite) spawnChest(e.x, e.z, true);
 }
 
 function bomberBlast(e) {
   const fu = e.def.fuse, r = fu.r * e.scale, p = G.player, gy = groundHeight(e.x, e.z);
-  if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60) * (G.nightmare ? NIGHTMARE.dmg : 1), 'bomber');
+  if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60) * G.diff.dmg, 'bomber');
   e.alive = false; e.dead = true;
   if (e.warn) { e.warn.done = true; e.warn = null; }
   ringFx(e.x, e.z, r, 0xff5a3a, 0.35);
@@ -1055,6 +1059,13 @@ function shamanHeal(e, hl) {
 }
 
 // ---------- Gegner-Geschosse und Gefahren ----------
+// Fernkampf im Takt: Egal wie viele Schützen da sind, es fliegt nur so viel, wie man noch ausweichen
+// kann. Schussmarken (G.shotTok) wachsen nach, jeder Schuss kostet welche; ohne Marke wartet der Schütze.
+function mayShoot(e, cost) {
+  if (G.shotTok >= cost) { G.shotTok -= cost; return true; }
+  e.shootT = rand(0.3, 0.9);
+  return false;
+}
 const EnemyShots = { list: [], inst: null, waves: [], rocks: [], blasts: [], pools: [], fires: [] };
 // Eine gemeinsame Farbe pro Kugelfarbe (wird nur gelesen) statt einer neuen pro Schuss
 const _orbColors = {};

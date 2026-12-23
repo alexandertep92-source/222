@@ -43,11 +43,13 @@
         <div id="boss-name" class="boss-name"></div>
         <div class="boss-hp"><div id="boss-fill"></div></div>
       </div>
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
     </div>
     <div id="combo" class="combo" hidden><b id="combo-num">×10</b><span>Rumms-Serie</span><i><i id="combo-bar"></i></i></div>
     <button id="btn-pause" class="hud-btn" aria-label="Pause"><span></span><span></span></button>
     <button id="btn-dash" class="act dash" aria-label="Sprint">Sprint</button>
     <button id="btn-jump" class="act jump" aria-label="Springen">Sprung</button>
+    <div id="ghost-touch" aria-hidden="true"><i></i></div>
   </div>
 
   <div id="banner" role="status" aria-live="polite"></div>
@@ -171,9 +173,17 @@
   <!-- Erfolge -->
   <div id="modal-ach" class="modal" hidden>
     <div class="panel wide">
-      <div class="panel-head"><h2>Erfolge</h2><span id="ach-count" class="count-badge big"></span></div>
-      <p class="muted">Jeder Erfolg bringt Sterne, die meisten auch einen Hut, den du in der Heldenauswahl aufsetzen kannst.</p>
-      <div id="ach-list" class="ach-list"></div>
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="tab-ach" aria-controls="pane-ach">Erfolge <span id="ach-count" class="count-badge"></span></button>
+        <button type="button" role="tab" id="tab-foes" aria-controls="pane-foes">Gegnerbuch <span id="foe-count" class="count-badge"></span></button>
+      </div>
+      <div id="pane-ach" role="tabpanel" aria-labelledby="tab-ach">
+        <p class="muted">Jeder Erfolg bringt Sterne, die meisten auch einen Hut, den du in der Heldenauswahl aufsetzen kannst.</p>
+        <div id="ach-list" class="ach-list"></div>
+      </div>
+      <div id="pane-foes" role="tabpanel" aria-labelledby="tab-foes" hidden>
+        <div id="foe-list" class="foe-list"></div>
+      </div>
       <div class="panel-foot"><button class="btn" data-close="ach">Fertig</button></div>
     </div>
   </div>
@@ -262,6 +272,7 @@
 <script src="js/game.js"></script>
 <script src="js/icons.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/guide.js"></script>
 <script src="js/meta.js"></script>
 <script>
   // Ablauf beim Start: Schriften (höchstens 1,5 s) und 3D-Figuren (höchstens 15 s) laden, dann die Welt

@@ -25,3 +25,6 @@ node build-assets.mjs <Ordner>        # -> web/assets/*.js
   Jedes Paket ist eine `.js`-Datei mit eingebettetem GLB (Base64). So lädt die Android-App
   die Modelle über `<script>`-Tags auch von `file:///android_asset/`. Alle KayKit-Figuren
   teilen ein Skelett; die Animationen stehen deshalb nur einmal je Gruppe in `anim_*.js`.
+- **`render-foes.mjs`** zeichnet mit dem Spiel selbst die Bilder für das Gegnerbuch
+  (`web/assets/foes.webp`). Nach Änderungen an den Gegnermodellen neu aufrufen; braucht
+  Playwright mit Chromium.

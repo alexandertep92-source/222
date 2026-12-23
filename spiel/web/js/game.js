@@ -145,10 +145,15 @@ function metaBonus() {
   return b;
 }
 function nightmareUnlocked() { return !!Profile.ach.firstWin; }
+// Gewählte Schwierigkeit. Albtraum erst nach dem ersten Sieg; ältere Spielstände kennen nur nightmare: true/false.
+function difficultyId() {
+  const id = Profile.level || (Profile.nightmare ? 'nightmare' : 'normal');
+  return !DIFFICULTY[id] || (id === 'nightmare' && !nightmareUnlocked()) ? 'normal' : id;
+}
 
 // daily: { key, mutators } bei der Tagesaufgabe (meta.js), sonst leer
 function newRunState(charDef, daily) {
-  const mut = {};
+  const mut = {}, level = daily ? 'normal' : difficultyId(); // Tagesaufgabe: für alle gleich schwer
   if (daily) for (const id of daily.mutators) mut[id] = true;
   return {
     state: 'playing', char: charDef, time: 0, timeScale: 1,
@@ -156,9 +161,9 @@ function newRunState(charDef, daily) {
     player: null, weapons: [], tomes: {}, enemies: [], bosses: [], chests: [], shrines: [],
     level: 1, xp: 0, xpNeed: xpForLevel(1), pendingLevels: 0, rerolls: CONFIG.REROLLS,
     gold: 0, goldEarned: 0, kills: 0, totalDamage: 0, damageTaken: 0, hurtBy: {}, seen: {}, killsBy: {}, bossIds: [], revives: 0,
-    meta: metaBonus(), nightmare: !daily && !!Profile.nightmare && nightmareUnlocked(), starsEarned: 0, newAch: [], chestsOpened: 0, bossesKilled: 0,
+    meta: metaBonus(), diff: DIFFICULTY[level], nightmare: level === 'nightmare', starsEarned: 0, newAch: [], chestsOpened: 0, bossesKilled: 0,
     daily: daily || null, mut, rank: heroRank(charDef.id), rankBonus: rankBonus(charDef.id), extraRewards: [], dailyStars: 0,
-    spawnAcc: 0, nextHorde: mut.hordes ? 60 : 75, miniIdx: 0, finalSpawned: false, relocateT: 0, alive: 0,
+    spawnAcc: 0, nextHorde: mut.hordes ? 60 : 75, miniIdx: 0, finalSpawned: false, relocateT: 0, alive: 0, nextElite: CONFIG.ELITE_FROM, nextFood: 0, shotTok: 0,
     camYaw: 0, camYawT: 0, camPitch: 0.5, camPitchT: 0.5, camT: new THREE.Vector3(), camTouched: 0, shake: 0, camKick: 0, camFov: 60,
     look: new THREE.Vector2(),
     bossBar: null, choice: null, endT: 0, victory: false, god: false,
@@ -170,7 +175,7 @@ function recalcStats() {
   const mu = G.mut, rb = G.rankBonus; // Regeländerungen der Tagesaufgabe, Boni des Heldenrangs
   G.stats = {
     maxHp: (c.maxHp + m.maxHp + mb.maxHp) * (mu.glass ? 0.6 : 1),
-    regen: (c.regen || 0) + m.regen + mb.regen,
+    regen: CONFIG.BASE_REGEN + (c.regen || 0) + m.regen + mb.regen,
     armor: Math.min(0.7, (c.armor || 0) + m.armor + mb.armor),
     evasion: Math.min(0.6, (c.evasion || 0) + m.evasion),
     speed: c.speed * (1 + m.speed + mb.speed) * (mu.tailwind ? 1.25 : 1),
@@ -252,9 +257,10 @@ function startRun(charId, daily) {
   Sound.init();
   Music.intensity = 0; Music.start();
   UI.showHud(true);
+  Guide.start();
   UI.rebuildWeapons();
   if (daily) UI.banner('Tagesaufgabe', daily.mutators.map((id) => MUTATORS[id].name).join(' · '), 3);
-  else UI.banner(`${charDef.title} ${charDef.name}`, G.nightmare ? 'Albtraum-Modus: Die Gegner sind viel stärker!' : 'Überlebe 15 Minuten und besiege den Endboss!', 2.6);
+  else UI.banner(`${charDef.title} ${charDef.name}`, G.nightmare ? 'Albtraum: Die Gegner sind viel stärker!' : 'Überlebe 15 Minuten und besiege den Endboss!', 2.6);
   requestWakeLock();
 }
 
@@ -319,7 +325,8 @@ function respawnChest() {
 }
 function chestPrice() {
   const k = (1 - G.meta.chestDiscount) * (G.mut.goldRush ? 1.5 : 1); // Feilscher, Goldrausch
-  return Math.round((CONFIG.CHEST_BASE_PRICE + CONFIG.CHEST_PRICE_STEP * G.chestsOpened) * (1 + 0.05 * G.time / 60) * k);
+  const n = G.chestsOpened, base = CONFIG.CHEST_BASE_PRICE + CONFIG.CHEST_PRICE_STEP * n + CONFIG.CHEST_PRICE_CURVE * n ** 3;
+  return Math.round(base * (1 + 0.05 * G.time / 60) * k);
 }
 
 function updateWorldObjects(dt) {
@@ -405,9 +412,13 @@ function updateSpawner(dt) {
   let rate = spawnRate(Math.min(m, 15));
   if (t > CONFIG.ROUND_SECONDS) rate *= 1.35 + (t - CONFIG.ROUND_SECONDS) / 90;
   if (G.bosses.some((b) => b.alive && !b.def.final)) rate *= 0.45;
-  if (G.nightmare) rate *= NIGHTMARE.rate;
-  G.spawnAcc += rate * dt;
-  const eliteChance = (t < 120 ? 0 : 0.006 + m * 0.0008) * (G.nightmare ? NIGHTMARE.elite : 1) * (mu.elites ? 2.5 : 1);
+  // Nachschub passt sich an: Wer schnell aufräumt, bekommt mehr Gegner; wer untergeht, etwas Luft
+  const full = alive / crowdTarget(Math.min(m, 15));
+  rate *= full < 1 ? lerp(CONFIG.REFILL[0], 1, full) : Math.max(CONFIG.REFILL[1], 2 - full);
+  G.spawnAcc += rate * G.diff.rate * dt;
+  G.shotTok = Math.min(4 + m * 0.4, G.shotTok + (CONFIG.SHOT_RATE[0] + CONFIG.SHOT_RATE[1] * m) * dt); // siehe mayShoot
+  // Elite-Gegner kommen im Takt, nicht nach Zufall: Sonst fluten sie das Ende mit Gratistruhen
+  const eliteGap = lerp(CONFIG.ELITE_GAP[0], CONFIG.ELITE_GAP[1], Math.min(1, m / 15)) / (G.diff.elite * (mu.elites ? 2.5 : 1));
   // Höchstzahl lebender Elite-Gegner (jeder lässt eine Gratistruhe fallen)
   const eliteCap = (3 + Math.floor(m / 3) + (G.nightmare ? 2 : 0)) * (mu.elites ? 2 : 1);
   const hpMul = mu.rapid ? 1.3 : 1; // Dauerfeuer: zähere Gegner
@@ -418,7 +429,7 @@ function updateSpawner(dt) {
     const type = pickSpawnType(), def = ENEMIES[type];
     if (!G.seen[type]) {
       G.seen[type] = true;
-      if (def.hint) UI.banner(`Neu: ${def.name}`, def.hint, 2.8);
+      Foes.meet(type);
     }
     if (def.swarm) {
       // Schwärme kommen gemeinsam aus einer Richtung
@@ -426,7 +437,8 @@ function updateSpawner(dt) {
       for (let k = 0; k < n && alive < CONFIG.MAX_ENEMIES; k++, alive++) Enemies.spawn(type, x + rand(-1.6, 1.6), z + rand(-1.6, 1.6), { hpMul });
       continue;
     }
-    const elite = !def.noElite && elites < eliteCap && Math.random() < eliteChance;
+    const elite = !def.noElite && elites < eliteCap && t >= G.nextElite;
+    if (elite) G.nextElite = t + eliteGap * rand(0.7, 1.3);
     Enemies.spawn(type, x, z, { elite, hpMul });
     alive++; if (elite) elites++;
   }
@@ -460,11 +472,12 @@ function updateSpawner(dt) {
   }
   // Zwischenbosse
   const mb = CONFIG.MINI_BOSSES[G.miniIdx];
-  if (mb && t >= mb.t) { G.miniIdx++; spawnBoss(mb.id); }
+  if (mb && t >= mb.t) { G.miniIdx++; spawnBoss(mb.id); Foes.meetBoss(mb.id); }
   // Endboss
   if (!G.finalSpawned && t >= CONFIG.ROUND_SECONDS) {
     G.finalSpawned = true;
     spawnBoss('finalBoss');
+    Foes.meetBoss('finalBoss');
     Music.intensity = 3;
   }
   Music.intensity = t > CONFIG.ROUND_SECONDS ? 3 : t > 600 ? 2 : t > 180 ? 1 : 0;
@@ -690,13 +703,14 @@ function endRun(victory) {
 function starsForRun() {
   const minutes = Math.floor(Math.min(G.time, CONFIG.ROUND_SECONDS) / 60);
   const s = minutes + G.bossIds.length * 4 + Math.floor(G.kills / 400) + (G.victory ? 15 : 0);
-  return Math.round(s * (G.nightmare ? NIGHTMARE.stars : 1));
+  return Math.round(s * G.diff.stars);
 }
 function grantRewards(rec) {
   const T = Profile.totals;
   T.runs = (T.runs || 0) + 1;
   T.kills = (T.kills || 0) + G.kills;
   T.bomber = (T.bomber || 0) + (G.killsBy.bomber || 0);
+  Foes.add(G.killsBy, G.bossIds);
   G.starsEarned = starsForRun();
   // Tagesaufgabe und Heldenruhm (meta.js): füllen G.extraRewards für den Endbildschirm
   const daily = dailyRewards();

@@ -13,10 +13,10 @@ function spawnBoss(id) {
   const mesh = buildBossModel(def.model);
   addOutline(mesh, 0.08);
   W.scene.add(mesh);
-  const hp = def.hp * (G.nightmare ? NIGHTMARE.bossHp : 1);
+  const hp = def.hp * G.diff.bossHp;
   const b = {
     boss: true, id, def, x, z, y: groundHeight(x, z), r: def.r, h: def.h,
-    hp, maxHp: hp, speed: def.speed, dmg: def.dmg * enemyDmgScale(G.time / 60) * 0.7 * (G.nightmare ? NIGHTMARE.bossDmg : 1),
+    hp, maxHp: hp, speed: def.speed, dmg: def.dmg * enemyDmgScale(G.time / 60) * 0.7 * G.diff.bossDmg,
     mass: 999, alive: true, dying: false, deathT: 0,
     state: 'walk', stateT: 0, atkCd: 3, atkIdx: 0, rot: Math.atan2(p.x - x, p.z - z),
     flash: 0, slowT: 0, slow: 0, hitT: new Float32Array(4), lift: 0, enraged: false,
