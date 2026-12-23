@@ -448,6 +448,7 @@ const HERO_WEAPON_GESTURE = {
   beam: 'cast', lob: 'throw', toss: 'throw', nova: 'chop', whirl: 'spin', smoke: 'throw', root: 'cast', spiral: 'raise',
 };
 function heroAttack(w, aim) {
+  Sound.attack(w); // eigener Klang je Waffe (audio.js)
   const p = G && G.player, k = p && p.model.userData.kay;
   if (!k || !w || !w.def) return;
   const d = w.def;

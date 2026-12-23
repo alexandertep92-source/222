@@ -329,6 +329,7 @@ body:not(.coarse) .act { opacity: 0.8; }
 .toggle:focus-visible { outline: 3px solid var(--xp); outline-offset: 2px; }
 .help { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; line-height: 1.4; }
 .help-grid, .pause-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.credits { font-size: 11.5px; line-height: 1.45; margin: 10px 0 0; overflow-wrap: anywhere; }
 .statgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .statgrid.six { grid-template-columns: repeat(3, 1fr); margin: 8px 0 10px; }
 .statgrid div { background: rgba(255, 255, 255, 0.06); border: 1.5px solid rgba(255, 255, 255, 0.07); border-radius: 12px; padding: 6px 10px; display: flex; flex-direction: column; }
