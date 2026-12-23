@@ -411,17 +411,40 @@ const SPAWN_MIX = {
   shieldBearer: [680, 1.1, 1.8],
   darkKnight: [735, 2, 3],
 };
-function spawnWeights(t) {
-  const out = {};
+// map: Eintrag aus MAPS – manche Arten kommen dort öfter (mix) und früher (from)
+function spawnWeights(t, map) {
+  const out = {}, mix = (map && map.mix) || {}, early = (map && map.from) || {};
   for (const id in SPAWN_MIX) {
-    const [from, w0, w1, to = 820] = SPAWN_MIX[id];
+    const [start, w0, w1, to = 820] = SPAWN_MIX[id], from = Math.min(start, early[id] === undefined ? start : early[id]);
     if (t < from) continue;
     const k = Math.min(1, (t - from) / Math.max(1, to - from));
-    const w = w0 + (w1 - w0) * k;
+    const w = (w0 + (w1 - w0) * k) * (mix[id] || 1);
     if (w > 0.01) out[id] = w;
   }
   return out;
 }
+
+// ---------- Karten ----------
+// Aussehen und Gelände: MAP_LOOKS (setMap). hier: Regeln. hp/dmg: Stärke aller Gegner und Bosse, stars: Sterne,
+// mix/from: siehe spawnWeights, need: Erfolg, der die Karte freischaltet.
+const MAPS = {
+  hills: { name: 'Grüne Hügel', info: 'Sanfte Wiesen, Teiche, alte Ruinen', hp: 1, dmg: 1, stars: 1 },
+  autumn: {
+    name: 'Herbstwald', info: 'Keiler, Igel und Pilze', hp: 1.12, dmg: 1.05, stars: 1.2,
+    mix: { boar: 2.2, hedgehog: 2, bomber: 1.5, spider: 1.3 }, from: { boar: 200, hedgehog: 280 },
+    need: 'slimeKing', needText: 'Besiege den Schleimkönig',
+  },
+  moor: {
+    name: 'Geistermoor', info: 'Geister, Irrlichter und Gerippe', hp: 1.25, dmg: 1.1, stars: 1.4,
+    mix: { ghost: 2.5, wisp: 1.8, skeleton: 1.6, bat: 1.4, slime: 0.5 }, from: { ghost: 240, shaman: 420 },
+    need: 'golemLord', needText: 'Besiege den Golemfürsten',
+  },
+  frost: {
+    name: 'Frostgipfel', info: 'Frostwichte, Klötze und Trolle', hp: 1.4, dmg: 1.15, stars: 1.6,
+    mix: { frost: 2.6, golem: 1.7, troll: 1.7, lavaSlime: 0.2 }, from: { frost: 150, golem: 330, troll: 480 },
+    need: 'firstWin', needText: 'Gewinne eine Runde',
+  },
+};
 
 
 const BOSSES = {
@@ -478,9 +501,9 @@ const HATS = {
 
 // run: Zusammenfassung der gerade beendeten Runde, prof: Spielerprofil, rec: Rekorde je Held
 const ACHIEVEMENTS = [
-  { id: 'firstWin', name: 'Erster Sieg', desc: 'Gewinne eine Runde.', stars: 20, hat: 'crown', extra: 'Albtraum-Modus', check: (run) => run.victory },
-  { id: 'slimeKing', name: 'Schleimbezwinger', desc: 'Besiege den Schleimkönig.', stars: 5, hat: 'slime', check: (run) => run.bosses.includes('slimeKing') },
-  { id: 'golemLord', name: 'Steinbrecher', desc: 'Besiege den Golemfürsten.', stars: 10, hat: 'tophat', check: (run) => run.bosses.includes('golemLord') },
+  { id: 'firstWin', name: 'Erster Sieg', desc: 'Gewinne eine Runde.', stars: 20, hat: 'crown', extra: 'Albtraum und Karte Frostgipfel', check: (run) => run.victory },
+  { id: 'slimeKing', name: 'Schleimbezwinger', desc: 'Besiege den Schleimkönig.', stars: 5, hat: 'slime', extra: 'Karte Herbstwald', check: (run) => run.bosses.includes('slimeKing') },
+  { id: 'golemLord', name: 'Steinbrecher', desc: 'Besiege den Golemfürsten.', stars: 10, hat: 'tophat', extra: 'Karte Geistermoor', check: (run) => run.bosses.includes('golemLord') },
   { id: 'witch', name: 'Hexenjäger', desc: 'Besiege Hexe Morla.', stars: 15, hat: 'witch', check: (run) => run.bosses.includes('witch') },
   { id: 'kills', name: 'Rummsmaschine', desc: 'Besiege 1000 Gegner in einer Runde.', stars: 10, hat: 'party', check: (run) => run.kills >= 1000 },
   { id: 'level', name: 'Überflieger', desc: 'Erreiche Stufe 60 in einer Runde.', stars: 15, hat: 'propeller', check: (run) => run.level >= 60 },
@@ -495,7 +518,10 @@ const ACHIEVEMENTS = [
     progress: (prof, rec) => [CHARACTERS.filter((c) => rec[c.id] && rec[c.id].wins).length, CHARACTERS.length],
   },
   { id: 'nightmare', name: 'Albtraumbezwinger', desc: 'Gewinne im Albtraum-Modus.', stars: 50, hat: 'devil', check: (run) => run.victory && run.nightmare },
-  // ohne Hut: Tagesaufgabe und Heldenränge (Daten am Ende dieser Datei, Logik in meta.js)
+  // ohne Hut: Karten, Tagesaufgabe und Heldenränge (Daten am Ende dieser Datei, Logik in meta.js)
+  { id: 'mapAutumn', name: 'Laubsammler', desc: 'Gewinne im Herbstwald.', stars: 20, check: (run) => run.victory && run.map === 'autumn' },
+  { id: 'mapMoor', name: 'Geisterjäger', desc: 'Gewinne im Geistermoor.', stars: 30, check: (run) => run.victory && run.map === 'moor' },
+  { id: 'mapFrost', name: 'Gipfelstürmer', desc: 'Gewinne auf dem Frostgipfel.', stars: 40, check: (run) => run.victory && run.map === 'frost' },
   { id: 'daily', name: 'Tagwerk', desc: 'Schaffe eine Tagesaufgabe.', stars: 10, check: (run) => run.dailyDone },
   {
     id: 'streak', name: 'Dranbleiber', desc: 'Schaffe die Tagesaufgabe an 5 Tagen in Folge.', stars: 25,

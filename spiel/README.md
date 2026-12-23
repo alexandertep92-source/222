@@ -145,6 +145,21 @@ mit Bild kurz vor. Jede Art, der du begegnet bist, steht danach im **Gegnerbuch*
 | Schildträger | 11:20 | blockt Treffer von vorn; Flächenschaden von oben (Meteor, Pfeilregen, Ranken …) trifft voll |
 | Schattenritter | 12:15 | stark und schnell |
 
+## Karten
+
+Vier Landschaften, gewählt mit den Pfeilen in der Heldenauswahl. Gesperrte Karten
+darf man sich dort schon ansehen. Jede hat ihre eigene Gegnermischung – manche
+Arten kommen öfter und viel früher als sonst.
+
+| Karte | frei ab | Gegner | typisch | Sterne |
+|---|---|---|---|---|
+| **Grüne Hügel** | Start | normal | bunt gemischt | × 1 |
+| **Herbstwald** | Schleimkönig besiegt | 12 % mehr LP | Keiler, Stacheligel, Knallpilze | × 1,2 |
+| **Geistermoor** | Golemfürst besiegt | 25 % mehr LP | Geister, Irrlichter, Knochenkerle | × 1,4 |
+| **Frostgipfel** | erster Sieg | 40 % mehr LP | Frostwichte, Steinklötze, Trolle | × 1,6 |
+
+Die Tagesaufgabe wechselt jeden Tag die Karte, auch auf noch gesperrte.
+
 ## Schwierigkeit
 
 In der Heldenauswahl stehen drei Stufen, die Wahl bleibt gespeichert:
@@ -229,12 +244,13 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
   Rang 2 bis 5 und behält dauerhaft einen Bonus: Rang 2 +5 % Schaden, Rang 3
   ein Neuwürfeln mehr, Rang 4 Startwaffe auf Stufe 3, Rang 5 +10 % Gold und
   Erfahrung. Rang und nächster Bonus stehen in der Heldenauswahl.
-- **Erfolge** (Titelbild): 13 Aufgaben, z. B. jeden Boss besiegen, 1000 Gegner
+- **Erfolge** (Titelbild): 16 Aufgaben, z. B. jeden Boss besiegen, 1000 Gegner
   in einer Runde, Stufe 60 oder mit allen Helden gewinnen. Jeder Erfolg bringt
   Sterne, die meisten auch einen **Hut** (Krone, Schleimhut, Zylinder,
   Hexenhut, Partyhut, Propellermütze, Blumenkranz, Pilzkappe, Heiligenschein,
-  Teufelshörner), den du in der Heldenauswahl über **Hut** aufsetzt. Nur Sterne
-  gibt es für *Tagwerk* (eine Tagesaufgabe schaffen),
+  Teufelshörner), den du in der Heldenauswahl über **Hut** aufsetzt. Drei Erfolge
+  schalten Karten frei. Nur Sterne gibt es für die Siege auf den neuen Karten,
+  *Tagwerk* (eine Tagesaufgabe schaffen),
   *Dranbleiber* (5 Tage in Folge) und *Meisterheld* (ein Held auf Rang 5).
 - **Gegnerbuch** (Titelbild, *Erfolge*): Bild, Eigenart und Zahl der Besiegten
   für alle 20 Gegner und 4 Bosse. Wen du noch nicht getroffen hast, siehst du nur

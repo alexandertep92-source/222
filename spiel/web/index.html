@@ -82,7 +82,14 @@
   <section id="scr-select" class="screen" hidden>
     <header class="sel-head">
       <button id="btn-back" class="btn ghost small">Zurück</button>
-      <h2>Wähle deinen Helden</h2>
+      <div class="sel-title">
+        <h2>Wähle deinen Helden</h2>
+        <div id="map-pick" class="map-pick" role="group" aria-label="Karte" hidden>
+          <button id="map-prev" type="button" aria-label="Vorherige Karte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5L8 12L15 19"/></svg></button>
+          <div aria-live="polite"><b id="map-name"></b><small id="map-info"></small></div>
+          <button id="map-next" type="button" aria-label="Nächste Karte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5L16 12L9 19"/></svg></button>
+        </div>
+      </div>
     </header>
     <div class="sel-body">
       <div class="sel-stage"></div>

@@ -55,7 +55,9 @@ const UI = {
     click('#btn-daily-go', () => { this.closeModal('daily'); this.tryFullscreen(); startDaily(); });
     click('#btn-rotate', () => this.cycleRotation());
     click('#btn-back', () => this.showScreen('title'));
-    click('#btn-start', () => { this.tryFullscreen(); startRun(this.selected); });
+    click('#btn-start', () => { this.tryFullscreen(); withMap(mapId(), () => startRun(this.selected)); });
+    click('#map-prev', () => this.stepMap(-1));
+    click('#map-next', () => this.stepMap(1));
     click('#btn-reroll', () => rerollChoice());
     click('#btn-skip', () => skipChoice());
     click('#btn-resume', () => resumeGame());
@@ -69,7 +71,7 @@ const UI = {
       const id = G ? G.char.id : this.selected, d = G && G.daily;
       this.closeModal('over');
       if (d) startDaily(d.forced ? d.mutators : undefined, d.forced ? id : undefined); // Tagesaufgabe nochmal
-      else startRun(id);
+      else withMap(mapId(), () => startRun(id));
     });
     click('#btn-heroes', () => { this.closeModal('over'); quitToMenu(); this.showScreen('select'); });
     click('#btn-menu', () => { this.closeModal('over'); quitToMenu(); });
@@ -156,7 +158,8 @@ const UI = {
     if (name === 'title' || name === 'select') {
       App.state = name;
       showPreview();
-      if (name === 'select') { this.buildHeroList(); this.showHero(this.selected); }
+      withMap(mapId()); // nach der Tagesaufgabe oder dem Ansehen einer gesperrten Karte zurück zur eigenen
+      if (name === 'select') { this.showMap(mapId()); this.buildHeroList(); this.showHero(this.selected); }
     }
     this.updateRotateHint();
   },
@@ -186,6 +189,33 @@ const UI = {
   portraitImg(id, cls = '') {
     const src = Portraits[id];
     return src ? `<img class="portrait ${cls}" src="${src}" alt="">` : `<span class="portrait ${cls}">${CHARACTERS.find((c) => c.id === id).icon}</span>`;
+  },
+
+  // ---------- Kartenwahl ----------
+  // mapView ist die gerade gezeigte Karte: Gesperrte darf man sich ansehen, gespielt wird auf mapId()
+  mapView: 'hills',
+  showMap(id) {
+    const M = MAPS[id], ok = mapUnlocked(id);
+    this.mapView = id;
+    $('#map-pick').hidden = typeof setMap !== 'function';
+    $('#map-pick').classList.toggle('locked', !ok);
+    $('#map-name').innerHTML = `${ok ? '' : Icons.misc('lock')}<span>${esc(M.name)}</span>${Profile.mapWins && Profile.mapWins[id] ? Icons.misc('check') : ''}`;
+    $('#map-info').textContent = !ok ? M.needText : M.stars === 1 ? M.info : `${M.info} · Sterne ×${numDe(M.stars, 1)}`;
+    this.syncStart();
+  },
+  stepMap(d) {
+    const ids = Object.keys(MAPS), id = ids[(ids.indexOf(this.mapView) + d + ids.length) % ids.length];
+    if (mapUnlocked(id)) { Profile.map = id; saveProfile(); }
+    Sound.pick();
+    this.showMap(id);
+    withMap(id);
+  },
+  // Startknopf passend zu Karte und Schwierigkeit
+  syncStart() {
+    const b = $('#btn-start'), ok = mapUnlocked(this.mapView), lvl = difficultyId();
+    b.disabled = !ok;
+    b.textContent = !ok ? 'Noch gesperrt' : lvl === 'normal' ? 'Los geht\'s' : `Los geht's – ${DIFFICULTY[lvl].name}`;
+    b.classList.toggle('nightmare', ok && lvl === 'nightmare');
   },
 
   // ---------- Heldenauswahl ----------
@@ -247,8 +277,7 @@ const UI = {
     document.querySelectorAll('#hero-detail .seg button').forEach((b) => b.setAttribute('aria-checked', b.dataset.lvl === id));
     const info = $('#lvl-info');
     info.className = 'lvl-info'; info.textContent = DIFFICULTY[id].info;
-    $('#btn-start').textContent = id === 'normal' ? 'Los geht\'s' : `Los geht's – ${DIFFICULTY[id].name}`;
-    $('#btn-start').classList.toggle('nightmare', id === 'nightmare');
+    this.syncStart();
   },
   hatList() { return ['none', ...Object.keys(HATS).filter(hatUnlocked)]; },
   cycleHat(id) {
@@ -327,7 +356,7 @@ const UI = {
       ? `<p class="daily-status done">${Icons.misc('check')}<span>Heute schon geschafft! Nochmal spielen geht trotzdem.</span></p>`
       : `<p class="daily-status">Halte mindestens 5 Minuten durch, dann ist die Tagesaufgabe geschafft.</p>`;
     $('#daily-body').innerHTML = `
-      <div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">Heute spielst du</span><b>${esc(c.title)} ${esc(c.name)}</b><small>Rang ${heroRank(c.id)}${nightmareUnlocked() ? ' · ohne Albtraum-Modus' : ''}</small></div></div>
+      <div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">Heute spielst du</span><b>${esc(c.title)} ${esc(c.name)}</b><small>Karte: ${esc(MAPS[info.map].name)} · immer auf Normal</small></div></div>
       <h3>Regeln für heute</h3>
       <ul class="daily-rules">${rules}</ul>
       <h3>Belohnung</h3>
@@ -669,7 +698,7 @@ const UI = {
       ? `${G.char.title} ${G.char.name} hat den Großen Rummser bezwungen.`
       : G.time >= CONFIG.ROUND_SECONDS ? 'So knapp! Der Endboss war zu stark.' : `Durchgehalten: ${fmtTime(G.time)} von ${fmtTime(CONFIG.ROUND_SECONDS)}`;
     $('#over-best').hidden = !G.newBest;
-    let rw = `<div class="reward stars">${Icons.misc('star')}<b>+${G.starsEarned}</b><span>Sterne${G.diff.stars !== 1 ? ` (${G.diff.name} ×${numDe(G.diff.stars, G.diff.stars % 1 ? 1 : 0)})` : ''}</span></div>`;
+    let rw = `<div class="reward stars">${Icons.misc('star')}<b>+${G.starsEarned}</b><span>Sterne${G.diff.stars !== 1 ? ` (${esc(G.diff.label)} ×${G.diff.stars.toLocaleString('de-DE')})` : ''}</span></div>`;
     for (const a of G.newAch) {
       const extra = [`+${a.stars} Sterne`, a.hat ? `neuer Hut: ${HATS[a.hat].name}` : '', a.extra ? `${a.extra} freigeschaltet` : ''].filter(Boolean).join(' · ');
       rw += `<div class="reward ach">${Icons.misc('check')}<b>${esc(a.name)}</b><span>${esc(extra)}</span></div>`;

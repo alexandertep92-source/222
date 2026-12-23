@@ -151,9 +151,30 @@ function difficultyId() {
   return !DIFFICULTY[id] || (id === 'nightmare' && !nightmareUnlocked()) ? 'normal' : id;
 }
 
-// daily: { key, mutators } bei der Tagesaufgabe (meta.js), sonst leer
+// ---------- Karten (Regeln: MAPS in data.js, Aussehen: setMap) ----------
+function mapUnlocked(id) { const M = MAPS[id]; return !!M && (!M.need || !!Profile.ach[M.need]); }
+function mapId() { return mapUnlocked(Profile.map) ? Profile.map : 'hills'; }
+// Steht eine andere Karte, kurz abblenden, umbauen und dann weiter mit done()
+function withMap(id, done) {
+  clearTimeout(withMap.t);
+  const app = document.getElementById('app');
+  if (typeof setMap !== 'function' || W.map === id) { app.classList.remove('map-fade'); if (done) done(); return; }
+  app.classList.add('map-fade');
+  withMap.t = setTimeout(() => { setMap(id); if (done) done(); requestAnimationFrame(() => app.classList.remove('map-fade')); }, 170);
+}
+// Schwierigkeit und Karte zusammengerechnet
+function runRules(level, map) {
+  const D = DIFFICULTY[level], M = MAPS[map], r2 = (v) => Math.round(v * 100) / 100;
+  return Object.assign({}, D, {
+    hp: D.hp * M.hp, dmg: D.dmg * M.dmg, bossHp: D.bossHp * M.hp, bossDmg: D.bossDmg * M.dmg, stars: r2(D.stars * M.stars),
+    label: [level !== 'normal' ? D.name : '', M.stars !== 1 ? M.name : ''].filter(Boolean).join(' · '),
+  });
+}
+
+// daily: { key, mutators, map } bei der Tagesaufgabe (meta.js), sonst leer
 function newRunState(charDef, daily) {
   const mut = {}, level = daily ? 'normal' : difficultyId(); // Tagesaufgabe: für alle gleich schwer
+  const map = daily ? (MAPS[daily.map] ? daily.map : 'hills') : mapId();
   if (daily) for (const id of daily.mutators) mut[id] = true;
   return {
     state: 'playing', char: charDef, time: 0, timeScale: 1,
@@ -161,7 +182,7 @@ function newRunState(charDef, daily) {
     player: null, weapons: [], tomes: {}, enemies: [], bosses: [], chests: [], shrines: [],
     level: 1, xp: 0, xpNeed: xpForLevel(1), pendingLevels: 0, rerolls: CONFIG.REROLLS,
     gold: 0, goldEarned: 0, kills: 0, totalDamage: 0, damageTaken: 0, hurtBy: {}, seen: {}, killsBy: {}, bossIds: [], revives: 0,
-    meta: metaBonus(), diff: DIFFICULTY[level], nightmare: level === 'nightmare', starsEarned: 0, newAch: [], chestsOpened: 0, bossesKilled: 0,
+    map, mapDef: MAPS[map], meta: metaBonus(), diff: daily ? runRules('normal', 'hills') : runRules(level, map), nightmare: level === 'nightmare', starsEarned: 0, newAch: [], chestsOpened: 0, bossesKilled: 0,
     daily: daily || null, mut, rank: heroRank(charDef.id), rankBonus: rankBonus(charDef.id), extraRewards: [], dailyStars: 0,
     spawnAcc: 0, nextHorde: mut.hordes ? 60 : 75, miniIdx: 0, finalSpawned: false, relocateT: 0, alive: 0, nextElite: CONFIG.ELITE_FROM, nextFood: 0, shotTok: 0,
     camYaw: 0, camYawT: 0, camPitch: 0.5, camPitchT: 0.5, camT: new THREE.Vector3(), camTouched: 0, shake: 0, camKick: 0, camFov: 60,
@@ -222,6 +243,7 @@ function cleanupRun() {
 function startRun(charId, daily) {
   cleanupRun();
   hidePreview();
+  if (typeof setMap === 'function') setMap(daily ? daily.map : mapId()); // tut nichts, wenn die Karte schon steht (withMap)
   const charDef = CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
   // falls bereits ein Lauf aktiv war, Kamera und Takt zurücksetzen
   if (!daily) { Settings.char = charDef.id; saveSettings(); }
@@ -260,7 +282,7 @@ function startRun(charId, daily) {
   Guide.start();
   UI.rebuildWeapons();
   if (daily) UI.banner('Tagesaufgabe', daily.mutators.map((id) => MUTATORS[id].name).join(' · '), 3);
-  else UI.banner(`${charDef.title} ${charDef.name}`, G.nightmare ? 'Albtraum: Die Gegner sind viel stärker!' : 'Überlebe 15 Minuten und besiege den Endboss!', 2.6);
+  else UI.banner(G.map === 'hills' ? `${charDef.title} ${charDef.name}` : G.mapDef.name, G.nightmare ? 'Albtraum: Die Gegner sind viel stärker!' : 'Überlebe 15 Minuten und besiege den Endboss!', 2.6);
   requestWakeLock();
 }
 
@@ -392,7 +414,7 @@ function updateWorldObjects(dt) {
 
 // ---------- Gegnerwellen ----------
 function pickSpawnType() {
-  const w = spawnWeights(G.time);
+  const w = spawnWeights(G.time, G.mapDef);
   return weightedPick(Object.keys(w), (k) => w[k]);
 }
 function spawnPos(minD, maxD) {
@@ -712,13 +734,14 @@ function grantRewards(rec) {
   T.kills = (T.kills || 0) + G.kills;
   T.bomber = (T.bomber || 0) + (G.killsBy.bomber || 0);
   Foes.add(G.killsBy, G.bossIds);
+  if (G.victory) { const M = Profile.mapWins || (Profile.mapWins = {}); M[G.map] = (M[G.map] || 0) + 1; }
   G.starsEarned = starsForRun();
   // Tagesaufgabe und Heldenruhm (meta.js): füllen G.extraRewards für den Endbildschirm
   const daily = dailyRewards();
   G.dailyStars = daily.stars;
   addFame(G.char.id, G.starsEarned + daily.stars);
   const run = {
-    victory: G.victory, nightmare: G.nightmare, level: G.level, kills: G.kills, bosses: G.bossIds,
+    victory: G.victory, nightmare: G.nightmare, map: G.map, level: G.level, kills: G.kills, bosses: G.bossIds,
     shrines: G.shrines.filter((s) => s.used).length, char: G.char.id, daily: !!G.daily, dailyDone: daily.done,
   };
   G.newAch = [];
