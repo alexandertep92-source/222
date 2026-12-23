@@ -392,6 +392,41 @@ const ENEMY_COLORS = {
   wisp: 0x8ff7ff, bomber: 0xe8423a, bigSlime: 0x5aa9ff, boar: 0x8a5a38, frost: 0x9fe6ff, shaman: 0x7cc35a, shieldBearer: 0x9aa3b5,
   spider: 0x3a2a48, kobold: 0x9b6ae0, hedgehog: 0xc9a46a, lavaSlime: 0xff7a1a, troll: 0x7a8a5a, mimic: 0xffcf4a,
 };
+// Echte Skelett-Figuren (KayKit) für passende Gegnertypen: Modell, Waffen [Paket, Knochen], Clips, Aussehen.
+// Spielwerte und Trefferzonen bleiben die des Gegnertyps – nur das Bild ändert sich. Fehlt etwas
+// (keine Modelle, kein WebGL2), bleiben die Formen-Modelle aus models.js.
+const ENEMY_SKINS = {
+  skeleton: { model: 'skel_minion', run: 'Running_C', atk: '1H_Melee_Attack_Chop', size: 1.06, look: {} },
+  darkKnight: {
+    model: 'skel_rogue', gear: [['skel_axe', 'handslotr']], run: 'Running_C', atk: '1H_Melee_Attack_Slice_Diagonal', size: 1.04,
+    look: { tint: [0.7, 0.64, 0.84], recolor: [0.36, 0.2, 0.62, 1], eyes: 0xff4a3a },
+  },
+  shieldBearer: {
+    model: 'skel_warrior', gear: [['skel_blade', 'handslotr'], ['skel_shield', 'handslotl']], need: ['skel_shield'],
+    run: 'Run_Block', atk: '1H_Melee_Attack_Chop', block: 'Block_Hit', size: 1.0, look: { eyes: 0xffb347 },
+  },
+  frost: {
+    model: 'skel_mage', gear: [['skel_staff', 'handslotr']], run: 'Running_C', atk: 'Spellcast_Shoot', cast: 'Spellcast_Shoot', size: 1.06,
+    tip: 'skel_staff', look: { tint: [0.92, 0.98, 1.08], recolor: [0.32, 0.64, 1.0, 1], eyes: 0x8fe3ff },
+  },
+};
+// Die Waffen-Pakete (klein) schon beim Laden der Seite parallel zu den Figuren holen: Dann findet
+// Enemies.init meist alles vor und backt alle Skelett-Typen noch hinter dem Ladebildschirm.
+if (typeof Assets !== 'undefined') {
+  const gear = [];
+  for (const id in ENEMY_SKINS) for (const gr of ENEMY_SKINS[id].gear || []) if (!gear.includes(gr[0])) gear.push(gr[0]);
+  Assets.load(gear);
+}
+// Einmal-Animationen der Skelette (Art -> Vorrang; höherer Vorrang unterbricht niedrigeren)
+const EA_SPAWN = 1, EA_HIT = 2, EA_ATK = 3, EA_CAST = 4, EA_BLOCK = 5, EA_DEATH = 6, EA_CHEER = 7;
+const ENEMY_ANIM_PRIO = [0, 4, 1, 3, 3, 1, 9, 5];
+// Formen-Gegner: [Schrittlänge je Zyklus (m), Auf und Ab, Watscheln]; Flieger schlagen in festem Takt
+const ENEMY_GAIT = {
+  slime: [1.7, 0, 0], bigSlime: [2.4, 0, 0], lavaSlime: [2.0, 0, 0], skeleton: [1.3, 0.08, 0.08], bomber: [0.95, 0.1, 0.16],
+  spitter: [1.2, 0.1, 0.1], boar: [1.5, 0.08, 0.04], golem: [2.0, 0.1, 0.07], frost: [1.2, 0.06, 0.07], shaman: [1.15, 0.1, 0.1],
+  shieldBearer: [1.5, 0.06, 0.05], darkKnight: [1.6, 0.06, 0.05], spider: [1.0, 0.04, 0.05], kobold: [0.9, 0.1, 0.1],
+  hedgehog: [0.8, 0.05, 0.08], troll: [2.4, 0.12, 0.06], mimic: [1.6, 0, 0], bat: [0, 0, 0], wisp: [0, 0, 0], ghost: [0, 0, 0],
+};
 // Punkt im Gegner-Modell (lokal ox/oy/oz) in Weltkoordinaten
 const _wp = { x: 0, y: 0, z: 0 };
 function enemyPoint(x, y, z, rot, s, ox, oy, oz) {
@@ -399,48 +434,136 @@ function enemyPoint(x, y, z, rot, s, ox, oy, oz) {
   _wp.x = x + (ox * c + oz * sn) * s; _wp.y = y + oy * s; _wp.z = z + (-ox * sn + oz * c) * s;
   return _wp;
 }
+// Neues Gegner-Objekt mit ALLEN Feldern in einem Zug (auch denen, die erst später gesetzt werden:
+// warn, evoBurn, evoChill …). So behält V8 einen festen, schnellen Objektaufbau. Würde man die
+// Felder per Object.assign an ein kleines Objekt hängen, kippte es in den langsamen Wörterbuch-Modus –
+// dann kostet jede hineingeschriebene Zahl eine Allokation (Müllsammler-Ruckler).
+// Neue Felder hier UND in Enemies.spawn eintragen.
+function newEnemy() {
+  return {
+    type: '', def: null, x: 0, z: 0, y: 0, px: 0, pz: 0, py: 0, prot: 0,
+    vx: 0, vz: 0, kvx: 0, kvz: 0, vy: 0, yOff: 0, ay: 0, avy: 0,
+    hp: 0, maxHp: 0, r: 0, h: 0, scale: 1, speed: 0, dmg: 0, xp: 0, mass: 1,
+    elite: false, boss: false, alive: false, dying: false, dyingT: 0, dead: false,
+    rot: 0, flash: 0, slowT: 0, slow: 0, spin: 0, hitAt: -9, landAt: -9, hopCd: 0, crowdHop: false, bumps: 0,
+    spawnT: 0, shootT: 0, phase: 0,
+    fuseT: 0, warn: null, mode: 0, modeT: 0, cdx: 0, cdz: 1,
+    chargeCd: 0, hop: 0, sx: 0, sz: 0, tx: 0, tz: 0, trailT: 0, awake: true,
+    healT: 0, rootT: 0, confT: 0, confA: 0,
+    hitT: new Float32Array(4), evoBurn: null, evoChill: null,
+    // nur Darstellung (siehe animate/render)
+    vrot: 0, pvrot: 0, gait: 0,
+    castAt: -9, atkAt: -9, blockAt: -9, hitSeen: -9, castSeen: -9, atkSeen: -9, hitAnimAt: -9,
+    vrotV: 0, mv: 0, gaitR: 0, aT: 0, aR: 1, oK: 0, oT: 0, oR: 1, oW: 0, oOut: false,
+  };
+}
 const Enemies = {
   inst: {}, shadows: null, pool: [], queue: [],
+  skins: {},   // Typ -> gebackene Skelett-Figur (siehe applySkins)
   init() {
+    // Formen-Modelle mit Teile-Animation (Beine, Flügel, Ohren …) im Vertex-Shader
+    const hi = Settings.quality === 'high';
+    const outline = GFX.outline ? Crowd.outlineMaterial('rig', 0.05) : null;
     for (const id of Object.keys(ENEMIES)) {
       const ghost = id === 'ghost', wisp = id === 'wisp';
       const rough = id === 'slime' || id === 'bigSlime' ? 0.32 : id === 'golem' ? 0.95 : 0.7;
       const m = wisp ? new THREE.MeshBasicMaterial({ vertexColors: true })
         : mat({ vertexColors: true, rim: 0.3, rough, transparent: ghost, opacity: ghost ? 0.8 : 1 });
-      this.inst[id] = new Instancer(enemyGeometry(id), m, CONFIG.MAX_ENEMIES + 60, true, !ghost && !wisp && Settings.quality === 'high', !ghost && !wisp && 0.05);
+      Crowd.rigMaterial(m);
+      const solid = !ghost && !wisp;
+      this.inst[id] = new CrowdMesh(enemyGeometry(id), m, CONFIG.MAX_ENEMIES + 60,
+        { shadow: solid && hi, depth: Crowd.rigDepthMaterial(), outline: solid && outline });
     }
     this.shadows = new Instancer(new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }), CONFIG.MAX_ENEMIES + 80);
+    // Skelett-Figuren: was schon geladen ist, sofort backen; Fehlendes (Waffen, ggf. Modelle)
+    // nachladen und dann umsteigen – meist noch im Hauptmenü.
+    Crowd.init();
+    if (Crowd.ok) {
+      const names = [];
+      for (const id in ENEMY_SKINS) {
+        const s = ENEMY_SKINS[id];
+        if (!names.includes(s.model)) names.push(s.model);
+        for (const gr of s.gear || []) if (!names.includes(gr[0])) names.push(gr[0]);
+      }
+      this.applySkins(false);
+      Crowd.loadGear(names, () => {
+        try { this.applySkins(true); } catch (err) { console.warn('Skelett-Gegner nicht umgestellt:', err && err.message); }
+      });
+    }
+  },
+  // Baut für jeden Skelett-Typ die gebackene Figur und tauscht das Formen-Modell aus.
+  // final: auch ohne Waffen bauen, die endgültig fehlen (sonst auf sie warten).
+  applySkins(final) {
+    const hi = Settings.quality === 'high';
+    for (const id in ENEMY_SKINS) {
+      if (this.skins[id] || !ENEMIES[id]) continue;
+      const cfg = ENEMY_SKINS[id];
+      if (!final && (cfg.gear || []).some((gr) => !Assets.has(gr[0]) && !Assets.failed[gr[0]])) continue;
+      const T = Crowd.build(cfg);
+      if (!T) continue;
+      const one = [];
+      one[EA_SPAWN] = T.clips.Spawn_Ground_Skeletons; one[EA_HIT] = T.clips.Hit_A; one[EA_ATK] = T.clips[cfg.atk];
+      one[EA_CAST] = cfg.cast ? T.clips[cfg.cast] : null; one[EA_BLOCK] = cfg.block ? T.clips[cfg.block] : null;
+      one[EA_DEATH] = T.clips.Death_C_Skeletons; one[EA_CHEER] = T.clips.Cheer;
+      const run = T.clips[cfg.run] || T.clips.Running_C, idle = T.clips.Idle;
+      if (!run || !idle) continue;
+      const cm = new CrowdMesh(T.geo, Crowd.skinMaterial(T, cfg.look || {}), CONFIG.MAX_ENEMIES + 60, {
+        skin: true, shadow: hi, depth: hi ? Crowd.depthMaterial(T) : null,
+        outline: GFX.outline ? Crowd.outlineMaterial('skin', 0.035, T.tex) : null,
+      });
+      const old = this.inst[id];
+      this.inst[id] = cm;
+      if (old) old.dispose();
+      this.skins[id] = {
+        T, cfg, run, idle, one, scale: (ENEMIES[id].h / T.height) * (cfg.size || 1),
+        speed: Math.max(0.05, run.stride / run.dur), tip: cfg.tip && T.tips[cfg.tip],
+      };
+    }
+  },
+  // Einmal-Animation eines Skeletts starten (start: Clipzeit, rate: Tempo)
+  play(e, S, k, start, rate) {
+    if (!S.one[k]) return;
+    if (e.oK && !e.oOut && ENEMY_ANIM_PRIO[e.oK] > ENEMY_ANIM_PRIO[k]) return;
+    if (e.oK !== k || e.oOut) e.oW = k === EA_DEATH || k === EA_SPAWN ? 1 : e.oK ? e.oW : 0;
+    e.oK = k; e.oT = start; e.oR = rate; e.oOut = false;
   },
   spawn(typeId, x, z, opts = {}) {
     const def = ENEMIES[typeId];
     const m = G.time / 60;
-    const e = this.pool.pop() || { hitT: new Float32Array(4) };
+    const e = this.pool.pop() || newEnemy();
     const elite = !!opts.elite;
     const nm = G.nightmare;
     const hpMul = enemyHpScale(m) * (elite ? 5 : 1) * (opts.hpMul || 1) * (nm ? NIGHTMARE.hp : 1);
     const y = groundHeight(x, z) + (def.fly || 0);
-    Object.assign(e, {
-      type: typeId, def, x, z, y, px: x, pz: z, py: y, prot: 0,
-      vx: 0, vz: 0, kvx: 0, kvz: 0, vy: 0, yOff: 0, ay: 0, avy: 0,
-      hp: def.hp * hpMul, maxHp: def.hp * hpMul,
-      r: def.r * (elite ? 1.5 : 1), h: def.h * (elite ? 1.5 : 1), scale: elite ? 1.5 : 1,
-      speed: def.speed * (1 + Math.min(m, 15) * 0.012) * (elite ? 0.9 : 1) * rand(0.92, 1.08),
-      dmg: def.dmg * enemyDmgScale(m) * (elite ? 1.5 : 1) * (nm ? NIGHTMARE.dmg : 1),
-      xp: def.xp * (1 + m * 0.05) * (elite ? 6 : 1),
-      mass: def.mass * (elite ? 3 : 1),
-      elite, boss: false, alive: true, dying: false, dyingT: 0, dead: false,
-      rot: 0, flash: 0, slowT: 0, slow: 0, spin: 0, hitAt: -9, landAt: -9, hopCd: 0, crowdHop: false, bumps: 0,
-      spawnT: opts.instant ? 0 : 0.5,
-      shootT: def.ranged ? rand(1, def.ranged.cd) : def.spikes ? rand(1, def.spikes.cd) : def.lob ? rand(1.5, def.lob.cd) : 0,
-      phase: Math.random() * TAU,
-      fuseT: 0, warn: null, mode: 0, modeT: 0, cdx: 0, cdz: 1,
-      chargeCd: def.charge ? rand(1, def.charge.cd) : def.pounce ? rand(1, def.pounce.cd) : def.blink ? rand(2, def.blink.cd) : 0,
-      hop: 0, sx: 0, sz: 0, tx: 0, tz: 0, trailT: 0, awake: !def.mimic,
-      healT: def.heal ? rand(1.5, def.heal.cd) : 0,
-      rootT: 0, confT: 0, confA: 0,
-    });
+    // Felder einzeln setzen (nicht Object.assign), damit das Objekt schnell bleibt – siehe newEnemy
+    e.type = typeId; e.def = def; e.x = x; e.z = z; e.y = y; e.px = x; e.pz = z; e.py = y; e.prot = 0;
+    e.vx = 0; e.vz = 0; e.kvx = 0; e.kvz = 0; e.vy = 0; e.yOff = 0; e.ay = 0; e.avy = 0;
+    e.hp = def.hp * hpMul; e.maxHp = def.hp * hpMul;
+    e.r = def.r * (elite ? 1.5 : 1); e.h = def.h * (elite ? 1.5 : 1); e.scale = elite ? 1.5 : 1;
+    e.speed = def.speed * (1 + Math.min(m, 15) * 0.012) * (elite ? 0.9 : 1) * rand(0.92, 1.08);
+    e.dmg = def.dmg * enemyDmgScale(m) * (elite ? 1.5 : 1) * (nm ? NIGHTMARE.dmg : 1);
+    e.xp = def.xp * (1 + m * 0.05) * (elite ? 6 : 1);
+    e.mass = def.mass * (elite ? 3 : 1);
+    e.elite = elite; e.boss = false; e.alive = true; e.dying = false; e.dyingT = 0; e.dead = false;
+    e.rot = 0; e.flash = 0; e.slowT = 0; e.slow = 0; e.spin = 0; e.hitAt = -9; e.landAt = -9; e.hopCd = 0; e.crowdHop = false; e.bumps = 0;
+    e.spawnT = opts.instant ? 0 : 0.5;
+    e.shootT = def.ranged ? rand(1, def.ranged.cd) : def.spikes ? rand(1, def.spikes.cd) : def.lob ? rand(1.5, def.lob.cd) : 0;
+    e.phase = Math.random() * TAU;
+    e.fuseT = 0; e.warn = null; e.mode = 0; e.modeT = 0; e.cdx = 0; e.cdz = 1;
+    e.chargeCd = def.charge ? rand(1, def.charge.cd) : def.pounce ? rand(1, def.pounce.cd) : def.blink ? rand(2, def.blink.cd) : 0;
+    e.hop = 0; e.sx = 0; e.sz = 0; e.tx = 0; e.tz = 0; e.trailT = 0; e.awake = !def.mimic;
+    e.healT = def.heal ? rand(1.5, def.heal.cd) : 0;
+    e.rootT = 0; e.confT = 0; e.confA = 0;
+    // nur Darstellung (siehe animate/render)
+    e.castAt = -9; e.atkAt = -9; e.blockAt = -9; e.hitSeen = -9; e.castSeen = -9; e.atkSeen = -9; e.hitAnimAt = -9;
+    e.vrotV = 0; e.mv = 0; e.gaitR = 0; e.aT = 0; e.aR = 1; e.oK = 0; e.oT = 0; e.oR = 1; e.oW = 0; e.oOut = false;
     e.hitT.fill(0);
+    // gleich in Richtung Held schauen, statt sich nach dem Auftauchen erst umzudrehen
+    e.rot = e.prot = e.vrot = e.pvrot = Math.atan2(G.player.x - x, G.player.z - z);
+    e.gait = e.phase * 7.3 % TAU; e.aT = e.phase;
+    const S = this.skins[typeId];
+    if (S && !opts.instant) this.play(e, S, EA_SPAWN, 0.3, 1.8);
     G.enemies.push(e);
     if (!opts.instant && (x - G.player.x) ** 2 + (z - G.player.z) ** 2 < 45 * 45) smokeBurst(x, y + 0.2, z, 3, 0x9a8f7a, 1.2, 1.2);
     return e;
@@ -551,7 +674,7 @@ const Enemies = {
           if (e.shootT <= 0 && d < rg.range) {
             e.shootT = rg.cd * rand(0.85, 1.15);
             fireEnemyOrb(e.x, e.y + 1.1, e.z, dx / d, dz / d, rg.speed, rg.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1), rg.color, rg.slow, rg.slowT);
-            e.hitAt = t - 0.05;
+            e.castAt = t;
           }
         }
         // Irrlichter fliegen in Schlangenlinien
@@ -614,7 +737,7 @@ const Enemies = {
               const o = fireEnemyOrb(e.x + Math.sin(a) * e.r, e.y + 0.5, e.z + Math.cos(a) * e.r, Math.sin(a), Math.cos(a), sk.speed, dm, 0xe8d29a);
               if (o) { o.low = true; o.r = 0.28; o.life = sk.range / sk.speed; o.src = 'hedgehog'; }
             }
-            e.hitAt = t - 0.05;
+            e.castAt = t;
           }
         }
         // Troll: wirft Felsbrocken mit Warnkreis
@@ -624,7 +747,7 @@ const Enemies = {
           if (e.shootT <= 0 && d < lb.range && d > lb.min && e.spawnT <= 0) {
             e.shootT = lb.cd * rand(0.85, 1.2);
             addRock(e.x, e.z, p.x + p.vx * 0.5, p.z + p.vz * 0.5, lb.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1), 1.8, 'troll');
-            e.hitAt = t - 0.05;
+            e.castAt = t;
           }
         }
       }
@@ -722,6 +845,7 @@ const Enemies = {
         }
       }
     }
+    this.animate(dt);
   },
   removeDead() {
     const list = G.enemies;
@@ -735,67 +859,145 @@ const Enemies = {
       Grid.rebuild(list); // Indizes im Raster passen sonst nicht mehr zur Liste
     }
   },
+  // Nur Darstellung: Blickrichtung (Feder), Schrittphase und Animationen. Ändert keine Spielwerte.
+  animate(dt) {
+    const list = G.enemies, t = G.time, p = G.player;
+    const cheer = G.state === 'ending' && !G.victory;   // Held gefallen: die Skelette jubeln
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      // Blickrichtung folgt e.rot über eine kritisch gedämpfte Feder: kein Ruck bei Richtungswechseln
+      e.pvrot = e.vrot;
+      e.vrotV += (angleDiff(e.vrot, e.rot) * 196 - e.vrotV * 28) * dt;
+      e.vrot += e.vrotV * dt;
+      if (e.vrot > Math.PI) e.vrot -= TAU; else if (e.vrot < -Math.PI) e.vrot += TAU;
+      // Tempo (0..1) und Schrittphase
+      const air = e.ay > 0 && !e.dying;
+      const sp = e.dying ? 0 : Math.hypot(e.vx, e.vz);
+      const tgt = air ? 1 : e.mode === 3 ? 0.25 : Math.min(1.3, sp / Math.max(0.1, e.speed * 0.8));
+      e.mv += (tgt - e.mv) * Math.min(1, dt * 8);
+      const ty = e.type, gt = ENEMY_GAIT[ty];
+      if (ty === 'bat') e.gaitR = 15 + e.mv * 4;
+      else if (ty === 'wisp') e.gaitR = 7;
+      else if (ty === 'ghost') e.gaitR = 3.2;
+      else if (e.dying) e.gaitR *= 0.92;
+      else e.gaitR = air ? 16 : Math.min(26, (sp / (gt[0] * e.scale)) * TAU);
+      e.gait += e.gaitR * dt;
+      if (e.gait > 628.3185) e.gait -= 628.3185; // 100 volle Zyklen: Phase bleibt stetig
+      // Nahkampf: in Reichweite des Helden ausholen (Arme, Skelett-Hieb)
+      if (!e.dying && !air && e.awake && e.spawnT <= 0 && e.confT <= 0 && t - e.atkAt > 1.1) {
+        const dx = p.x - e.x, dz = p.z - e.z, rr = e.r + 1.35;
+        if (dx * dx + dz * dz < rr * rr) e.atkAt = t;
+      }
+      const S = this.skins[ty];
+      if (!S) continue;
+      // Skelett: Lauf-Clip im Tempo der Bewegung (Füße rutschen möglichst wenig)
+      const ms = sp / (S.scale * e.scale);
+      e.aR = Math.min(2.1, Math.max(0.65, ms / S.speed));
+      e.aT += e.aR * dt;
+      if (e.aT > S.run.dur * 500) e.aT -= S.run.dur * 500;
+      // Ereignisse -> Einmal-Animationen
+      if (e.dying) { if (e.oK !== EA_DEATH) this.play(e, S, EA_DEATH, 0, 1.25); }
+      else if (cheer && e.awake) { if (e.oK !== EA_CHEER) this.play(e, S, EA_CHEER, (e.phase % 1) * 0.6, 1); }
+      else {
+        if (e.hitAt !== e.hitSeen) {
+          e.hitSeen = e.hitAt;
+          if (t - e.hitAt < 0.1 && t - e.hitAnimAt > 0.5) {
+            e.hitAnimAt = t;
+            this.play(e, S, e.blockAt === e.hitAt && S.one[EA_BLOCK] ? EA_BLOCK : EA_HIT, e.blockAt === e.hitAt ? 0.25 : 0.05, 1.5);
+          }
+        }
+        if (e.castAt !== e.castSeen) { e.castSeen = e.castAt; if (S.one[EA_CAST]) this.play(e, S, EA_CAST, 0.15, 1.35); }
+        if (e.atkAt !== e.atkSeen) { e.atkSeen = e.atkAt; this.play(e, S, EA_ATK, 0.05, 1.3); }
+      }
+      if (e.oK) {
+        const k = e.oK, c = S.one[k];
+        e.oT += e.oR * dt;
+        // wann ausblenden: Auftauchen nach dem Landen, Treffer nach dem Zucken, sonst kurz vor Clipende
+        const end = k === EA_SPAWN ? 1.45 : k === EA_HIT || k === EA_BLOCK ? 0.5 : k === EA_DEATH ? 1e9 : k === EA_CHEER ? (cheer ? 1e9 : 0) : c.dur * 0.86;
+        if (e.oT >= end) e.oOut = true;
+        if (e.oOut) { e.oW -= dt * 5; if (e.oW <= 0) { e.oK = 0; e.oW = 0; } }
+        else e.oW = Math.min(k === EA_HIT ? 0.6 : 1, e.oW + dt * 9);
+      }
+    }
+  },
   render(a) {
-    const t = G.time;
+    const t = G.time, da = a * SIM_DT, fr = Crowd.fr;
     for (const k in this.inst) this.inst[k].begin();
     const sh = this.shadows, blob = Settings.quality !== 'high';
     sh.begin();
     for (const e of G.enemies) {
-      const inst = this.inst[e.type];
+      const inst = this.inst[e.type], S = this.skins[e.type];
       const x = ilerp(e.px, e.x, a), z = ilerp(e.pz, e.z, a);
       let y = ilerp(e.py, e.y, a);
-      let sx = e.scale, sy = e.scale, sz = e.scale, tilt = 0, roll = 0;
-      const moveK = clamp(Math.hypot(e.vx, e.vz) / Math.max(e.speed, 0.1), 0, 1);
-      const ty = e.type, rot = ilerp(e.prot, e.rot, a);
+      let sx = e.scale, sy = e.scale, sz = e.scale, tilt = 0, roll = 0, act = 0;
+      const mv = Math.min(1, e.mv), ty = e.type, rot = alerp(e.pvrot, e.vrot, a);
+      const ph = e.gait + e.gaitR * da;
       let r = 1, g = 1, b = 1;
-      if (ty === 'mimic') {
+      // Ausholen (Nahkampf) bzw. Zaubern/Schießen: 0 -> 1 -> 0
+      const au = (t - Math.max(e.atkAt, e.castAt)) / 0.45;
+      if (au >= 0 && au < 1) act = Math.sin(au * Math.PI);
+      // in Kurven leicht hineinlegen
+      roll = clamp(-e.vrotV * 0.03, -0.2, 0.2) * (e.def.fly ? 1.6 : 1);
+      if (S) {
+        // Skelett: Gang und Gesten kommen aus den gebackenen Clips, hier nur ein leichtes Wiegen
+        tilt = 0.05 * mv;
+      } else if (ty === 'mimic') {
         if (e.awake) {
+          // Hüpft und schnappt: der Deckel geht beim Sprung auf und beim Landen zu
           const hp = Math.abs(Math.sin(t * 9 + e.phase));
           y += hp * 0.4; sy *= 0.9 + hp * 0.2; tilt = -0.12 + hp * 0.1;
-        } else { sy *= 0.97; }
+          act = 0.15 + hp * 0.85;
+        } else { sy *= 0.97; act = 0.05 + Math.sin(t * 1.6 + e.phase) * 0.05; }
       } else if (ty === 'slime' || ty === 'bigSlime' || ty === 'lavaSlime') {
-        const big = ty !== 'slime', bb = Math.sin(t * (big ? 6 : 9) + e.phase);
+        const big = ty !== 'slime';
         if (ty === 'lavaSlime' && !e.dying) FX.glow.add(x, y + 1.1 * e.scale, z, 2.6 * e.scale, 1, 0.5, 0.15, 0.45);
-        sy *= 1 + bb * 0.14; sx *= 1 - bb * 0.07; sz *= 1 - bb * 0.07;
-        y += Math.max(0, bb) * (big ? 0.2 : 0.12) * moveK;
+        // Hüpfen: im Sprung gestreckt, bei der Landung platt; im Stand nur wabbeln
+        const s1 = Math.sin(ph), k = Math.min(1, e.mv * 1.4);
+        y += Math.max(0, s1) * (big ? 0.42 : 0.34) * k * e.scale;
+        const wob = Math.sin(t * (big ? 6 : 9) + e.phase);
+        const st = s1 * 0.17 * k + wob * 0.12 * (1 - k);
+        sy *= 1 + st; sx *= 1 - st * 0.55; sz *= 1 - st * 0.55;
+        tilt = Math.cos(ph) * 0.14 * k;
       } else if (ty === 'bat') {
-        sx *= 0.75 + Math.abs(Math.sin(t * 16 + e.phase)) * 0.45;
+        // Flügelschlag hebt den Körper; leicht nach vorn geneigt
+        y += Math.sin(ph + 0.9) * 0.12;
+        tilt = 0.12 + 0.14 * mv;
       } else if (ty === 'ghost') {
         y += Math.sin(t * 2 + e.phase) * 0.2;
-        tilt = 0.15;
+        tilt = 0.1 + 0.14 * mv; roll += Math.sin(t * 1.3 + e.phase) * 0.07;
+        act = Math.max(act, 0.25 + Math.sin(t * 2 + e.phase) * 0.12);
       } else if (ty === 'wisp') {
         y += Math.sin(t * 5 + e.phase) * 0.15;
-        roll = Math.sin(t * 3.2 + e.phase) * 0.4; tilt = 0.15;
+        roll += Math.sin(t * 3.2 + e.phase) * 0.4; tilt = 0.15;
         if (!e.dying) FX.glow.add(x, y + 0.32, z, 1.7, 0.45, 0.95, 1, 0.5);
       } else {
-        const fast = e.mode === 2 ? 2.2 : 1;
-        const st = t * (6 + e.speed * 1.5) * fast + e.phase;
-        y += Math.abs(Math.sin(st)) * 0.12 * Math.max(moveK, e.mode === 2 ? 1 : 0);
-        roll = Math.sin(st) * 0.1 * moveK;
-        tilt = e.mode === 2 ? 0.28 : 0.08 * moveK;
+        const gt = ENEMY_GAIT[ty], s2 = Math.sin(ph);
+        // Körper am höchsten, wenn das Standbein senkrecht steht; dazu Watscheln
+        y += Math.abs(Math.cos(ph)) * gt[1] * mv * e.scale;
+        roll += s2 * gt[2] * mv;
+        tilt = 0.07 * mv;
+        if (e.mode === 2) { tilt = 0.28; act = 0.6; }
         if (e.mode === 1) {
-          roll = Math.sin(t * 34) * 0.07; tilt = -0.12;
+          roll = Math.sin(t * 34) * 0.07; tilt = -0.12; act = 0.7 + Math.sin(t * 30) * 0.2;
           const pu = 0.5 + 0.5 * Math.sin(t * 22);
           r = 1.3 + pu * 0.6; g = b = 0.75;
         }
-        if (ty === 'spider') {
-          roll = Math.sin(t * 22 + e.phase) * 0.06 * moveK;
-          if (e.mode === 3) tilt = e.modeT / e.def.pounce.time < 0.5 ? -0.45 : 0.35;
-        }
+        if (ty === 'spider' && e.mode === 3) tilt = e.modeT / e.def.pounce.time < 0.5 ? -0.45 : 0.35;
+        if (ty === 'hedgehog') { const pf = 1 + act * 0.16; sx *= pf; sy *= pf; sz *= pf; }
         if (ty === 'bomber' && !e.dying) {
           const wp = enemyPoint(x, y, z, rot, e.scale, 0, 1.52, 0.05);
           if (e.fuseT > 0) {
-            const k = 1 - e.fuseT / e.def.fuse.time, s2 = 1 + k * 0.35 + Math.sin(t * 40) * 0.04 * k;
-            sx *= s2; sy *= s2; sz *= s2;
+            const k = 1 - e.fuseT / e.def.fuse.time, s3 = 1 + k * 0.35 + Math.sin(t * 40) * 0.04 * k;
+            sx *= s3; sy *= s3; sz *= s3; act = k;
             if (Math.sin(t * (14 + k * 34)) > 0) { r = 2.3; g = b = 1.1; }
             FX.glow.add(wp.x, wp.y, wp.z, 0.9 + Math.random() * 0.5, 1, 0.6, 0.2, 0.95);
           } else FX.glow.add(wp.x, wp.y, wp.z, 0.45 + Math.random() * 0.2, 1, 0.7, 0.3, 0.7);
         } else if (ty === 'frost' && !e.dying) {
           const wp = enemyPoint(x, y, z, rot, e.scale, 0.44, 0.98, 0.46);
-          FX.glow.add(wp.x, wp.y, wp.z, 1.0, 0.55, 0.9, 1, 0.45);
+          FX.glow.add(wp.x, wp.y, wp.z, 1.0 + act * 0.8, 0.55, 0.9, 1, 0.45);
         } else if (ty === 'shaman' && !e.dying) {
           const wp = enemyPoint(x, y, z, rot, e.scale, 0.46, 1.74, 0.22);
-          FX.glow.add(wp.x, wp.y, wp.z, 1.3 + Math.exp(-(t - e.hitAt) * 4) * 2, 0.45, 1, 0.5, 0.55);
+          FX.glow.add(wp.x, wp.y, wp.z, 1.3 + Math.exp(-(t - e.castAt) * 4) * 2, 0.45, 1, 0.5, 0.55);
         }
       }
       if (e.confT > 0 && !e.dying) {
@@ -803,22 +1005,51 @@ const Enemies = {
         FX.glow.add(x + Math.sin(ca) * 0.4, y + e.h + 0.25, z + Math.cos(ca) * 0.4, 0.4, 1, 0.9, 0.4, 0.9);
         FX.glow.add(x - Math.sin(ca) * 0.4, y + e.h + 0.25, z - Math.cos(ca) * 0.4, 0.4, 1, 0.9, 0.4, 0.9);
       }
-      // Treffer: kurz zusammenquetschen; Landung: abfedern; Auftauchen: aus dem Boden wachsen
-      const hk = Math.exp(-(t - e.hitAt) * 14), lk = Math.exp(-(t - e.landAt) * 10);
-      const q = hk * 0.22 + lk * 0.3;
+      // Treffer: kurz zusammenquetschen; Landung: abfedern; Schuss: Rückstoß
+      const hk = Math.exp(-(t - e.hitAt) * 14), lk = Math.exp(-(t - e.landAt) * 10), ck = Math.exp(-(t - e.castAt) * 12);
+      const q = (hk * 0.22 + lk * 0.3 + ck * 0.1) * (S ? 0.35 : 1);
       sy *= 1 - q; sx *= 1 + q * 0.6; sz *= 1 + q * 0.6;
-      if (e.spawnT > 0) {
-        const k = 1 - e.spawnT / 0.5, s = 1 - (1 - k) * (1 - k);
-        y -= (1 - s) * e.h * 0.7; sx *= s; sy *= s; sz *= s;
+      // Auftauchen: aus dem Boden ploppen (Skelette graben sich per Animation heraus)
+      if (e.spawnT > 0 && !S) {
+        const k = 1 - e.spawnT / 0.5, u = k - 1, s = Math.max(0, 1 + 2.7 * u * u * u + 1.7 * u * u);
+        y -= (1 - Math.min(1, k * 1.5)) * e.h * 0.6; sx *= s; sy *= s; sz *= s;
       }
-      if (e.ay > 0) { tilt = e.spin; }
+      if (e.ay > 0 && !e.dying) tilt = S ? e.spin * 0.5 : e.spin;
+      let fl = e.flash > 0 ? 1 : 0;
       if (e.dying) {
-        // erst fliegen, dann am Ende zusammenschrumpfen
+        // erst fliegen (Skelette fallen dabei auseinander), am Ende zusammenschrumpfen
         const k = Math.min(1, Math.max(0, e.dyingT / DYING_TIME) * 2.6);
-        tilt = e.spin; sx *= k; sy *= k; sz *= k;
+        tilt = S ? e.spin * 0.22 : e.spin; sx *= k; sy *= k; sz *= k;
+        if (DYING_TIME - e.dyingT < 0.09) fl = 1;
+        if (!S) { const st = clamp(e.vy * 0.018, -0.14, 0.14); sy *= 1 + st; sx *= 1 - st * 0.5; sz *= 1 - st * 0.5; }
       }
-      if (e.flash > 0) { r = g = b = 2.4; } else if (e.elite) { r *= 1.5; g *= 1.2; b *= 0.45; }
-      inst.add(x, y, z, tilt, rot, roll, sx, sy, sz, r, g, b);
+      if (fl) { r = g = b = S ? 1.08 : 1.5; } else if (e.elite) { r *= 1.5; g *= 1.2; b *= 0.45; }
+      if (S) {
+        const k = S.scale;
+        if (!inst.add(x, y, z, tilt, rot, roll, sx * k, sy * k, sz * k, r, g, b)) continue;
+        Crowd.frame(S.run, e.aT + e.aR * da, true);
+        let a0 = fr[0], a1 = fr[1], af = fr[2], w = 0, b0 = 0, b1 = 0, bf = 0;
+        if (e.oK) {
+          Crowd.frame(S.one[e.oK], e.oT + e.oR * da, e.oK === EA_CHEER);
+          w = e.oW;
+        } else {
+          // im Stand: in die Ruhe-Animation überblenden
+          w = 1 - Math.min(1, mv * 1.8);
+          if (w > 0.01) Crowd.frame(S.idle, t * 0.9 + e.phase, true);
+        }
+        if (w > 0.01) { b0 = fr[0]; b1 = fr[1]; bf = fr[2]; }
+        if (w > 0.99) { a0 = b0; a1 = b1; af = bf; w = 0; }
+        inst.anim(a0, a1, af, w, b0, b1, bf, fl);
+        // Leuchtende Stabspitze (Frostwicht): folgt der Hand
+        if (S.tip && !e.dying) {
+          const useB = w > 0.5, hp = Crowd.handPoint(S.T, useB ? b0 : a0, useB ? b1 : a1, useB ? bf : af, S.tip);
+          const wp = enemyPoint(x, y, z, rot, k * e.scale, hp[0], hp[1], hp[2]);
+          FX.glow.add(wp.x, wp.y, wp.z, 0.9 + act * 0.9, 0.55, 0.9, 1, 0.5);
+        }
+      } else {
+        if (!inst.add(x, y, z, tilt, rot, roll, sx, sy, sz, r, g, b)) continue;
+        inst.pose(ph, mv, act, fl);
+      }
       if (blob && !e.dying) {
         const s = e.r * 2.1;
         sh.add(x, groundHeight(x, z) + 0.05, z, 0, 0, 0, s, 1, s);
@@ -840,7 +1071,7 @@ function damageEnemy(e, amount, w, dirX, dirZ, knock) {
   let blocked = false;
   if (e.def.shield && !e.boss && e.ay <= 0 && e.confT <= 0 && (dirX || dirZ)) {
     if (dirX * Math.sin(e.rot) + dirZ * Math.cos(e.rot) < -0.3) {
-      dmg *= 1 - e.def.shield; knock = (knock || 0) * 0.35; blocked = true;
+      dmg *= 1 - e.def.shield; knock = (knock || 0) * 0.35; blocked = true; e.blockAt = G.time;
       if (Math.random() < 0.35) sparkBurst(e.x + Math.sin(e.rot) * 0.75 * e.scale, e.y + 1.1 * e.scale, e.z + Math.cos(e.rot) * 0.75 * e.scale, 3, 0xdfe9ff, 4, 0.3);
     }
   }
@@ -926,7 +1157,7 @@ function shamanHeal(e, hl) {
   if ((e.x - G.player.x) ** 2 + (e.z - G.player.z) ** 2 < 400) Sound.heal();
   const wp = enemyPoint(e.x, e.y, e.z, e.rot, e.scale, 0.46, 1.74, 0.22);
   sparkBurst(wp.x, wp.y, wp.z, 6, 0x9dffa6, 3, 0.35);
-  e.hitAt = G.time - 0.05;
+  e.castAt = G.time;
 }
 
 // ---------- Gegner-Geschosse und Gefahren ----------
