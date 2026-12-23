@@ -14,7 +14,7 @@
 
 const Assets = {
   // Beim Start geladen (Ladebalken auf dem Startbildschirm)
-  PRELOAD: ['hero_knight', 'hero_archer', 'hero_mage', 'hero_ninja', 'hero_dwarf', 'skel_minion', 'skel_warrior', 'skel_rogue', 'skel_mage'],
+  PRELOAD: ['hero_knight', 'hero_archer', 'hero_mage', 'hero_ninja', 'hero_dwarf', 'skel_minion', 'skel_warrior', 'skel_rogue', 'skel_mage', 'props_world'],
   gltf: {},        // Name -> { scene, animations }
   clips: {},       // Animationspaket -> { Clipname: AnimationClip }
   failed: {},      // Name -> Fehlertext

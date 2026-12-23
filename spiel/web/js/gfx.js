@@ -10,6 +10,10 @@ const GFX = {
   time: 0,           // für Shader (Wind, Wasser)
   timeUniform: { value: 0 },
   sunDir: new THREE.Vector3(0.55, 0.75, 0.36).normalize(),
+  fogColor: new THREE.Color(0xd2e5ef),   // leicht warmer Dunst; zugleich Horizontfarbe des Himmels
+  focusUniform: { value: new THREE.Vector3(0, -999, 0) }, // Spielfigur (Brusthöhe): Deko davor wird ausgeblendet
+  // Eigenes Sichtfeld-Culling (Deko-Kacheln, Geländestücke, Wolken): Kamera-Sichtfeld und -Ort dieses Bildes
+  frustum: new THREE.Frustum(), camPos: new THREE.Vector3(), cullReady: false,
 };
 
 function setupRenderer(canvas) {
@@ -22,7 +26,7 @@ function setupRenderer(canvas) {
     canvas, antialias: q !== 'low' && !GFX.bloom, powerPreference: 'high-performance', stencil: false,
   });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.1;
+  renderer.toneMappingExposure = 1.05;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.shadowMap.enabled = GFX.shadows;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -32,9 +36,11 @@ function setupRenderer(canvas) {
 }
 
 function setupLights(scene) {
-  const hemi = new THREE.HemisphereLight(0xc4e2ff, 0x5c6b34, 1.3);
+  // Warmes Nachmittagslicht: kühler Himmel als Füllung, erdiger Rückstrahl vom Boden,
+  // goldene Sonne – mehr Kontrast zwischen Licht- und Schattenseite als vorher
+  const hemi = new THREE.HemisphereLight(0xb8d6ff, 0x62513a, 1.05);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffe7c4, 3.3);
+  const sun = new THREE.DirectionalLight(0xffdcaa, 3.7);
   sun.position.copy(GFX.sunDir).multiplyScalar(90);
   scene.add(sun, sun.target);
   if (GFX.shadows) {
@@ -48,17 +54,63 @@ function setupLights(scene) {
     sun.shadow.radius = 3;
   }
   W.sun = sun; W.hemi = hemi;
+  // Achsen der Schattenkamera (Sonne steht fest): zum Einrasten am Texelraster
+  const f = GFX.sunDir.clone().negate();
+  GFX.shadowRight = new THREE.Vector3().crossVectors(f, new THREE.Vector3(0, 1, 0)).normalize();
+  GFX.shadowUp = new THREE.Vector3().crossVectors(GFX.shadowRight, f).normalize();
+  GFX.shadowC = new THREE.Vector3();
 }
 
-// Schattenkamera folgt dem Spieler, in Texel-Schritten, damit Schatten nicht flimmern.
+// Sichtfeld der Kamera für dieses Bild (nach dem Setzen der Kamera, vor dem Zeichnen). Das Seitenverhältnis
+// wird hier schon nachgezogen, damit das Culling auch im ersten Bild nach dem Drehen des Handys stimmt.
+const _cullM = new THREE.Matrix4();
+function updateCullView() {
+  const cam = W.camera;
+  if (typeof View !== 'undefined' && View.h > 0) {
+    const asp = View.w / View.h;
+    if (Math.abs(cam.aspect - asp) > 1e-4) { cam.aspect = asp; cam.updateProjectionMatrix(); }
+  }
+  cam.updateMatrixWorld();
+  _cullM.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+  GFX.frustum.setFromProjectionMatrix(_cullM);
+  GFX.camPos.setFromMatrixPosition(cam.matrixWorld);
+  GFX.cullReady = true;
+}
+// Liegt der Quader b[o..o+5] (minX, minY, minZ, maxX, maxY, maxZ) im Sichtfeld? margin (m) erweitert es.
+// Je Ebene zählt nur die Ecke, die am weitesten auf der Innenseite liegt.
+function boxInView(b, o, margin) {
+  const planes = GFX.frustum.planes;
+  for (let i = 0; i < 6; i++) {
+    const p = planes[i], n = p.normal;
+    const x = n.x > 0 ? b[o + 3] : b[o], y = n.y > 0 ? b[o + 4] : b[o + 1], z = n.z > 0 ? b[o + 5] : b[o + 2];
+    if (n.x * x + n.y * y + n.z * z + p.constant < -margin) return false;
+  }
+  return true;
+}
+
+// Je Bild nach dem Setzen der Kamera: Sichtfeld und Culling der Welt; die Schattenkamera folgt dem Spieler
+// (etwas in Blickrichtung vorgeschoben). Ihr Mittelpunkt rastet im Lichtraum auf ganze Schatten-Texel
+// ein – sonst flimmern die Schattenkanten beim Laufen.
 function updateSun(x, z) {
-  const sun = W.sun;
-  const texel = 64 / sun.shadow.mapSize.x;
-  const fx = Math.round(x / texel) * texel, fz = Math.round(z / texel) * texel;
-  const fy = groundHeight(fx, fz);
-  sun.target.position.set(fx, fy, fz);
-  sun.position.set(fx + GFX.sunDir.x * 90, fy + GFX.sunDir.y * 90, fz + GFX.sunDir.z * 90);
-  updateDecoShadows(x, z);
+  const sun = W.sun, cam = W.camera;
+  updateCullView();
+  updateWorldCull();
+  GFX.focusUniform.value.set(x, groundHeight(x, z) + 1.1, z);
+  if (GFX.shadows) {
+    // Vorschieben in Blickrichtung (nur waagerecht), damit vor dem Helden mehr Schatten liegt
+    const e = cam.matrixWorld.elements, fl = Math.hypot(e[8], e[10]) || 1;
+    const cx = x - (e[8] / fl) * 7, cz = z - (e[10] / fl) * 7;
+    const texel = (sun.shadow.camera.right - sun.shadow.camera.left) / sun.shadow.mapSize.x;
+    const c = GFX.shadowC.set(cx, groundHeight(x, z), cz);
+    const R = GFX.shadowRight, U = GFX.shadowUp;
+    const lr = Math.round(c.dot(R) / texel) * texel, lu = Math.round(c.dot(U) / texel) * texel, ld = c.dot(GFX.sunDir);
+    // c = R·lr + U·lu + sunDir·ld (R, U, sunDir stehen senkrecht aufeinander)
+    c.set(R.x * lr + U.x * lu + GFX.sunDir.x * ld, R.y * lr + U.y * lu + GFX.sunDir.y * ld, R.z * lr + U.z * lu + GFX.sunDir.z * ld);
+    sun.target.position.copy(c);
+    sun.position.set(c.x + GFX.sunDir.x * 90, c.y + GFX.sunDir.y * 90, c.z + GFX.sunDir.z * 90);
+    updateDecoShadows(x, z);
+  }
+  drawDecoGlows(x, z);
 }
 
 // ---------- Materialien ----------
@@ -168,12 +220,17 @@ function addOutline(root, width) {
 }
 
 // Wind: wiegt Bäume und Büsche sanft (nur Vertex-Shader, Schatten bleiben ruhig).
-// Außerdem wird alles, was der Kamera zu nahe kommt, gerastert ausgeblendet –
-// so verdecken Bäume und Büsche nie die Spielfigur.
-function addWind(m, amount) {
+// Außerdem wird gerastert ausgeblendet, was der Kamera zu nahe kommt oder in einer Röhre um die
+// Sichtlinie Kamera → Spielfigur steht – so verdecken Bäume, Büsche und Ruinen nie die Spielfigur.
+// far (m): Exemplare schrumpfen auf den letzten 12 m vor dieser Entfernung zur Kamera weich weg – so
+// tauchen kleine Dinge, deren Deko-Kachel gerade dazukommt oder wegfällt, nie schlagartig auf.
+function addWind(m, amount, far) {
+  const farU = { value: new THREE.Vector2(far || 1e6, 12) };
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = GFX.timeUniform;
-    sh.vertexShader = 'uniform float uTime;\nvarying vec3 vWPos;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
+    sh.uniforms.uFocus = GFX.focusUniform;
+    sh.uniforms.uFar = farU;
+    sh.vertexShader = 'uniform float uTime;\nuniform vec2 uFar;\nvarying vec3 vWPos;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
       #ifdef USE_INSTANCING
         vec2 wp = instanceMatrix[3].xz;
@@ -183,7 +240,10 @@ function addWind(m, amount) {
       float hgt = max(position.y - 1.0, 0.0);
       float sway = sin(uTime * 1.4 + wp.x * 0.21 + wp.y * 0.17) + 0.4 * sin(uTime * 2.7 + wp.x * 0.5);
       transformed.x += sway * ${amount.toFixed(3)} * hgt;
-      transformed.z += cos(uTime * 1.1 + wp.y * 0.23) * ${(amount * 0.6).toFixed(3)} * hgt;`).replace('#include <project_vertex>', `
+      transformed.z += cos(uTime * 1.1 + wp.y * 0.23) * ${(amount * 0.6).toFixed(3)} * hgt;
+      #ifdef USE_INSTANCING
+        transformed *= 1.0 - smoothstep(uFar.x - uFar.y, uFar.x, distance(wp, cameraPosition.xz));
+      #endif`).replace('#include <project_vertex>', `
       #include <project_vertex>
       {
         vec4 wq = vec4(transformed, 1.0);
@@ -192,11 +252,16 @@ function addWind(m, amount) {
         #endif
         vWPos = (modelMatrix * wq).xyz;
       }`);
-    sh.fragmentShader = 'varying vec3 vWPos;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `
+    sh.fragmentShader = 'uniform vec3 uFocus;\nvarying vec3 vWPos;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', `
       #include <clipping_planes_fragment>
       {
         float camD = distance(vWPos, cameraPosition);
         float keep = smoothstep(3.0, 7.5, camD);
+        // Sichtlinie: nur zwischen Kamera und Figur (t < 1), zur Figur hin auslaufend
+        vec3 cf = uFocus - cameraPosition;
+        float t = dot(vWPos - cameraPosition, cf) / max(dot(cf, cf), 0.0001);
+        float lineD = distance(vWPos, cameraPosition + cf * clamp(t, 0.0, 1.0));
+        keep = min(keep, max(smoothstep(1.3, 2.3, lineD), smoothstep(0.86, 1.0, t)));
         float dith = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
         if (keep < dith) discard;
       }`);
@@ -237,6 +302,19 @@ function groundDetailTexture() {
     }
   }, { repeat: 70 });
 }
+// Weiche, leicht wolkige Rauchflocke (für Staub, Rauch und Puffs)
+function puffTexture() {
+  return canvasTexture(64, (ctx, s) => {
+    const rng = mulberry32(31);
+    ctx.clearRect(0, 0, s, s);
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * TAU, d = i ? s * 0.17 : 0, x = s / 2 + Math.cos(a) * d, y = s / 2 + Math.sin(a) * d, r = s * (i ? 0.2 + rng() * 0.07 : 0.3);
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, 'rgba(255,255,255,0.75)'); g.addColorStop(0.55, 'rgba(255,255,255,0.4)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, s, s);
+    }
+  });
+}
 function softDotTexture() {
   return canvasTexture(64, (ctx, s) => {
     const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
@@ -269,9 +347,11 @@ function buildSkyDome(scene) {
     uniforms: {
       top: { value: new THREE.Color(0x1f6fd6) }, mid: { value: new THREE.Color(0x6db8f2) },
       bottom: { value: new THREE.Color(0xcbe8fb) }, sunDir: { value: GFX.sunDir },
+      // Horizont = Nebelfarbe (dasselbe Farbobjekt): Gelände und Himmel gehen nahtlos ineinander über
+      fogC: { value: W.scene.fog ? W.scene.fog.color : GFX.fogColor },
     },
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
-    fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bottom; uniform vec3 sunDir; varying vec3 vDir;
+    fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 fogC; varying vec3 vDir;
       void main(){
         float y = vDir.y;
         vec3 c = mix(bottom, mid, smoothstep(-0.05, 0.2, y));
@@ -281,6 +361,8 @@ function buildSkyDome(scene) {
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        // wie fog_fragment der Materialien (nach der Farbraum-Umrechnung), damit der Ton exakt passt
+        gl_FragColor.rgb = mix(fogC, gl_FragColor.rgb, smoothstep(-0.03, 0.22, y));
       }`,
   });
   const sky = new THREE.Mesh(geo, m);
