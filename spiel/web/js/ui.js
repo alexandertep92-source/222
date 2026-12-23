@@ -46,7 +46,15 @@ const UI = {
     press($('#btn-pause'), () => pauseGame());
 
     const click = (sel, fn) => $(sel).addEventListener('click', (e) => { Sound.init(); fn(e); });
-    click('#btn-play', () => this.showScreen('select'));
+    click('#btn-play', () => { if (!this.askResume()) this.showScreen('select'); });
+    click('#btn-continue', () => {
+      const s = RunSave.load();
+      this.closeModal('resume');
+      if (!s) { this.showScreen('select'); return; }
+      this.tryFullscreen();
+      withMap(s.map, () => startRun(s.char, s.daily, s));
+    });
+    click('#btn-discard', () => { RunSave.clear(); this.closeModal('resume'); this.showScreen('select'); });
     click('#btn-settings', () => this.openModal('settings'));
     click('#btn-help', () => this.openModal('help'));
     click('#btn-shop', () => this.openModal('shop'));
@@ -191,7 +199,20 @@ const UI = {
     return src ? `<img class="portrait ${cls}" src="${src}" alt="">` : `<span class="portrait ${cls}">${CHARACTERS.find((c) => c.id === id).icon}</span>`;
   },
 
-  // ---------- Kartenwahl ----------
+  // ---------- Unterbrochene Runde (save.js) ----------
+  // Liegt eine vor, fragen, ob es weitergehen soll
+  askResume() {
+    const s = RunSave.load();
+    if (!s) return false;
+    const c = CHARACTERS.find((x) => x.id === s.char);
+    $('#resume-body').innerHTML = `<div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">${s.daily ? 'Tagesaufgabe' : esc(MAPS[s.map].name)}${s.lvl === 'normal' ? '' : ` · ${esc(DIFFICULTY[s.lvl].name)}`}</span>`
+      + `<b>${esc(c.title)} ${esc(c.name)}</b><small>${fmtTime(s.g.time)} überlebt · Stufe ${s.g.level} · ${fmtNum(s.g.kills)} besiegt</small></div></div>`
+      + `<div class="resume-weapons">${s.weapons.map((w) => `<span class="wslot${w.evo ? ' evo' : ''}">${Icons.weapon(w.id)}<b class="wlvl">${w.level}</b></span>`).join('')}</div>`;
+    this.openModal('resume');
+    return true;
+  },
+
+  // ---------- Landkarte wählen ----------
   // mapView ist die gerade gezeigte Karte: Gesperrte darf man sich ansehen, gespielt wird auf mapId()
   mapView: 'hills',
   showMap(id) {

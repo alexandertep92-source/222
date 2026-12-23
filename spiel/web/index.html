@@ -139,6 +139,19 @@
     </div>
   </div>
 
+  <!-- Unterbrochene Runde -->
+  <div id="modal-resume" class="modal" hidden>
+    <div class="panel">
+      <h2>Weiterspielen?</h2>
+      <p class="muted">Deine letzte Runde wurde unterbrochen.</p>
+      <div id="resume-body"></div>
+      <div class="panel-foot">
+        <button id="btn-continue" class="btn">Weiterspielen</button>
+        <button id="btn-discard" class="btn ghost">Neue Runde</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Einstellungen -->
   <div id="modal-settings" class="modal" hidden>
     <div class="panel">
@@ -280,6 +293,7 @@
 <script src="js/icons.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/guide.js"></script>
+<script src="js/save.js"></script>
 <script src="js/meta.js"></script>
 <script>
   // Ablauf beim Start: Schriften (höchstens 1,5 s) und 3D-Figuren (höchstens 15 s) laden, dann die Welt

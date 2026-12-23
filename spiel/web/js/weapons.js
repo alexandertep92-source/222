@@ -653,9 +653,10 @@ function canEvolve(w) {
   return !!ev && !w.evo && w.level >= CONFIG.WEAPON_MAX_LEVEL && (G.tomes[ev.tome] || 0) > 0;
 }
 
-function evolveWeapon(w) {
+// Werte der Meisterwaffe eintragen (ohne Feuerwerk, auch beim Fortsetzen einer Runde)
+function masterWeapon(w) {
   const ev = EVOLUTIONS[w.id];
-  if (!ev || w.evo) return false;
+  if (!ev || w.evo) return null;
   const old = w.def, d = Object.assign({}, old, { name: ev.name }), S = EVO_STATS;
   d.damage = old.damage * S.damage;
   d.cooldown = old.cooldown * S.cooldown;
@@ -666,6 +667,12 @@ function evolveWeapon(w) {
   w.def = d;
   w.evo = { name: ev.name, fx: ev.fx };
   w.dirty = true;
+  return { old, ev };
+}
+function evolveWeapon(w) {
+  const done = masterWeapon(w);
+  if (!done) return false;
+  const { old, ev } = done;
   // goldener Ring, Funkenregen, Fanfare
   const p = G.player, gy = groundHeight(p.x, p.z);
   ringFx(p.x, p.z, 6, 0xffd23f, 0.7, 0.1);

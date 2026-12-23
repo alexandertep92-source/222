@@ -171,10 +171,10 @@ function runRules(level, map) {
   });
 }
 
-// daily: { key, mutators, map } bei der Tagesaufgabe (meta.js), sonst leer
-function newRunState(charDef, daily) {
-  const mut = {}, level = daily ? 'normal' : difficultyId(); // Tagesaufgabe: für alle gleich schwer
-  const map = daily ? (MAPS[daily.map] ? daily.map : 'hills') : mapId();
+// daily: { key, mutators, map } bei der Tagesaufgabe (meta.js), sonst leer; saved: gesicherte Runde (save.js)
+function newRunState(charDef, daily, saved) {
+  const mut = {}, level = saved ? saved.lvl : daily ? 'normal' : difficultyId(); // Tagesaufgabe: für alle gleich schwer
+  const map = saved ? saved.map : daily ? (MAPS[daily.map] ? daily.map : 'hills') : mapId();
   if (daily) for (const id of daily.mutators) mut[id] = true;
   return {
     state: 'playing', char: charDef, time: 0, timeScale: 1,
@@ -182,7 +182,7 @@ function newRunState(charDef, daily) {
     player: null, weapons: [], tomes: {}, enemies: [], bosses: [], chests: [], shrines: [],
     level: 1, xp: 0, xpNeed: xpForLevel(1), pendingLevels: 0, rerolls: CONFIG.REROLLS,
     gold: 0, goldEarned: 0, kills: 0, totalDamage: 0, damageTaken: 0, hurtBy: {}, seen: {}, killsBy: {}, bossIds: [], revives: 0,
-    map, mapDef: MAPS[map], meta: metaBonus(), diff: daily ? runRules('normal', 'hills') : runRules(level, map), nightmare: level === 'nightmare', starsEarned: 0, newAch: [], chestsOpened: 0, bossesKilled: 0,
+    map, mapDef: MAPS[map], lvlId: level, owed: null, meta: metaBonus(), diff: daily ? runRules('normal', 'hills') : runRules(level, map), nightmare: level === 'nightmare', starsEarned: 0, newAch: [], chestsOpened: 0, bossesKilled: 0,
     daily: daily || null, mut, rank: heroRank(charDef.id), rankBonus: rankBonus(charDef.id), extraRewards: [], dailyStars: 0,
     spawnAcc: 0, nextHorde: mut.hordes ? 60 : 75, miniIdx: 0, finalSpawned: false, relocateT: 0, alive: 0, nextElite: CONFIG.ELITE_FROM, nextFood: 0, shotTok: 0,
     camYaw: 0, camYawT: 0, camPitch: 0.5, camPitchT: 0.5, camT: new THREE.Vector3(), camTouched: 0, shake: 0, camKick: 0, camFov: 60,
@@ -240,14 +240,16 @@ function cleanupRun() {
 }
 
 // daily: siehe newRunState; die Tagesaufgabe ändert den gewählten Helden in der Auswahl nicht
-function startRun(charId, daily) {
+// saved: gesicherte Runde fortsetzen (save.js)
+function startRun(charId, daily, saved) {
   cleanupRun();
   hidePreview();
-  if (typeof setMap === 'function') setMap(daily ? daily.map : mapId()); // tut nichts, wenn die Karte schon steht (withMap)
+  if (typeof setMap === 'function') setMap(saved ? saved.map : daily ? daily.map : mapId()); // tut nichts, wenn die Karte schon steht (withMap)
   const charDef = CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
   // falls bereits ein Lauf aktiv war, Kamera und Takt zurücksetzen
   if (!daily) { Settings.char = charDef.id; saveSettings(); }
-  G = newRunState(charDef, daily);
+  if (!saved) RunSave.clear(); // sonst bleibt der alte Stand liegen, bis der nächste ihn ersetzt
+  G = newRunState(charDef, daily, saved);
   G.player = createPlayer(charDef);
   recalcStats();
   G.player.hp = G.stats.maxHp;
@@ -261,7 +263,7 @@ function startRun(charId, daily) {
     w0.mods[key] += WEAPON_UPGRADES[key].base; w0.level++; w0.dirty = true;
   }
   // Bücherwurm: zwei zufällige Bücher (ungewöhnlich) zum Start
-  if (G.mut.bookworm) {
+  if (G.mut.bookworm && !saved) {
     const ids = Object.keys(TOMES).filter((id) => !TOMES[id].int);
     for (let k = 0; k < 2; k++) {
       const id = ids.splice(Math.floor(Math.random() * ids.length), 1)[0], T = TOMES[id];
@@ -269,8 +271,9 @@ function startRun(charId, daily) {
     }
     recalcStats(); G.player.hp = G.stats.maxHp;
   }
-  placeChestsAndShrines();
-  G.camT.set(0, G.player.y + 1.4, 0);
+  if (saved) RunSave.restore(saved);
+  placeChestsAndShrines(saved);
+  G.camT.set(G.player.x, G.player.y + 1.4, G.player.z);
   App.acc = 0;
   App.resT = 0; App.lowN = 0; App.highN = 0; // Ladehänger am Rundenstart nicht mitzählen
   Input.reset();
@@ -281,7 +284,8 @@ function startRun(charId, daily) {
   UI.showHud(true);
   Guide.start();
   UI.rebuildWeapons();
-  if (daily) UI.banner('Tagesaufgabe', daily.mutators.map((id) => MUTATORS[id].name).join(' · '), 3);
+  if (saved) UI.banner('Weiter geht\'s!', `${charDef.name} · ${fmtTime(G.time)} · Stufe ${G.level}`, 2.6);
+  else if (daily) UI.banner('Tagesaufgabe', daily.mutators.map((id) => MUTATORS[id].name).join(' · '), 3);
   else UI.banner(G.map === 'hills' ? `${charDef.title} ${charDef.name}` : G.mapDef.name, G.nightmare ? 'Albtraum: Die Gegner sind viel stärker!' : 'Überlebe 15 Minuten und besiege den Endboss!', 2.6);
   requestWakeLock();
 }
@@ -293,10 +297,35 @@ function addWeapon(id) {
   UI.rebuildWeapons();
 }
 
-function placeChestsAndShrines() {
+function placeShrine(x, z, used) {
+  const mesh = buildShrine();
+  mesh.position.set(x, groundHeight(x, z) - 0.1, z);
+  W.scene.add(mesh);
+  const s = { x, z, mesh, charge: 0, used: !!used };
+  if (used) dimShrine(s);
+  G.shrines.push(s);
+  addObstacle(x, z, 0.6, 99);
+  for (let k = 0; k < 4; k++) {
+    const a = (k / 4) * TAU + Math.PI / 4;
+    addObstacle(x + Math.cos(a) * 3.4, z + Math.sin(a) * 3.4, 0.35, 99);
+  }
+}
+// benutzter Schrein: Kristall erlischt
+function dimShrine(s) {
+  const u = s.mesh.userData;
+  u.crystalMat.color.set(0x77737f); u.crystalMat.emissive.set(0x111111); u.crystalMat.emissiveIntensity = 0.2;
+  u.ring.material.opacity = 0.1; u.fill.visible = false;
+}
+function placeChestsAndShrines(saved) {
   // Schreine sind Hindernisse nur für diese Runde: Liste auf die feste Deko zurücksetzen.
   if (W.baseObstacles === undefined) W.baseObstacles = W.obstacles.length;
   W.obstacles.length = W.baseObstacles;
+  if (saved) { // fortgesetzte Runde: alles steht, wo es stand
+    for (const [x, z, used] of saved.shrines) placeShrine(x, z, used);
+    for (const [x, z, free, rar] of saved.chests) spawnChest(x, z, !!free, rar);
+    buildObstacleGrid();
+    return;
+  }
   const H = CONFIG.MAP_HALF - 6, spots = [];
   const ok = (x, z, minD) => Math.hypot(x, z) > 16 && obstacleFree(x, z, 2.5) && spots.every((s) => Math.hypot(s[0] - x, s[1] - z) > minD);
   for (let i = 0; i < CONFIG.SHRINES; i++) {
@@ -304,15 +333,7 @@ function placeChestsAndShrines() {
       const x = rand(-H, H), z = rand(-H, H);
       if (ok(x, z, 30)) {
         spots.push([x, z]);
-        const mesh = buildShrine();
-        mesh.position.set(x, groundHeight(x, z) - 0.1, z);
-        W.scene.add(mesh);
-        G.shrines.push({ x, z, mesh, charge: 0, used: false });
-        addObstacle(x, z, 0.6, 99);
-        for (let k = 0; k < 4; k++) {
-          const a = (k / 4) * TAU + Math.PI / 4;
-          addObstacle(x + Math.cos(a) * 3.4, z + Math.sin(a) * 3.4, 0.35, 99);
-        }
+        placeShrine(x, z, false);
         break;
       }
     }
@@ -401,8 +422,7 @@ function updateWorldObjects(dt) {
     u.fill.scale.setScalar(Math.max(0.001, s.charge));
     if (s.charge >= 1) {
       s.used = true;
-      u.crystalMat.color.set(0x77737f); u.crystalMat.emissive.set(0x111111); u.crystalMat.emissiveIntensity = 0.2;
-      u.ring.material.opacity = 0.1; u.fill.visible = false;
+      dimShrine(s);
       Sound.chest();
       ringFx(s.x, s.z, 6, 0xc58bff, 0.6, 0.2);
       spawnBurst(s.x, groundHeight(s.x, s.z) + 2.5, s.z, 24, 0xc58bff, 7, 0.5);
@@ -692,6 +712,7 @@ function closeChoice() {
 
 // ---------- Pause, Ende ----------
 function pauseGame() {
+  RunSave.save();
   if (App.state !== 'playing') return;
   App.state = 'paused';
   Input.reset();
@@ -705,6 +726,7 @@ function resumeGame() {
 }
 function endRun(victory) {
   if (!G || G.state === 'ending' || G.state === 'over') return;
+  RunSave.clear();
   G.state = 'ending'; G.victory = victory; G.endT = victory ? 2.2 : 1.4;
   App.state = 'ending';
   Input.reset();
@@ -756,6 +778,7 @@ function grantRewards(rec) {
 }
 function hatUnlocked(id) { return ACHIEVEMENTS.some((a) => a.hat === id && Profile.ach[a.id]); }
 function quitToMenu() {
+  RunSave.clear();
   Music.stop();
   cleanupRun();
   UI.showHud(false);
@@ -1076,6 +1099,7 @@ function loop(now) {
     if (n >= maxSteps) App.acc = Math.min(App.acc, SIM_DT);
     alpha = App.alpha = clamp(App.acc / SIM_DT, 0, 1);
     if (G && G.state === 'playing' && G.pendingLevels > 0) openChoice('level', 0);
+    if (G && G.state === 'playing') RunSave.tick(dt);
     if (G && App.state === 'ending') {
       G.endT -= dt;
       if (G.endT <= 0) { G.state = 'over'; App.state = 'over'; Music.stop(); UI.showGameOver(); }

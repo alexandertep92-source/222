@@ -214,6 +214,10 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
   springen!), stürmt los, wirft Felsen und ruft Verstärkung. Solange er lebt,
   werden die Horden immer dichter.
 - Erscheint oder fällt ein Boss, läuft die Zeit kurz in Zeitlupe.
+- **Unterbrochen?** Geht die App mitten in einer Runde zu – Anruf, leerer Akku, Handy
+  braucht Speicher –, fragt *Spielen* beim nächsten Start, ob du weiterspielen willst.
+  Held, Karte, Waffen, Bücher, Gold, Truhen, Schreine und der laufende Boss sind noch
+  da, die Horde sammelt sich neu. *Aufgeben* und das Rundenende löschen den Stand.
 - **Rundenende:** Neben Zeit, Stufe, Gold und Bossen zeigt die Übersicht den Anteil
   jeder Waffe am Schaden, die längste Rumms-Serie, die größte Gefahr und den
   meistbesiegten Gegner.
@@ -285,6 +289,7 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/icons.js` | Eigene Symbole (SVG) für Waffen, Bücher und Knöpfe |
 | `web/js/ui.js` | Menüs, HUD und Dialoge |
 | `web/js/guide.js` | Hinweise beim Einstieg, Vorstellung neuer Gegner, Gegnerbuch |
+| `web/js/save.js` | Unterbrochene Runde sichern und fortsetzen |
 | `web/js/meta.js` | Tagesaufgabe (Regeln, Serie, Belohnungen) und Heldenränge |
 | `android/` | Android-Hülle (WebView), baut `Rumms.apk` |
 
