@@ -22,6 +22,28 @@ const SKEL_CLIPS = [
   'Idle', 'Walking_D_Skeletons', 'Walking_A', 'Running_C', 'Hit_A', 'Death_C_Skeletons', 'Spawn_Ground_Skeletons',
   '1H_Melee_Attack_Chop', '1H_Melee_Attack_Slice_Diagonal', 'Blocking', 'Block_Hit', 'Spellcast_Shoot', 'Cheer',
 ];
+// Welt-Requisiten (statisch, ohne Animation) – alle in einem Paket, Palettenfarben als Vertex-Farben
+const HEX = 'KayKit-Medieval-Hexagon-Pack-1.0/addons/kaykit_medieval_hexagon_pack/Assets/gltf/decoration/nature/';
+const HAL = 'KayKit-Halloween-Bits-1.0/addons/kaykit_halloween_bits/Assets/gltf/';
+const DUN = 'KayKit-Dungeon-Remastered-1.0/addons/kaykit_dungeon_remastered/Assets/gltf/';
+const WORLD_PROPS = {
+  // Natur (Medieval Hexagon)
+  pine: HEX + 'tree_single_A.gltf', pineRound: HEX + 'tree_single_B.gltf',
+  rockA: HEX + 'rock_single_C.gltf', rockB: HEX + 'rock_single_E.gltf', rockC: HEX + 'rock_single_D.gltf',
+  reed: HEX + 'waterplant_B.gltf', lily: HEX + 'waterlily_B.gltf', stump: HEX + 'tree_single_A_cut.gltf',
+  cloud: HEX + 'cloud_big.gltf', cloudSmall: HEX + 'cloud_small.gltf',
+  // Herbstbäume, Ruinen und Friedhöfe (Halloween Bits)
+  pineAutumn: HAL + 'tree_pine_orange_medium.gltf', pineAutumnY: HAL + 'tree_pine_yellow_small.gltf',
+  deadTree: HAL + 'tree_dead_large.gltf', deadTreeB: HAL + 'tree_dead_medium.gltf',
+  pillar: HAL + 'pillar.gltf', pillarBroken: HAL + 'fence_pillar_broken.gltf', arch: HAL + 'arch.gltf',
+  fence: HAL + 'fence_seperate.gltf', fenceBroken: HAL + 'fence_seperate_broken.gltf', fencePost: HAL + 'fence_pillar.gltf',
+  gravestone: HAL + 'gravestone.gltf', grave: HAL + 'grave_A.gltf', cross: HAL + 'gravemarker_A.gltf',
+  lantern: HAL + 'post_lantern.gltf', pumpkin: HAL + 'pumpkin_orange.gltf', jack: HAL + 'pumpkin_orange_jackolantern.gltf',
+  candles: HAL + 'candle_triple.gltf',
+  // Truhe, Säulenstumpf und Vorräte (Dungeon Remastered); chestFar: gleiche Truhe ohne Gold darin, für die Ferne
+  chest: DUN + 'chest_gold.glb', chestFar: DUN + 'chest.glb', column: DUN + 'column.gltf.glb', barrel: DUN + 'barrel_small.gltf.glb',
+  crate: DUN + 'box_large.gltf.glb',
+};
 const body = (p, extra) => [`${p}_ArmLeft`, `${p}_ArmRight`, `${p}_Body`, `${p}_LegLeft`, `${p}_LegRight`, ...extra];
 
 export const MODELS = {
@@ -44,4 +66,5 @@ export const MODELS = {
   skel_axe: { src: SKEL_GEAR + 'Skeleton_Axe.gltf' },
   skel_shield: { src: SKEL_GEAR + 'Skeleton_Shield_Large_A.gltf' },
   skel_staff: { src: SKEL_GEAR + 'Skeleton_Staff.gltf' },
+  props_world: { props: WORLD_PROPS, credit: 'KayKit Medieval Hexagon, Halloween Bits und Dungeon Remastered von Kay Lousberg (www.kaylousberg.com), CC0' },
 };

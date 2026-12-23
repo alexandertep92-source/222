@@ -468,7 +468,7 @@ function hurtPlayer(amount, src) {
     return;
   }
   const dmg = amount * (1 - G.stats.armor);
-  p.hp -= dmg; p.iframes = 0.6; p.flash = 0.15; p.hitN++;
+  p.hp -= dmg; p.iframes = CONFIG.HIT_PAUSE; p.flash = 0.15; p.hitN++;
   G.damageTaken += dmg;
   if (src) G.hurtBy[src] = (G.hurtBy[src] || 0) + dmg;
   G.shake = Math.min(1, G.shake + 0.35);
@@ -692,8 +692,7 @@ const Enemies = {
     const m = G.time / 60;
     const e = this.pool.pop() || newEnemy();
     const elite = !!opts.elite;
-    const nm = G.nightmare;
-    const hpMul = enemyHpScale(m) * (elite ? 5 : 1) * (opts.hpMul || 1) * (nm ? NIGHTMARE.hp : 1);
+    const hpMul = enemyHpScale(m) * (elite ? 5 : 1) * (opts.hpMul || 1) * G.diff.hp;
     const y = groundHeight(x, z) + (def.fly || 0);
     // Felder einzeln setzen (nicht Object.assign), damit das Objekt schnell bleibt – siehe newEnemy
     e.type = typeId; e.def = def; e.x = x; e.z = z; e.y = y; e.px = x; e.pz = z; e.py = y; e.prot = 0;
@@ -701,7 +700,7 @@ const Enemies = {
     e.hp = def.hp * hpMul; e.maxHp = def.hp * hpMul;
     e.r = def.r * (elite ? 1.5 : 1); e.h = def.h * (elite ? 1.5 : 1); e.scale = elite ? 1.5 : 1;
     e.speed = def.speed * (1 + Math.min(m, 15) * 0.012) * (elite ? 0.9 : 1) * rand(0.92, 1.08);
-    e.dmg = def.dmg * enemyDmgScale(m) * (elite ? 1.5 : 1) * (nm ? NIGHTMARE.dmg : 1);
+    e.dmg = def.dmg * enemyDmgScale(m) * (elite ? 1.5 : 1) * G.diff.dmg;
     e.xp = def.xp * (1 + m * 0.05) * (elite ? 6 : 1);
     e.mass = def.mass * (elite ? 3 : 1);
     e.elite = elite; e.boss = false; e.alive = true; e.dying = false; e.dyingT = 0; e.dead = false;
@@ -805,7 +804,7 @@ const Enemies = {
       const tr = def.trail;
       if (tr && e.spawnT <= 0) {
         e.trailT -= dt;
-        if (e.trailT <= 0) { e.trailT = tr.every; addFire(e.x, e.z, tr.r * e.scale, tr.life, tr.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1)); }
+        if (e.trailT <= 0) { e.trailT = tr.every; addFire(e.x, e.z, tr.r * e.scale, tr.life, tr.dmg * enemyDmgScale(t / 60) * G.diff.dmg); }
       }
       // Mimik: schläft als Truhe, bis man ihr zu nahe kommt oder sie trifft
       if (def.mimic && !e.awake) {
@@ -830,9 +829,9 @@ const Enemies = {
         }
         if (rg) {
           e.shootT -= dt;
-          if (e.shootT <= 0 && d < rg.range) {
+          if (e.shootT <= 0 && d < rg.range && mayShoot(e, 1)) {
             e.shootT = rg.cd * rand(0.85, 1.15);
-            fireEnemyOrb(e.x, e.y + 1.1, e.z, dx / d, dz / d, rg.speed, rg.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1), rg.color, rg.slow, rg.slowT);
+            fireEnemyOrb(e.x, e.y + 1.1, e.z, dx / d, dz / d, rg.speed, rg.dmg * enemyDmgScale(t / 60) * G.diff.dmg, rg.color, rg.slow, rg.slowT);
             e.castAt = t;
           }
         }
@@ -888,9 +887,9 @@ const Enemies = {
         const sk = def.spikes;
         if (sk) {
           e.shootT -= dt;
-          if (e.shootT <= 0 && d < sk.range && e.spawnT <= 0) {
+          if (e.shootT <= 0 && d < sk.range && e.spawnT <= 0 && mayShoot(e, 2)) {
             e.shootT = sk.cd * rand(0.85, 1.15);
-            const off = Math.random() * TAU, dm = sk.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1);
+            const off = Math.random() * TAU, dm = sk.dmg * enemyDmgScale(t / 60) * G.diff.dmg;
             for (let k = 0; k < sk.n; k++) {
               const a = off + (k / sk.n) * TAU;
               const o = fireEnemyOrb(e.x + Math.sin(a) * e.r, e.y + 0.5, e.z + Math.cos(a) * e.r, Math.sin(a), Math.cos(a), sk.speed, dm, 0xe8d29a);
@@ -903,9 +902,9 @@ const Enemies = {
         const lb = def.lob;
         if (lb) {
           e.shootT -= dt;
-          if (e.shootT <= 0 && d < lb.range && d > lb.min && e.spawnT <= 0) {
+          if (e.shootT <= 0 && d < lb.range && d > lb.min && e.spawnT <= 0 && mayShoot(e, 1.5)) {
             e.shootT = lb.cd * rand(0.85, 1.2);
-            addRock(e.x, e.z, p.x + p.vx * 0.5, p.z + p.vz * 0.5, lb.dmg * enemyDmgScale(t / 60) * (G.nightmare ? NIGHTMARE.dmg : 1), 1.8, 'troll');
+            addRock(e.x, e.z, p.x + p.vx * 0.5, p.z + p.vz * 0.5, lb.dmg * enemyDmgScale(t / 60) * G.diff.dmg, 1.8, 'troll');
             e.castAt = t;
           }
         }
@@ -1337,14 +1336,19 @@ function killEnemy(e, w, dx, dz) {
   if (e.def.gold) gold += e.def.gold * (1 + m * 0.12);
   else if (Math.random() < 0.15 || e.elite) gold += e.elite ? 30 + m * 2 : (1 + Math.floor(m / 2)) * (e.def.xp >= 4 ? 2 : 1);
   dropCoins(e.x, e.z, gold);
-  if (Math.random() < 0.012) dropItem(e.x, e.z, 'food');
+  // Essen: Wer angeschlagen ist, findet eher etwas – im Massengetümmel aber nicht am laufenden Band
+  const F = CONFIG.FOOD, hp = G.player.hp / G.stats.maxHp;
+  if (G.time >= G.nextFood && Math.random() < F.base + F.hurt * Math.max(0, F.below - hp)) {
+    dropItem(e.x, e.z, 'food');
+    G.nextFood = G.time + F.pause + F.pausePerMin * m;
+  }
   else if (Math.random() < 0.0035) dropItem(e.x, e.z, 'magnet');
   if (e.elite) spawnChest(e.x, e.z, true);
 }
 
 function bomberBlast(e) {
   const fu = e.def.fuse, r = fu.r * e.scale, p = G.player, gy = groundHeight(e.x, e.z);
-  if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60) * (G.nightmare ? NIGHTMARE.dmg : 1), 'bomber');
+  if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60) * G.diff.dmg, 'bomber');
   e.alive = false; e.dead = true;
   if (e.warn) { e.warn.done = true; e.warn = null; }
   ringFx(e.x, e.z, r, 0xff5a3a, 0.35);
@@ -1371,6 +1375,13 @@ function shamanHeal(e, hl) {
 }
 
 // ---------- Gegner-Geschosse und Gefahren ----------
+// Fernkampf im Takt: Egal wie viele Schützen da sind, es fliegt nur so viel, wie man noch ausweichen
+// kann. Schussmarken (G.shotTok) wachsen nach, jeder Schuss kostet welche; ohne Marke wartet der Schütze.
+function mayShoot(e, cost) {
+  if (G.shotTok >= cost) { G.shotTok -= cost; return true; }
+  e.shootT = rand(0.3, 0.9);
+  return false;
+}
 const EnemyShots = { list: [], inst: null, waves: [], rocks: [], blasts: [], pools: [], fires: [] };
 // Eine gemeinsame Farbe pro Kugelfarbe (wird nur gelesen) statt einer neuen pro Schuss
 const _orbColors = {};
@@ -1481,7 +1492,7 @@ function updateEnemyShots(dt) {
   }
 }
 function addShockwave(x, z, maxR, speed, dmg) {
-  const m = new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+  const m = new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, blending: THREE.AdditiveBlending });
   const mesh = new THREE.Mesh(Effects.wallGeo, m);
   W.scene.add(mesh);
   EnemyShots.waves.push({ x, z, R: 0.5, maxR, speed, dmg, hit: false, mesh });
@@ -1579,6 +1590,8 @@ function initPickups() {
   box(mag, mat({ color: 0xdfe6ee, metal: 0.6, rough: 0.3 }), 0.24, 0.2, 0.24, -0.35, 0.05, 0);
   box(mag, mat({ color: 0xdfe6ee, metal: 0.6, rough: 0.3 }), 0.24, 0.2, 0.24, 0.35, 0.05, 0);
   Pickups.magnetModel = mag;
+  // Essen und Magnet entstehen erst in der Runde: ihre Shader vorab übersetzen (Warmup gibt es mit Paket P)
+  if (typeof Warmup !== 'undefined') { Warmup.add(() => food.clone()); Warmup.add(() => mag.clone()); }
 }
 function updatePickups(dt) {
   const p = G.player, R = G.stats.pickup, R2 = R * R;
@@ -1646,6 +1659,15 @@ function gemTier(v) {
   for (const tt of GEM_TIERS) if (v < tt.max) return tt;
   return GEM_TIERS[GEM_TIERS.length - 1];
 }
+// Schleppe aus drei schwächer werdenden Leuchtpunkten entgegen der Flugrichtung (dx/dz: Weg im letzten Schritt)
+function pickupTrail(x, y, z, dx, dz, size, r, g, b) {
+  const l2 = dx * dx + dz * dz;
+  if (l2 < 0.01) return;
+  for (let k = 1; k <= 3; k++) {
+    const f = k * 0.75;
+    FX.glow.add(x - dx * f, y, z - dz * f, size * (2.3 - k * 0.5), r, g, b, 0.3 / k);
+  }
+}
 function renderPickups(a) {
   const gi = Pickups.gemInst, t = G.time;
   gi.begin();
@@ -1656,6 +1678,8 @@ function renderPickups(a) {
     const y = groundHeight(x, z) + 0.5 + Math.sin(g.t * 3) * 0.12 + pop;
     gi.add(x, y, z, 0, g.t * 2, 0, tier.size, tier.size * 1.35, tier.size, c.r * 1.3, c.g * 1.3, c.b * 1.3);
     FX.glow.add(x, y, z, tier.size * 2.4, c.r, c.g, c.b, 0.32);
+    // Vom Magneten gezogen: leuchtende Schleppe hinter dem Kristall
+    if (g.att) pickupTrail(x, y, z, g.x - g.px, g.z - g.pz, tier.size, c.r, c.g, c.b);
   }
   gi.end();
   const ci = Pickups.coinInst;
@@ -1664,6 +1688,7 @@ function renderPickups(a) {
     const x = ilerp(c.px, c.x, a), z = ilerp(c.pz, c.z, a), y = groundHeight(x, z) + ilerp(c.py, c.y, a) + Math.sin(c.t * 4) * 0.08;
     ci.add(x, y, z, 0, c.t * 4, 0, 1, 1, 1);
     if (Math.sin(c.t * 5) > 0.97) FX.glow.add(x + 0.15, y + 0.2, z, 0.6, 1, 0.9, 0.5, 0.8);
+    if (c.att) pickupTrail(x, y, z, c.x - c.px, c.z - c.pz, 0.32, 1, 0.78, 0.2);
   }
   ci.end();
   for (const it of Pickups.items) {
@@ -1676,46 +1701,97 @@ function renderPickups(a) {
 }
 
 // ---------- Partikel: Splitter (3D), Funken (leuchtend) und Rauch (weich) ----------
-const Particles = { list: [], inst: null, sparks: [], smoke: [] };
+// Funken sind Leuchtpunkte plus nach Geschwindigkeit gestreckte Striche (ein Draw-Call für alle);
+// jeder größere Funkenregen beginnt mit einem kurzen Aufblitzen. Rauch nutzt wolkige Flocken, die
+// schnell aufquellen und langsam verblassen. Teilchen-Objekte werden wiederverwendet (kein Müll pro Treffer).
+const Particles = { list: [], inst: null, sparks: [], smoke: [], streaks: null, pool: [], dustT: 0, airVy: 0, inAir: false };
 const FX = { glow: null, soft: null, dt: 1 / 60 };
 function initParticles() {
   Particles.inst = new Instancer(GEO.rbox, mat({ color: 0xffffff, rough: 0.7 }), 520, true);
+  Particles.streaks = new Instancer(GEO.box, new THREE.MeshBasicMaterial({
+    color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
+  }), 600, true);
+  Particles.streaks.mesh.renderOrder = 5;
   const q = QUALITY[Settings.quality];
   FX.glow = new PointCloud(q.glow, true);
   FX.soft = new PointCloud(400, false);
+  if (GFX.puffTex) FX.soft.uniforms.map.value = GFX.puffTex;
 }
 const _pc = new THREE.Color();
+// Ein Teilchen aus dem Vorrat holen (alle Arten haben dieselben Felder – gleichförmige Objekte)
+function _particle() {
+  return Particles.pool.pop() || { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 1, r: 1, g: 1, b: 1, grav: 0, rx: 0, ry: 0, flash: false };
+}
+function _setParticle(p, x, y, z, vx, vy, vz, life, size, r, g, b, grav) {
+  p.x = x; p.y = y; p.z = z; p.vx = vx; p.vy = vy; p.vz = vz;
+  p.life = life; p.max = life; p.size = size; p.r = r; p.g = g; p.b = b; p.grav = grav; p.flash = false;
+  return p;
+}
+// Entfernt Eintrag i (Tauschen mit dem letzten) und legt das Objekt zurück in den Vorrat
+function _retire(arr, i) {
+  const p = arr[i];
+  arr[i] = arr[arr.length - 1]; arr.pop();
+  if (Particles.pool.length < 1500) Particles.pool.push(p);
+}
 function spawnParticle(x, y, z, vx, vy, vz, life, size, r, g, b, grav = 0) {
   const max = QUALITY[Settings.quality].particles;
   if (Particles.list.length >= max) return;
-  Particles.list.push({ x, y, z, vx, vy, vz, life, max: life, size, r, g, b, grav, rx: Math.random() * 6, ry: Math.random() * 6 });
+  const p = _setParticle(_particle(), x, y, z, vx, vy, vz, life, size, r, g, b, grav);
+  p.rx = Math.random() * 6; p.ry = Math.random() * 6;
+  Particles.list.push(p);
 }
 function spawnBurst(x, y, z, n, color, speed, size) {
   _pc.set(color);
+  const r = _pc.r, g = _pc.g, b = _pc.b;
   for (let i = 0; i < n; i++) {
     const a = Math.random() * TAU, u = Math.random();
     spawnParticle(x, y, z, Math.cos(a) * speed * u, rand(0.5, 1.2) * speed, Math.sin(a) * speed * u,
-      rand(0.35, 0.65), size * rand(0.5, 1), _pc.r, _pc.g, _pc.b, 18);
+      rand(0.35, 0.65), size * rand(0.5, 1), r, g, b, 18);
   }
 }
 function spawnSpark(x, y, z, vx, vy, vz, life, size, color, grav = 6) {
-  if (Particles.sparks.length >= 600) return;
+  if (Particles.sparks.length >= 600) return null;
   _pc.set(color);
-  Particles.sparks.push({ x, y, z, vx, vy, vz, life, max: life, size, r: _pc.r, g: _pc.g, b: _pc.b, grav });
+  const p = _setParticle(_particle(), x, y, z, vx, vy, vz, life, size, _pc.r, _pc.g, _pc.b, grav);
+  Particles.sparks.push(p);
+  return p;
 }
 function sparkBurst(x, y, z, n, color, speed, size) {
+  // Aufblitzen am Einschlagpunkt (nur bei richtigen Treffern, nicht beim Einsammeln)
+  if (n >= 3) { const f = spawnSpark(x, y, z, 0, 0, 0, 0.09, size * 3.2, color, 0); if (f) f.flash = true; }
   for (let i = 0; i < n; i++) {
     const a = Math.random() * TAU, u = rand(0.3, 1);
     spawnSpark(x, y, z, Math.cos(a) * speed * u, rand(0.2, 1.1) * speed, Math.sin(a) * speed * u, rand(0.25, 0.55), size * rand(0.7, 1.3), color, 9);
   }
 }
+// Gerichteter Treffer: Aufblitzen und ein Funkenfächer weg vom Angreifer (dx/dz: Schlagrichtung).
+// Angebot für Waffen/Gegner-Code; kostet nur ein paar Funken.
+function hitFx(x, y, z, dx, dz, color, n = 4) {
+  const l = Math.hypot(dx, dz) || 1, ux = dx / l, uz = dz / l;
+  const f = spawnSpark(x, y, z, 0, 0, 0, 0.08, 1.1, color, 0); if (f) f.flash = true;
+  for (let i = 0; i < n; i++) {
+    const sp = rand(5, 9), side = rand(-0.7, 0.7);
+    spawnSpark(x, y, z, (ux - uz * side) * sp, rand(0.5, 3), (uz + ux * side) * sp, rand(0.15, 0.3), rand(0.25, 0.4), color, 12);
+  }
+}
+// Todeswolke: Puffs im Kreis, die nach außen quellen, plus heller Staubring am Boden
+function deathPuffFx(x, y, z, size, color = 0xf4efe6) {
+  _pc.set(color);
+  const n = 6;
+  for (let i = 0; i < n && Particles.smoke.length < 380; i++) {
+    const a = (i / n) * TAU + Math.random() * 0.5, sp = rand(1.6, 2.4) * size;
+    Particles.smoke.push(_setParticle(_particle(), x + Math.cos(a) * 0.2 * size, y, z + Math.sin(a) * 0.2 * size,
+      Math.cos(a) * sp, rand(0.4, 1.4), Math.sin(a) * sp, rand(0.45, 0.7), size * rand(0.8, 1.1), _pc.r, _pc.g, _pc.b, 0));
+  }
+  Effects.add('ring', x, z, { color: 0xf2ead8, dur: 0.3, r0: 0.3 * size, r1: 1.6 * size, op: 0.45, ease: true, y: 0.06 });
+}
 function smokeBurst(x, y, z, n, color, size, speed) {
   _pc.set(color);
   for (let i = 0; i < n; i++) {
     if (Particles.smoke.length >= 380) return;
-    const a = Math.random() * TAU, u = Math.random();
-    Particles.smoke.push({ x, y, z, vx: Math.cos(a) * speed * u, vy: rand(0.3, 1.2), vz: Math.sin(a) * speed * u,
-      life: rand(0.45, 0.8), max: 0.8, size: size * rand(0.7, 1.2), r: _pc.r, g: _pc.g, b: _pc.b });
+    const a = Math.random() * TAU, u = Math.random(), life = rand(0.5, 0.85);
+    Particles.smoke.push(_setParticle(_particle(), x, y, z, Math.cos(a) * speed * u, rand(0.3, 1.2), Math.sin(a) * speed * u,
+      life, size * rand(0.7, 1.2), _pc.r, _pc.g, _pc.b, 0));
   }
 }
 function splash(x, z, n) {
@@ -1726,13 +1802,36 @@ function splash(x, z, n) {
   }
   if (n > 3) Effects.add('ring', x, z, { color: 0xe8f8ff, dur: 0.5, r0: 0.3, r1: 1.4, op: 0.6, ease: true, y: CONFIG.WATER_LEVEL - groundHeight(x, z) + 0.04 });
 }
+// Staub unter den Füßen beim Rennen/Sprinten und ein Staubring nach hartem Aufkommen.
+// Liest nur den Zustand der Spielfigur, ändert nichts an ihr.
+function playerDustFx(dt) {
+  const pl = G.player;
+  if (!pl || dt <= 0) return;
+  if (!pl.grounded) { Particles.inAir = true; Particles.airVy = Math.min(Particles.airVy, pl.vy); return; }
+  if (Particles.inAir) {
+    if (Particles.airVy < -11 && !pl.wet) Effects.add('ring', pl.x, pl.z, { color: 0xeadfc4, dur: 0.35, r0: 0.4, r1: 1.9, op: 0.5, ease: true, y: 0.06 });
+    Particles.inAir = false; Particles.airVy = 0;
+  }
+  if (pl.wet) return;
+  const dx = pl.x - pl.px, dz = pl.z - pl.pz, sp = Math.hypot(dx, dz) / FX.dt;
+  if (sp < 4.5) { Particles.dustT = Math.min(Particles.dustT, 0.05); return; }
+  Particles.dustT -= dt * Math.min(2.2, sp / 7);
+  if (Particles.dustT > 0) return;
+  Particles.dustT = 0.14;
+  const ux = dx / (sp * FX.dt), uz = dz / (sp * FX.dt), gh = groundHeight(pl.x, pl.z);
+  const side = Math.random() < 0.5 ? -0.18 : 0.18;
+  const p = _setParticle(_particle(), pl.x - ux * 0.35 + uz * side, gh + 0.12, pl.z - uz * 0.35 - ux * side,
+    -ux * 0.8 + rand(-0.3, 0.3), rand(0.4, 0.9), -uz * 0.8 + rand(-0.3, 0.3), rand(0.35, 0.5), rand(0.35, 0.5) * (sp > 11 ? 1.4 : 1), 0.77, 0.68, 0.5, 0);
+  if (Particles.smoke.length < 380) Particles.smoke.push(p); else Particles.pool.push(p);
+}
 function updateParticles(dt) {
+  if (typeof G !== 'undefined' && G && G.player) playerDustFx(dt);
   const list = Particles.list, inst = Particles.inst;
   inst.begin();
   for (let i = list.length - 1; i >= 0; i--) {
     const p = list[i];
     p.life -= dt;
-    if (p.life <= 0) { list[i] = list[list.length - 1]; list.pop(); continue; }
+    if (p.life <= 0) { _retire(list, i); continue; }
     p.vy -= p.grav * dt;
     p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
     const gh = groundHeight(p.x, p.z);
@@ -1742,26 +1841,52 @@ function updateParticles(dt) {
     inst.add(p.x, p.y, p.z, p.rx, p.ry, 0, s, s, s, p.r, p.g, p.b);
   }
   inst.end();
-  const sp = Particles.sparks;
+  const sp = Particles.sparks, st = Particles.streaks;
+  st.begin();
+  const sma = st.mesh.instanceMatrix.array, sca = st.mesh.instanceColor.array;
   for (let i = sp.length - 1; i >= 0; i--) {
     const p = sp[i];
     p.life -= dt;
-    if (p.life <= 0) { sp[i] = sp[sp.length - 1]; sp.pop(); continue; }
+    if (p.life <= 0) { _retire(sp, i); continue; }
+    const k = p.life / p.max;
+    if (p.flash) {
+      // Aufblitzen: groß und hell, in wenigen Bildern weg
+      FX.glow.add(p.x, p.y, p.z, p.size * (0.6 + k * 0.6), p.r * 0.6 + 0.4, p.g * 0.6 + 0.4, p.b * 0.6 + 0.4, k);
+      continue;
+    }
     p.vy -= p.grav * dt;
     p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
-    const k = p.life / p.max;
-    FX.glow.add(p.x, p.y, p.z, p.size * (0.5 + k * 0.7), p.r, p.g, p.b, Math.min(1, k * 1.6));
+    const hs = Math.sqrt(p.vx * p.vx + p.vz * p.vz), v = Math.sqrt(hs * hs + p.vy * p.vy);
+    if (v > 1.2 && st.n < st.cap) {
+      // Strich entlang der Flugrichtung, Länge nach Tempo; heller Kern, wird zum Ende dünner.
+      // Matrix direkt schreiben (Achsen aus der Flugrichtung) statt Euler → Quaternion → Matrix.
+      const len = Math.min(1.2, v * 0.06) * (0.5 + 0.5 * k), w = p.size * 0.28 * (0.45 + 0.55 * k), iv = 1 / v;
+      const dx = p.vx * iv, dy = p.vy * iv, dz = p.vz * iv;
+      let xx = 1, xz = 0;
+      if (hs > 1e-4) { xx = p.vz / hs; xz = -p.vx / hs; }
+      const o = st.n * 16, q = st.n * 3;
+      sma[o] = xx * w; sma[o + 1] = 0; sma[o + 2] = xz * w; sma[o + 3] = 0;
+      sma[o + 4] = dy * xz * w; sma[o + 5] = (dz * xx - dx * xz) * w; sma[o + 6] = -dy * xx * w; sma[o + 7] = 0;
+      sma[o + 8] = dx * len; sma[o + 9] = dy * len; sma[o + 10] = dz * len; sma[o + 11] = 0;
+      sma[o + 12] = p.x - dx * len * 0.5; sma[o + 13] = p.y - dy * len * 0.5; sma[o + 14] = p.z - dz * len * 0.5; sma[o + 15] = 1;
+      sca[q] = p.r * 1.3 * k + 0.15; sca[q + 1] = p.g * 1.3 * k + 0.15; sca[q + 2] = p.b * 1.3 * k + 0.15;
+      st.n++;
+    }
+    FX.glow.add(p.x, p.y, p.z, p.size * (0.45 + k * 0.6), p.r, p.g, p.b, Math.min(1, k * 1.6));
   }
+  st.end();
   const sm = Particles.smoke;
+  const drag = Math.exp(-3 * dt);
   for (let i = sm.length - 1; i >= 0; i--) {
     const p = sm[i];
     p.life -= dt;
-    if (p.life <= 0) { sm[i] = sm[sm.length - 1]; sm.pop(); continue; }
-    const drag = Math.exp(-3 * dt);
-    p.vx *= drag; p.vz *= drag; p.vy *= drag;
+    if (p.life <= 0) { _retire(sm, i); continue; }
+    p.vx *= drag; p.vz *= drag; p.vy = p.vy * drag + 0.5 * dt; // leichter Auftrieb
     p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
-    const k = p.life / p.max;
-    FX.soft.add(p.x, p.y, p.z, p.size * (1.6 - k * 0.8), p.r, p.g, p.b, Math.min(0.55, k * 0.9));
+    const k = p.life / p.max, age = 1 - k;
+    // schnell aufquellen (ease-out), sanft ausblenden; erste Bilder kurz einblenden
+    const grow = 1 - k * k;
+    FX.soft.add(p.x, p.y, p.z, p.size * (0.6 + grow * 1.05), p.r, p.g, p.b, Math.min(0.62, k * 1.1) * Math.min(1, age * 12));
   }
 }
 
@@ -1800,7 +1925,9 @@ const Effects = {
     const pool = this.pools[kind] || (this.pools[kind] = []);
     let m = pool.find((x) => !x.visible);
     if (!m) {
-      const opts = { transparent: true, depthWrite: false, side: THREE.DoubleSide };
+      // forceSinglePass: durchsichtig + beidseitig zeichnet three.js sonst in zwei Durchgängen und
+      // setzt dabei jedes Bild needsUpdate (Müll und Programm-Prüfung pro Bild)
+      const opts = { transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true };
       if (kind === 'slash') { opts.map = GFX.slashTex; opts.blending = THREE.AdditiveBlending; }
       m = new THREE.Mesh(this.geos[kind], new THREE.MeshBasicMaterial(opts));
       m.renderOrder = 2;

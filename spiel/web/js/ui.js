@@ -73,6 +73,7 @@ const UI = {
     });
     click('#btn-heroes', () => { this.closeModal('over'); quitToMenu(); this.showScreen('select'); });
     click('#btn-menu', () => { this.closeModal('over'); quitToMenu(); });
+    for (const t of ['ach', 'foes']) click(`#tab-${t}`, () => { this.showAch(t); Sound.pick(); });
     document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => this.closeModal(b.dataset.close)));
 
     this.buildHeroList();
@@ -216,8 +217,9 @@ const UI = {
     }).join('');
     const bars = Object.entries(HERO_BARS[c.id]).map(([k, v]) => `<div class="bar"><span>${k}</span><i style="--v:${v / 5}"></i></div>`).join('');
     const hats = this.hatList(), hat = Profile.hats[c.id] || 'none';
-    const hatText = hats.length > 1 ? `Hut: ${hat === 'none' ? 'ohne' : HATS[hat].name}` : 'Hüte: über Erfolge';
-    const nm = nightmareUnlocked() ? `<button id="btn-nm" class="btn ghost small nm${Profile.nightmare ? ' on' : ''}">Albtraum: ${Profile.nightmare ? 'an' : 'aus'}</button>` : '';
+    const hatText = hat === 'none' ? 'Hut' : HATS[hat].name;
+    const lvl = difficultyId();
+    const levels = Object.keys(DIFFICULTY).map((k) => `<button type="button" role="radio" data-lvl="${k}" aria-checked="${k === lvl}"${k === 'nightmare' && !nightmareUnlocked() ? ' class="lock"' : ''}>${DIFFICULTY[k].name}</button>`).join('');
     const rk = rankInfo(c.id);
     const d = $('#hero-detail');
     d.style.setProperty('--hero', c.color);
@@ -228,19 +230,30 @@ const UI = {
       <p class="hd-passive"><span class="label">Passiv</span> ${esc(c.passive)}</p>
       <div class="hd-rank" style="--v:${rk.progress.toFixed(3)}"><p><b>Rang ${rk.rank}</b> · ${esc(rk.text)}</p><i></i></div>
       <ul class="hd-weapons">${weapons}</ul>
-      <div class="hd-extra"><button id="btn-hat" class="btn ghost small"${hats.length > 1 ? '' : ' disabled'}>${Icons.misc('hat')}${esc(hatText)}</button>${nm}</div>
+      <div class="hd-extra"><div class="seg" role="radiogroup" aria-label="Schwierigkeit">${levels}</div><button id="btn-hat" class="btn ghost small${hats.length > 1 ? '' : ' off'}" aria-label="Hut wechseln, jetzt: ${hat === 'none' ? 'ohne' : esc(HATS[hat].name)}">${Icons.misc('hat')}<span>${esc(hatText)}</span></button></div>
+      <p id="lvl-info" class="lvl-info">${esc(DIFFICULTY[lvl].info)}</p>
       <p class="hd-record"><span class="label">Rekord</span> ${esc(recText)}</p>`;
     d.classList.remove('swap'); void d.offsetWidth; d.classList.add('swap');
     $('#btn-hat').addEventListener('click', () => this.cycleHat(c.id));
-    if (nm) $('#btn-nm').addEventListener('click', () => { Profile.nightmare = !Profile.nightmare; saveProfile(); Sound.pick(); this.showHero(c.id); });
-    const nmOn = Profile.nightmare && nightmareUnlocked();
-    $('#btn-start').textContent = nmOn ? 'Los geht\'s – Albtraum' : 'Los geht\'s';
-    $('#btn-start').classList.toggle('nightmare', nmOn);
+    d.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => this.setDifficulty(b.dataset.lvl)));
+    this.setDifficulty(lvl, true);
+  },
+  // Kurzer Hinweis in der Zeile unter der Schwierigkeit
+  heroNote(text) { const info = $('#lvl-info'); info.textContent = text; this.replay(info, 'nudge'); },
+  // Schwierigkeit wählen (quiet: nur anzeigen, was schon eingestellt ist)
+  setDifficulty(id, quiet) {
+    if (id === 'nightmare' && !nightmareUnlocked()) { this.heroNote('Albtraum gibt es nach deinem ersten Sieg.'); return; }
+    if (!quiet) { Profile.level = id; saveProfile(); Sound.pick(); }
+    document.querySelectorAll('#hero-detail .seg button').forEach((b) => b.setAttribute('aria-checked', b.dataset.lvl === id));
+    const info = $('#lvl-info');
+    info.className = 'lvl-info'; info.textContent = DIFFICULTY[id].info;
+    $('#btn-start').textContent = id === 'normal' ? 'Los geht\'s' : `Los geht's – ${DIFFICULTY[id].name}`;
+    $('#btn-start').classList.toggle('nightmare', id === 'nightmare');
   },
   hatList() { return ['none', ...Object.keys(HATS).filter(hatUnlocked)]; },
   cycleHat(id) {
     const list = this.hatList();
-    if (list.length < 2) return;
+    if (list.length < 2) { this.heroNote('Hüte bekommst du über Erfolge.'); return; }
     const cur = Profile.hats[id] || 'none';
     const next = list[(list.indexOf(cur) + 1) % list.length];
     Profile.hats[id] = next; saveProfile();
@@ -279,7 +292,12 @@ const UI = {
     Sound.chest(); vibrate(30);
     this.showShop(); this.refreshTitle();
   },
-  showAch() {
+  showAch(tab = 'ach') {
+    for (const t of ['ach', 'foes']) {
+      $(`#tab-${t}`).setAttribute('aria-selected', t === tab);
+      $(`#pane-${t}`).hidden = t !== tab;
+    }
+    Foes.render();
     const rec = Store.get(RECORDS_KEY, {});
     const done = ACHIEVEMENTS.filter((a) => Profile.ach[a.id]).length;
     $('#ach-count').textContent = `${done} / ${ACHIEVEMENTS.length}`;
@@ -439,6 +457,7 @@ const UI = {
       this.bannerT -= dt;
       if (this.bannerT <= 0) $('#banner').classList.remove('show', 'show2');
     }
+    if (App.state === 'playing') Guide.update(dt);
   },
   // Rumms-Serie: Besiegte, die weniger als 2 s Spielzeit auseinanderliegen, zählen zusammen
   updateCombo(now) {
@@ -650,7 +669,7 @@ const UI = {
       ? `${G.char.title} ${G.char.name} hat den Großen Rummser bezwungen.`
       : G.time >= CONFIG.ROUND_SECONDS ? 'So knapp! Der Endboss war zu stark.' : `Durchgehalten: ${fmtTime(G.time)} von ${fmtTime(CONFIG.ROUND_SECONDS)}`;
     $('#over-best').hidden = !G.newBest;
-    let rw = `<div class="reward stars">${Icons.misc('star')}<b>+${G.starsEarned}</b><span>Sterne${G.nightmare ? ` (Albtraum ×${numDe(NIGHTMARE.stars, NIGHTMARE.stars % 1 ? 1 : 0)})` : ''}</span></div>`;
+    let rw = `<div class="reward stars">${Icons.misc('star')}<b>+${G.starsEarned}</b><span>Sterne${G.diff.stars !== 1 ? ` (${G.diff.name} ×${numDe(G.diff.stars, G.diff.stars % 1 ? 1 : 0)})` : ''}</span></div>`;
     for (const a of G.newAch) {
       const extra = [`+${a.stars} Sterne`, a.hat ? `neuer Hut: ${HATS[a.hat].name}` : '', a.extra ? `${a.extra} freigeschaltet` : ''].filter(Boolean).join(' · ');
       rw += `<div class="reward ach">${Icons.misc('check')}<b>${esc(a.name)}</b><span>${esc(extra)}</span></div>`;
