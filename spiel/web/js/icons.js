@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Eigene Symbole (SVG) für Waffen, Bücher und Knöpfe, damit alles einheitlich aussieht.
+// Arschhero – Eigene Symbole (SVG) für Waffen, Bücher und Knöpfe, damit alles einheitlich aussieht.
 
 const Icons = (() => {
   const O = '#1b1530';

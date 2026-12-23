@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Hinweise und Gegnerbuch:
+// Arschhero – Hinweise und Gegnerbuch:
 //  - Toast: kleine Einblendung unter der Uhr, eine nach der anderen; große Banner haben Vorrang.
 //  - Guide: Einstieg in den ersten Runden. Jeder Hinweis kommt genau einmal, dann nie wieder.
 //  - Foes: welche Gegner man schon getroffen und wie oft man sie besiegt hat.
@@ -118,8 +118,8 @@ const Foes = {
   count() { return FOE_LIST.filter((id) => this.known(id)).length; },
   // Bild aus dem Bogen assets/foes.webp (siehe tools/render-foes.mjs), Reihenfolge = FOE_LIST
   icon(id, cls = '') {
-    const i = FOE_LIST.indexOf(id), c = i % 6, r = Math.floor(i / 6);
-    return `<i class="foe-pic ${cls}" style="background-position:${c * 20}% ${(r * 100) / 3}%"></i>`;
+    const i = FOE_LIST.indexOf(id), c = i % 6, r = Math.floor(i / 6), rows = Math.ceil(FOE_LIST.length / 6);
+    return `<i class="foe-pic ${cls}" style="background-position:${c * 20}% ${(r * 100) / (rows - 1)}%"></i>`;
   },
   // Zum ersten Mal in dieser Runde aufgetaucht: neue Arten ins Buch eintragen, besondere kurz vorstellen
   meet(id) {

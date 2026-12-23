@@ -1,4 +1,4 @@
-# Rumms!
+# Arschhero
 
 Ein 3D-Survival-Spiel im Stil von Megabonk fürs Handy. Du läufst mit einem von
 fünf Helden über eine Hügellandschaft, deine Waffen feuern von selbst, und die
@@ -9,7 +9,7 @@ besiegt, gewinnt die Runde.
 ## Spielen
 
 - **Android:** Unter [Releases → rumms](https://github.com/alexandertep92-source/222/releases/tag/rumms) die Datei
-  **`Rumms.apk`** auf dem Handy herunterladen und öffnen (einmalig die
+  **`Arschhero.apk`** auf dem Handy herunterladen und öffnen (einmalig die
   Installation aus unbekannten Quellen erlauben). Neue Versionen einfach
   darüber installieren, Rekorde und Einstellungen bleiben erhalten.
 - **Browser (auch iPhone):** `spiel/web/index.html` über einen beliebigen
@@ -119,7 +119,7 @@ Spezialeffekt:
 
 ## Gegner
 
-20 Gegnertypen. Die Mischung ändert sich im Lauf der Runde gleitend: Neue Arten
+21 Gegnertypen. Die Mischung ändert sich im Lauf der Runde gleitend: Neue Arten
 kommen dazu, Schleime verschwinden nach und nach. Taucht in einer Runde ein
 Gegner mit besonderer Fähigkeit zum ersten Mal auf, stellt ihn eine kleine Karte
 mit Bild kurz vor. Jede Art, der du begegnet bist, steht danach im **Gegnerbuch**.
@@ -198,11 +198,16 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
 - **Truhen** zeigen beim Öffnen Lichtstrahlen in der Farbe der seltensten Karte.
 - **Physik:** Besiegte Gegner fliegen im hohen Bogen davon und kegeln andere um,
   eingequetschte Gegner klettern übereinander.
+- **Schatzkobold:** Etwa alle zwei Minuten taucht er mit einem Sack voll Gold auf und
+  rennt vor dir weg. Hat er Vorsprung, bleibt er stehen und lacht dich aus – dann holst
+  du ihn ein. Jeder kräftige Treffer schüttelt Münzen heraus, gefangen regnet es Gold im
+  Wert von anderthalb Truhen. Nach 22 Sekunden verschwindet er durch ein Portal; der
+  orange Pfeil am Bildschirmrand zählt mit.
 - **Schreine:** drei Sekunden im Kreis stehen bleiben, dann gibt es einen Segen.
 - **Wegweiser:** Pfeile am Bildschirmrand zeigen mit Entfernung zur nächsten Truhe,
   die du bezahlen kannst (gelb), zu den drei nächsten Gratis-Truhen (hellila), zum
   nächsten Schrein (lila) und zum Boss (rot). Abschaltbar unter *Einstellungen*.
-- **Rumms-Serie:** Besiegst du Gegner im Abstand von weniger als zwei Sekunden,
+- **Arschtritt-Serie:** Besiegst du Gegner im Abstand von weniger als zwei Sekunden,
   wächst die Serie (ab ×10 unter der Minikarte). Bei ×50, ×100, ×250, ×500 und
   ×1000 gibt es Jubel.
 - In großen Schlachten (über 220 Gegner) erscheinen nur noch Krit- und
@@ -221,7 +226,7 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
   Held, Karte, Waffen, Bücher, Gold, Truhen, Schreine und der laufende Boss sind noch
   da, die Horde sammelt sich neu. *Aufgeben* und das Rundenende löschen den Stand.
 - **Rundenende:** Neben Zeit, Stufe, Gold und Bossen zeigt die Übersicht den Anteil
-  jeder Waffe am Schaden, die längste Rumms-Serie, die größte Gefahr und den
+  jeder Waffe am Schaden, die längste Arschtritt-Serie, die größte Gefahr und den
   meistbesiegten Gegner.
 
 ## Freischaltbares
@@ -250,16 +255,16 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
   Rang 2 bis 5 und behält dauerhaft einen Bonus: Rang 2 +5 % Schaden, Rang 3
   ein Neuwürfeln mehr, Rang 4 Startwaffe auf Stufe 3, Rang 5 +10 % Gold und
   Erfahrung. Rang und nächster Bonus stehen in der Heldenauswahl.
-- **Erfolge** (Titelbild): 16 Aufgaben, z. B. jeden Boss besiegen, 1000 Gegner
+- **Erfolge** (Titelbild): 17 Aufgaben, z. B. jeden Boss besiegen, 1000 Gegner
   in einer Runde, Stufe 60 oder mit allen Helden gewinnen. Jeder Erfolg bringt
   Sterne, die meisten auch einen **Hut** (Krone, Schleimhut, Zylinder,
   Hexenhut, Partyhut, Propellermütze, Blumenkranz, Pilzkappe, Heiligenschein,
   Teufelshörner), den du in der Heldenauswahl über **Hut** aufsetzt. Drei Erfolge
   schalten Karten frei. Nur Sterne gibt es für die Siege auf den neuen Karten,
-  *Tagwerk* (eine Tagesaufgabe schaffen),
+  *Schatzjäger* (10 Schatzkobolde fangen), *Tagwerk* (eine Tagesaufgabe schaffen),
   *Dranbleiber* (5 Tage in Folge) und *Meisterheld* (ein Held auf Rang 5).
 - **Gegnerbuch** (Titelbild, *Erfolge*): Bild, Eigenart und Zahl der Besiegten
-  für alle 20 Gegner und 4 Bosse. Wen du noch nicht getroffen hast, siehst du nur
+  für alle 21 Gegner und 4 Bosse. Wen du noch nicht getroffen hast, siehst du nur
   als Schatten.
 - **Albtraum:** die dritte Schwierigkeitsstufe, frei nach dem ersten Sieg.
 
@@ -293,7 +298,7 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/guide.js` | Hinweise beim Einstieg, Vorstellung neuer Gegner, Gegnerbuch |
 | `web/js/save.js` | Unterbrochene Runde sichern und fortsetzen |
 | `web/js/meta.js` | Tagesaufgabe (Regeln, Serie, Belohnungen) und Heldenränge |
-| `android/` | Android-Hülle (WebView), baut `Rumms.apk` |
+| `android/` | Android-Hülle (WebView), baut `Arschhero.apk` |
 
 Die Rundenlänge steht in `web/js/data.js` (`CONFIG.ROUND_SECONDS`).
 
@@ -311,3 +316,8 @@ Die APK wird mit einem eigenen Schlüssel `android/rumms.p12` signiert, damit
 neue Versionen als Update installiert werden können. Das Passwort steht offen in
 `android/app/build.gradle.kts`, weil das Spiel keine privaten Daten enthält.
 Der Schlüssel des Browser-Tresors wird dafür nicht verwendet.
+
+Bis Dezember 2026 hieß das Spiel „Rumms!“. In den technischen Kennungen steht der
+alte Name weiter: App-ID `com.quickweb.rumms`, Speicherschlüssel `rumms.*`,
+Signaturschlüssel und Release-Adresse. Mit einer neuen App-ID wäre es für Android
+eine andere App, und Spielstände wären weg.

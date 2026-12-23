@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Grafik-Grundlagen: Renderer, Licht und Schatten, Materialien, Himmel,
+// Arschhero – Grafik-Grundlagen: Renderer, Licht und Schatten, Materialien, Himmel,
 // Leuchtpunkte (Glühen, Funken, Rauch) und Nachbearbeitung (Bloom) für die hohe Stufe.
 
 const GFX = {

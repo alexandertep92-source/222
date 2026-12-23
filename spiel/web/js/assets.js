@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Laden der 3D-Modelle (KayKit-Figuren, CC0, Kay Lousberg).
+// Arschhero – Laden der 3D-Modelle (KayKit-Figuren, CC0, Kay Lousberg).
 //
 // Die Modelle liegen als Base64-GLB in assets/*.js (erzeugt von spiel/tools/build-assets.mjs)
 // und werden über <script>-Tags geladen – das klappt auch in der Android-App unter

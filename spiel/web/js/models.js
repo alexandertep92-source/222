@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Figuren: Helden (Chibi-Stil), Gegner, Bosse, Sammelobjekte und Porträts.
+// Arschhero – Figuren: Helden (Chibi-Stil), Gegner, Bosse, Sammelobjekte und Porträts.
 
 const SKIN = 0xf3c5a0;
 
@@ -1546,6 +1546,56 @@ function enemyGeometry(type, lod = 0) {
         { geo: GEO.box, color: 0x6a4428, pos: [0.32, 0.5, 0.04], scale: [0.06, 0.06, 0.14] },
       ]),
     ]);
+    case 'treasure': {
+      const skin = 0x86cc4e, dark = 0x5f9a38, red = 0xc7352f, gold = 0xffcf33, coin = (x, y, z, a, b, s = 0.24) => ({ geo: GEO.cyl12, color: gold, pos: [x, y, z], scale: [s, 0.05, s], rot: [a, 0, b] });
+      return mp([
+        // Beine mit spitzen Schuhen
+        ...[-1, 1].flatMap((k) => tag(enemyRig('leg', [k * 0.15, 0.42, 0.02], k < 0 ? 0.5 : 0), [
+          { geo: GEO.capsule, color: 0x3d5f8f, pos: [k * 0.15, 0.26, 0.02], scale: [0.17, 0.17, 0.17] },
+          { geo: GEO.ball1, color: 0x6a3d22, pos: [k * 0.15, 0.08, 0.1], scale: [0.2, 0.16, 0.38] },
+          { geo: GEO.cone12, color: 0x6a3d22, pos: [k * 0.15, 0.13, 0.31], scale: [0.1, 0.18, 0.1], rot: [0.7, 0, 0] },
+        ])),
+        // rotes Wams mit Goldgürtel
+        { geo: GEO.capsule, color: red, pos: [0, 0.64, 0.02], scale: [0.48, 0.26, 0.4] },
+        { geo: GEO.cyl12, color: 0x4a2a18, pos: [0, 0.48, 0.02], scale: [0.5, 0.08, 0.43] },
+        { geo: GEO.box, color: gold, pos: [0, 0.48, 0.24], scale: [0.14, 0.12, 0.04] },
+        // Kopf: große Nase, breites Grinsen, Zipfelmütze mit Goldglocke
+        ...tag(enemyRig('head', [0, 0.88, 0.04]), [
+          { geo: GEO.ball2, color: skin, pos: [0, 1.16, 0.1], scale: [0.74, 0.62, 0.62] },
+          { geo: GEO.ball1, color: 0x9fe065, pos: [0, 1.1, 0.46], scale: [0.18, 0.16, 0.24] },
+          ...eyesAt(1.25, 0.37, 0.16, 0.19),
+          { geo: GEO.box, color: dark, pos: [-0.17, 1.38, 0.38], scale: [0.2, 0.05, 0.05], rot: [0, 0, -0.35] },
+          { geo: GEO.box, color: dark, pos: [0.17, 1.38, 0.38], scale: [0.2, 0.05, 0.05], rot: [0, 0, 0.35] },
+          { geo: GEO.box, color: 0x3a1a14, pos: [0, 0.965, 0.385], scale: [0.36, 0.1, 0.05] },
+          { geo: GEO.box, color: 0xffffff, pos: [0, 0.985, 0.4], scale: [0.32, 0.05, 0.05] },
+          { geo: GEO.box, color: gold, pos: [0.09, 0.985, 0.415], scale: [0.06, 0.055, 0.04] },
+          { geo: GEO.torus, color: 0xf4ead2, pos: [0, 1.4, 0.04], scale: [0.62, 0.6, 0.5], rot: [Math.PI / 2 - 0.12, 0, 0] },
+          { geo: GEO.cone, color: red, pos: [0, 1.62, 0.0], scale: [0.56, 0.5, 0.54], rot: [-0.12, 0, 0] },
+          { geo: GEO.cone12, color: 0xa82a26, pos: [0.13, 1.88, -0.03], scale: [0.2, 0.34, 0.2], rot: [0, 0, -1.0] },
+          { geo: GEO.ball1, color: gold, pos: [0.31, 1.86, -0.03], scale: [0.15, 0.15, 0.15] },
+        ]),
+        ...[-1, 1].map((k) => ({ geo: GEO.cone12, color: skin, pos: [k * 0.52, 1.24, 0.06], scale: [0.18, 0.5, 0.1], rot: [0, 0, k * -1.2], rig: enemyRig('ear', [k * 0.32, 1.18, 0.06]) })),
+        // ein Arm hält den Sack fest, der andere rudert
+        { geo: GEO.capsule, color: red, pos: [-0.3, 0.86, 0.02], scale: [0.15, 0.15, 0.15], rot: [0, 0, 0.7] },
+        { geo: GEO.capsule, color: skin, pos: [-0.33, 1.0, -0.14], scale: [0.12, 0.17, 0.12], rot: [-0.9, 0, 0.1] },
+        ...tag(enemyRig('arm', [0.26, 0.84, 0.02]), [
+          { geo: GEO.capsule, color: red, pos: [0.33, 0.72, 0.05], scale: [0.15, 0.15, 0.15], rot: [-0.3, 0, 0.5] },
+          { geo: GEO.capsule, color: skin, pos: [0.38, 0.56, 0.16], scale: [0.12, 0.16, 0.12], rot: [-0.7, 0, 0.1] },
+          { geo: GEO.ball1, color: skin, pos: [0.39, 0.46, 0.27], scale: [0.17, 0.17, 0.17] },
+        ]),
+        // praller Goldsack, schaukelt beim Laufen
+        ...tag(enemyRig('ear', [0, 0.7, -0.24]), [
+          { geo: GEO.ball2, color: 0xc99a5e, pos: [0, 0.9, -0.62], scale: [1.08, 1.0, 0.92] },
+          { geo: GEO.ball1, color: 0xb18249, pos: [0, 0.62, -0.6], scale: [0.98, 0.6, 0.84] },
+          { geo: GEO.box, color: 0x8f6536, pos: [0.3, 0.72, -1.0], scale: [0.2, 0.2, 0.05], rot: [0.15, -0.55, 0.2] },
+          { geo: GEO.torus, color: 0x7a4a26, pos: [0, 1.33, -0.52], scale: [0.5, 0.5, 0.7], rot: [Math.PI / 2 + 0.15, 0, 0] },
+          { geo: GEO.cone, color: 0xd6aa70, pos: [0, 1.46, -0.5], scale: [0.66, 0.34, 0.6], rot: [Math.PI + 0.15, 0, 0] },
+          { geo: GEO.ball1, color: gold, pos: [0, 1.6, -0.5], scale: [0.5, 0.2, 0.46] },
+          coin(0.14, 1.72, -0.42, 0.9, 0.3), coin(-0.15, 1.71, -0.52, -0.3, 0.9), coin(0.05, 1.74, -0.62, -0.9, -0.2),
+          coin(0, 0.98, -1.09, Math.PI / 2 - 0.1, 0, 0.4), { geo: GEO.box, color: 0xd99a14, pos: [0, 0.98, -1.12], scale: [0.07, 0.2, 0.04], rot: [-0.1, 0, 0] },
+        ]),
+      ]);
+    }
     case 'hedgehog': {
       const Sp = [];
       for (let i = 0; i < 22; i++) {

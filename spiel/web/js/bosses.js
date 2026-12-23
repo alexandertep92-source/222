@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Zwischenbosse (5:00, 10:00, 12:30) und der Endboss nach 15 Minuten.
+// Arschhero – Zwischenbosse (5:00, 10:00, 12:30) und der Endboss nach 15 Minuten.
 
 // Auftritt je Modell: fällt vom Himmel, steigt aus dem Boden oder erscheint in einer Rauchwolke
 const BOSS_INTRO = { slimeKing: 'drop', golemLord: 'rise', witch: 'poof', finalBoss: 'drop' };

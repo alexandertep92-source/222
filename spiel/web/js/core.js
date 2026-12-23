@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Hilfsfunktionen, Gelände, Geometrie, Speicher und Ton.
+// Arschhero – Hilfsfunktionen, Gelände, Geometrie, Speicher und Ton.
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);

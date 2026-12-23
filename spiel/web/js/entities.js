@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Spielfigur, Gegner, Sammelobjekte, Partikel, Effekte und Schadenszahlen.
+// Arschhero – Spielfigur, Gegner, Sammelobjekte, Partikel, Effekte und Schadenszahlen.
 // Die Simulation läuft in festen Schritten (60 pro Sekunde); gezeichnet wird mit
 // Zwischenwerten (px/py/pz = Position im letzten Schritt), damit alles flüssig wirkt.
 
@@ -122,6 +122,12 @@ function nearestEnemy(x, z, maxR, exclude, preferBoss) {
   };
   G.enemies.forEach(consider);
   G.bosses.forEach(consider);
+  // Schatzkobold in Reichweite: Er zählt als näher, sonst schießt man nur in die Horde um ihn herum
+  const L = G.loot;
+  if (L && L.alive && !(exclude && exclude.has(L))) {
+    const d = (L.x - x) ** 2 + (L.z - z) ** 2;
+    if (d < maxR * maxR && d * 0.35 < bd) return L;
+  }
   return best;
 }
 function randomEnemy(x, z, maxR, preferStrong) {
@@ -554,7 +560,7 @@ function healPlayer(amount) {
 const ENEMY_COLORS = {
   slime: 0x6fdc5a, skeleton: 0xe9e4d4, bat: 0x7a55a0, spitter: 0xe85d9c, golem: 0x8e9199, ghost: 0xdff3ff, darkKnight: 0x4a4258,
   wisp: 0x8ff7ff, bomber: 0xe8423a, bigSlime: 0x5aa9ff, boar: 0x8a5a38, frost: 0x9fe6ff, shaman: 0x7cc35a, shieldBearer: 0x9aa3b5,
-  spider: 0x3a2a48, kobold: 0x9b6ae0, hedgehog: 0xc9a46a, lavaSlime: 0xff7a1a, troll: 0x7a8a5a, mimic: 0xffcf4a,
+  spider: 0x3a2a48, kobold: 0x9b6ae0, hedgehog: 0xc9a46a, lavaSlime: 0xff7a1a, troll: 0x7a8a5a, mimic: 0xffcf4a, treasure: 0xffcf33,
 };
 // Echte Skelett-Figuren (KayKit) für passende Gegnertypen: Modell, Waffen [Paket, Knochen], Clips, Aussehen.
 // Spielwerte und Trefferzonen bleiben die des Gegnertyps – nur das Bild ändert sich. Fehlt etwas
@@ -589,7 +595,7 @@ const ENEMY_GAIT = {
   slime: [1.7, 0, 0], bigSlime: [2.4, 0, 0], lavaSlime: [2.0, 0, 0], skeleton: [1.3, 0.08, 0.08], bomber: [0.95, 0.1, 0.16],
   spitter: [1.2, 0.1, 0.1], boar: [1.5, 0.08, 0.04], golem: [2.0, 0.1, 0.07], frost: [1.2, 0.06, 0.07], shaman: [1.15, 0.1, 0.1],
   shieldBearer: [1.5, 0.06, 0.05], darkKnight: [1.6, 0.06, 0.05], spider: [1.0, 0.04, 0.05], kobold: [0.9, 0.1, 0.1],
-  hedgehog: [0.8, 0.05, 0.08], troll: [2.4, 0.12, 0.06], mimic: [1.6, 0, 0], bat: [0, 0, 0], wisp: [0, 0, 0], ghost: [0, 0, 0],
+  treasure: [1.25, 0.13, 0.1], hedgehog: [0.8, 0.05, 0.08], troll: [2.4, 0.12, 0.06], mimic: [1.6, 0, 0], bat: [0, 0, 0], wisp: [0, 0, 0], ghost: [0, 0, 0],
 };
 // Detailstufen nach Abstand zur Kamera (Vielfache des Kameraabstands, damit es im Hoch- und
 // Querformat und beim Boss gleich aussieht): Bis Kameraabstand × Faktor der Grafikstufe zeigt ein
@@ -874,6 +880,10 @@ const Enemies = {
           Sound.chest();
         } else { e.vx = e.vz = 0; continue; }
       }
+      if (def.loot) { // Schatzkobold: läuft weg statt anzugreifen
+        if (!Treasure.steer(e, dt, d, dx, dz)) continue;
+        mx = Treasure.mx; mz = Treasure.mz; face = Treasure.face; sp = Treasure.sp * slowK;
+      }
       if (e.rootT > 0) { e.rootT -= dt; sp = 0; }
       if (e.confT > 0) {
         // verwirrt (Rauchbombe): irrt umher, greift nicht an
@@ -1027,7 +1037,7 @@ const Enemies = {
                   // stark eingequetscht: der Leichtere klettert über den anderen hinweg
                   if (d < rr * 0.42 && t > a.hopCd && t > b.hopCd) {
                     const c = a.mass <= b.mass ? a : b;
-                    if (!c.def.fly && c.mode === 0 && c.spawnT <= 0) {
+                    if (!c.def.fly && !c.def.loot && c.mode === 0 && c.spawnT <= 0) {
                       c.crowdHop = true; c.ay = 0.001; c.avy = 5.5 + Math.random() * 1.5;
                       const px = p.x - c.x, pz = p.z - c.z, pd = Math.hypot(px, pz) || 1;
                       c.kvx = (px / pd) * 2.6; c.kvz = (pz / pd) * 2.6;
@@ -1050,7 +1060,7 @@ const Enemies = {
       e.x = clamp(e.x, -H, H); e.z = clamp(e.z, -H, H);
       const gh = groundHeight(e.x, e.z);
       e.y = gh + e.ay + e.hop + (e.def.fly ? e.def.fly + Math.sin(t * 3 + e.phase) * 0.3 : 0);
-      if (e.ay > 0 || e.spawnT > 0 || e.confT > 0 || !e.awake) continue;
+      if (e.ay > 0 || e.spawnT > 0 || e.confT > 0 || !e.awake || e.def.loot) continue;
       const dx = e.x - p.x, dz = e.z - p.z, rr = e.r + pr;
       const d2 = dx * dx + dz * dz;
       if (d2 < (rr + 0.12) * (rr + 0.12)) {
@@ -1244,6 +1254,17 @@ const Enemies = {
             r = 1.3 + pu * 0.6; g = b = 0.75;
           }
           if (ty === 'spider' && e.mode === 3) tilt = e.modeT / e.def.pounce.time < 0.5 ? -0.45 : 0.35;
+          if (ty === 'treasure' && !e.dying) {
+            const wp = enemyPoint(x, y, z, rot, e.scale, 0, 1.1, -0.65);
+            FX.glow.add(wp.x, wp.y, wp.z, 2.4 + Math.sin(t * 5) * 0.3, 1, 0.78, 0.22, 0.4);
+            if (e.mode === TR_LAUGH) { // hüpft vor Lachen auf der Stelle
+              const j = Math.abs(Math.sin(t * 10.5));
+              y += j * 0.3; act = 0.35 + j * 0.65; tilt = -0.16 + j * 0.1; sy *= 0.94 + j * 0.1;
+            } else if (e.mode === TR_PORTAL) {
+              const k = clamp(e.modeT / Treasure.PORTAL, 0, 1), k2 = 1 - (1 - k) * (1 - k);
+              y += Math.sin(k * Math.PI) * 0.9; sx *= k2; sy *= k2; sz *= k2; act = 1;
+            }
+          }
           if (ty === 'hedgehog') { const pf = 1 + act * 0.16; sx *= pf; sy *= pf; sz *= pf; }
           if (ty === 'bomber' && !e.dying) {
             const wp = enemyPoint(x, y, z, rot, e.scale, 0, 1.52, 0.05);
@@ -1367,6 +1388,7 @@ function damageEnemy(e, amount, w, dirX, dirZ, knock) {
   // Meisterwaffen: Glut, Frost, Funken
   if (w && w.evo) evoOnHit(e, w, amount, dirX, dirZ);
   if (e.hp <= 0) killEnemy(e, w, dirX, dirZ);
+  else if (e.def.loot) Treasure.hit(e);
 }
 
 function killEnemy(e, w, dx, dz) {
@@ -1409,7 +1431,106 @@ function killEnemy(e, w, dx, dz) {
   }
   else if (Math.random() < 0.0035) dropItem(e.x, e.z, 'magnet');
   if (e.elite) spawnChest(e.x, e.z, true);
+  if (e.def.loot) Treasure.caught(e);
 }
+
+// ---------- Schatzkobold ----------
+// Taucht alle anderthalb bis zwei Minuten vor dem Helden auf und rennt mit seinem Goldsack davon. Hat er
+// Vorsprung, bleibt er stehen und lacht ihn aus. Jeder kräftige Treffer schüttelt Münzen heraus, gefangen
+// regnet es Gold. Nach loot.stay Sekunden verschwindet er in einem Portal. G.loot: der Kobold, der gerade
+// unterwegs ist (höchstens einer). Felder am Gegner: healT Restzeit, modeT nächster Wechsel, cdx Seite,
+// cdz Beute, trailT nächste Schüttel-Schwelle.
+const TR_RUN = 0, TR_LAUGH = 4, TR_PORTAL = 5; // e.mode (1 bis 3 gehören Keiler und Spinne)
+const Treasure = {
+  PORTAL: 1.2, mx: 0, mz: 0, sp: 0, face: 0,
+  giggle() { if (Sound.giggle) Sound.giggle(); else Sound.reveal(1); },
+  spawn() {
+    const p = G.player, H = CONFIG.MAP_HALF - 6;
+    for (let i = 0; i < 40; i++) {
+      // im Bild vor dem Helden, nicht hinter der Kamera
+      const a = G.camYaw + Math.PI + rand(-0.7, 0.7) * (1 + i * 0.1), r = rand(10, 14);
+      const x = p.x + Math.sin(a) * r, z = p.z + Math.cos(a) * r;
+      if (Math.abs(x) > H || Math.abs(z) > H || !goodSpot(x, z, 0.6)) continue;
+      const e = Enemies.spawn('treasure', x, z), L = e.def.loot;
+      e.scale = 1.3; e.r *= 1.2; e.h *= 1.3; // auch aus der Ferne gut zu erkennen
+      e.healT = L.stay; e.mode = TR_LAUGH; e.modeT = 1.5; e.cdx = Math.random() < 0.5 ? -1 : 1;
+      e.cdz = chestPrice() * L.value; e.trailT = e.maxHp * (1 - L.every);
+      G.loot = e;
+      ringFx(x, z, 2.6, 0xffd23f, 0.6, 0.2);
+      sparkBurst(x, e.y + 1, z, 16, 0xffd23f, 5, 0.4);
+      Foes.meet('treasure');
+      this.giggle();
+      return e;
+    }
+    return null;
+  },
+  // Richtung und Tempo für diesen Schritt (in mx, mz, sp, face); false, wenn er gerade entwischt ist
+  steer(e, dt, d, dx, dz) {
+    e.healT -= dt; e.modeT -= dt;
+    this.face = Math.atan2(dx, dz); this.mx = this.mz = this.sp = 0;
+    if (Math.random() < dt * 10) spawnSpark(e.x + rand(-0.5, 0.5), e.y + rand(0.6, 1.7), e.z + rand(-0.5, 0.5), 0, 0.6, 0, 0.5, 0.2, 0xffe27a, 1.5);
+    if (e.mode === TR_PORTAL) {
+      this.face = e.rot + 2.6; // dreht sich hinein
+      if (e.modeT <= 0) { this.escape(e); return false; }
+      return true;
+    }
+    if (e.healT <= 0 && e.spawnT <= 0) {
+      e.mode = TR_PORTAL; e.modeT = this.PORTAL;
+      Effects.add('disc', e.x, e.z, { color: 0x8a5ad0, dur: this.PORTAL, r0: 0.3, r1: 1.7, op: 0.75, ease: true, y: 0.08 });
+      ringFx(e.x, e.z, 2, 0xc9a6ff, this.PORTAL, 1);
+      this.giggle();
+      return true;
+    }
+    if (e.mode === TR_LAUGH) {
+      if (e.modeT <= 0 || (d < 4.5 && e.modeT < 1)) { e.mode = TR_RUN; e.modeT = rand(2.4, 4); e.cdx = -e.cdx; }
+      return true;
+    }
+    if (e.modeT <= 0) {
+      if (d > 7) { e.mode = TR_LAUGH; e.modeT = rand(0.8, 1.2); this.giggle(); return true; }
+      e.modeT = rand(0.8, 1.6); e.cdx = -e.cdx; // eng verfolgt: Haken schlagen
+    }
+    // weg vom Helden und in Bögen zur Seite; vor dem Rand der Karte rechtzeitig abdrehen
+    const side = e.cdx * (0.6 + 0.35 * Math.sin(G.time * 2.3 + e.phase)), lim = CONFIG.MAP_HALF - 9;
+    let ax = -dx / d + (dz / d) * side, az = -dz / d - (dx / d) * side;
+    if (Math.abs(e.x) > lim) ax -= Math.sign(e.x) * (Math.abs(e.x) - lim) * 0.4;
+    if (Math.abs(e.z) > lim) az -= Math.sign(e.z) * (Math.abs(e.z) - lim) * 0.4;
+    const l = Math.hypot(ax, az) || 1;
+    this.mx = ax / l; this.mz = az / l; this.face = Math.atan2(ax, az);
+    // hängt man ihn ab, trödelt er; dicht auf den Fersen legt er zu
+    this.sp = e.speed * (e.spawnT > 0 ? 0.25 : d > 16 ? 0.4 : d < 3.5 ? 1.12 : 1);
+    return true;
+  },
+  // Münzen fallen aus dem Sack, sobald er wieder ein Stück Leben verloren hat
+  hit(e) {
+    const L = e.def.loot;
+    while (e.hp < e.trailT && e.trailT > 0) {
+      e.trailT -= e.maxHp * L.every;
+      dropCoins(e.x, e.z, e.cdz * L.shake);
+      sparkBurst(e.x, e.y + 1.3, e.z, 5, 0xffd23f, 4, 0.3);
+    }
+  },
+  caught(e) {
+    // was nicht schon herausgeschüttelt wurde, als Fontäne aus dem ganzen Sack
+    const L = e.def.loot, shaken = Math.max(0, Math.round((1 - e.trailT / e.maxHp) / L.every) - 1), v = e.cdz * (1 - Math.min(0.7, shaken * L.shake));
+    for (let i = 0; i < 5; i++) dropCoins(e.x + rand(-0.6, 0.6), e.z + rand(-0.6, 0.6), v / 5);
+    addText(e.x, e.y + 2.4, e.z, `+${Math.round(e.cdz * G.stats.gold).toLocaleString('de-DE')} Gold!`, '#ffd23f');
+    ringFx(e.x, e.z, 4.5, 0xffd23f, 0.6, 0.15); ringFx(e.x, e.z, 3, 0xfff1b0, 0.45, 0.1);
+    sparkBurst(e.x, e.y + 1, e.z, 34, 0xffd23f, 8, 0.5);
+    G.shake = Math.min(1, G.shake + 0.3);
+    vibrate(60);
+    if (Sound.jackpot) Sound.jackpot(); else Sound.chest();
+    this.gone();
+  },
+  escape(e) {
+    e.alive = false; e.dead = true;
+    addText(e.x, e.y + 1.6, e.z, 'Entwischt!', '#d9b8ff');
+    smokeBurst(e.x, e.y + 0.6, e.z, 9, 0x8a5ad0, 1.1, 2.4);
+    ringFx(e.x, e.z, 2.4, 0xb08aff, 0.4, 0.2);
+    Sound.puff();
+    this.gone();
+  },
+  gone() { G.loot = null; G.nextLoot = G.time + rand(CONFIG.LOOT_GAP[0], CONFIG.LOOT_GAP[1]); },
+};
 
 function bomberBlast(e) {
   const fu = e.def.fuse, r = fu.r * e.scale, p = G.player, gy = groundHeight(e.x, e.z);

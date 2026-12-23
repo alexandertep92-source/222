@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Tagesaufgabe und Heldenränge.
+// Arschhero – Tagesaufgabe und Heldenränge.
 // Jeden Tag gibt es einen festen Helden mit zwei Regeländerungen (MUTATORS in data.js, Wirkung in
 // game.js: recalcStats, startRun, updateSpawner …). Helden sammeln Ruhm (= in ihren Runden
 // verdiente Sterne) und steigen damit in Rängen mit kleinen dauerhaften Boni auf (HERO_RANKS).

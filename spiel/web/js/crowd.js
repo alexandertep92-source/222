@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Gegner in Massen flüssig animieren, ohne für jeden Gegner ein eigenes Modell.
+// Arschhero – Gegner in Massen flüssig animieren, ohne für jeden Gegner ein eigenes Modell.
 //
 // 1) Skelett-Gegner (KayKit, CC0): Beim Start werden die Animationen einmal abgespielt und die
 //    Knochenmatrizen Bild für Bild (30 pro Sekunde) in eine Float-Textur geschrieben („backen“).

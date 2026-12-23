@@ -1,4 +1,4 @@
-// Zeichnet die Bilder für das Gegnerbuch: web/assets/foes.webp (6 × 4 Felder, Reihenfolge wie FOE_LIST
+// Zeichnet die Bilder für das Gegnerbuch: web/assets/foes.webp (6 Felder je Zeile, Reihenfolge wie FOE_LIST
 // in js/guide.js: erst alle ENEMIES, dann alle BOSSES). Nach Änderungen an den Gegnermodellen neu aufrufen:
 //   cd spiel/tools && node render-foes.mjs            (braucht Playwright mit Chromium)
 // Gezeichnet wird mit dem Spiel selbst, je einmal auf Schwarz und auf Weiß: Aus dem Unterschied ergibt
@@ -27,6 +27,9 @@ page.on('pageerror', (e) => console.error('Fehler:', e.message));
 await page.addInitScript(() => localStorage.setItem('rumms.settings.v1', JSON.stringify({ quality: 'high', qualityPicked: true, music: false, sfx: false })));
 await page.goto(`http://localhost:${srv.address().port}/index.html`);
 await page.waitForFunction(() => window.__rumms && window.__rumms.App.state === 'title' && document.getElementById('loading').hidden, null, { timeout: 120000 });
+// Skelett-Gegner stellen erst um, wenn ihre Waffen geladen und die Detailstufen gerechnet sind
+await page.waitForFunction(() => !Crowd.ok || Object.keys(ENEMY_SKINS).every((id) => Enemies.skins[id] && Enemies.far[id]), null, { timeout: 60000 });
+await page.waitForTimeout(500);
 const url = await page.evaluate(({ CELL, SS, COLS }) => {
   /* global W, G, App, THREE, Enemies, ENEMIES, BOSSES, FOE_LIST, startRun, buildBossModel, addOutline, groundHeight */
   window.loop = () => {}; window.renderFrame = () => {};
@@ -100,6 +103,13 @@ const url = await page.evaluate(({ CELL, SS, COLS }) => {
     ctx.clearRect(0, 0, S, S);
     for (const o of hidden) o.visible = true;
     if (model) scene.remove(model);
+  });
+  // Selbstprüfung: kein Feld darf leer sein
+  FOE_LIST.forEach((id, i) => {
+    const px = out.getImageData((i % COLS) * CELL, Math.floor(i / COLS) * CELL, CELL, CELL).data;
+    let n = 0;
+    for (let k = 3; k < px.length; k += 4) if (px[k] > 128) n++;
+    if (n < CELL) throw new Error(`Leeres Feld: ${id}`);
   });
   return sheet.toDataURL('image/webp', 0.88);
 }, { CELL, SS, COLS });

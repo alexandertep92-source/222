@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Runde sichern und fortsetzen.
+// Arschhero – Runde sichern und fortsetzen.
 // Geht die App mitten in einer Runde zu (Anruf, leerer Akku, Android braucht Speicher), fragt das Titelbild
 // beim nächsten Start „Weiterspielen?“. Gesichert wird beim Verlassen der App, bei jeder Pause und sonst alle
 // 15 Sekunden. Gegner stehen nicht im Spielstand: Der Nachschub füllt das Feld in ein paar Sekunden neu.
@@ -9,7 +9,7 @@ const RunSave = {
   // Diese Felder von G werden unverändert übernommen
   FIELDS: ['time', 'level', 'xp', 'xpNeed', 'pendingLevels', 'rerolls', 'paidRerolls', 'gold', 'goldEarned', 'kills', 'totalDamage', 'damageTaken',
     'hurtBy', 'seen', 'killsBy', 'bossIds', 'revives', 'chestsOpened', 'bossesKilled', 'bestCombo', 'miniIdx', 'finalSpawned', 'nextHorde',
-    'nextElite', 'nextFood', 'tomes', 'mods'],
+    'nextElite', 'nextLoot', 'nextFood', 'tomes', 'mods'],
   save() {
     if (!G || (G.state !== 'playing' && G.state !== 'choice') || G.god) return;
     const p = G.player, s = { v: 1, at: Date.now(), char: G.char.id, map: G.map, lvl: G.lvlId, daily: G.daily, g: {} };

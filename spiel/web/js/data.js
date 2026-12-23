@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Spieldaten: Helden, Waffen, Bücher, Gegner, Bosse.
+// Arschhero – Spieldaten: Helden, Waffen, Bücher, Gegner, Bosse.
 // Alle Zahlen hier sind Balancing-Werte; die Logik steckt in den anderen Dateien.
 
 const CONFIG = {
@@ -25,6 +25,8 @@ const CONFIG = {
   CHEST_PRICE_CURVE: 0.12, // jede gekaufte Truhe macht die nächste teurer (Anzahl hoch drei)
   ELITE_FROM: 120,         // ab wann Elite-Gegner kommen
   ELITE_GAP: [42, 22],     // Sekunden zwischen zwei Elite-Gegnern: zu Beginn, nach 15 Minuten
+  LOOT_FIRST: 105,         // erster Schatzkobold nach so vielen Sekunden (± 15)
+  LOOT_GAP: [80, 125],     // Pause bis zum nächsten, ab dem Verschwinden des letzten
   REFILL: [1.5, 0.35],     // Nachschub-Faktor bei leerem und bei überfülltem Feld (siehe crowdTarget)
   SHOT_RATE: [0.5, 0.2],   // Geschosse aller Gegner pro Sekunde: zu Beginn, dazu je Minute
   HIT_PAUSE: 0.8,          // Sekunden Schonzeit nach einem Treffer
@@ -385,6 +387,13 @@ const ENEMIES = {
     name: 'Mimik', info: 'Sieht aus wie eine Truhe und beißt. Dafür steckt viel Gold drin.', hint: 'Diese Truhe beißt! Besiegt lässt sie viel Gold fallen.',
     hp: 90, speed: 5.0, dmg: 14, xp: 10, r: 0.8, h: 1.3, mass: 2.5, gold: 25, noElite: true, noHorde: true, mimic: { wake: 7 },
   },
+  // Steht nicht in der Gegner-Mischung: kommt im eigenen Takt (siehe Treasure in entities.js).
+  // stay: Sekunden, bis er entwischt · value: Beute in Truhenpreisen · shake: Anteil je Schüttler
+  treasure: {
+    name: 'Schatzkobold', info: 'Rennt mit einem Sack voll Gold davon. Jeder Treffer schüttelt Münzen heraus.', hint: 'Schnapp ihn dir, bevor er entwischt! Treffer schütteln Gold heraus.',
+    hp: 105, speed: 5.9, dmg: 0, xp: 14, r: 0.6, h: 1.8, mass: 5, noElite: true, noHorde: true,
+    loot: { stay: 22, value: 1.6, shake: 0.07, every: 0.17 },
+  },
 };
 
 // Gegner-Mischung: [ab Sekunde, Gewicht beim Auftauchen, Gewicht am Ende, Ende (Standard 13:40)].
@@ -505,7 +514,7 @@ const ACHIEVEMENTS = [
   { id: 'slimeKing', name: 'Schleimbezwinger', desc: 'Besiege den Schleimkönig.', stars: 5, hat: 'slime', extra: 'Karte Herbstwald', check: (run) => run.bosses.includes('slimeKing') },
   { id: 'golemLord', name: 'Steinbrecher', desc: 'Besiege den Golemfürsten.', stars: 10, hat: 'tophat', extra: 'Karte Geistermoor', check: (run) => run.bosses.includes('golemLord') },
   { id: 'witch', name: 'Hexenjäger', desc: 'Besiege Hexe Morla.', stars: 15, hat: 'witch', check: (run) => run.bosses.includes('witch') },
-  { id: 'kills', name: 'Rummsmaschine', desc: 'Besiege 1000 Gegner in einer Runde.', stars: 10, hat: 'party', check: (run) => run.kills >= 1000 },
+  { id: 'kills', name: 'Arschtritt-Maschine', desc: 'Besiege 1000 Gegner in einer Runde.', stars: 10, hat: 'party', check: (run) => run.kills >= 1000 },
   { id: 'level', name: 'Überflieger', desc: 'Erreiche Stufe 60 in einer Runde.', stars: 15, hat: 'propeller', check: (run) => run.level >= 60 },
   { id: 'shrines', name: 'Pilger', desc: 'Nutze 5 Schreine in einer Runde.', stars: 10, hat: 'flowers', check: (run) => run.shrines >= 5 },
   {
@@ -516,6 +525,10 @@ const ACHIEVEMENTS = [
     id: 'allHeroes', name: 'Heldenhaft', desc: 'Gewinne mit allen fünf Helden.', stars: 40, hat: 'halo',
     check: (run, prof, rec) => CHARACTERS.every((c) => rec[c.id] && rec[c.id].wins),
     progress: (prof, rec) => [CHARACTERS.filter((c) => rec[c.id] && rec[c.id].wins).length, CHARACTERS.length],
+  },
+  {
+    id: 'treasure', name: 'Schatzjäger', desc: 'Fang insgesamt 10 Schatzkobolde.', stars: 15,
+    check: (run, prof) => (prof.totals.treasure || 0) >= 10, progress: (prof) => [prof.totals.treasure || 0, 10],
   },
   { id: 'nightmare', name: 'Albtraumbezwinger', desc: 'Gewinne im Albtraum-Modus.', stars: 50, hat: 'devil', check: (run) => run.victory && run.nightmare },
   // ohne Hut: Karten, Tagesaufgabe und Heldenränge (Daten am Ende dieser Datei, Logik in meta.js)

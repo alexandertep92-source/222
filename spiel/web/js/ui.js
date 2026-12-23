@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Menüs, HUD und Dialoge (DOM).
+// Arschhero – Menüs, HUD und Dialoge (DOM).
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -515,7 +515,7 @@ const UI = {
     }
     if (App.state === 'playing') Guide.update(dt);
   },
-  // Rumms-Serie: Besiegte, die weniger als 2 s Spielzeit auseinanderliegen, zählen zusammen
+  // Arschtritt-Serie: Besiegte, die weniger als 2 s Spielzeit auseinanderliegen, zählen zusammen
   updateCombo(now) {
     const h = this.hud;
     if (!h.combo) { h.combo = $('#combo'); h.comboNum = $('#combo-num'); h.comboBar = $('#combo-bar'); }
@@ -529,7 +529,7 @@ const UI = {
       COMBO_STEPS.forEach((m, i) => {
         if (prev >= m || G.combo < m) return;
         // wichtigere Meldungen (Boss, Horde) nicht überdecken
-        if (this.bannerT <= 1 || /^RUMMS/.test($('#banner strong')?.textContent || '')) this.banner(`RUMMS-SERIE ×${m}!`, COMBO_TEXT[i], 1.8);
+        if (this.bannerT <= 1 || /^ARSCHTRITT/.test($('#banner strong')?.textContent || '')) this.banner(`ARSCHTRITT-SERIE ×${m}!`, COMBO_TEXT[i], 1.8);
         Sound.reveal(Math.min(4, i + 1)); vibrate(25);
       });
       if (G.combo >= 10 && now - this.comboBumpAt > 150) {
@@ -747,10 +747,10 @@ const UI = {
   },
 };
 
-// Rumms-Serie: Abstand in Sekunden Spielzeit und Meilensteine mit Jubel
+// Arschtritt-Serie: Abstand in Sekunden Spielzeit und Meilensteine mit Jubel
 const COMBO_GAP = 2;
 const COMBO_STEPS = [50, 100, 250, 500, 1000];
-const COMBO_TEXT = ['Gut gerummst!', 'Rumms auf Rumms!', 'Nicht zu bremsen!', 'Wahnsinn!', 'Legendär!'];
+const COMBO_TEXT = ['Das hat gesessen!', 'Tritt auf Tritt!', 'Nicht zu bremsen!', 'Wahnsinn!', 'Du bist der Arschhero!'];
 // Kartenarten, die die Vorher-nachher-Zeile kennen; alle anderen gelten als Sonderkarte
 const KNOWN_CARDS = ['newWeapon', 'weaponUp', 'tome', 'blessing', 'gold', 'heal'];
 const numDe = (v, d) => v.toFixed(d).replace('.', ',');
