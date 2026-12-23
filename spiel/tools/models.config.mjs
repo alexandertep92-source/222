@@ -8,9 +8,11 @@ const ADV = 'KayKit-Character-Pack-Adventures-1.0/addons/kaykit_character_pack_a
 const SKEL = 'KayKit-Character-Pack-Skeletons-1.0/addons/kaykit_character_pack_skeletons/Characters/gltf/';
 
 // Helden: Bewegung, Sprung, Sprint, Treffer, Tod, Jubel und die Angriffe der fünf Helden
+// (Stich für die Lanze, Hieb in den Boden für das Erdbeben, erhobene Hände für Meteor & Co.)
 const HERO_CLIPS = [
   'Idle', 'Walking_A', 'Running_A', 'Jump_Start', 'Jump_Idle', 'Jump_Land', 'Dodge_Forward', 'Hit_A', 'Death_A',
   'Cheer', 'Spellcast_Shoot', '1H_Melee_Attack_Slice_Horizontal', '2H_Melee_Attack_Spin', '2H_Ranged_Shoot', 'Throw',
+  '1H_Melee_Attack_Stab', '2H_Melee_Attack_Chop', 'Spellcast_Raise',
 ];
 // Skelette: Laufen, Auftauchen, Angriff, Treffer, Tod
 const SKEL_CLIPS = [

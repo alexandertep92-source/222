@@ -260,7 +260,7 @@
   // Fehlen Figuren, startet das Spiel trotzdem und nutzt die eingebauten Formen-Modelle.
   (function () {
     var started = false, el = document.getElementById('loading');
-    var assets = window.Assets ? Assets.load(Assets.PRELOAD, function (d, n) {
+    var assets = typeof Assets !== 'undefined' ? Assets.load(Assets.PRELOAD, function (d, n) {
       if (!started) el.textContent = 'Lade Figuren … ' + Math.round((d / n) * 100) + ' %';
     }) : Promise.resolve();
     var fonts = document.fonts && document.fonts.load

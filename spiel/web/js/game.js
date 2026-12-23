@@ -109,8 +109,12 @@ const Input = {
     if (this.joy.active) {
       const R = 56, dx = (this.joy.x - this.joy.ox) / R, dy = (this.joy.y - this.joy.oy) / R;
       const d = Math.hypot(dx, dy);
-      // weiche Totzone; volle Geschwindigkeit schon kurz vor dem Rand
-      if (d > 0.12) { const m = Math.min(1, (d - 0.12) / 0.72); const k = m / d; mx = dx * k; my = -dy * k; }
+      // Totzone gegen Zittern; danach eine sanfte Kurve (fein dosierbares Gehen, kein Sprung
+      // am Rand der Totzone) und volle Geschwindigkeit schon kurz vor dem Rand
+      if (d > 0.1) {
+        const t = Math.min(1, (d - 0.1) / 0.68), m = 0.45 * t + 0.55 * t * t * (3 - 2 * t), k = m / d;
+        mx = dx * k; my = -dy * k;
+      }
     }
     const K = this.keys;
     if (K.has('KeyW') || K.has('ArrowUp')) my += 1;
@@ -124,7 +128,11 @@ const Input = {
     if (this.bot && G) { const b = botMove(); mx = b[0]; my = b[1]; this.jumpHeld = true; }
     const l = Math.hypot(mx, my);
     if (l > 1) { mx /= l; my /= l; }
-    this.moveX = mx; this.moveY = my;
+    // Leicht glätten (≈ 30 ms): Fingerzittern und ungleichmäßig eintreffende Touch-Ereignisse
+    // ergeben sonst eine unruhige Laufrichtung. Spürbare Verzögerung entsteht dadurch nicht.
+    const k = 1 - Math.exp(-dt / 0.03);
+    this.moveX += (mx - this.moveX) * k; this.moveY += (my - this.moveY) * k;
+    if (Math.abs(this.moveX) < 1e-3 && Math.abs(this.moveY) < 1e-3 && !mx && !my) this.moveX = this.moveY = 0;
   },
 };
 
@@ -724,28 +732,38 @@ function updateCamera(dt, a) {
   const portrait = View.portrait;
   const px = ilerp(p.px, p.x, a), py = ilerp(p.py, p.y, a), pz = ilerp(p.pz, p.z, a);
   if (Settings.autoCam && p.moving && G.camTouched <= 0 && Input.cam.id === null) {
-    G.camYawT += angleDiff(G.camYawT, p.facing + Math.PI) * Math.min(1, dt * 1.2);
+    // Laufrichtung statt Blickrichtung: Waffen drehen p.facing zum Ziel, die Kamera soll dem nicht folgen
+    G.camYawT += angleDiff(G.camYawT, p.moveYaw + Math.PI) * (1 - Math.exp(-dt * 1.2));
   }
   G.camTouched -= dt;
   const ky = 1 - Math.exp(-dt * 16);
   G.camYaw += angleDiff(G.camYaw, G.camYawT) * ky;
   G.camPitch += (G.camPitchT - G.camPitch) * ky;
-  // Vorausblick in Laufrichtung, weich
+  // Vorausblick in Laufrichtung, weich (etwas größer, weil die Feder unten etwas mehr nachzieht)
   const lk = 1 - Math.exp(-dt * 3);
-  G.look.x += (p.vx * 0.22 - G.look.x) * lk;
-  G.look.y += (p.vz * 0.22 - G.look.y) * lk;
+  G.look.x += (p.vx * 0.28 - G.look.x) * lk;
+  G.look.y += (p.vz * 0.28 - G.look.y) * lk;
+  // Zielpunkt als kritisch gedämpfte Feder: keine Geschwindigkeitssprünge beim Losrennen, Anhalten
+  // oder Landen und kein Überschwingen. Exakt gelöst für ein gleichmäßig wanderndes Ziel, darum
+  // zittert die Figur auch bei ungleichmäßigen Bildzeiten nicht im Bild.
   const T = G.camT;
-  const kxz = 1 - Math.exp(-dt * 12), ky2 = 1 - Math.exp(-dt * 6);
-  T.x += (px + G.look.x - T.x) * kxz;
-  T.z += (pz + G.look.y - T.z) * kxz;
-  T.y += (py + 1.4 - T.y) * ky2;
+  if (!G.camV) { G.camV = new THREE.Vector3(); G.camGoal = T.clone(); G.camDist = 0; }
+  const V = G.camV, goal = G.camGoal;
+  camSpring(T, V, goal, 'x', px + G.look.x, 13, dt);
+  camSpring(T, V, goal, 'z', pz + G.look.y, 13, dt);
+  camSpring(T, V, goal, 'y', py + 1.4, 8, dt);
+  // Abstand weich ändern (Boss in der Nähe, Drehen des Handys) statt zu springen
   const bossNear = G.bosses.some((b) => b.alive && (b.x - p.x) ** 2 + (b.z - p.z) ** 2 < 900);
-  const dist = (portrait ? 13.5 : 10.5) + (bossNear ? 2.5 : 0);
+  const distT = (portrait ? 13.5 : 10.5) + (bossNear ? 2.5 : 0);
+  G.camDist = G.camDist > 0 ? G.camDist + (distT - G.camDist) * (1 - Math.exp(-dt * 2.2)) : distT;
+  const dist = G.camDist;
   const pitch = G.camPitch;
   let cx = T.x + Math.sin(G.camYaw) * Math.cos(pitch) * dist;
   let cz = T.z + Math.cos(G.camYaw) * Math.cos(pitch) * dist;
   let cy = T.y + Math.sin(pitch) * dist;
-  cy = Math.max(cy, groundHeight(cx, cz) + 1.2);
+  // Nicht in Hügel tauchen – weich begrenzt, damit die Kamera an Hängen nicht ruckt
+  const minY = groundHeight(cx, cz) + 1.2, over = cy - minY;
+  if (over < 0.8) cy = minY + 0.8 * Math.exp((over - 0.8) / 0.8);
   // Wackeln: weiches Rauschen statt Zufallssprüngen
   G.shake = Math.max(0, G.shake - dt * 1.6);
   if (G.shake > 0) {
@@ -761,9 +779,22 @@ function updateCamera(dt, a) {
   cam.position.set(cx, cy, cz);
   cam.lookAt(T.x, T.y + 0.5, T.z);
 }
+// Ein Schritt einer kritisch gedämpften Feder: Wert X[k] (Geschwindigkeit V[k]) folgt dem Ziel, das
+// während des Schritts gleichmäßig von goal[k] nach g1 wandert.
+function camSpring(X, V, goal, k, g1, w, dt) {
+  const g0 = goal[k];
+  goal[k] = g1;
+  if (!(dt > 0)) return;
+  const u = (g1 - g0) / dt, lag = (2 * u) / w, e = Math.exp(-w * dt);
+  const A = X[k] - g0 + lag, B = V[k] - u + w * A, C = A + B * dt;
+  X[k] = g1 - lag + C * e;
+  V[k] = u + (B - w * C) * e;
+}
 
-// ---------- Menüszene: alle Helden im Halbkreis, in der Auswahl nur der gewählte ----------
-const Menu = { heroes: {}, pedestal: null, built: false };
+// ---------- Menüszene: alle Helden als Gruppe, in der Auswahl nur der gewählte ----------
+const Menu = { heroes: {}, pedestal: null, built: false, lastSel: null,
+  // Eingabe für die Animation der KayKit-Figuren im Menü (stehen, jubeln)
+  animIn: { speed: 0, grounded: true, vy: 0, dashing: false, dead: false, victory: false } };
 function buildMenuScene() {
   if (Menu.built) return;
   Menu.built = true;
@@ -782,31 +813,92 @@ function buildMenuScene() {
     h.userData.phase = i * 1.3;
     Menu.heroes[c.id] = h;
   });
+  // Shader, die im Menü nicht vorkommen (Hüte), mit vorab übersetzen – falls es das Vorwärmen gibt
+  if (typeof Warmup !== 'undefined') Warmup.add(() => { const g = new THREE.Group(); for (const id of ['crown', 'halo']) { const h = hatModel(id); addOutline(h, 0.035); g.add(h); } return g; });
 }
-function showPreview() { buildMenuScene(); Menu.pedestal.visible = true; for (const id in Menu.heroes) Menu.heroes[id].visible = true; }
+function showPreview() {
+  buildMenuScene();
+  Menu.pedestal.visible = true;
+  W.scene.add(Menu.pedestal);
+  for (const id in Menu.heroes) { const h = Menu.heroes[id]; h.visible = true; W.scene.add(h); }
+}
+// Während einer Runde sind die Menüfiguren ganz aus der Szene: Unsichtbare Knochen würden sonst jedes
+// Bild mitgerechnet (updateMatrixWorld läuft auch durch Unsichtbares).
 function hidePreview() {
+  W.camera.clearViewOffset(); // Bildausschnitt des Menüs (menuCamera) aufheben
   if (!Menu.built) return;
-  Menu.pedestal.visible = false;
-  for (const id in Menu.heroes) Menu.heroes[id].visible = false;
+  W.scene.remove(Menu.pedestal);
+  for (const id in Menu.heroes) W.scene.remove(Menu.heroes[id]);
 }
-const menuSlimes = Array.from({ length: 7 }, (_, i) => ({ a: (i / 7) * TAU, r: 6.5 + (i % 3) * 1.6, s: 0.22 + (i % 4) * 0.05, ph: i * 1.7 }));
+// Schleime hüpfen hinter den Helden vorbei (langgezogene Bahnen), nie zwischen Kamera und Helden
+const menuSlimes = Array.from({ length: 7 }, (_, i) => ({ a: (i / 7) * TAU, r: 1 + (i % 3) * 0.28, s: 0.22 + (i % 4) * 0.05, ph: i * 1.7 }));
+// Freie Fläche im Menü [links, oben, rechts, unten] als Anteil der Spielfläche: neben bzw. über Logo und
+// Knöpfen, in der Auswahl die Bühne neben der Karte. Gemessen wird nur bei einem Wechsel von Bildschirm
+// oder Größe und kurz danach noch einmal (wenn Schrift und Umbruch fertig sind).
+const MenuView = { key: '', t: 0, cur: [0, 0, 1, 1], goal: [0, 0, 1, 1] };
+function measureMenu(select) {
+  const app = document.getElementById('app'), W2 = Math.max(1, View.w), H2 = Math.max(1, View.h);
+  const rect = (el) => { // Lage ohne Drehung und laufende Auftritts-Animationen
+    let x = 0, y = 0;
+    for (let o = el; o && o !== app; o = o.offsetParent) { x += o.offsetLeft; y += o.offsetTop; }
+    return el.offsetWidth ? [x, y, x + el.offsetWidth, y + el.offsetHeight] : null;
+  };
+  let r = null;
+  if (select) {
+    const st = document.querySelector('.sel-stage'), b = st && rect(st);
+    if (b) r = [b[0], b[1], b[2], b[3] + 8];
+  } else {
+    let right = 0, top = H2, bar = 0;
+    for (const el of document.querySelectorAll('#scr-title .logo, #scr-title .tagline, #scr-title .title-buttons .btn')) {
+      const b = rect(el);
+      if (b) { right = Math.max(right, b[2]); top = Math.min(top, b[1]); }
+    }
+    for (const el of document.querySelectorAll('#scr-title .title-top .btn')) { const b = rect(el); if (b) bar = Math.max(bar, b[3]); }
+    if (right) r = View.portrait ? [0, bar, W2, top] : [Math.min(right, W2 * 0.62), bar, W2, H2 * 0.92];
+  }
+  if (!r || r[2] - r[0] < 60 || r[3] - r[1] < 60) r = [0, 0, W2, H2];
+  MenuView.goal = [r[0] / W2, r[1] / H2, r[2] / W2, r[3] / H2];
+}
+// Aufstellung im Titelbild [x, z]: zwei Reihen, die drei mit den breiten Umrissen (Schild, Zauberhut,
+// Bärenfell) hinten, damit sie niemanden verdecken
+const MENU_SPOTS = [[-2.05, -0.45], [-1.04, 0.45], [0, -0.45], [1.04, 0.45], [2.05, -0.45]];
+const MENU_STAGE = [[0, 0]];
+// Stellt die Kamera so, dass alle Figuren (Zylinder mit Halbmesser r von lo bis hi über y an den Plätzen
+// spots) in die freie Fläche passen, und zwar über den ganzen Schwenk (±sway): Der Abstand bleibt dabei
+// gleich. Die Mitte wandert per Bildausschnitt (setViewOffset) in die freie Fläche, so verzerrt nichts.
+function menuCamera(dt, select, y, spots, r, lo, hi, yaw, sway) {
+  const cam = W.camera, M = MenuView, key = `${App.state}|${View.w}x${View.h}`;
+  if (key !== M.key) { M.key = key; M.t = 0.4; measureMenu(select); M.cur = M.goal.slice(); }
+  else if (M.t > 0 && (M.t -= dt) <= 0) measureMenu(select);
+  const k = 1 - Math.exp(-dt * 8);
+  for (let i = 0; i < 4; i++) M.cur[i] += (M.goal[i] - M.cur[i]) * k;
+  const [x0, y0, x1, y1] = M.cur, W2 = Math.max(1, View.w), H2 = Math.max(1, View.h);
+  cam.fov = View.portrait ? 54 : 38;
+  const tan = Math.tan((cam.fov * Math.PI) / 360), tw = ((x1 - x0) * tan * W2) / H2, th = (y1 - y0) * tan;
+  const pitch = select ? 0.13 : 0.17, sp = Math.sin(pitch), cp = Math.cos(pitch);
+  let dist = 4.5;
+  for (let j = -1; j < 2; j++) {
+    const sn = Math.sin(j * sway), cs = Math.cos(j * sway);
+    for (const [x, z] of spots) {
+      const side = Math.abs(x * cs - z * sn) + r, near = x * sn + z * cs; // quer zur und entlang der Blickrichtung
+      dist = Math.max(dist, near * cp + side / tw, (near + r) * cp + hi * sp + (hi * cp - near * sp) / th, (near + r) * cp + lo * sp + ((near + r) * sp - lo * cp) / th);
+    }
+  }
+  cam.position.set(Math.sin(yaw) * cp * dist, y + sp * dist, Math.cos(yaw) * cp * dist);
+  cam.lookAt(0, y, 0);
+  cam.setViewOffset(W2, H2, -((x0 + x1) / 2 - 0.5) * W2, -((y0 + y1) / 2 - 0.5) * H2, W2, H2);
+}
 function updateMenuScene(dt) {
   App.menuT += dt;
-  const t = App.menuT, cam = W.camera, gh = groundHeight(0, 0);
-  const portrait = View.portrait;
+  const t = App.menuT, gh = groundHeight(0, 0);
   const select = App.state === 'select';
-  if (select) {
-    const d = portrait ? 7.2 : 5.4;
-    cam.fov = portrait ? 58 : 48;
-    cam.position.set(Math.sin(t * 0.15) * 0.6, gh + 2.0, d);
-    cam.lookAt(portrait ? 0 : 1.6, gh + (portrait ? 0.5 : 1.15), 0);
-  } else {
-    cam.fov = portrait ? 66 : 52;
-    const ang = Math.sin(t * 0.08) * 0.35;
-    cam.position.set(Math.sin(ang) * 9.5, gh + 3.3, Math.cos(ang) * 9.5);
-    cam.lookAt(portrait ? 0 : -2.2, gh + 1.25, 0);
-  }
+  // Kamera schwenkt langsam um den gewählten Helden bzw. die Gruppe
+  if (select) menuCamera(dt, true, gh + 1.45, MENU_STAGE, 1.35, -1.45, 1.4, Math.sin(t * 0.15) * 0.1, 0.1);
+  else menuCamera(dt, false, gh + 1.15, MENU_SPOTS, 1.25, -1.15, 1.5, Math.sin(t * 0.08) * 0.18, 0.18);
   const sel = UI.selected;
+  // Auswahl: der neu gewählte Held jubelt kurz
+  const cheerSel = select && Menu.lastSel !== sel;
+  Menu.lastSel = select ? sel : null;
   CHARACTERS.forEach((c, i) => {
     const h = Menu.heroes[c.id];
     if (!h) return;
@@ -817,31 +909,43 @@ function updateMenuScene(dt) {
       x = 0; z = 0; ry = Math.sin(t * 0.7) * 0.5;
     } else {
       h.visible = true;
-      const a = (i - 2) * 0.42;
-      x = Math.sin(a) * 4.2; z = -Math.cos(a) * 4.2 + 4.2 - (i === 2 ? 0 : 0.6);
-      ry = -a * 0.6 + Math.sin(t * 0.6 + u.phase) * 0.25;
+      [x, z] = MENU_SPOTS[i % MENU_SPOTS.length];
+      ry = -x * 0.13 + Math.sin(t * 0.6 + u.phase) * 0.25;
     }
     const y = select ? Menu.pedestal.position.y + 0.3 : groundHeight(x, z);
-    // kleiner Freudensprung im Titelbild
-    const hop = select ? 0 : Math.max(0, Math.sin(t * 2.2 + u.phase * 2.1)) ** 8 * 0.6;
-    h.position.set(x, y + hop, z);
-    h.rotation.y = ry;
-    u.armR.rotation.x = Math.sin(t * 2 + u.phase) * 0.18 - (hop > 0.05 ? 0.8 : 0);
-    u.armL.rotation.x = -Math.sin(t * 2 + u.phase) * 0.12;
-    u.armL.rotation.z = hop > 0.05 ? -0.8 : 0; u.armR.rotation.z = hop > 0.05 ? 0.8 : 0;
-    u.rig.scale.y = 1 + Math.sin(t * 2.6 + u.phase) * 0.02;
-    u.head.position.y = u.head.userData.baseY + Math.sin(t * 2 + u.phase) * 0.025;
-    const blink = ((t + u.phase) % 3.7) < 0.12;
-    for (const e of u.eyes) e.scale.y = blink ? 0.12 : 1;
+    if (u.kay) {
+      // KayKit-Figur: Atmen/Umschauen aus der Idle-Animation, ab und zu (versetzt) Jubeln
+      const an = u.kay.anim;
+      if (select) { if (cheerSel && c.id === sel) an.cheer(1); } else {
+        if (u.cheerT === undefined) u.cheerT = 2.5 + i * 1.9;
+        u.cheerT -= dt;
+        if (u.cheerT <= 0) { an.cheer(1); u.cheerT = 8 + Math.random() * 4; }
+      }
+      h.position.set(x, y, z);
+      h.rotation.y = ry;
+      if (h.visible) an.update(dt, Menu.animIn);
+    } else {
+      // kleiner Freudensprung im Titelbild
+      const hop = select ? 0 : Math.max(0, Math.sin(t * 2.2 + u.phase * 2.1)) ** 8 * 0.6;
+      h.position.set(x, y + hop, z);
+      h.rotation.y = ry;
+      u.armR.rotation.x = Math.sin(t * 2 + u.phase) * 0.18 - (hop > 0.05 ? 0.8 : 0);
+      u.armL.rotation.x = -Math.sin(t * 2 + u.phase) * 0.12;
+      u.armL.rotation.z = hop > 0.05 ? -0.8 : 0; u.armR.rotation.z = hop > 0.05 ? 0.8 : 0;
+      u.rig.scale.y = 1 + Math.sin(t * 2.6 + u.phase) * 0.02;
+      u.head.position.y = u.head.userData.baseY + Math.sin(t * 2 + u.phase) * 0.025;
+      const blink = ((t + u.phase) % 3.7) < 0.12;
+      for (const e of u.eyes) e.scale.y = blink ? 0.12 : 1;
+    }
     if (u.hat && u.hat.userData.spin) u.hat.userData.spin.rotation.y += dt * 7;
   });
   Menu.pedestal.visible = select;
   const inst = Enemies.inst.slime;
   inst.begin();
   for (const s of menuSlimes) {
-    const a = s.a + t * s.s, x = Math.sin(a) * s.r, z = Math.cos(a) * s.r - 2;
+    const a = s.a + t * s.s, sn = Math.sin(a), cs = Math.cos(a), x = sn * s.r * 6.4, z = cs * s.r * 2.2 - 6.2;
     const b = Math.sin(t * 9 + s.ph);
-    inst.add(x, groundHeight(x, z) + Math.max(0, Math.sin(t * 4.5 + s.ph)) * 0.5, z, 0, a + Math.PI / 2, 0, 1 - b * 0.07, 1 + b * 0.14, 1 - b * 0.07, 1, 1, 1);
+    inst.add(x, groundHeight(x, z) + Math.max(0, Math.sin(t * 4.5 + s.ph)) * 0.5, z, 0, Math.atan2(cs * 6.4, -sn * 2.2), 0, 1 - b * 0.07, 1 + b * 0.14, 1 - b * 0.07, 1, 1, 1);
   }
   inst.end();
   updateSun(0, 0);
