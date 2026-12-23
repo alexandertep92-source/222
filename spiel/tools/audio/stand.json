@@ -70,7 +70,7 @@
     "t": 0.0,
     "v": [
      [
-      7.88,
+      11.54,
       2.207,
       0.3249
      ]
@@ -84,7 +84,7 @@
     "t": 0.0,
     "v": [
      [
-      10.14,
+      13.8,
       3.4135,
       0.4505
      ]
@@ -161,7 +161,7 @@
     "t": 0.0,
     "v": [
      [
-      16.0,
+      19.66,
       3.5381,
       1.2894
      ]
@@ -175,7 +175,7 @@
     "t": 0.0,
     "v": [
      [
-      19.58,
+      23.24,
       3.8137,
       1.2741
      ]
@@ -189,7 +189,7 @@
     "t": 0.0,
     "v": [
      [
-      18.92,
+      21.32,
       2.1014,
       0.7059
      ]
@@ -206,6 +206,25 @@
       4.28,
       0.3176,
       0.1199
+     ]
+    ]
+   },
+   "goldregen": {
+    "l": 0.0,
+    "p": "gross",
+    "r": 5,
+    "s": 1,
+    "t": 0.0,
+    "v": [
+     [
+      7.88,
+      1.7787,
+      0.5478
+     ],
+     [
+      9.7,
+      1.7879,
+      0.5325
      ]
     ]
    },
@@ -354,6 +373,30 @@
       6.04,
       1.06,
       0.2617
+     ]
+    ]
+   },
+   "kichern": {
+    "l": 0.5,
+    "p": "ereignis",
+    "r": 4,
+    "s": 1,
+    "t": 0.03,
+    "v": [
+     [
+      15.76,
+      0.8448,
+      0.3818
+     ],
+     [
+      16.66,
+      0.7227,
+      0.3987
+     ],
+     [
+      17.44,
+      0.6741,
+      0.5298
      ]
     ]
    },
@@ -530,7 +573,7 @@
     "t": 0.0,
     "v": [
      [
-      23.44,
+      27.1,
       3.5535,
       1.0848
      ]
@@ -674,7 +717,7 @@
     "t": 0.0,
     "v": [
      [
-      13.6,
+      17.26,
       2.3562,
       1.238
      ]
@@ -1028,7 +1071,7 @@
     "t": 0.0,
     "v": [
      [
-      15.76,
+      18.16,
       3.104,
       0.6106
      ]
@@ -1800,16 +1843,16 @@
   },
   "pakete": {
    "ereignis": {
-    "b": 106496,
+    "b": 118196,
     "d": "g-ereignis.js",
     "k": 1,
-    "s": 21.08
+    "s": 23.48
    },
    "gross": {
-    "b": 235171,
+    "b": 274646,
     "d": "g-gross.js",
     "k": 2,
-    "s": 27.04
+    "s": 30.7
    },
    "kampf": {
     "b": 454809,
@@ -1823,6 +1866,67 @@
     "k": 1,
     "s": 11.78
    }
+  }
+ },
+ "musik": {
+  "boss": {
+   "b": 697850,
+   "bpm": 144,
+   "e": [
+    "grund",
+    "finale"
+   ],
+   "n": 8,
+   "t": 6.666667,
+   "takte": 4,
+   "v": 0.012
+  },
+  "niederlage": {
+   "b": 79239,
+   "bpm": 92,
+   "e": [
+    "alles"
+   ],
+   "n": 1,
+   "t": 11.939854,
+   "takte": 0,
+   "v": 0
+  },
+  "runde": {
+   "b": 2096028,
+   "bpm": 132,
+   "e": [
+    "grund",
+    "schlagzeug",
+    "melodie",
+    "orchester"
+   ],
+   "n": 14,
+   "t": 7.272728,
+   "takte": 4,
+   "v": 0.012
+  },
+  "sieg": {
+   "b": 83069,
+   "bpm": 132,
+   "e": [
+    "alles"
+   ],
+   "n": 1,
+   "t": 10.144354,
+   "takte": 0,
+   "v": 0
+  },
+  "titel": {
+   "b": 574221,
+   "bpm": 104,
+   "e": [
+    "alles"
+   ],
+   "n": 8,
+   "t": 9.230768,
+   "takte": 4,
+   "v": 0.012
   }
  },
  "quellen_g": [
@@ -1902,6 +2006,7 @@
   "oculus/CREAHmn_GiantLaugh_OS_02.ogg",
   "oculus/CREAHmn_OgreDeathScream_OS_01.ogg",
   "oculus/CREAHmn_OgreLaugh_OS_02.ogg",
+  "oculus/CREAHmn_TrollLaugh_OS_01.ogg",
   "oculus/CREAHmn_TrollLaugh_OS_02.ogg",
   "oculus/DOORMetl_HatchClose_OS_01.ogg",
   "oculus/FGHTImpt_PunchHarder_OS_02.ogg",
@@ -1916,7 +2021,9 @@
   "oculus/SWSH_Swoosh_OS_05.ogg",
   "oculus/UIMisc_BelltreeUp_OS_01.ogg",
   "oculus/VOXLaff_EvilLaugh_OS_01.ogg",
+  "oculus/VOXLaff_EvilLaugh_OS_02.ogg",
   "oculus/VOXLaff_Female02Laugh_OS_03.ogg",
+  "oculus/VOXLaff_Male02Laugh_OS_01.ogg",
   "oculus/WHSH_WhooshMedium_OS_01.ogg",
   "oculus/WHSH_WhooshMedium_OS_02.ogg",
   "oculus/WHSH_WhooshMedium_OS_03.ogg",
@@ -1930,9 +2037,65 @@
   "rpg/creak_2.ogg",
   "rpg/creak_3.ogg",
   "rpg/handle_coins.ogg",
+  "rpg/handle_coins_2.ogg",
   "rpg/knife_slice.ogg",
   "rpg/knife_slice_2.ogg",
   "rpg/metal_click.ogg",
   "rpg/metal_latch.ogg"
+ ],
+ "quellen_m": [
+  "bass/INSBassElectric_StringA_Finger_A1_01.ogg",
+  "bass/INSBassElectric_StringA_Finger_Cs2_01.ogg",
+  "bass/INSBassElectric_StringA_Pick_As1_01.ogg",
+  "bass/INSBassElectric_StringA_Pick_C2_01.ogg",
+  "bass/INSBassElectric_StringD_Finger_E2_01.ogg",
+  "bass/INSBassElectric_StringD_Finger_G2_01.ogg",
+  "bass/INSBassElectric_StringD_Pick_D2_01.ogg",
+  "bass/INSBassElectric_StringD_Pick_E2_01.ogg",
+  "bass/INSBassElectric_StringD_Pick_Fs2_01.ogg",
+  "bass/INSBassElectric_StringE_Finger_Fs1_01.ogg",
+  "bass/INSBassElectric_StringE_Pick_E1_01.ogg",
+  "bass/INSBassElectric_StringE_Pick_Fs1_01.ogg",
+  "bass/INSBassElectric_StringE_Pick_Gs1_01.ogg",
+  "bass/INSBassElectric_StringG_Finger_As2_01.ogg",
+  "bass/INSBassElectric_StringG_Pick_As2_01.ogg",
+  "bass/INSBassElectric_StringG_Pick_C3_01.ogg",
+  "bass/INSBassElectric_StringG_Pick_Gs2_01.ogg",
+  "nylon/INSGuitarNylon_StringA_Vel01Finger_A2_01.ogg",
+  "nylon/INSGuitarNylon_StringA_Vel01Finger_Cs3_01.ogg",
+  "nylon/INSGuitarNylon_StringB_Vel01Finger_D4_01.ogg",
+  "nylon/INSGuitarNylon_StringB_Vel01Finger_E4_01.ogg",
+  "nylon/INSGuitarNylon_StringD_Vel01Finger_E3_01.ogg",
+  "nylon/INSGuitarNylon_StringD_Vel01Finger_Fs3_01.ogg",
+  "nylon/INSGuitarNylon_StringG_Vel01Finger_A3_01.ogg",
+  "nylon/INSGuitarNylon_StringG_Vel01Finger_B3_01.ogg",
+  "nylon/INSGuitarNylon_StringHighE_Vel01Finger_A4_01.ogg",
+  "nylon/INSGuitarNylon_StringHighE_Vel01Finger_C5_01.ogg",
+  "nylon/INSGuitarNylon_StringHighE_Vel01Finger_E5_01.ogg",
+  "nylon/INSGuitarNylon_StringHighE_Vel01Finger_Fs4_01.ogg",
+  "nylon/INSGuitarNylon_StringLowE_Vel01Finger_Fs2_01.ogg",
+  "steel/INSGuitarSteel_StringA_Vel02_As2_01.ogg",
+  "steel/INSGuitarSteel_StringA_Vel02_Cs3_01.ogg",
+  "steel/INSGuitarSteel_StringA_Vel03_As2_01.ogg",
+  "steel/INSGuitarSteel_StringA_Vel03_Cs3_01.ogg",
+  "steel/INSGuitarSteel_StringB_Vel02_D4_01.ogg",
+  "steel/INSGuitarSteel_StringB_Vel02_F4_01.ogg",
+  "steel/INSGuitarSteel_StringB_Vel03_D4_01.ogg",
+  "steel/INSGuitarSteel_StringB_Vel03_F4_01.ogg",
+  "steel/INSGuitarSteel_StringD_Vel02_Ds3_01.ogg",
+  "steel/INSGuitarSteel_StringD_Vel02_Fs3_01.ogg",
+  "steel/INSGuitarSteel_StringD_Vel03_Ds3_01.ogg",
+  "steel/INSGuitarSteel_StringD_Vel03_Fs3_01.ogg",
+  "steel/INSGuitarSteel_StringG_Vel02_A3_01.ogg",
+  "steel/INSGuitarSteel_StringG_Vel02_C4_01.ogg",
+  "steel/INSGuitarSteel_StringG_Vel03_A3_01.ogg",
+  "steel/INSGuitarSteel_StringHighE_Vel02_As4_01.ogg",
+  "steel/INSGuitarSteel_StringHighE_Vel02_D5_01.ogg",
+  "steel/INSGuitarSteel_StringHighE_Vel02_G4_01.ogg",
+  "steel/INSGuitarSteel_StringHighE_Vel03_As4_01.ogg",
+  "steel/INSGuitarSteel_StringHighE_Vel03_D5_01.ogg",
+  "steel/INSGuitarSteel_StringHighE_Vel03_G4_01.ogg",
+  "steel/INSGuitarSteel_StringLowE_Vel02_E2_01.ogg",
+  "steel/INSGuitarSteel_StringLowE_Vel02_G2_01.ogg"
  ]
 }

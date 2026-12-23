@@ -10,7 +10,7 @@ Pakete: menue (zuerst geladen), kampf, ereignis (beide mono), gross (stereo: Mar
 """
 import numpy as np
 
-from ton import (SR, Spur, abfall, aus, band, begrenze, beginn, biege, db, ein, glocke, halbtoene, hall, handybass, hoch, huelle,
+from ton import (SR, Spur, abfall, aus, band, begrenze, beginn, biege, db, ein, fallton_kern as fallton, glocke, halbtoene, hall, handybass, hoch, huelle,
                  kurve, lade, moden, n_von, rauschbahn, rauschen, regal_hoch, regal_tief, saettige, saite, schnitt,
                  soundfont, stille, tempo, tief, trimme, verdichte, welle, zeit, zufall)
 
@@ -60,13 +60,6 @@ def probe(name, von=0.0, bis=None, r=1.0, hp=0, tp=0, weich=0.02, sofort=True):
 def klick(startwert, f1=1500, f2=5000, tau=0.004, sek=0.03):
     """Kurzer heller Anschlag."""
     return n1(band(rauschen(sek, startwert), f1, f2) * abfall(sek, tau, 0.0003))
-
-
-def fallton(sek, f0, f1, tau, knick=0.05, drive=1.8, ober=0.3):
-    """Trommelartiger Körper: Ton, der schnell in die Tiefe fällt, mit Obertönen."""
-    f = f1 + (f0 - f1) * np.exp(-zeit(sek) / knick)
-    k = welle(f) * abfall(sek, tau) + ober * welle(f * 2.02) * abfall(sek, tau * 0.55) + ober * 0.4 * welle(f * 3.1) * abfall(sek, tau * 0.35)
-    return n1(saettige(k, drive))
 
 
 def truemmer(sek, startwert, anzahl, f1=600, f2=3200, von=0.05, abkling=0.25):
@@ -680,14 +673,17 @@ def herz(i, r):
 STUFEN = [0, 2, 5, 7, 9, 12, 14, 17, 19, 21, 24]   # Tonleiter für schnelles Sammeln
 
 
+def pling(q, tau, sw):
+    """Einzelne Münze: metallische Teiltöne über dem Grundton q."""
+    return moden(0.33, [(q, 1, tau), (q * 1.004, 0.5, tau * 0.8), (q * 1.51, 0.38, tau * 0.45), (q * 2.36, 0.42, tau * 0.4), (q * 3.41, 0.26, tau * 0.25), (q * 4.93, 0.14, tau * 0.14)], sw)
+
+
 @klang('muenze', 9, -25.0, paket='kampf', stimmen=4, rang=1, ton=0.004, pegel=1.0)
 def muenze(i, r):
     """Münze fällt auf Münzen: zwei schnelle, metallische Anschläge; jede Variante eine Stufe höher
     (schnelles Sammeln klettert die Leiter hoch)."""
     f = hz('A5') * 2 ** (STUFEN[i] / 12)
     s = Spur(0.36)
-    def pling(q, tau, sw):
-        return moden(0.33, [(q, 1, tau), (q * 1.004, 0.5, tau * 0.8), (q * 1.51, 0.38, tau * 0.45), (q * 2.36, 0.42, tau * 0.4), (q * 3.41, 0.26, tau * 0.25), (q * 4.93, 0.14, tau * 0.14)], sw)
     s.leg(pling(f, 0.022, i), 0, -4)
     s.leg(pling(f * 1.002, 0.075, i + 20), 0.034, 0)
     s.leg(probe('oculus/OBJCoin_CoinDrop_OS_01', 0, 0.09, 0.8, hp=2500, tp=11000), 0.0, -12)
@@ -748,6 +744,31 @@ def truhe(i, r):
     s.leg(glitzer(1.2, ('truhe', i), 22, 'D6', 'A7', 0.9), 0.42, -8)
     s.leg(probe('rpg/handle_coins', 0, 0.55, 1.0, hp=1500, weich=0.2), 0.48, -14, 0.2)
     return hall(s.x, 0.9, 0.12, True, 0.35)
+
+
+@klang('goldregen', 2, -14.5, paket='gross', stereo=True, stimmen=1, rang=5, ton=0.0, pegel=0.0)
+def goldregen(i, r):
+    """Schatzkobold gefangen: Der Sack platzt, Münzen prasseln, darüber ein kleiner Glanz-Akkord."""
+    L, s = 1.9, Spur(1.9, True)
+    s.leg(probe(f'impact/impactSoft_heavy_00{i + 1}', 0, 0.2, 0.9, hp=70), 0, -6)
+    s.leg(fallton(0.2, 260, 90, 0.05, 0.02, 2.0, 0.4), 0, -9)
+    s.leg(probe(['rpg/handle_coins', 'rpg/handle_coins_2'][i], 0, 0.7, 1.05, hp=1400, weich=0.25), 0.02, -1, -0.25)
+    s.leg(probe(['rpg/handle_coins_2', 'rpg/handle_coins'][i], 0, 0.7, 0.92, hp=1400, weich=0.25), 0.11, -3, 0.3)
+    toene = [hz(n) for n in ('D6', 'E6', 'G6', 'A6', 'H6', 'D7', 'E7')]
+    for k in range(34):                                   # Münzen: erst dicht, dann einzelne Nachzügler
+        t = 0.03 + 1.15 * (k / 34) ** 1.35 + r.uniform(-0.012, 0.02)
+        f = toene[int(r.integers(len(toene)))] * r.choice([0.5, 1, 1], p=[0.3, 0.35, 0.35])
+        p = r.uniform(-0.85, 0.85)
+        s.leg(pling(f, 0.016, r.integers(1 << 30)), max(0, t - 0.03), -9 - 5 * r.random() - 6 * k / 34, p)
+        s.leg(pling(f * 1.002, 0.05, r.integers(1 << 30)), t, -4 - 5 * r.random() - 6 * k / 34, p)
+        s.leg(klick(('gold', i, k), 3500, 11000, 0.002, 0.012), t, -8 - 5 * r.random() - 6 * k / 34, p)
+    akkord = [('D5', 'A5', 'D6', 'E6', 'A6'), ('A4', 'E5', 'A5', 'D6', 'E6')][i]
+    s.leg(sf_ton([(0.022 * j, 1.0, midi(n), 92 + 3 * j) for j, n in enumerate(akkord)], 0, 46, 1.7), 0.1, -9)
+    for j, n in enumerate(akkord[1:]):
+        s.leg(glas(hz(n), 1.3, 0.3, j), 0.1 + 0.03 * j, -14, -0.5 + 0.33 * j)
+    s.leg(sf_ton([(0.0, 0.34, midi(n), 108) for n in ('D4', 'A4', 'D5')], 0, 61, 1.0), 0.1, -12)
+    s.leg(glitzer(1.2, ('gold', i), 16, 'D6', 'A7', 0.9), 0.25, -12)
+    return hall(begrenze(regal_hoch(s.x, 4200, 6.0), 0.95), 0.9, 0.12, True, 0.35)
 
 
 def _aufdecken(st, r):
@@ -956,6 +977,28 @@ def stimme_hexe(i, r):
     x = halbtoene(trimme(lade('oculus/CREAHmn_TrollLaugh_OS_02')), 3)
     s.leg(n1(hoch(schnitt(x, 0, 1.2, 0.3), 300)), 0.02, -11, 0.3)
     return hall(s.x, 1.8, 0.24, True, 0.8)
+
+
+@klang('kichern', 3, -19.5, paket='ereignis', stimmen=1, rang=4, ton=0.03, pegel=0.5)
+def kichern(i, r):
+    """Schatzkobold: kurzes, freches Kichern. Kehlige Lacher, weit nach oben gedreht (kleiner Körper), die
+    Tonhöhe läuft zum Schluss davon; darunter ein zweiter Lacher als Reibeisen."""
+    haupt, von, bis, ht, hin, neben, ht2 = [
+        ('oculus/CREAHmn_TrollLaugh_OS_02', 0.0, 1.22, 8.0, 3.0, 'oculus/VOXLaff_Male02Laugh_OS_01', 9.0),
+        ('oculus/VOXLaff_EvilLaugh_OS_02', 0.0, 1.10, 9.0, 4.0, 'oculus/CREAHmn_TrollLaugh_OS_01', 9.0),
+        ('oculus/VOXLaff_EvilLaugh_OS_01', 0.0, 1.00, 12.0, -3.0, 'oculus/CREAHmn_TrollLaugh_OS_02', 10.0)][i]
+    def hoeher(name, a, b, h, lauf):
+        x = schnitt(trimme(lade(name)), a, b, 0.02)
+        n = int(len(x) / 2 ** ((h + lauf / 2) / 12))
+        return n1(biege(x, 2 ** ((h + lauf * np.linspace(0, 1, n) ** 1.5) / 12)))
+    a = hoeher(haupt, von, bis, ht, hin)
+    b = hoeher(neben, 0.0, 1.3, ht2, hin)[:len(a)]
+    s = Spur(min(0.86, len(a) / SR + 0.02))
+    # jede Silbe etwas gleichmäßiger laut: Kichern lebt vom Rhythmus
+    s.leg(n1(begrenze(n1(verdichte(a, -26, 5.0, 0.003, 0.05)), 0.6)), 0, 0)
+    s.leg(n1(hoch(verdichte(b, -20, 3.0, 0.004, 0.05), 900)), 0, -8)
+    y = glocke(hoch(tief(regal_hoch(s.x, 2200, 3.0), 9500, 1), 330), 2700, 3.0, 0.9)
+    return hall(aus(y, 0.05), 0.45, 0.10, False, 0.12)
 
 
 @klang('stimmeRummser', 1, -13.5, paket='ereignis', stimmen=1, rang=5, ton=0.0, pegel=0.0)

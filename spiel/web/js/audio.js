@@ -328,6 +328,17 @@ const Sound = {
     this.duck(4, 0.7, 0.5);
     if (!this.play('truhe')) [392, 523, 659, 784, 1046, 1318].forEach((f, i) => this.tone('square', f, f, 0.12, 0.08, i * 0.05));
   },
+  // Schatzkobold: freches Kichern beim Auftauchen und Auslachen; gefangen: Goldregen mit Glanz-Akkord
+  giggle() {
+    if (this.ok('giggle', 0.8) && !this.play('kichern')) for (let i = 0; i < 5; i++) this.tone('triangle', 620 + 45 * i, 470 + 45 * i, 0.07, 0.12, i * 0.1);
+  },
+  jackpot() {
+    if (!this.ok('jackpot', 0.3)) return;
+    this.duck(6, 1.0, 0.5);
+    if (this.play('goldregen')) return;
+    for (let i = 0; i < 12; i++) { const f = 1175 * Math.pow(2, [0, 2, 5, 7, 9, 12][(i * 5) % 6] / 12); this.tone('square', f, f, 0.06, 0.06, 0.04 + i * 0.07); }
+    [587, 880, 1175, 1318].forEach((f, i) => this.tone('triangle', f, f, 0.6, 0.12, 0.1 + i * 0.03));
+  },
   // Truhen-Enthüllung und Rumms-Serien: je seltener, desto länger und größer. Stufe 4 nach einer neuen
   // Meisterwaffe: eigene Fanfare (Amboss, RUMMS, goldener Akkord).
   reveal(rarity) {
@@ -477,17 +488,233 @@ const SynthMusic = {
   },
 };
 
-// Musik in der Runde. intensity (0..3) setzt game.js nach der Spielzeit.
+// Komponierte Musik (tools/audio/noten.py). Jedes Stück liegt in Teilen zu vier Takten vor, jeder Teil mit allen
+// Ebenen (z. B. Grund, Schlagzeug, Melodie, Orchester). Gespielt wird Teil an Teil: Während einer läuft, wird
+// der nächste dekodiert und taktgenau eingeplant – so sind nie mehr als zwei Teile dekodiert im Speicher und die
+// Schleife hat keine Naht. Welches Stück und welche Ebenen klingen, liest tick() aus App.state und G ab.
 const Music = {
-  playing: false, intensity: 0,
-  init() { /* Kontext wird von Sound erstellt */ },
-  preload() { /* noch keine Musikdateien */ },
-  settingsChanged() { /* Lautstärke regelt Sound */ },
-  bossSoon() { /* Musikwechsel folgt mit den Musikdateien */ },
-  boost() { /* dito */ },
-  jingle() { return false; },
-  start() { if (this.playing) return; this.playing = true; SynthMusic.start(); },
-  stop() { this.playing = false; SynthMusic.stop(); },
+  playing: false, intensity: 0,   // intensity 0..3 setzt game.js nach der Spielzeit
+  // Pegel der Ebenen in der Runde je Stufe: Grund, Schlagzeug, Melodie, Orchester
+  MIX: [[1, 0.64, 0.72, 0], [1, 0.85, 0.86, 0.5], [1, 1, 1, 0.8], [1, 1, 1, 1]],
+  GAIN: { titel: 1, runde: 1, boss: 1, sieg: 1, niederlage: 1 },
+  bus: null, timer: 0,
+  cur: null,            // laufendes Stück
+  goal: '', goalT: 0,   // Stück, das gerade laufen soll, und seit wann
+  pos: 0, played: 0,    // Runde: nächster Teil und Zahl der schon gespielten (Einsätze am Anfang)
+  boostEnd: 0, bossT: 0, quietT: 0, jng: null, opened: false, view: '', first: null, bad: {},
+
+  init() {
+    if (this.bus || !Sound.ctx) return;
+    this.bus = Sound.ctx.createGain();
+    this.bus.connect(Sound.musicFilter);
+    this.timer = setInterval(() => this.tick(), 100);
+  },
+
+  // ---------- Dateien ----------
+  part(name, i) { return `m-${name}-${i < 9 ? '0' : ''}${i + 1}`; },
+  load(name, i) {
+    const L = AudioFiles.list.musik[name], f = this.part(name, i);
+    return Promise.all(L.e.map((e) => AudioFiles.load(`${f}-${e}`, f + '.js')));
+  },
+  decode(name, i) {
+    const L = AudioFiles.list.musik[name], f = this.part(name, i);
+    return this.load(name, i).then(() => Promise.all(L.e.map((e) => AudioFiles.decode(`${f}-${e}`, true))));
+  },
+  // Nach den Geräuschen alles der Reihe nach holen (nur die gepackten Daten, zusammen unter 4 MB)
+  preload() {
+    const M = AudioFiles.list.musik, files = [];
+    if (!M.titel) return;
+    for (const n of ['titel', 'runde', 'niederlage', 'boss', 'sieg']) for (let i = 0; M[n] && i < M[n].n; i++) files.push([n, i]);
+    this.first = this.decode('titel', 0).catch(() => null); // Titelmusik soll bei der ersten Berührung sofort da sein
+    const next = () => {
+      const f = files.shift();
+      if (!f) return;
+      this.load(f[0], f[1]).catch((e) => { this.bad[this.part(f[0], f[1])] = true; console.warn('Musik nicht geladen:', f[0], f[1] + 1, String((e && e.message) || e)); })
+        .then(() => setTimeout(next, 15));
+    };
+    this.first.then(next);
+  },
+
+  // ---------- Was soll laufen? ----------
+  want(now) {
+    if (!Sound.level('music')) return '';
+    if (this.jng) {
+      if (now < this.jng.end && App.state !== 'title' && App.state !== 'select') return this.jng.name;
+      this.jng = null;
+    }
+    const s = App.state;
+    if (s === 'loading') return '';
+    if (s !== 'playing' && s !== 'choice' && s !== 'paused' && s !== 'ending') return 'titel';
+    if (this.fight()) return 'boss';
+    if (this.goal === 'boss') this.quietT = now + 3;      // nach dem letzten Boss kurz Stille
+    return now < this.quietT ? '' : 'runde';
+  },
+  fight() {
+    if (G && G.bosses) for (const b of G.bosses) if (b.alive) return true;
+    return false;
+  },
+
+  tick() {
+    const ctx = Sound.ctx;
+    if (!ctx || ctx.state !== 'running') return;
+    const now = ctx.currentTime, want = this.want(now);
+    if (want !== this.goal) this.change(want, now);
+    this.mood(now);
+    const c = this.cur, run = want === 'runde' || want === 'boss';
+    if (c && c.L) {
+      if (c.t0 > 0 && c.src.length) c.src = c.src.filter((q) => q.end > now);
+      if (c.L.v) {                                         // Schleife weiterführen
+        if (c.t0 > 0 && now >= c.t0 && !c.next && !c.busy) this.fetch(c, this.after(c));
+        if (c.next) this.queue(c, now);
+        else if (c.bufs && now > c.t1 - 0.3) { c.next = c.bufs; c.ni = c.i; this.queue(c, now); } // nicht rechtzeitig: Teil wiederholen
+      } else if (c.next) this.queue(c, now);
+      if (c.n) this.mix(c, now, false);
+    }
+    // Ersatz, wenn die Dateien fehlen oder auf sich warten lassen
+    if (run && !(c && c.t0 > 0) && now > Math.max(this.goalT, c ? c.t1 : 0) + (c && c.L ? 1.5 : 0)) SynthMusic.start();
+    else if (SynthMusic.playing) SynthMusic.stop();
+  },
+
+  // Anderes Stück: altes ausblenden, neues ab dem passenden Teil zur passenden Zeit
+  change(name, now) {
+    const old = this.cur, from = this.goal;
+    this.goal = name; this.goalT = now;
+    if (old) {
+      const fade = name === 'boss' ? 0.12 : name === 'titel' || from === 'titel' ? 0.22 : from === 'boss' ? 0.3 : 0.1;
+      if (old.name === 'runde') this.pos = this.even(old);
+      old.gain.gain.cancelScheduledValues(now);
+      old.gain.gain.setTargetAtTime(0, now, fade);
+      for (const q of old.src) { try { q.s.stop(now + fade * 7); } catch (_) { /* schon zu Ende */ } }
+      old.dead = true;
+      this.cur = null;
+    }
+    if (!name) return;
+    const L = AudioFiles.list.musik[name], g = Sound.ctx.createGain();
+    const c = this.cur = { name, L, gain: g, layers: {}, aim: {}, src: [], i: 0, ni: 0, n: 0, t0: 0, t1: now + 0.05, bufs: null, next: null, busy: false, dead: false, rumms: false };
+    if (!L) return;                                        // keine Dateien: tick() startet den Ersatz
+    g.gain.value = this.GAIN[name] || 1;
+    g.connect(this.bus);
+    for (const e of L.e) { const q = c.layers[e] = Sound.ctx.createGain(); q.gain.value = 0; q.connect(g); c.aim[e] = 0; }
+    let start = 0;
+    if (name === 'titel') {
+      if (!this.opened) c.rumms = true;                    // erste Berührung: RUMMS, und auf den Schlag beginnt die Musik
+      else if (from) c.t1 = now + (App.state === 'over' ? 0.9 : 0.5);
+      this.opened = true;
+    } else if (name === 'runde') { start = this.pos; c.t1 = now + (this.played ? 0.05 : 0.3); }
+    else if (name === 'boss') c.t1 = Math.max(now + 0.05, this.bossT);
+    else c.t1 = this.jng ? this.jng.t : now;
+    this.fetch(c, start);
+  },
+  // Nach einer Unterbrechung geht die Runde am Anfang des nächsten Achttakters weiter
+  even(c) { const i = c.t0 > 0 ? c.i + 1 : c.i; return (i + (i & 1)) % c.L.n; },
+  after(c) {
+    let i = c.i;
+    for (let k = 0; k < c.L.n; k++) { i = (i + 1) % c.L.n; if (!this.bad[this.part(c.name, i)]) return i; }
+    return c.i;
+  },
+
+  fetch(c, i) {
+    c.busy = true;
+    const early = c.name === 'titel' && i === 0 && this.first;
+    if (early) this.first = null;
+    (early || Promise.resolve(null)).then((b) => b || this.decode(c.name, i)).then((bufs) => {
+      c.busy = false;
+      if (c.dead) return;
+      c.next = bufs; c.ni = i;
+      if (Sound.ctx.state === 'running') this.queue(c, Sound.ctx.currentTime);
+    }).catch(() => {
+      c.busy = false;
+      this.bad[this.part(c.name, i)] = true;
+      if (!c.dead && !c.bufs) { if (this.after(c) !== i && c.L.v) { c.i = i; this.fetch(c, this.after(c)); } else c.L = null; } // ganz ohne Dateien: Ersatz
+    });
+  },
+
+  // Dekodierten Teil taktgenau hinter den laufenden setzen
+  queue(c, now) {
+    const ctx = Sound.ctx, L = c.L, half = L.v / 2, first = !c.t0;
+    let t = c.t1;
+    if (t - half < now + 0.01) t = now + half + 0.03;      // verspätet (Hänger): so bald wie möglich
+    if (c.rumms) {
+      c.rumms = false;
+      if (Sound.kinds.rumms && Settings.sfx) { t = Math.max(t, now + 0.13); Sound.play('rumms', -1, 1, 1, t - now - 0.095); }
+    }
+    c.i = c.ni; c.bufs = c.next; c.next = null;
+    c.t0 = t; c.t1 = t + L.t; c.n++;
+    if (c.name === 'runde') { this.played++; this.pos = (c.i + 1) % L.n; }
+    L.e.forEach((e, k) => {
+      const s = ctx.createBufferSource();
+      s.buffer = c.bufs[k]; s.connect(c.layers[e]);
+      s.start(t - half);
+      c.src.push({ s, end: t - half + c.bufs[k].duration });
+    });
+    if (first && this.view === 'soft') this.fadeIn(c, t, 0.8);
+    this.mix(c, now, true);
+  },
+  fadeIn(c, t, tau) {
+    const p = c.gain.gain, v = p.value;
+    p.setValueAtTime(0, t - 0.02); p.setTargetAtTime(v, t, tau);
+  },
+
+  // ---------- Ebenen ----------
+  level(c, e, k, now) {
+    if (c.name === 'runde') {
+      const n = this.played;                               // Einsätze: erst Grund, nach 4 Takten Schlagzeug, nach 8 die Melodie
+      if ((k === 1 && n < 2) || (k === 2 && n < 3)) return 0;
+      return this.MIX[Math.max(0, Math.min(3, Math.round(this.intensity) + (now < this.boostEnd ? 1 : 0)))][k];
+    }
+    if (c.name === 'boss' && e === 'finale') {             // Chor und hohe Geigen: Endboss immer, sonst wenn es ernst wird
+      let v = 0;
+      if (G && G.bosses) for (const b of G.bosses) if (b.alive) v = Math.max(v, b.def.final ? 1 : b.enraged ? 0.75 : b.id === 'witch' ? 0.45 : 0);
+      return v;
+    }
+    return 1;
+  },
+  // Neue Ebenen setzen genau auf dem Teilanfang ein (edge), alles andere blendet weich
+  mix(c, now, edge) {
+    for (let k = 0; k < c.L.e.length; k++) {
+      const e = c.L.e[k], v = this.level(c, e, k, now), old = c.aim[e];
+      if (v === old) continue;
+      c.aim[e] = v;
+      const p = c.layers[e].gain;
+      if (edge && old === 0) { p.cancelScheduledValues(now); p.setValueAtTime(v, Math.max(now, c.t0 - c.L.v / 2)); }
+      else { p.cancelScheduledValues(now); p.setTargetAtTime(v, Math.max(now, c.n < 2 ? c.t0 : now), 0.7); }
+    }
+  },
+  // Pause und Kartenwahl: Musik rückt dumpf und leise in den Hintergrund; Titelmusik auf der Ergebnistafel leiser
+  mood(now) {
+    const s = App.state, v = s === 'paused' || s === 'choice' ? 'back' : s === 'over' && this.goal === 'titel' ? 'soft' : 'front';
+    if (v === this.view) return;
+    this.view = v;
+    const back = v === 'back', f = Sound.musicFilter.frequency, g = this.bus.gain;
+    f.cancelScheduledValues(now); g.cancelScheduledValues(now);
+    f.setTargetAtTime(back ? 650 : 20000, now, back ? 0.05 : 0.09);
+    g.setTargetAtTime(back ? 0.42 : v === 'soft' ? 0.6 : 1, now, back ? 0.08 : 0.12);
+  },
+
+  // ---------- Ereignisse ----------
+  // Boss betritt das Feld: Die Musik reißt ab, sein Stück beginnt auf dem zweiten Schlag von „bossDa“
+  bossSoon() {
+    if (!Sound.ctx) return;
+    this.bossT = Sound.ctx.currentTime + 2.02;
+    this.tick();
+  },
+  // Horde: eine Stufe voller für ein paar Sekunden
+  boost(sec) { if (Sound.ctx) this.boostEnd = Sound.ctx.currentTime + sec; },
+  // Sieg oder Niederlage. false: Stück fehlt, dann spielt Sound die erzeugten Töne
+  jingle(name) {
+    const L = AudioFiles.list.musik[name], ctx = Sound.ctx;
+    if (!ctx || !L || !AudioFiles.bytes[`${this.part(name, 0)}-${L.e[0]}`]) return false;
+    if (!Sound.level('music')) return false;
+    const now = ctx.currentTime, t = now + (name === 'sieg' ? 0.9 : 0.15);
+    this.jng = { name, t, end: t + L.t - 0.3 };
+    if (name === 'sieg') Sound.play('rumms', -1, 0.9, 1, t + 0.06 + 16 * 60 / L.bpm - 0.095 - now); // Schlusspunkt
+    this.tick();
+    return true;
+  },
+  settingsChanged() { if (this.bus) this.tick(); },
+  // Rundenbeginn und -ende (Aufrufe in game.js)
+  start() { this.playing = true; this.pos = 0; this.played = 0; this.boostEnd = 0; this.quietT = 0; this.jng = null; if (this.cur && this.cur.name === 'runde') this.goal = '-'; this.init(); this.tick(); },
+  stop() { this.playing = false; },
 };
 
 // Geräusche schon laden, während der Titel zu sehen ist – aber erst nach dem Ladebildschirm, damit der

@@ -18,11 +18,16 @@ Sie enthalten Teile aus diesen Quellen:
    „This content is free to use in personal, educational and commercial projects.“
    Eine Nennung ist nicht vorgeschrieben – wir danken Kenney trotzdem gern.
 
-3. MuseScore General SoundFont – S. Christian Collins, Michael Cowgill, Frank Wen und andere
+3. Meta Open Sound – Instrumente „Electric Bass“, „Steel Guitar“ und „Nylon Guitar“ (Einzeltöne)
+   Meta Platforms, Inc., github.com/facebookincubator/meta-open-sound (Stand a35af6c)
+   Lizenz: Creative Commons Zero (CC0 1.0). Eine Nennung ist nicht vorgeschrieben – danke dafür.
+   Damit spielen Bass und Gitarren in der Musik.
+
+4. MuseScore General SoundFont – S. Christian Collins, Michael Cowgill, Frank Wen und andere
    Lizenz: MIT (Teile gemeinfrei oder CC0). Voller Text mit Urheberangaben am Ende dieser Datei.
    Damit wurden Orchesterklänge gerechnet; der SoundFont selbst ist nicht enthalten.
 
-Die Musik ist eigens für „Rumms!“ komponiert.
+Die Musik ist eigens für „Rumms!“ komponiert (Noten: spiel/tools/audio/noten.py).
 
 ----------------------------------------------------------------------------------------------------
 Licence:

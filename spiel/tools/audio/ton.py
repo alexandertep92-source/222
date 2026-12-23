@@ -314,6 +314,14 @@ def saite(sek, f, startwert, daempf=0.995, hell=0.5, anschlag=0.004):
     return ein(y / (np.max(np.abs(y)) + 1e-9), anschlag * 0.2)
 
 
+def fallton_kern(sek, f0, f1, tau, knick=0.05, drive=1.8, ober=0.3):
+    """Trommelkörper: Ton, der schnell in die Tiefe fällt, mit Obertönen; Spitze 1."""
+    f = f1 + (f0 - f1) * np.exp(-zeit(sek) / knick)
+    k = welle(f) * abfall(sek, tau) + ober * welle(f * 2.02) * abfall(sek, tau * 0.55) + ober * 0.4 * welle(f * 3.1) * abfall(sek, tau * 0.35)
+    k = saettige(k, drive)
+    return k / (np.max(np.abs(k)) + 1e-12)
+
+
 # ---------- Bearbeitung ----------
 def saettige(x, staerke=2.0, asym=0.0):
     """Weiches Übersteuern: gibt tiefen Klängen Obertöne, damit sie auch auf Handylautsprechern da sind."""
