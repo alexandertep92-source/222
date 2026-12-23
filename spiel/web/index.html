@@ -12,7 +12,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div id="app">
+<div id="app" class="booting">
   <canvas id="gl" aria-label="Spielwelt"></canvas>
   <canvas id="overlay"></canvas>
   <div id="touch"></div>
@@ -141,7 +141,7 @@
         </div>
       </div>
       <div class="setting">
-        <span>Grafik</span>
+        <span>Grafik <small id="q-auto" class="muted small" hidden>· passend zum Gerät</small></span>
         <div id="set-quality" class="seg">
           <button data-q="low">Niedrig</button><button data-q="mid">Mittel</button><button data-q="high">Hoch</button>
         </div>
@@ -236,7 +236,15 @@
   </div>
 
   <div id="rotate-hint" class="rotate-hint" hidden>Hochkant-Modus aktiv. Über „Drehen“ kommst du zurück ins Querformat.</div>
-  <div id="loading" class="loading">Lade Welt …</div>
+  <!-- Ladebildschirm: Fortschritt aus dem Laden der Figuren, dem Aufbau der Welt und dem Vorab-Übersetzen der Shader -->
+  <div id="loading" class="loading" role="status" aria-live="polite">
+    <div class="ld-box">
+      <div class="ld-logo" aria-hidden="true"><span>RUMMS</span><em>!</em></div>
+      <div class="ld-bar" aria-hidden="true"><i id="ld-fill"></i></div>
+      <p id="ld-text" class="ld-text">Lade …</p>
+    </div>
+    <p id="ld-tip" class="ld-tip"></p>
+  </div>
 </div>
 
 <script src="js/three.min.js"></script>
@@ -257,25 +265,68 @@
 <script src="js/meta.js"></script>
 <script src="js/crowd.js"></script>
 <script>
-  // Erst starten, wenn die Schriften (höchstens 1,5 s) und die 3D-Figuren (höchstens 15 s) da sind.
+  // Ablauf beim Start: Schriften (höchstens 1,5 s) und 3D-Figuren (höchstens 15 s) laden, dann die Welt
+  // bauen (boot) und die Shader vorab übersetzen. Erst wenn das erste Bild fertig ist, blendet der
+  // Ladebildschirm weich aus – so gibt es keinen Hänger direkt nach dem Laden.
   // Fehlen Figuren, startet das Spiel trotzdem und nutzt die eingebauten Formen-Modelle.
   (function () {
-    var started = false, el = document.getElementById('loading');
+    var el = document.getElementById('loading'), fill = document.getElementById('ld-fill'), txt = document.getElementById('ld-text');
+    var tips = [
+      'Halte \u201eSprung\u201c gedrückt für einen hohen Sprung – so kommst du über Boss-Schockwellen.',
+      'Der Sprint ist ein kurzer, unverwundbarer Spurt.',
+      'Lila Truhen von Elite-Gegnern und Bossen sind gratis.',
+      'Bleib in einem Schrein-Kreis stehen, um einen Segen zu bekommen.',
+      'Eine Waffe auf Höchststufe wird mit ihrem passenden Buch zur Meisterwaffe.',
+      'Rechts wischen dreht die Kamera.',
+      'Tausche deine Sterne in der Werkstatt gegen dauerhafte Verbesserungen.',
+      'Zwischenbosse kommen nach 5, 10 und 12:30 Minuten, der Endboss nach 15 Minuten.',
+      'Tagesaufgabe: Wer 5 Minuten durchhält, bekommt Bonussterne.'
+    ];
+    document.getElementById('ld-tip').textContent = 'Tipp: ' + tips[Math.floor(Math.random() * tips.length)];
+    try { if (typeof View !== 'undefined') View.update(); } catch (_) { /* Drehen klappt dann erst in boot() */ }
+    var shown = 0, started = false, failed = false;
+    function bar(v, label) {
+      shown = Math.max(shown, Math.min(1, v));
+      fill.style.transform = 'scaleX(' + shown.toFixed(3) + ')';
+      if (label) txt.textContent = label;
+    }
+    function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    function frames(n) { return new Promise(function (r) { (function f() { if (n-- <= 0) r(); else requestAnimationFrame(f); })(); }); }
+    bar(0.04, 'Lade Figuren …');
+    // Achtung: const-Namen (Assets, UI, View …) hängen nicht an window – deshalb typeof statt window.X
     var assets = typeof Assets !== 'undefined' ? Assets.load(Assets.PRELOAD, function (d, n) {
-      if (!started) el.textContent = 'Lade Figuren … ' + Math.round((d / n) * 100) + ' %';
+      if (!started) bar(0.04 + 0.76 * (d / n));
     }) : Promise.resolve();
     var fonts = document.fonts && document.fonts.load
       ? Promise.race([Promise.all([document.fonts.load('40px "Lilita One"'), document.fonts.load('900 16px Nunito')]), wait(1500)])
       : Promise.resolve();
-    function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    fonts.then(function () { el.classList.add('fonts'); }, function () { el.classList.add('fonts'); });
+    function fail(e) {
+      failed = true;
+      el.classList.add('error');
+      txt.textContent = 'Das Spiel konnte nicht starten: ' + (e && e.message ? e.message : e);
+    }
+    function hide() {
+      if (failed) return;
+      bar(1, 'Los geht\u2019s!');
+      el.classList.add('done');
+      if (typeof UI !== 'undefined' && UI.enter) UI.enter();
+      setTimeout(function () { el.hidden = true; }, 650);
+    }
+    function build() {
+      var ready;
+      try { ready = boot(); } catch (e) { fail(e); throw e; }
+      bar(0.9, 'Bereite die Grafik vor …');
+      Promise.resolve(ready).then(function () { return frames(2); }).then(hide, hide);
+    }
     function go() {
       if (started) return;
       started = true;
-      try { boot(); } catch (e) {
-        el.textContent = 'Das Spiel konnte nicht starten: ' + (e && e.message ? e.message : e);
-        throw e;
-      }
-      el.hidden = true;
+      bar(0.82, 'Baue die Welt …');
+      // Erst den neuen Stand zeigen lassen, dann rechnen (der Aufbau hält den Browser kurz an)
+      var once = false, run = function () { if (!once) { once = true; build(); } };
+      var t = setTimeout(run, 150);
+      requestAnimationFrame(function () { setTimeout(function () { clearTimeout(t); run(); }, 0); });
     }
     var ready = Promise.all([fonts.catch(function () {}), assets.catch(function () {})]);
     Promise.race([ready, wait(15000)]).then(go, go);

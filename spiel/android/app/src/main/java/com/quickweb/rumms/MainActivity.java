@@ -51,6 +51,14 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(true);
         s.setSupportZoom(false);
         s.setBuiltInZoomControls(false);
+        // Systemweite Schriftgröße nicht auf die Spieloberfläche anwenden: Sonst laufen bei großer
+        // Schrift Knöpfe und Dialoge über den Rand (die Oberfläche skaliert selbst mit der Fläche).
+        s.setTextZoom(100);
+        // Kein Leuchten/Nachfedern am Rand und keine Bildlaufleisten über dem Spiel
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        web.setVerticalScrollBarEnabled(false);
+        web.setHorizontalScrollBarEnabled(false);
+        // Wichtig: Die Seite bleibt bei file:///android_asset/ – dort liegen die Spielstände (localStorage).
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override

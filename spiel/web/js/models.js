@@ -19,7 +19,8 @@ function addEyes(head, y, z, spread, size, iris) {
   return eyes;
 }
 
-function buildHero(id) {
+// Formen-Modell (Ersatz, falls die KayKit-Figuren nicht geladen werden konnten)
+function buildToyHero(id) {
   const root = new THREE.Group();
   const rig = new THREE.Group(); root.add(rig);
   const pal = {
@@ -148,9 +149,901 @@ function buildHero(id) {
   return root;
 }
 
+// ---------- Helden: KayKit-Figuren (CC0, Kay Lousberg) mit Skelett-Animation ----------
+// Alle Körperteile, Waffen und die Kopfbedeckung eines Helden werden zu EINEM SkinnedMesh
+// zusammengefügt: ein Material, ein Draw-Call, ein Schatten-Draw-Call. Starre Teile (Schwert,
+// Schild, Helm) hängen mit vollem Gewicht an ihrem Knochen. Die eingebaute Kopfbedeckung liegt
+// am Ende des Index-Puffers und wird unter einem Hut per drawRange weggelassen.
+//   parts: sichtbare Zusatzteile · headgear: eingebaute Kopfbedeckung · scale: Größe (Figur ≈ 2 hoch,
+//   wie das Formen-Modell) · hat: [Scheitelhöhe, Kopfbreite, Versatz nach vorn] für Hüte, im Raum des Kopfknochens · look: Umfärbung
+//   extra: selbst gebaute Teile, Liste aus { geo, space: Knochen, in dessen Raum geo liegt, bones: Knochen je
+//   Punkt (sonst space), hull: false = ohne Umriss, gear: verschwindet unter einem Hut }
+//   rig: zusätzliche Knochen · shoot: eigene Schussgeste statt der Armbrust-Bewegung
+const HERO_KAY = {
+  knight: { parts: ['Knight_Cape', '1H_Sword', 'Badge_Shield'], headgear: 'Knight_Helmet', scale: 0.86, hat: [1.08, 1.1, 0] },
+  archer: { parts: ['Rogue_Cape'], headgear: null, scale: 0.86, hat: [1.06, 1.05, -0.11], rig: bowRig, extra: bowParts, shoot: bowShoot },
+  mage: { parts: ['Mage_Cape', '2H_Staff'], headgear: 'Mage_Hat', scale: 0.86, hat: [0.95, 1, 0] },
+  ninja: { parts: ['Rogue_Cape', 'Knife', 'Knife_Offhand'], headgear: null, scale: 0.86, hat: [0.95, 1.01, 0], look: 'ninja', extra: ninjaGear },
+  dwarf: { parts: ['Barbarian_Cape', '1H_Axe', 'Barbarian_Round_Shield'], headgear: 'Barbarian_Hat', scale: [0.9, 0.79, 0.9], hat: [0.95, 1, 0] },
+};
+// Umfärbungen: Zellen [Spalte, Zeile] im 8×4-Farbraster der KayKit-Textur → neue Grundfarbe
+// (der Verlauf innerhalb der Zelle bleibt erhalten). Der Ninja wird dunkel mit roter Schärpe.
+const KAY_LOOKS = {
+  ninja: [[1, 0, 0x2a2833], [0, 1, 0x2e3658], [1, 1, 0x252b47], [1, 2, 0x252b47], [5, 0, 0xc0343f]],
+};
+
+function heroKayReady(id) {
+  return typeof Assets !== 'undefined' && !!HERO_KAY[id] && Assets.has('hero_' + id) && !!window.RUMMS_ASSET_ANIMS
+    && Object.keys(Assets.clipsFor('hero_' + id)).length > 0;
+}
+function buildHero(id) {
+  if (heroKayReady(id) && !KAY_MERGED[id + ':fehler']) {
+    try { return buildKayHero(id); } catch (e) {
+      KAY_MERGED[id + ':fehler'] = true; // nur einmal versuchen und melden
+      console.warn('KayKit-Held nicht gebaut, nutze Formen-Modell:', id, e);
+    }
+  }
+  return buildToyHero(id);
+}
+
+// Zusammengefügtes Gitter je Held (nur einmal berechnet; jede Figur bekommt eigene GPU-Puffer
+// auf denselben Arrays, damit sie unabhängig freigegeben werden kann).
+const KAY_MERGED = {};
+const KAY_OUTLINE_MIN = 0.2; // Teile mit kleinerem Radius (in Figur-Einheiten) bekommen keinen Umriss
+function kayMergeData(id, f, cfg, added) {
+  if (KAY_MERGED[id]) return KAY_MERGED[id];
+  const skinned = [], rigid = [];
+  for (const n in f.parts) if (f.parts[n].isSkinnedMesh) skinned.push(f.parts[n]);
+  for (const n of cfg.parts) if (f.parts[n] && !f.parts[n].isSkinnedMesh) rigid.push(f.parts[n]);
+  const hg = cfg.headgear && f.parts[cfg.headgear];
+  if (hg && !hg.isSkinnedMesh) rigid.push(hg);
+  if (!skinned.length) throw new Error('kein Körper');
+  f.root.updateMatrixWorld(true);
+  // Selbst gebaute Teile; „gear“ kommt wie die Kopfbedeckung ans Ende
+  const own = cfg.extra ? cfg.extra(f).sort((a, b) => !!a.gear - !!b.gear) : [];
+  const master = skinned[0], sk = master.skeleton, material = master.material;
+  const bones = sk.bones.slice(), inverses = sk.boneInverses.slice();
+  for (const b of added) { // Zusatzknochen: Ruhelage = jetzige Lage am Elternknochen
+    b.updateMatrix();
+    inverses.push(inverses[bones.indexOf(b.parent)].clone().invert().multiply(b.matrix).invert());
+    bones.push(b);
+  }
+  const boneIdx = new Map(bones.map((b, i) => [b, i]));
+  const bindInv = master.bindMatrix.clone().invert();
+  let nv = 0, ni = 0;
+  for (const m of skinned.concat(rigid)) {
+    if (m.material !== material) throw new Error('verschiedene Materialien');
+    const g = m.geometry;
+    nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count;
+  }
+  for (const { geo } of own) { nv += geo.attributes.position.count; ni += geo.index.count; }
+  const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2);
+  const si = new Uint16Array(nv * 4), sw = new Float32Array(nv * 4), idx = new Uint16Array(ni);
+  if (nv > 65535) throw new Error('zu viele Punkte');
+  const v = new THREE.Vector3(), M = new THREE.Matrix4(), N = new THREE.Matrix3(), boneW = new THREE.Matrix4(), Y = new THREE.Matrix4();
+  let vo = 0, io = 0, nNoHead = ni;
+  const put = (m, skinMap, bone) => {
+    const g = m.geometry, P = g.attributes.position, Nn = g.attributes.normal, U = g.attributes.uv;
+    N.getNormalMatrix(M);
+    for (let i = 0; i < P.count; i++) {
+      const o = vo + i;
+      v.fromBufferAttribute(P, i).applyMatrix4(M); pos[o * 3] = v.x; pos[o * 3 + 1] = v.y; pos[o * 3 + 2] = v.z;
+      if (Nn) { v.fromBufferAttribute(Nn, i).applyMatrix3(N).normalize(); nor[o * 3] = v.x; nor[o * 3 + 1] = v.y; nor[o * 3 + 2] = v.z; }
+      if (U) { uv[o * 2] = U.getX(i); uv[o * 2 + 1] = U.getY(i); }
+      if (skinMap) {
+        const SI = g.attributes.skinIndex, SW = g.attributes.skinWeight;
+        for (let k = 0; k < 4; k++) {
+          const w = SW.getComponent(i, k);
+          si[o * 4 + k] = w > 0 ? skinMap[SI.getComponent(i, k)] : 0;
+          sw[o * 4 + k] = w;
+        }
+      } else { si[o * 4] = bone.length ? bone[i] : bone; sw[o * 4] = 1; }
+    }
+    const I = g.index;
+    if (I) for (let i = 0; i < I.count; i++) idx[io++] = vo + I.getX(i);
+    else for (let i = 0; i < P.count; i++) idx[io++] = vo + i;
+    vo += P.count;
+  };
+  for (const m of skinned) {
+    // Jedes Teil liegt in eigenen (gepackten) Koordinaten: Seine Bindung unterscheidet sich von der
+    // des ersten Teils um eine feste Matrix X = (B_M · bind_M)⁻¹ · (B_m · bind_m). Sie muss für alle
+    // benutzten Knochen gleich sein, sonst lässt sich das Teil nicht verlustfrei übernehmen.
+    const SI = m.geometry.attributes.skinIndex, SW = m.geometry.attributes.skinWeight, used = new Set();
+    for (let i = 0; i < SI.count; i++) for (let k = 0; k < 4; k++) if (SW.getComponent(i, k) > 0) used.add(SI.getComponent(i, k));
+    let first = true;
+    const map = m.skeleton.bones.map((b, j) => {
+      const i = boneIdx.get(b);
+      if (i === undefined) throw new Error('fremder Knochen');
+      if (used.has(j)) {
+        Y.multiplyMatrices(sk.boneInverses[i], master.bindMatrix).invert().multiply(boneW.multiplyMatrices(m.skeleton.boneInverses[j], m.bindMatrix));
+        if (first) { M.copy(Y); first = false; } else {
+          for (let k = 0; k < 16; k++) if (Math.abs(Y.elements[k] - M.elements[k]) > 1e-3) throw new Error('andere Bindung');
+        }
+      }
+      return i;
+    });
+    if (first) M.identity();
+    put(m, map, 0);
+  }
+  for (const m of rigid) {
+    let b = m.parent;
+    while (b && !b.isBone) b = b.parent;
+    const bi = b ? boneIdx.get(b) : undefined;
+    if (bi === undefined) throw new Error('Teil ohne Knochen');
+    // v' = B⁻¹ · (Knochen in Ruhelage) · (Teil relativ zum Knochen) · v
+    boneW.copy(sk.boneInverses[bi]).invert();
+    M.copy(b.matrixWorld).invert().multiply(m.matrixWorld);
+    M.premultiply(boneW).premultiply(bindInv);
+    if (m === hg) nNoHead = io;
+    put(m, null, bi);
+  }
+  const noHull = new Uint8Array(nv);
+  for (const q of own) {
+    const bi = boneIdx.get(f.bones[q.space]);
+    if (bi === undefined) throw new Error('Knochen fehlt: ' + q.space);
+    M.copy(inverses[bi]).invert().premultiply(bindInv);
+    if (q.gear && nNoHead === ni) nNoHead = io;
+    if (q.hull === false) noHull.fill(1, vo, vo + q.geo.attributes.position.count);
+    put({ geometry: q.geo }, null, q.bones ? q.bones.map((n) => boneIdx.get(f.bones[n])) : bi);
+  }
+  // Geglättete Normalen für den Umriss (sonst reißt die Hülle an harten Kanten auf)
+  const onor = new Float32Array(nv * 3), acc = new Map();
+  for (let i = 0; i < nv; i++) {
+    const key = Math.round(pos[i * 3] * 2000) + ',' + Math.round(pos[i * 3 + 1] * 2000) + ',' + Math.round(pos[i * 3 + 2] * 2000);
+    let a = acc.get(key);
+    if (!a) { a = [0, 0, 0, []]; acc.set(key, a); }
+    a[0] += nor[i * 3]; a[1] += nor[i * 3 + 1]; a[2] += nor[i * 3 + 2]; a[3].push(i);
+  }
+  for (const a of acc.values()) {
+    const l = Math.hypot(a[0], a[1], a[2]) || 1;
+    for (const i of a[3]) { onor[i * 3] = a[0] / l; onor[i * 3 + 1] = a[1] / l; onor[i * 3 + 2] = a[2] / l; }
+  }
+  // Der Umriss lässt winzige lose Teile aus (Augen, Brauen, Knöpfe, Ohrringe): Ihre Hülle sticht sonst
+  // durch die Haut, und die Augen bekommen dunkle Ringe wie eine Brille. Zusammenhang per Vereinigen.
+  const par = new Int32Array(nv).map((_, i) => i);
+  const find = (i) => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; };
+  for (const a of acc.values()) for (const i of a[3]) par[find(i)] = find(a[3][0]);
+  for (let i = 0; i < ni; i += 3) { const r = find(idx[i]); par[find(idx[i + 1])] = r; par[find(idx[i + 2])] = r; }
+  const box = new Map();
+  for (let i = 0; i < nv; i++) {
+    const r = find(i);
+    let b = box.get(r);
+    if (!b) box.set(r, b = new THREE.Box3());
+    b.expandByPoint(v.fromArray(pos, i * 3));
+  }
+  // Maßstab der gepackten Koordinaten gegenüber der Figur
+  const unit = M.multiplyMatrices(sk.bones[0].matrixWorld, sk.boneInverses[0]).multiply(master.bindMatrix).getMaxScaleOnAxis();
+  const big = new Map();
+  for (const [r, b] of box) big.set(r, b.getSize(v).length() / 2 * unit > KAY_OUTLINE_MIN);
+  const oi = [];
+  let oNoHead = 0;
+  for (let i = 0; i < ni; i += 3) {
+    if (i === nNoHead) oNoHead = oi.length;
+    if (!noHull[idx[i]] && big.get(find(idx[i]))) oi.push(idx[i], idx[i + 1], idx[i + 2]);
+  }
+  if (nNoHead === ni) oNoHead = oi.length;
+  return (KAY_MERGED[id] = { pos, nor, uv, si, sw, idx, onor, oidx: new Uint16Array(oi), oNoHead, nNoHead, nAll: ni, material, inverses, boneNames: bones.map((b) => b.name) });
+}
+
+// Kenjis Maske und rotes Stirnband. Beide schmiegen sich an die Kopfform an: Für mehrere Höhen wird
+// der Umriss des Kopfes bestimmt (konvexe Hülle der Schnittpunkte), die Bänder liegen knapp darüber.
+function ninjaGear(f) {
+  const head = f.parts.Rogue_Head, bone = f.bones.head;
+  if (!head || !bone) return [];
+  const inv = bone.matrixWorld.clone().invert(), P = head.geometry.attributes.position, I = head.geometry.index;
+  const V = [];
+  for (let i = 0; i < P.count; i++) {
+    const v = new THREE.Vector3().fromBufferAttribute(P, i);
+    if (head.isSkinnedMesh) head.applyBoneTransform(i, v);
+    V.push(v.applyMatrix4(head.matrixWorld).applyMatrix4(inv));
+  }
+  const rings = {};
+  const radius = (ang, y) => { // Abstand Kopfmitte–Hülle in Richtung ang (0 = Gesicht) auf Höhe y
+    const key = Math.round(y / 0.02);
+    let H = rings[key];
+    if (!H) {
+      const pts = [], yy = key * 0.02;
+      for (let i = 0; i < I.count; i += 3) {
+        for (let k = 0; k < 3; k++) {
+          const a = V[I.getX(i + k)], b = V[I.getX(i + (k + 1) % 3)];
+          if ((a.y - yy) * (b.y - yy) < 0) { const t = (yy - a.y) / (b.y - a.y); pts.push([lerp(a.x, b.x, t), lerp(a.z, b.z, t)]); }
+        }
+      }
+      pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      const half = (list) => {
+        const h = [];
+        for (const q of list) {
+          while (h.length > 1) {
+            const a = h[h.length - 2], b = h[h.length - 1];
+            if ((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]) > 0) break;
+            h.pop();
+          }
+          h.push(q);
+        }
+        h.pop();
+        return h;
+      };
+      H = rings[key] = pts.length > 2 ? half(pts).concat(half(pts.reverse())) : [];
+    }
+    const dx = Math.sin(ang), dz = Math.cos(ang);
+    let r = 0;
+    for (let i = 0; i < H.length; i++) {
+      const a = H[i], b = H[(i + 1) % H.length], ex = b[0] - a[0], ez = b[1] - a[1], det = ex * dz - ez * dx;
+      if (Math.abs(det) < 1e-9) continue;
+      const t = (dx * a[1] - dz * a[0]) / det, q = (ex * a[1] - ez * a[0]) / det;
+      if (t >= -1e-6 && t <= 1 + 1e-6 && q > r) r = q;
+    }
+    return r || 0.45;
+  };
+  // Gitter aus Reihen gleich vieler Punkte; u/v liegt in einer Farbzelle [Spalte, Zeile] der Textur
+  const grid = (rows, cols, fn, cell, closed) => {
+    const pos = [], uv = [], idx = [];
+    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+      pos.push(...fn(i, j));
+      uv.push((cell[0] + 0.5) / 8, (cell[1] + 0.65 - 0.3 * (j / (rows - 1))) / 4);
+    }
+    const n = closed ? cols : cols - 1;
+    for (let j = 0; j < rows - 1; j++) for (let i = 0; i < n; i++) {
+      const a = j * cols + i, b = j * cols + (i + 1) % cols, c = a + cols, d = b + cols;
+      idx.push(a, b, d, a, d, c);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  };
+  const at = (ang, y, r) => [Math.sin(ang) * r, y, Math.cos(ang) * r];
+  // Maske: vom Kinn bis unter die Augen, über der Nase etwas höher
+  const MC = 25, MR = 9, half = 1.2;
+  const mask = grid(MR, MC, (i, j) => {
+    const ang = -half + (2 * half * i) / (MC - 1), top = 0.285 + 0.075 * Math.exp(-((ang / 0.17) ** 2)) - 0.03 * (ang / half) ** 2;
+    const y = lerp(-0.07, top, j / (MR - 1));
+    return at(ang, y, Math.min(radius(ang, y), 0.54) + 0.018 + 0.03 * Math.exp(-((ang / 0.2) ** 2)));
+  }, [1, 2], false);
+  // Stirnband: vorn etwas höher als hinten, mit Knoten und zwei Zipfeln am Hinterkopf
+  const BC = 30, bandY = (ang) => 0.575 + 0.03 * Math.cos(ang);
+  const band = grid(4, BC, (i, j) => {
+    const ang = (i / BC) * TAU, y = bandY(ang) + (j < 2 ? -0.062 : 0.062);
+    return at(ang, y, radius(ang, y) + (j === 1 || j === 2 ? 0.032 : -0.03));
+  }, [5, 0], true);
+  const back = radius(Math.PI, 0.54), bits = [band];
+  const box = (w, h, d, x, y, z, rx, rz) => {
+    const b = new THREE.BoxGeometry(w, h, d).applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, 0, rz)), new THREE.Vector3(1, 1, 1)));
+    const u = b.attributes.uv;
+    for (let i = 0; i < u.count; i++) u.setXY(i, 5.5 / 8, (0.3 + 0.35 * (1 - u.getY(i))) / 4);
+    bits.push(b);
+  };
+  box(0.12, 0.12, 0.08, 0, 0.545, -back - 0.05, 0, 0.3);
+  box(0.085, 0.36, 0.022, -0.095, 0.375, -back - 0.1, 0.16, -0.42);
+  box(0.085, 0.3, 0.022, 0.085, 0.4, -back - 0.095, 0.2, 0.36);
+  return [{ geo: mask, space: 'head' }, { geo: mergeKayBits(bits), space: 'head', gear: true }];
+}
+// Fügt einfache Geometrien (Position, Normale, UV, Index) aneinander
+function mergeKayBits(list) {
+  const pos = [], nor = [], uv = [], idx = [];
+  let o = 0;
+  for (const g of list) {
+    pos.push(...g.attributes.position.array); nor.push(...g.attributes.normal.array); uv.push(...g.attributes.uv.array);
+    for (let i = 0; i < g.index.count; i++) idx.push(o + g.index.getX(i));
+    o += g.attributes.position.count;
+  }
+  const r = new THREE.BufferGeometry();
+  r.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  r.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  r.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  r.setIndex(idx);
+  return r;
+}
+
+// ---------- Lyras Bogen ----------
+// Bogenraum: x entlang des Bogens (oben +), y in Schussrichtung, z zur Seite; Ursprung am Griff.
+// Drei Zusatzknochen: bow (Bogen in der linken Hand), bowstring (Punkt der Sehne, an dem gezogen
+// wird), bowarrow (Pfeil, wird zum Verstecken auf fast null verkleinert).
+const BOW = { half: 0.7, rest: 0.2, nock: 0.06, draw: 0.38, arrow: 0.76 };
+function bowRig(f) {
+  const slot = f.bones.handslotl;
+  if (!slot) throw new Error('Handknochen fehlt');
+  const add = (name, parent) => { const b = new THREE.Bone(); b.name = name; parent.add(b); f.bones[name] = b; return b; };
+  const bow = add('bow', slot), string = add('bowstring', bow), arrow = add('bowarrow', string);
+  string.position.set(BOW.nock, -BOW.rest, 0);
+  return [bow, string, arrow];
+}
+function bowParts() {
+  // Schlauch entlang von Punkten [x, y, Halbmesser quer, Halbmesser in der Bogenebene]; Farbzelle der Textur
+  const tube = (P, sides, cell, k0, k1) => {
+    const pos = [], uv = [], idx = [], n = P.length;
+    for (let j = 0; j < n; j++) {
+      const a = P[Math.max(0, j - 1)], b = P[Math.min(n - 1, j + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const tx = (b[0] - a[0]) / l, ty = (b[1] - a[1]) / l;
+      for (let i = 0; i < sides; i++) {
+        const w = (i / sides) * TAU, c = Math.cos(w) * P[j][3], q = Math.sin(w) * P[j][2];
+        pos.push(P[j][0] - ty * c, P[j][1] + tx * c, q);
+        uv.push((cell[0] + 0.45) / 8, (cell[1] + lerp(k0, k1, 0.5 - 0.5 * Math.cos(w))) / 4);
+      }
+    }
+    for (let j = 0; j < n - 1; j++) for (let i = 0; i < sides; i++) {
+      const a = j * sides + i, b = j * sides + (i + 1) % sides, c = a + sides, d = b + sides;
+      idx.push(a, b, d, a, d, c);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    return g;
+  };
+  const H = BOW.half, R = BOW.rest, N = BOW.nock, limbs = [];
+  // Wurfarme: vom Griff nach hinten geschwungen, die Enden wieder nach vorn (Recurve)
+  const half = [[0.1, 0.014, 0.06, 0.046], [0.23, 0.006, 0.064, 0.044], [0.36, -0.04, 0.06, 0.041], [0.48, -0.11, 0.053, 0.038], [0.57, -0.172, 0.046, 0.035], [0.64, -0.2, 0.04, 0.033], [H, -0.175, 0.034, 0.03], [H + 0.05, -0.12, 0.003, 0.003]];
+  const line = half.slice().reverse().map((q) => [-q[0], q[1], q[2], q[3]]).concat(half);
+  limbs.push(tube(line, 6, [5, 3], 0.1, 0.8));
+  limbs.push(tube([[-0.13, 0.012, 0.01, 0.01], [-0.12, 0.012, 0.074, 0.06], [0, 0.002, 0.066, 0.056], [0.12, 0.012, 0.074, 0.06], [0.13, 0.012, 0.01, 0.01]], 6, [6, 1], 0.3, 0.9));
+  for (const s of [-1, 1]) limbs.push(tube([[s * 0.6, -0.186, 0.005, 0.005], [s * 0.608, -0.189, 0.055, 0.047], [s * 0.656, -0.198, 0.05, 0.044], [s * 0.664, -0.196, 0.005, 0.005]].sort((a, b) => a[0] - b[0]), 6, [1, 3], 0.1, 0.35));
+  // Sehne: Enden am Bogen, Mitte am Knochen bowstring
+  const e = 0.63, th = 0.012;
+  const string = tube([[-e, -R, th, th], [N, -R, th, th], [e, -R, th, th]], 3, [0, 2], 0.05, 0.1);
+  // Pfeil: Schaft, Spitze, Federn
+  const y0 = -R, y1 = -R + BOW.arrow, shaft = tube([[N, y0, 0.015, 0.015], [N, y1 - 0.1, 0.015, 0.015]], 4, [5, 3], 0.1, 0.5);
+  const tip = tube([[N, y1 - 0.125, 0.002, 0.002], [N, y1 - 0.12, 0.045, 0.045], [N, y1, 0.002, 0.002]], 4, [3, 0], 0.05, 0.5);
+  const vane = (w, d) => {
+    const b = new THREE.BoxGeometry(w, 0.15, d).translate(N, y0 + 0.1, 0), u = b.attributes.uv;
+    for (let i = 0; i < u.count; i++) u.setXY(i, 4.45 / 8, 3.45 / 4);
+    return b;
+  };
+  const arrow = mergeKayBits([shaft, tip, vane(0.1, 0.012), vane(0.012, 0.1)]);
+  return [
+    { geo: mergeKayBits(limbs), space: 'bow' },
+    { geo: string, space: 'bow', bones: Array.from({ length: 9 }, (_, i) => (i > 2 && i < 6 ? 'bowstring' : 'bow')), hull: false },
+    { geo: arrow, space: 'bow', bones: Array(arrow.attributes.position.count).fill('bowarrow'), hull: false },
+  ];
+}
+// Bogenschuss. Im KayKit-Paket gibt es keinen, darum wird die Bewegung einmal auf dem Skelett berechnet:
+// Der linke Arm streckt den Bogen nach vorn, die rechte Hand folgt der Sehne (Zwei-Knochen-Rechnung für
+// beide Arme). Ablauf als Kreis: ziehen (bis rel) → loslassen → zurück an die Sehne (dur = wieder Anfang).
+// carry(C) ergänzt die Grundbewegungen um die Lage des getragenen Bogens: Er steht ruhig neben dem
+// Körper, statt mit der Hand mitzuschlenkern. [oberes Ende zeigt nach, Bauch zeigt nach, Versatz zur Hand]
+// im Figurenraum (x = links, y = oben, z = vorn); nicht genannte Bewegungen halten ihn fest in der Hand.
+const BOW_CARRY = {
+  Idle: [[0.12, 0.96, 0.2], [-0.5, 0, 0.87], [0.12, 0.12, 0.05]], Walking_A: [[0.17, 0.86, 0.45], [-0.1, -0.4, 0.9], [0.11, 0.1, 0.07]],
+  Running_A: [[0.3, 0.55, 0.78], [0.55, -0.6, 0.5], [0.08, 0.05, 0.1]],
+  Jump_Idle: [[0.3, 0.55, 0.78], [0.55, -0.6, 0.5], [0.08, 0.05, 0.1]], Jump_Land: [[0.3, 0.55, 0.78], [0.55, -0.6, 0.5], [0.08, 0.05, 0.1]],
+};
+let _bowShoot = null;
+function bowShoot(name) {
+  if (_bowShoot) return _bowShoot;
+  const rel = 0.34, dur = 0.74, STEP = 0.02;
+  const f = Assets.instance(name), B = f.bones, V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
+  bowRig(f);
+  const names = ['spine', 'chest', 'head', 'upperarml', 'lowerarml', 'wristl', 'upperarmr', 'lowerarmr', 'wristr', 'bow'];
+  const rest = {};
+  for (const n of names) { if (!B[n]) throw new Error('Knochen fehlt: ' + n); rest[n] = B[n].quaternion.clone(); }
+  const X = new THREE.Vector3(1, 0, 0), Y = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1);
+  const turn = (n, axis, a) => B[n].quaternion.multiply(Q().setFromAxisAngle(axis, a));
+  // Knochen so schwenken, dass der Punkt from (Welt) in Richtung to zeigt
+  const swing = (bone, from, to) => {
+    const p = bone.getWorldPosition(V()), qw = bone.getWorldQuaternion(Q()), qp = bone.parent.getWorldQuaternion(Q());
+    const s = Q().setFromUnitVectors(from.clone().sub(p).normalize(), to.clone().sub(p).normalize());
+    bone.quaternion.copy(qp.invert().multiply(s).multiply(qw));
+    bone.updateMatrixWorld(true);
+  };
+  const reach = (side, tip, goal, pole) => {
+    const up = B['upperarm' + side], lo = B['lowerarm' + side], ha = B['hand' + side];
+    const S = up.getWorldPosition(V()), E = lo.getWorldPosition(V()), T = ha.localToWorld(tip.clone());
+    const a = S.distanceTo(E), b = E.distanceTo(T), dir = goal.clone().sub(S), d = clamp(dir.length(), Math.abs(a - b) + 0.01, a + b - 0.004);
+    dir.normalize();
+    const c = clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1);
+    const out = pole.clone().addScaledVector(dir, -pole.dot(dir)).normalize();
+    const elbow = S.clone().addScaledVector(dir, a * c).addScaledVector(out, a * Math.sqrt(1 - c * c));
+    swing(up, E, elbow);
+    swing(lo, ha.localToWorld(tip.clone()), S.clone().addScaledVector(dir, d));
+  };
+  const times = [], rec = {}, str = [], arr = [];
+  for (const n of names) rec[n] = [];
+  const cant = 0.16, U = new THREE.Vector3(-Math.sin(cant), Math.cos(cant), 0);
+  const bowQ = Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(U, Z, V().crossVectors(U, Z)));
+  const M = Math.round(dur / STEP);
+  for (let i = 0; i <= M; i++) {
+    const t = (i / M) * dur, after = t - rel;
+    // k: Spannung des Körpers (0 = Hand an der Sehne, 1 = voll ausgezogen); pull: Weg der Sehne
+    const k = after < 0 ? smoothstep(0.03, 0.3, t) : 1 - smoothstep(0.13, dur - rel, after);
+    const pull = after < 0 ? k : after < 0.02 ? lerp(1, -0.1, after / 0.02) : after < 0.1 ? -0.1 * Math.cos((after - 0.02) / 0.08 * Math.PI * 1.5) * (1 - (after - 0.02) / 0.08) : 0;
+    const kick = after < 0 ? 0 : smoothstep(0, 0.05, after) * (1 - smoothstep(0.1, 0.3, after));
+    for (const n of names) B[n].quaternion.copy(rest[n]);
+    const yaw = lerp(-0.4, -0.88, k);
+    turn('spine', Y, yaw * 0.45); turn('spine', X, 0.02 - 0.07 * k);
+    turn('chest', Y, yaw * 0.55 - 0.06 * kick);
+    turn('head', Y, -yaw * 0.95); turn('head', Z, 0.07 * k);
+    f.root.updateMatrixWorld(true);
+    reach('l', V().set(0, 0.09, 0), V().set(lerp(-0.17, -0.22, k), lerp(0.93, 0.98, k) - 0.02 * kick, lerp(0.5, 0.64, k) + 0.02 * kick), V().set(0.7, -1, -0.1));
+    const slot = B.handslotl;
+    B.bow.quaternion.copy(slot.getWorldQuaternion(Q()).invert().multiply(bowQ));
+    slot.updateMatrixWorld(true);
+    // Hand an der Sehne; nach dem Loslassen schnellt sie etwas nach hinten außen und greift dann neu
+    const hand = B.bow.localToWorld(V().set(BOW.nock, -BOW.rest - BOW.draw * k - 0.03, 0)).add(V().set(-0.05, 0.02, -0.11).multiplyScalar(kick));
+    reach('r', V().set(0, 0.07, 0), hand, V().set(-0.7, 0.25, -1));
+    times.push(t);
+    for (const n of names) {
+      const q = B[n].quaternion, a = rec[n], l = a.length;
+      const s = l && a[l - 4] * q.x + a[l - 3] * q.y + a[l - 2] * q.z + a[l - 1] * q.w < 0 ? -1 : 1;
+      a.push(q.x * s, q.y * s, q.z * s, q.w * s);
+    }
+    str.push(BOW.nock, -BOW.rest - BOW.draw * pull, 0);
+    arr.push(...(after < 0 ? [1, 1, 1] : [0.001, 0.001, 0.001]));
+  }
+  const tracks = names.map((n) => new THREE.QuaternionKeyframeTrack(n + '.quaternion', times, rec[n]));
+  tracks.push(new THREE.VectorKeyframeTrack('bowstring.position', times, str));
+  tracks.push(new THREE.VectorKeyframeTrack('bowarrow.scale', times, arr, THREE.InterpolateDiscrete));
+  tracks.push(new THREE.VectorKeyframeTrack('bow.position', [0], [0, 0, 0]));
+  // Lage des getragenen Bogens in den Grundbewegungen
+  const mixer = new THREE.AnimationMixer(f.root), hold = {};
+  let grip = null, gripP = null;
+  for (const c of ['Idle'].concat(Object.keys(f.clips).filter((n) => n !== 'Idle'))) {
+    const clip = f.clips[c], want = BOW_CARRY[c], n = want ? Math.round(clip.duration / 0.05) : 0, tt = [], qq = [], pp = [];
+    let bq = null;
+    if (want) {
+      const Uc = V().fromArray(want[0]).normalize(), Fc = V().fromArray(want[1]);
+      Fc.addScaledVector(Uc, -Fc.dot(Uc)).normalize();
+      bq = Q().setFromRotationMatrix(new THREE.Matrix4().makeBasis(Uc, Fc, V().crossVectors(Uc, Fc)));
+    }
+    const act = mixer.clipAction(clip);
+    if (want) act.play();
+    for (let i = 0; i <= n; i++) {
+      let q = grip, o = gripP;
+      if (want) {
+        act.time = n ? Math.min((i / n) * clip.duration, clip.duration - 1e-4) : 0;
+        mixer.update(0); f.root.updateMatrixWorld(true);
+        const inv = B.handslotl.getWorldQuaternion(Q()).invert();
+        q = inv.clone().multiply(bq); o = V().fromArray(want[2]).applyQuaternion(inv);
+        if (!grip) { grip = q.clone(); gripP = o.clone(); }
+      }
+      const l = qq.length, s = l && qq[l - 4] * q.x + qq[l - 3] * q.y + qq[l - 2] * q.z + qq[l - 1] * q.w < 0 ? -1 : 1;
+      tt.push(n ? (i / n) * clip.duration : 0); qq.push(q.x * s, q.y * s, q.z * s, q.w * s);
+      pp.push(o.x, o.y, o.z);
+    }
+    act.stop();
+    hold[c] = [new THREE.QuaternionKeyframeTrack('bow.quaternion', tt, qq), new THREE.VectorKeyframeTrack('bow.position', tt, pp)];
+  }
+  let own = null;
+  const carry = (C) => {
+    if (own) return own;
+    own = {};
+    for (const c in C) own[c] = hold[c] ? Object.assign({}, C[c], { up: new THREE.AnimationClip(c + ':up', C[c].dur, C[c].up.tracks.concat(hold[c])) }) : C[c];
+    return own;
+  };
+  return (_bowShoot = { up: new THREE.AnimationClip('Bogenschuss:up', dur, tracks), dur, carry, yaw: new Float32Array(2), g: { bow: true, rel, t0: 0, t1: rel + 0.36, rate: 1 } });
+}
+
+// Textur umfärben (eigenes Bild, das Original bleibt unverändert)
+const KAY_TEX = {};
+function kayRecolor(id, map, look) {
+  if (KAY_TEX[id]) return KAY_TEX[id];
+  const img = map.image, w = img.width, h = img.height;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  g.drawImage(img, 0, 0);
+  const cw = Math.floor(w / 8), ch = Math.floor(h / 4);
+  for (const [cx, cy, hex] of KAY_LOOKS[look]) {
+    const d = g.getImageData(cx * cw, cy * ch, cw, ch), a = d.data;
+    let sum = 0;
+    for (let i = 0; i < a.length; i += 4) sum += a[i] * 0.299 + a[i + 1] * 0.587 + a[i + 2] * 0.114;
+    const mean = Math.max(1, sum / (a.length / 4));
+    const tr = (hex >> 16) & 255, tg = (hex >> 8) & 255, tb = hex & 255;
+    for (let i = 0; i < a.length; i += 4) {
+      const k = (a[i] * 0.299 + a[i + 1] * 0.587 + a[i + 2] * 0.114) / mean;
+      a[i] = Math.min(255, tr * k); a[i + 1] = Math.min(255, tg * k); a[i + 2] = Math.min(255, tb * k);
+    }
+    g.putImageData(d, cx * cw, cy * ch);
+  }
+  const t = map.clone();
+  t.source = new THREE.Source(c); // eigene Bildquelle – clone() teilt sonst das Bild mit dem Original
+  t.needsUpdate = true;
+  return (KAY_TEX[id] = t);
+}
+
+// Material je Figur (eigene Kopie für Treffer-Blitz und Verlangsamung); Lambert auf Niedrig
+function kayMaterial(id, data, cfg) {
+  const src = data.material, map = cfg.look ? kayRecolor(id, src.map, cfg.look) : src.map;
+  const m = GFX.hq ? new THREE.MeshStandardMaterial({ map, roughness: 0.8, metalness: 0 }) : new THREE.MeshLambertMaterial({ map });
+  addRim(m, 0.18);
+  return m;
+}
+
+// Umriss für SkinnedMesh: wie outlineMaterial (gfx.js), aber mit Skelett-Verformung
+const _heroOutline = {};
+function heroOutlineMaterial(width) {
+  const key = width.toFixed(3);
+  if (_heroOutline[key]) return _heroOutline[key];
+  const m = new THREE.ShaderMaterial({
+    side: THREE.BackSide, fog: true,
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { color: { value: new THREE.Color(0x1c1430) }, width: { value: width } }]),
+    vertexShader: `uniform float width;
+      #include <common>
+      #include <skinning_pars_vertex>
+      #include <fog_pars_vertex>
+      void main(){
+        #include <skinbase_vertex>
+        #include <beginnormal_vertex>
+        #include <skinnormal_vertex>
+        #include <begin_vertex>
+        #include <skinning_vertex>
+        vec4 mvPosition = modelViewMatrix * vec4(transformed, 1.0);
+        mvPosition.xyz += normalize(normalMatrix * objectNormal) * width;
+        gl_Position = projectionMatrix * mvPosition;
+        #include <fog_vertex>
+      }`,
+    fragmentShader: `uniform vec3 color;
+      #include <common>
+      #include <fog_pars_fragment>
+      void main(){
+        gl_FragColor = vec4(color, 1.0);
+        #include <colorspace_fragment>
+        #include <fog_fragment>
+      }`,
+  });
+  return (_heroOutline[key] = m);
+}
+
+// Aufbau: root (Position/Blickrichtung) → tilt (Neigen, Stauchen) → flip (Salto) → fig (KayKit, skaliert)
+function buildKayHero(id) {
+  const cfg = HERO_KAY[id], name = 'hero_' + id;
+  const f = Assets.instance(name);
+  const data = kayMergeData(id, f, cfg, cfg.rig ? cfg.rig(f) : []);
+  let master = null;
+  for (const n in f.parts) if (f.parts[n].isSkinnedMesh) { master = f.parts[n]; break; }
+  const rigNode = master.parent;
+  const bones = data.boneNames.map((n) => f.bones[n]);
+  const skel = new THREE.Skeleton(bones, data.inverses.map((m) => m.clone()));
+  if (f.bones.bowarrow) f.bones.bowarrow.scale.setScalar(0.001); // Pfeil nur beim Schießen sichtbar
+  for (const n in f.parts) { const m = f.parts[n]; if (m.parent) m.parent.remove(m); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(data.pos, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(data.nor, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(data.uv, 2));
+  geo.setAttribute('skinIndex', new THREE.BufferAttribute(data.si, 4));
+  geo.setAttribute('skinWeight', new THREE.BufferAttribute(data.sw, 4));
+  geo.setIndex(new THREE.BufferAttribute(data.idx, 1));
+  const material = kayMaterial(id, data, cfg);
+  const mesh = new THREE.SkinnedMesh(geo, material);
+  mesh.name = name;
+  mesh.castShadow = GFX.shadows; mesh.receiveShadow = false; mesh.frustumCulled = false;
+  rigNode.add(mesh);
+  mesh.bind(skel, master.bindMatrix);
+  const geos = [geo];
+  let outline = null;
+  if (GFX.outline) {
+    const og = new THREE.BufferGeometry();
+    og.setAttribute('position', geo.attributes.position);
+    og.setAttribute('skinIndex', geo.attributes.skinIndex);
+    og.setAttribute('skinWeight', geo.attributes.skinWeight);
+    og.setAttribute('normal', new THREE.BufferAttribute(data.onor, 3));
+    og.setIndex(new THREE.BufferAttribute(data.oidx, 1));
+    outline = new THREE.SkinnedMesh(og, heroOutlineMaterial(0.028));
+    outline.castShadow = false; outline.frustumCulled = false; outline.userData.outline = true;
+    rigNode.add(outline);
+    outline.bind(skel, master.bindMatrix);
+    geos.push(og);
+  }
+  const fig = f.root;
+  const S = Array.isArray(cfg.scale) ? cfg.scale : [cfg.scale, cfg.scale, cfg.scale];
+  fig.scale.set(S[0], S[1], S[2]);
+  const root = new THREE.Group(), tilt = new THREE.Group(), flip = new THREE.Group();
+  const pivot = 0.95 * S[1];
+  flip.position.y = pivot; fig.position.y = -pivot;
+  root.add(tilt); tilt.add(flip); flip.add(fig);
+  const kay = {
+    id, cfg, mesh, outline, geos, tilt, flip, fig, scale: S[1], hasHeadgear: data.nNoHead < data.nAll,
+    head: f.bones.head, anim: new HeroAnim(f, (window.RUMMS_ASSET_ANIMS || {})[name] || name, S[2], cfg.shoot && cfg.shoot(name)),
+    // Kopfbedeckung ein-/ausblenden (Hut sitzt)
+    headgear(on) { geos.forEach((g, i) => g.setDrawRange(0, on ? Infinity : i ? data.oNoHead : data.nNoHead)); },
+  };
+  root.userData = { kay, head: f.bones.head, mats: [material], hat: null };
+  return root;
+}
+// Gibt die GPU-Puffer einer nicht mehr gebrauchten KayKit-Figur frei
+function disposeHero(model) {
+  const k = model && model.userData.kay;
+  if (!k) return;
+  for (const g of k.geos) g.dispose();
+  k.mesh.skeleton.dispose();
+  k.anim.mixer.stopAllAction();
+  k.anim.mixer.uncacheRoot(k.fig);
+  for (const mt of model.userData.mats) mt.dispose();
+}
+
+// ---------- Animation der KayKit-Helden ----------
+// Aufbereitete Clips je Animationspaket: ohne IK-/Hilfsknochen, ohne Spuren, die nur die
+// Ruhelage wiederholen (spart über die Hälfte der Rechenarbeit), aufgeteilt in Unterkörper (lo)
+// und Oberkörper (up). So lassen sich Angriffe und Treffer nur auf den Oberkörper legen,
+// während die Beine weiterlaufen.
+const KAY_UPPER = new Set(['spine', 'chest', 'head', 'upperarml', 'lowerarml', 'wristl', 'handl', 'handslotl', 'upperarmr', 'lowerarmr', 'wristr', 'handr', 'handslotr']);
+const KAY_CLIPS = {};
+function kayClips(pack, clips, bones) {
+  if (KAY_CLIPS[pack]) return KAY_CLIPS[pack];
+  const out = {};
+  const restOf = (bone, prop) => (prop === 'position' ? bones[bone].position.toArray() : prop === 'scale' ? [1, 1, 1] : bones[bone].quaternion.toArray());
+  const isRest = (t, r) => {
+    const v = t.values, n = r.length;
+    for (let i = 0; i < v.length; i += n) {
+      let d = 0, dn = 0; // Quaternionen: q und -q sind dieselbe Drehung
+      for (let k = 0; k < n; k++) { d = Math.max(d, Math.abs(v[i + k] - r[k])); dn = Math.max(dn, Math.abs(v[i + k] + r[k])); }
+      if (Math.min(d, n === 4 ? dn : d) > 1e-4) return false;
+    }
+    return true;
+  };
+  for (const name in clips) {
+    const c = clips[name], lo = [], up = [];
+    let hipsQ = null;
+    for (const t of c.tracks) {
+      const dot = t.name.lastIndexOf('.'), bone = t.name.slice(0, dot), prop = t.name.slice(dot + 1);
+      if (!bones[bone] || bone.indexOf('IK') >= 0 || bone.startsWith('control')) continue;
+      if (isRest(t, restOf(bone, prop))) continue;
+      let tr = t;
+      // Sprint: kein Vorrücken der ganzen Figur (das macht das Spiel selbst)
+      if (name === 'Dodge_Forward' && bone === 'root' && prop === 'position') {
+        tr = t.clone();
+        for (let i = 2; i < tr.values.length; i += 3) tr.values[i] = 0;
+      }
+      if (bone === 'hips' && prop === 'quaternion') hipsQ = t;
+      (KAY_UPPER.has(bone) ? up : lo).push(tr);
+    }
+    // Hüftdrehung um die Hochachse über die Zeit: bei Angriffen wird sie auf den Oberkörper
+    // übertragen (Ausholen), bei der Drehattacke auf die ganze Figur.
+    const N = 48, yaw = new Float32Array(N + 1);
+    if (hipsQ) {
+      const ip = hipsQ.createInterpolant();
+      let prev = 0;
+      for (let i = 0; i <= N; i++) {
+        const q = ip.evaluate((i / N) * c.duration);
+        let y = Math.atan2(2 * (q[0] * q[2] + q[3] * q[1]), 1 - 2 * (q[0] * q[0] + q[1] * q[1]));
+        if (i > 0) y = prev + angleDiff(prev, y); // ohne Sprung bei ±180°
+        yaw[i] = prev = y;
+      }
+    }
+    out[name] = { lo: new THREE.AnimationClip(name + ':lo', c.duration, lo), up: new THREE.AnimationClip(name + ':up', c.duration, up), dur: c.duration, yaw };
+  }
+  return (KAY_CLIPS[pack] = out);
+}
+function kayYawAt(cl, t) {
+  const N = cl.yaw.length - 1, x = clamp(t / cl.dur, 0, 1) * N, i = Math.min(N - 1, Math.floor(x));
+  return lerp(cl.yaw[i], cl.yaw[i + 1], x - i);
+}
+
+// Angriffsgesten: Ausschnitt [t0, t1] des Clips, Abspieltempo, Drehattacke (spin)
+const HERO_GESTURES = {
+  slash: { clip: '1H_Melee_Attack_Slice_Horizontal', t0: 0.13, t1: 0.66, rate: 1.35 },
+  stab: { clip: '1H_Melee_Attack_Stab', t0: 0.28, t1: 0.74, rate: 1.3, alt: 'slash' },
+  shoot: { clip: '2H_Ranged_Shoot', t0: 0.03, t1: 0.52, rate: 1.55 },
+  cast: { clip: 'Spellcast_Shoot', t0: 0, t1: 0.5, rate: 1.35 },
+  raise: { clip: 'Spellcast_Raise', t0: 0.12, t1: 0.95, rate: 1.7, alt: 'cast' },
+  throw: { clip: 'Throw', t0: 0.5, t1: 1.0, rate: 1.3 },
+  chop: { clip: '2H_Melee_Attack_Chop', t0: 0.5, t1: 1.02, rate: 1.4, alt: 'slash' },
+  spin: { clip: '2H_Melee_Attack_Spin', t0: 0.58, t1: 1.32, rate: 1.45, spin: true },
+};
+// Fortbewegung (in Figur-Einheiten, Maßstab 1), gemessen an den Clips: So schnell zieht der Fuß in der
+// Standphase nach hinten (= Tempo ohne Rutschen); Phasenversatz von Running_A gegenüber Walking_A, bei
+// dem die Beine beim Überblenden im Gleichtakt schwingen.
+const KAY_WALK_V = 0.8, KAY_RUN_V = 4.5, KAY_RUN_PHASE = 0.97;
+const HERO_BASE = ['Idle', 'Walking_A', 'Running_A', 'Jump_Start', 'Jump_Idle', 'Jump_Land', 'Dodge_Forward', 'Death_A', 'Cheer'];
+const _hq = new THREE.Quaternion(), _hy = new THREE.Vector3(0, 1, 0);
+// Schritte (volle Zyklen) pro Sekunde, die zum Tempo passen: Gehen ruhig, Rennen kräftig
+function kayCadence(sp) {
+  return sp < 1.6 ? 0.55 + 0.6 * sp : sp < 4.5 ? 1.51 + (sp - 1.6) * 0.09 : 1.771 + (sp - 4.5) * 0.115;
+}
+
+// Steuert Überblendungen, Schichten und Zeiten. Alle Uhren laufen mit der übergebenen Spielzeit
+// (Pause friert ein, Zeitlupe wirkt). Der Mixer wertet nur noch aus (update(0)).
+// stride: Maßstab der Figur in Laufrichtung (für die Schrittlänge) · shoot: eigene Schussgeste (Bogen)
+function HeroAnim(f, pack, stride, shoot) {
+  this.C = kayClips(pack, f.clips, f.bones);
+  if (shoot) this.C = shoot.carry(this.C);
+  for (const n of ['Idle', 'Walking_A', 'Running_A', 'Jump_Start']) if (!this.C[n]) throw new Error('Animation fehlt: ' + n);
+  this.mixer = new THREE.AnimationMixer(f.root);
+  this.bones = f.bones; this.stride = stride;
+  this.base = {};
+  for (const n of HERO_BASE) {
+    const cl = this.C[n];
+    if (!cl) continue;
+    this.base[n] = { cl, lo: this.act(cl.lo), up: this.act(cl.up), w: 0 };
+  }
+  this.gestures = {};
+  for (const k in HERO_GESTURES) {
+    let g = HERO_GESTURES[k];
+    if (!this.C[g.clip] && g.alt) g = HERO_GESTURES[g.alt];
+    const cl = this.C[g.clip];
+    if (cl && !(shoot && k === 'shoot')) this.gestures[k] = { g, cl, up: this.act(cl.up) };
+  }
+  if (shoot) this.gestures.shoot = { g: shoot.g, cl: shoot, up: this.act(shoot.up) };
+  this.hitCl = this.C.Hit_A || null;
+  this.hitUp = this.hitCl ? this.act(this.hitCl.up) : null;
+  // Gruppen: move (Idle/Gehen/Rennen nach Tempo), jump, air, land, dodge, death, cheer
+  this.groups = { move: 1, jump: 0, air: 0, land: 0, dodge: 0, death: 0, cheer: 0 };
+  this.cur = 'move'; this.fade = 0.2;
+  this.t = { idle: Math.random() * 2, phase: 0, jump: 0, air: 0, land: 0, dodge: 0, death: 0, cheer: 0 };
+  this.speed = 0; this.vyPrev = 0; this.cheerLeft = 0;
+  this.gest = null; this.gestAge = 9; this.gestW = 0; this.gestRate = 1; this.gestIn = 0.17; this.gestYaw0 = 0; this.hit = -1;
+  this.twist = 0; this.twistV = 0; this.twistT = 0; this.spinYaw = 0;
+  this.saved = null; this.forced = true;
+}
+HeroAnim.prototype.act = function (clip) {
+  const a = this.mixer.clipAction(clip);
+  a.play(); a.weight = 0;
+  return a;
+};
+HeroAnim.prototype.go = function (state, fade) {
+  if (this.cur === state) return;
+  this.cur = state; this.fade = fade;
+  if (this.t[state] !== undefined && state !== 'move') this.t[state] = 0;
+};
+// Angriffsgeste (Oberkörper); gedrosselt, damit es nicht zappelt. true, wenn sie startet.
+HeroAnim.prototype.gesture = function (kind) {
+  const G0 = this.gestures[kind];
+  if (!G0 || this.cur === 'death' || this.cur === 'cheer') return false;
+  if (G0.g.bow) return this.loose(G0);
+  // Eine gespannte Sehne wird nicht für eine andere Geste losgelassen
+  if (this.gest && (this.gestAge < 0.42 || this.drawing())) return false;
+  if (this.gest && this.gest !== G0) this.gest.up.weight = 0;
+  this.gest = G0; this.gestAge = 0; this.gestT = G0.g.t0;
+  this.gestYaw0 = kayYawAt(G0.cl, G0.g.t0);
+  return true;
+};
+// Bogen: Zieht Lyra gerade die Sehne (vor dem Loslassen)?
+HeroAnim.prototype.drawing = function () { return !!this.gest && !!this.gest.g.bow && this.gestT < this.gest.g.rel; };
+// Bogen ausziehen, sodass er in lead Sekunden losgelassen wird (renderPlayer ruft das vor dem Schuss auf)
+HeroAnim.prototype.draw = function (lead) {
+  const G0 = this.gestures.shoot;
+  if (!G0 || !G0.g.bow || this.cur === 'death' || this.cur === 'cheer' || this.drawing()) return false;
+  const g = G0.g;
+  if (this.gest === G0) this.gestT -= G0.cl.dur; // noch vom letzten Schuss oben: nahtlos weiter im Kreis
+  else {
+    if (this.gest && this.gestAge < 0.3) return false;
+    if (this.gest) this.gest.up.weight = 0;
+    this.gest = G0; this.gestAge = 0; this.gestW = 0; this.gestYaw0 = 0;
+    this.gestT = g.rel - clamp(lead * 1.15, 0.06, g.rel);
+    this.gestIn = clamp(lead * 0.6, 0.09, 0.17); // so lange dauert das Hochnehmen
+  }
+  this.gestRate = clamp((g.rel - this.gestT) / Math.max(lead, 0.03), 0.6, 3.2);
+  return true;
+};
+// Bogen loslassen: Der Pfeil fliegt jetzt
+HeroAnim.prototype.loose = function (G0) {
+  const g = G0.g;
+  if (this.gest === G0) {
+    if (this.gestT >= g.rel + 0.02) return false; // gerade erst geschossen
+    this.gestT = g.rel;
+  } else {
+    if (this.gest && this.gestAge < 0.42) return false;
+    if (this.gest) this.gest.up.weight = 0;
+    this.gest = G0; this.gestAge = 0; this.gestW = 0; this.gestYaw0 = 0; this.gestT = g.rel - 0.05; this.gestIn = 0.09;
+  }
+  this.gestRate = 1;
+  return true;
+};
+HeroAnim.prototype.hurt = function () { if (this.hitUp && this.cur !== 'death') this.hit = 0; };
+// Einmal (oder n-mal) jubeln, danach zurück zur Fortbewegung (Menü)
+HeroAnim.prototype.cheer = function (n) { if (this.base.Cheer) { this.cheerLeft = n || 1; this.go('cheer', 0.25); } };
+
+// s: { speed, grounded, vy, dashing, dead, victory }
+HeroAnim.prototype.update = function (dt, s) {
+  if (!(dt > 0) && !this.forced) return;
+  this.forced = false;
+  const B = this.base, T = this.t;
+  // --- Zustand wählen ---
+  const air = !s.grounded;
+  if (s.dead) this.go('death', 0.12);
+  else if (s.victory) this.go('cheer', 0.3);
+  else if (s.dashing) this.go('dodge', 0.06);
+  else if (air) {
+    if (this.cur !== 'jump' && this.cur !== 'air') this.go(s.vy > 2 ? 'jump' : 'air', s.vy > 2 ? 0.07 : 0.2);
+    else if (s.vy > this.vyPrev + 4) { this.cur = 'jump'; this.fade = 0.06; T.jump = 0; } // Doppelsprung
+  } else if (this.cur === 'jump' || this.cur === 'air') this.go('land', 0.06);
+  else if (this.cur === 'dodge') this.go('move', 0.14);
+  else if (this.cur === 'land') {
+    // Landen: im Stand ganz, im Laufen nur kurz einfedern
+    if (T.land > (this.speed > 1.5 ? 0.16 : 0.42)) this.go('move', this.speed > 1.5 ? 0.12 : 0.22);
+  } else if (this.cur === 'cheer' && !s.victory && this.cheerLeft <= 0) this.go('move', 0.35);
+  else if (this.cur === 'death' && !s.dead) this.go('move', 0.2);
+  this.vyPrev = s.vy;
+  // --- Gruppengewichte (linear überblenden, Summe = 1) ---
+  const gw = this.groups, step = dt / Math.max(0.01, this.fade);
+  let sum = 0;
+  for (const k in gw) { const target = k === this.cur ? 1 : 0; gw[k] += clamp(target - gw[k], -step, step); sum += gw[k]; }
+  if (sum <= 0) { gw.move = 1; sum = 1; }
+  // --- Fortbewegung: Idle ↔ Gehen ↔ Rennen nach geglättetem Tempo, Schritte ohne Rutschen ---
+  this.speed += (s.speed - this.speed) * (1 - Math.exp(-dt * 14));
+  const sp = this.speed / this.stride; // in Figur-Einheiten
+  const W = B.Walking_A, R = B.Running_A, I = B.Idle;
+  const moveK = smoothstep(0.08, 0.65, sp);
+  // Schrittlänge = Tempo / Schrittfrequenz; daraus folgt, wie viel Rennen im Gang steckt. Die Frequenz
+  // wird danach aus der gemischten Schrittlänge zurückgerechnet, damit die Füße nicht rutschen.
+  const lenW = KAY_WALK_V * W.cl.dur, lenR = KAY_RUN_V * R.cl.dur;
+  const runK = clamp((sp / kayCadence(sp) - lenW) / (lenR - lenW), 0, 1);
+  const freq = clamp(sp / (lenW + runK * (lenR - lenW)), 0.55, 3.4);
+  T.phase = (T.phase + dt * freq * (moveK > 0.01 ? 1 : 0)) % 1;
+  T.idle += dt;
+  const gm = gw.move / sum;
+  const wts = this._w || (this._w = {});
+  wts.Idle = gm * (1 - moveK); wts.Walking_A = gm * moveK * (1 - runK); wts.Running_A = gm * moveK * runK;
+  I.time = T.idle % I.cl.dur; W.time = T.phase * W.cl.dur; R.time = ((T.phase + KAY_RUN_PHASE) % 1) * R.cl.dur;
+  // --- Einmal-Zustände ---
+  const one = (name, key, t0, rate, loop) => {
+    const b = B[name];
+    if (!b) return;
+    if (gw[key] > 0 || this.cur === key) T[key] += dt * rate;
+    const tt = t0 + T[key];
+    b.time = loop ? tt % b.cl.dur : Math.min(tt, b.cl.dur - 1e-3);
+    wts[name] = gw[key] / sum;
+  };
+  one('Jump_Start', 'jump', 0.27, 1.25, false);
+  if (this.cur === 'jump' && 0.27 + T.jump >= B.Jump_Start.cl.dur - 0.02) this.go('air', 0.16);
+  one('Jump_Idle', 'air', 0, 1, true);
+  one('Jump_Land', 'land', 0.16, 1.3, false);
+  one('Dodge_Forward', 'dodge', 0.02, 1.25, false);
+  one('Death_A', 'death', 0, 1, false);
+  // Jubeln: beim Sieg endlos, sonst n-mal und am Ende stehen bleiben, während zurückgeblendet wird
+  one('Cheer', 'cheer', 0, 1, s.victory || this.cheerLeft > 1);
+  if (this.cur === 'cheer' && !s.victory && this.cheerLeft > 0 && T.cheer >= B.Cheer.cl.dur * 0.97) {
+    if (--this.cheerLeft > 0) T.cheer = 0; else this.go('move', 0.4);
+  }
+  // --- Oberkörper-Schichten: Angriff (a) und Treffer (h) ---
+  let a = 0, h = 0, gyaw = 0;
+  this.spinYaw = 0;
+  const gs = this.gest;
+  if (gs) {
+    const g = gs.g;
+    this.gestAge += dt;
+    this.gestT += dt * (g.bow ? this.gestRate : g.rate);
+    const left = (g.t1 - this.gestT) / g.rate;
+    if (left <= 0 || this.cur === 'death' || this.cur === 'cheer') { gs.up.weight = 0; this.gest = null; } else {
+      if (g.bow) { // sanft hoch und wieder herunter; bleibt oben, wenn gleich der nächste Schuss folgt
+        this.gestW = clamp(this.gestW + clamp((left > 0.2 ? 1 : 0) - this.gestW, -dt / 0.2, dt / this.gestIn), 0, 1);
+        a = this.gestW * this.gestW * (3 - 2 * this.gestW);
+      } else a = Math.min(1, this.gestAge / 0.07) * Math.min(1, left / 0.16);
+      gs.up.time = g.bow ? (this.gestT + gs.cl.dur) % gs.cl.dur : this.gestT;
+      const dy = kayYawAt(gs.cl, this.gestT) - this.gestYaw0;
+      if (g.spin) this.spinYaw = dy * a; else gyaw = clamp(dy, -0.9, 0.9) * a;
+    }
+  }
+  if (this.hit >= 0) {
+    this.hit += dt * 1.25;
+    const left = (0.42 - this.hit) / 1.25;
+    if (left <= 0 || this.cur === 'death') { this.hit = -1; this.hitUp.weight = 0; } else {
+      h = 0.8 * Math.min(1, this.hit / 0.05) * Math.min(1, left / 0.14);
+      this.hitUp.time = this.hit;
+    }
+  }
+  const upK = (1 - a) * (1 - h);
+  for (const n in B) { const b = B[n], w = wts[n] || 0; b.lo.weight = w; b.up.weight = w * upK; b.lo.time = b.up.time = b.time || 0; }
+  if (gs && this.gest) gs.up.weight = a * (1 - h);
+  if (this.hitUp && this.hit >= 0) this.hitUp.weight = h;
+  // --- Auswerten; vorher die eigene Oberkörper-Drehung des letzten Bilds zurücknehmen ---
+  const sp0 = this.bones.spine, ch0 = this.bones.chest;
+  if (this.saved) { sp0.quaternion.copy(this.saved[0]); ch0.quaternion.copy(this.saved[1]); }
+  this.mixer.update(0);
+  // --- Oberkörper zum Ziel drehen (Zielen beim Laufen) + Ausholbewegung des Angriffs ---
+  const x0 = this.twist - this.twistT, e = Math.exp(-16 * dt), tmp = (this.twistV + 16 * x0) * dt;
+  this.twistV = (this.twistV - 16 * tmp) * e;
+  this.twist = this.twistT + (x0 + tmp) * e;
+  const tw = this.cur === 'death' ? 0 : this.twist * (this.cur === 'cheer' ? 0 : 1) + gyaw;
+  if (Math.abs(tw) > 1e-4) {
+    if (!this.saved) this.saved = [new THREE.Quaternion(), new THREE.Quaternion()];
+    this.saved[0].copy(sp0.quaternion); this.saved[1].copy(ch0.quaternion);
+    sp0.quaternion.multiply(_hq.setFromAxisAngle(_hy, tw * 0.45));
+    ch0.quaternion.multiply(_hq.setFromAxisAngle(_hy, tw * 0.55));
+  } else if (this.saved) { this.saved = null; }
+};
+
 // ---------- Hüte (über Erfolge freigeschaltet) ----------
 // Höhe der Hutkrempe über der Kopfmitte, passend zur Kopfbedeckung des Helden
 const HAT_Y = { knight: 0.47, archer: 0.5, mage: 0.36, ninja: 0.45, dwarf: 0.46 };
+// Sitz auf den großen KayKit-Köpfen: [so weit unter dem Scheitel, Breite, Höhe] – Krone und Kranz
+// umschließen den Kopf, Mützen decken ihn ab, der Heiligenschein schwebt knapp darüber
+const HAT_KAY = {
+  crown: [0.24, 1.44, 1.44], slime: [0.17, 1.6, 1.6], tophat: [0.18, 1.42, 1.3], witch: [0.2, 1.54, 1.4], party: [0.17, 1.45, 1.3],
+  propeller: [0.3, 1.5, 1.7], flowers: [0.3, 1.38, 1.3], mushroom: [0.28, 1.46, 1.46], halo: [0.13, 1.3, 1.3], devil: [0.12, 1.5, 1.5],
+};
 function buildHat(id) {
   const g = new THREE.Group();
   const M = (color, o = {}) => mat(Object.assign({ color, rim: true }, o));
@@ -177,8 +1070,10 @@ function buildHat(id) {
   } else if (id === 'witch') {
     const dark = M(0x1e1530, { rough: 0.6 });
     part(g, GEO.cyl12, dark, 1.0, 0.05, 1.0, 0, 0.02, 0);
-    part(g, GEO.cone12, dark, 0.58, 0.8, 0.58, 0, 0.42, -0.03, -0.18, 0, 0);
-    part(g, GEO.cone12, dark, 0.22, 0.36, 0.22, 0, 0.9, -0.16, -0.8, 0, 0);
+    // Kegelstumpf mit nach hinten geknickter Spitze
+    part(g, new THREE.CylinderGeometry(0.115, 0.29, 0.5, 12), dark, 1, 1, 1, 0, 0.27, -0.03, -0.12, 0, 0);
+    part(g, GEO.ball1, dark, 0.235, 0.235, 0.235, 0, 0.51, -0.06);
+    part(g, GEO.cone12, dark, 0.23, 0.44, 0.23, 0, 0.69, -0.17, -0.55, 0, 0);
     part(g, GEO.cyl12, M(0xb04ad9), 0.56, 0.1, 0.56, 0, 0.08, 0);
     box(g, gold, 0.14, 0.12, 0.04, 0, 0.08, 0.28);
   } else if (id === 'party') {
@@ -199,19 +1094,23 @@ function buildHat(id) {
   } else if (id === 'flowers') {
     part(g, GEO.torus, M(0x3f9e55), 0.68, 0.68, 0.68, 0, 0.04, 0, Math.PI / 2, 0, 0);
     const cols = [0xff7aa8, 0xffd84a, 0xffffff, 0xb08aff, 0xff9a4a, 0x7fd8ff];
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * TAU;
-      part(g, GEO.ball1, M(cols[i], { rough: 0.5 }), 0.17, 0.1, 0.17, Math.sin(a) * 0.34, 0.08, Math.cos(a) * 0.34);
-      part(g, GEO.ball1, M(0xffe066), 0.06, 0.05, 0.06, Math.sin(a) * 0.34, 0.12, Math.cos(a) * 0.34);
+    // Blüten schräg außen auf dem Kranz (nach oben außen geneigt)
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * TAU, sn = Math.sin(a), cs = Math.cos(a), col = cols[i % 6];
+      const f = part(g, GEO.ball1, M(col, { rough: 0.5 }), 0.21, 0.09, 0.21, sn * 0.41, 0.1, cs * 0.41);
+      f.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(sn, 0.9, cs).normalize());
+      part(g, GEO.ball1, M(col === 0xffd84a ? 0xff9a4a : 0xffe066), 0.085, 0.085, 0.085, sn * 0.44, 0.13, cs * 0.44);
     }
   } else if (id === 'mushroom') {
     part(g, GEO.cyl12, M(0xf7dfb8), 0.6, 0.06, 0.6, 0, 0.02, 0);
     part(g, GEO.ball2, M(0xe8423a, { rough: 0.5 }), 0.9, 0.5, 0.9, 0, 0.1, 0);
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * TAU + 0.3;
-      part(g, GEO.ball1, M(0xfff4e0), 0.14, 0.07, 0.14, Math.sin(a) * 0.24, 0.27, Math.cos(a) * 0.24);
+    // Punkte liegen auf der Kappe (Ellipsoid 0,45 × 0,25), ausgerichtet an ihrer Oberfläche
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 5) * TAU + 0.3, r = i < 5 ? 0.33 : 0, d = i < 5 ? 0.17 : 0.2;
+      const x = Math.sin(a) * r, z = Math.cos(a) * r, y = 0.25 * Math.sqrt(1 - (r / 0.45) ** 2);
+      const f = part(g, GEO.ball1, M(0xfff4e0), d, 0.07, d, x, 0.1 + y, z);
+      f.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(x / 0.2025, y / 0.0625, z / 0.2025).normalize());
     }
-    part(g, GEO.ball1, M(0xfff4e0), 0.14, 0.07, 0.14, 0, 0.35, 0);
   } else if (id === 'halo') {
     const glow = new THREE.MeshStandardMaterial({ color: 0xfff2b0, emissive: 0xffd84a, emissiveIntensity: 1.6 });
     part(g, GEO.torus, glow, 0.6, 0.6, 0.45, 0, 0.32, 0, Math.PI / 2, 0, 0).castShadow = false;
@@ -224,17 +1123,59 @@ function buildHat(id) {
   }
   return g;
 }
-// Setzt (oder entfernt) den Hut eines Heldenmodells
+// Verschmilzt die Teile eines Huts zu einem Gitter mit Eckenfarben (ein Draw-Call statt bis zu 13);
+// der Propeller bleibt als drehbares Teil einzeln. Jeder Hut wird nur einmal gebaut und danach geteilt.
+const HAT_CACHE = {};
+function hatModel(id) {
+  let c = HAT_CACHE[id];
+  if (!c) {
+    const src = buildHat(id), spin = src.userData.spin;
+    src.updateMatrixWorld(true);
+    const bake = (group, skip) => {
+      const inv = group.matrixWorld.clone().invert(), list = [];
+      group.traverse((o) => { if (o.isMesh && !(skip && skip.getObjectById(o.id))) list.push(o); });
+      if (list.length === 1) return [list[0].geometry.clone().applyMatrix4(inv.clone().multiply(list[0].matrixWorld)), list[0].material];
+      const p = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), e = new THREE.Euler(), m = new THREE.Matrix4();
+      const geo = mergeParts(list.map((o) => {
+        m.multiplyMatrices(inv, o.matrixWorld).decompose(p, q, sc);
+        const col = o.material.color.clone();
+        if (o.material.emissive) col.add(o.material.emissive.clone().multiplyScalar(0.7));
+        return { geo: o.geometry, color: col, pos: p.toArray(), rot: e.setFromQuaternion(q).toArray().slice(0, 3), scale: sc.toArray() };
+      }));
+      return [geo, mat({ vertexColors: true, rim: true, rough: 0.5 })];
+    };
+    c = HAT_CACHE[id] = { main: bake(src, spin), spin: spin ? bake(spin) : null, spinPos: spin ? spin.position : null };
+  }
+  const g = new THREE.Group(), add = (to, [geo, material]) => {
+    const m = new THREE.Mesh(geo, material);
+    m.castShadow = GFX.shadows && id !== 'halo';
+    to.add(m);
+  };
+  add(g, c.main);
+  if (c.spin) {
+    const sp = new THREE.Group();
+    sp.position.copy(c.spinPos); add(sp, c.spin); g.add(sp);
+    g.userData.spin = sp;
+  }
+  return g;
+}
+// Setzt (oder entfernt) den Hut eines Heldenmodells. KayKit-Figuren: Hut am Kopfknochen
+// (nickt und wippt mit), eingebaute Kopfbedeckung (Helm, Zauberhut, Bärenfell) wird ausgeblendet.
 function attachHat(model, charId, hatId) {
   const u = model.userData;
-  if (u.hat) { u.head.remove(u.hat); u.hat = null; }
+  if (u.hat) { if (u.hat.parent) u.hat.parent.remove(u.hat); u.hat = null; }
   const on = !!hatId && hatId !== 'none' && !!HATS[hatId];
   if (u.gear) u.gear.visible = !on;
+  if (u.kay) u.kay.headgear(!on);
   if (!on) return;
-  const h = buildHat(hatId);
-  h.position.y = HAT_Y[charId] || 0.45;
+  const h = hatModel(hatId);
+  if (u.kay) {
+    const [top, w, z] = u.kay.cfg.hat, [drop, sx, sy] = HAT_KAY[hatId] || [0.2, 1.4, 1.4];
+    h.position.set(0, top - drop, z); h.scale.set(sx * w, sy, sx * w);
+  } else h.position.y = HAT_Y[charId] || 0.45;
   u.head.add(h);
   u.hat = h;
+  model.updateMatrixWorld(true);
   addOutline(h, 0.035);
 }
 
@@ -792,36 +1733,70 @@ function buildBossModel(model) {
 }
 
 // ---------- Porträts für Menüs und HUD ----------
-// Rendert jeden Helden einmal mit einem eigenen kleinen Renderer und speichert das Bild.
+// Rendert jeden Helden einmal und speichert das Bild.
 const Portraits = {};
+// Gezeichnet wird mit dem Renderer des Spiels in einen Zwischenpuffer. Ein eigener WebGL-Kontext müsste
+// bei jedem Hutwechsel alle Shader neu übersetzen und hinge über geteilte Materialien im Speicher fest.
 function renderPortraits(only) {
-  let r;
-  try {
-    const c = document.createElement('canvas');
-    r = new THREE.WebGLRenderer({ canvas: c, antialias: true, alpha: true, preserveDrawingBuffer: true });
-  } catch (_) { return; }
-  r.setSize(192, 192, false);
-  r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.1;
-  r.outputColorSpace = THREE.SRGBColorSpace;
+  const r = W.renderer, px = 192, big = px * 2;
+  if (!r) return;
+  let P = renderPortraits.kit;
+  if (!P) {
+    const rt = new THREE.WebGLRenderTarget(big, big, { internalFormat: 'RGBA8', colorSpace: THREE.SRGBColorSpace });
+    rt.isXRRenderTarget = true; // wie fürs Bild auf dem Schirm: mit Tonwertkurve und sRGB statt linear
+    const scene = new THREE.Scene();
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x6a5a8a, 1.8));
+    const key = new THREE.DirectionalLight(0xfff1d6, 3.2); key.position.set(2, 3, 4); scene.add(key);
+    const back = new THREE.DirectionalLight(0x9fd0ff, 2.0); back.position.set(-3, 2, -3); scene.add(back);
+    const raw = document.createElement('canvas'), out = document.createElement('canvas');
+    raw.width = raw.height = big; out.width = out.height = px;
+    P = renderPortraits.kit = { rt, scene, cam: new THREE.PerspectiveCamera(28, 1, 0.1, 50), raw, out, clear: new THREE.Color() };
+  }
+  const { rt, scene, cam, raw, out } = P, rc = raw.getContext('2d'), oc = out.getContext('2d');
+  const img = rc.createImageData(big, big), bytes = new Uint8Array(img.data.buffer);
+  const tone = r.toneMapping, expo = r.toneMappingExposure, auto = r.autoClear, alpha = r.getClearAlpha();
+  r.getClearColor(P.clear);
+  r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.1; r.autoClear = true;
   r.setClearColor(0x000000, 0);
-  const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x6a5a8a, 1.8));
-  const key = new THREE.DirectionalLight(0xfff1d6, 3.2); key.position.set(2, 3, 4); scene.add(key);
-  const back = new THREE.DirectionalLight(0x9fd0ff, 2.0); back.position.set(-3, 2, -3); scene.add(back);
-  const cam = new THREE.PerspectiveCamera(28, 1, 0.1, 50);
+  r.setRenderTarget(rt);
   for (const ch of CHARACTERS) {
     if (only && !only.includes(ch.id)) continue;
     const h = buildHero(ch.id);
     attachHat(h, ch.id, Profile.hats[ch.id]);
     h.rotation.y = -0.35;
     scene.add(h);
-    const hy = h.userData.head.position.y, hat = h.userData.hat ? 1 : 0;
-    cam.position.set(0.55, hy + 0.15 + hat * 0.1, 3.0 + hat * 0.35);
-    cam.lookAt(0, hy - 0.12 + hat * 0.12, 0);
+    const k = h.userData.kay, hat = h.userData.hat ? 1 : 0;
+    if (k) {
+      // KayKit: Ruhepose (erstes Bild der Idle-Animation), Ausschnitt um die Kopfmitte,
+      // damit das Gesicht im runden Rahmen sitzt; hohe Kopfbedeckungen dürfen angeschnitten sein
+      k.anim.t.idle = 0;
+      k.anim.update(0, { speed: 0, grounded: true, vy: 0, dashing: false, dead: false, victory: false });
+      h.updateMatrixWorld(true);
+      const hy = k.head.getWorldPosition(new THREE.Vector3()).y + 0.45 * k.scale;
+      cam.position.set(0.62, hy + 0.32 + hat * 0.1, 3.9 + hat * 0.45);
+      cam.lookAt(0, hy - 0.08 + hat * 0.14, 0);
+    } else {
+      const hy = h.userData.head.position.y;
+      cam.position.set(0.55, hy + 0.15 + hat * 0.1, 3.0 + hat * 0.35);
+      cam.lookAt(0, hy - 0.12 + hat * 0.12, 0);
+    }
     r.render(scene, cam);
-    Portraits[ch.id] = r.domElement.toDataURL('image/png');
+    r.readRenderTargetPixels(rt, 0, 0, big, big, bytes);
+    // Bildmitte leer: Auslesen klappt auf diesem Gerät nicht, dann bleibt es beim Symbol des Helden
+    if (bytes[(big + 1) * big * 2 + 3]) {
+      rc.putImageData(img, 0, 0);
+      // auf halbe Größe (Kantenglättung) und umgedreht: WebGL liest von unten nach oben
+      oc.setTransform(1, 0, 0, -1, 0, px);
+      oc.clearRect(0, 0, px, px);
+      oc.imageSmoothingEnabled = true;
+      oc.drawImage(raw, 0, 0, px, px);
+      Portraits[ch.id] = out.toDataURL('image/png');
+    }
     scene.remove(h);
+    disposeHero(h);
   }
-  r.dispose();
-  if (r.forceContextLoss) r.forceContextLoss();
+  r.setRenderTarget(null);
+  rt.dispose();
+  r.toneMapping = tone; r.toneMappingExposure = expo; r.autoClear = auto;
+  r.setClearColor(P.clear, alpha);
 }

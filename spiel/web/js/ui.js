@@ -132,10 +132,21 @@ const UI = {
   // Kurzer Übergang (Kreis-Blende) beim Rundenstart
   wipe() {
     const w = $('#wipe');
-    w.classList.remove('go'); void w.offsetWidth; w.classList.add('go');
+    this.replay(w, 'go');
     clearTimeout(this.wipeT);
-    this.wipeT = setTimeout(() => w.classList.remove('go'), 900);
+    this.wipeT = setTimeout(() => w.classList.remove('go', 'go2'), 900);
   },
+  // Startet eine CSS-Animation von vorn, ohne den Browser zum sofortigen Layout zu zwingen
+  // (früher: Klasse weg, offsetWidth lesen, Klasse dran – das kostet mitten im Spiel jedes Mal einen
+  // kompletten Layout-Durchlauf). Zu jeder Klasse gibt es eine zweite mit gleichen, aber anders
+  // benannten Keyframes („bump“/„bump2“); ein neuer Animationsname startet die Animation neu.
+  replay(el, cls) {
+    const alt = cls + '2';
+    if (el.classList.contains(cls)) { el.classList.remove(cls); el.classList.add(alt); }
+    else { el.classList.remove(alt); el.classList.add(cls); }
+  },
+  // Ladebildschirm ist weg: Auftritte des Titelbilds starten
+  enter() { document.getElementById('app').classList.remove('booting'); },
 
   showScreen(name) {
     document.querySelectorAll('.screen').forEach((s) => { s.hidden = s.id !== `scr-${name}`; });
@@ -150,7 +161,7 @@ const UI = {
   },
 
   openModal(name) {
-    $('#banner').classList.remove('show');
+    $('#banner').classList.remove('show', 'show2');
     this.bannerT = 0;
     const m = $(`#modal-${name}`);
     m.hidden = false;
@@ -313,7 +324,8 @@ const UI = {
   // ---------- Einstellungen ----------
   buildSettings() {
     $('#set-quality').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
-      Settings.quality = b.dataset.q; saveSettings(); applyResolution(); this.syncSettings();
+      Settings.quality = b.dataset.q; Settings.qualityPicked = true; // ab jetzt keine automatische Wahl mehr
+      saveSettings(); applyResolution(); this.syncSettings();
     }));
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
       Settings.landscape = b.dataset.l; saveSettings(); applyResolution(); this.syncSettings(); this.updateRotateHint();
@@ -331,6 +343,7 @@ const UI = {
   },
   syncSettings() {
     $('#set-quality').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.q === Settings.quality));
+    $('#q-auto').hidden = !!Settings.qualityPicked;
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.l === (Settings.landscape || 'auto')));
     for (const key of ['music', 'sfx', 'vibrate', 'numbers', 'autoCam']) $(`#set-${key}`).checked = !!Settings[key];
     $('#set-retro').checked = Settings.pixel === true;
@@ -344,7 +357,7 @@ const UI = {
     this.hud.root.hidden = !on;
     document.querySelectorAll('.screen').forEach((s) => { s.hidden = true; });
     this.screen = null;
-    this.cache = {};
+    this.cache = {}; this.wlv.length = 0;
     if (on && G) this.hud.portrait.innerHTML = this.portraitImg(G.char.id);
     if (!on) { this.hud.boss.hidden = true; }
     this.updateRotateHint();
@@ -354,50 +367,77 @@ const UI = {
     this.cache[key] = value;
     fn(el, value);
   },
+  // Wird jedes Bild aufgerufen: Werte werden als Zahlen verglichen, Texte und DOM nur bei Änderungen
+  // gebaut bzw. geschrieben (keine Zeichenketten oder Hilfsfunktionen pro Bild).
+  wlv: [],
   updateHud(dt) {
-    const h = this.hud, p = G.player, s = G.stats;
-    this.set('xp', h.xpFill, Math.round((G.xp / G.xpNeed) * 400) / 4, (el, v) => { el.style.width = `${v}%`; });
-    this.set('lvl', h.lvl, G.level, (el, v) => {
-      el.textContent = v;
-      el.classList.remove('up'); void el.offsetWidth; el.classList.add('up');
-    });
+    const h = this.hud, p = G.player, s = G.stats, c = this.cache;
+    const xp = Math.round((G.xp / G.xpNeed) * 400);
+    if (c.xp !== xp) { c.xp = xp; h.xpFill.style.transform = `scaleX(${clamp(xp / 400, 0, 1)})`; }
+    if (c.lvl !== G.level) { c.lvl = G.level; h.lvl.textContent = G.level; this.replay(h.lvl, 'up'); }
     const max = Math.round(s.maxHp), hp = Math.min(max, Math.ceil(p.hp));
-    this.set('hp', h.hpFill, `${hp}/${max}`, (el) => {
-      const w = `${clamp(hp / max, 0, 1) * 100}%`;
-      el.style.width = w; h.hpLag.style.width = w;
+    if (c.hp !== hp || c.hpMax !== max) {
+      c.hp = hp; c.hpMax = max;
+      const t = `scaleX(${clamp(hp / max, 0, 1)})`;
+      h.hpFill.style.transform = t; h.hpLag.style.transform = t;
       h.hpText.textContent = `${hp} / ${max}`;
-      el.parentElement.classList.toggle('low', hp / max < 0.3);
-      h.root.classList.toggle('low', hp / max < 0.3); // pulsierender roter Rand
-    });
-    this.set('gold', h.gold, Math.floor(G.gold), (el, v) => { el.textContent = v; });
+      const low = hp / max < 0.3;
+      if (c.hpLow !== low) {
+        c.hpLow = low;
+        h.hpFill.parentElement.classList.toggle('low', low);
+        h.root.classList.toggle('low', low); // pulsierender roter Rand
+      }
+    }
+    const gold = Math.floor(G.gold);
+    if (c.gold !== gold) { c.gold = gold; h.gold.textContent = gold; }
     const now = performance.now();
     if (this.goldBumpT > 0 && now - this.goldBumpAt > 160) {
       this.goldBumpT = 0; this.goldBumpAt = now;
-      const c = h.gold.parentElement;
-      c.classList.remove('bump'); void c.offsetWidth; c.classList.add('bump');
+      this.replay(h.gold.parentElement, 'bump');
     }
-    this.set('kills', h.kills, G.kills, (el, v) => { el.textContent = fmtNum(v); });
-    this.set('rev', h.revive, G.revives, (el, v) => { el.hidden = !v; });
+    if (c.kills !== G.kills) { c.kills = G.kills; h.kills.textContent = fmtNum(G.kills); }
+    if (c.rev !== G.revives) { c.rev = G.revives; h.revive.hidden = !G.revives; }
     const left = CONFIG.ROUND_SECONDS - G.time;
     const final = left <= 0;
-    this.set('timer', h.timer, final ? `+${fmtTime(-left)}` : fmtTime(Math.ceil(left)), (el, v) => { el.textContent = v; el.classList.toggle('final', final); el.classList.toggle('soon', !final && left < 60); });
-    let sub;
-    if (final) sub = G.bosses.some((b) => b.def.final && b.alive) ? 'Endboss!' : '';
-    else {
-      const mb = CONFIG.MINI_BOSSES[G.miniIdx];
-      sub = mb && mb.t - G.time < 30 ? `Zwischenboss in ${Math.ceil(mb.t - G.time)} s` : G.nightmare ? 'Albtraum · bis zum Endboss' : 'bis zum Endboss';
+    // Schlüssel: angezeigte Sekunde und Farbstufe (gelb unter 60 s, rot in der Verlängerung)
+    const tk = final ? -1 - Math.floor(-left) : Math.ceil(left) * 2 + (left < 60 ? 1 : 0);
+    if (c.timer !== tk) {
+      c.timer = tk;
+      h.timer.textContent = final ? `+${fmtTime(-left)}` : fmtTime(Math.ceil(left));
+      h.timer.classList.toggle('final', final); h.timer.classList.toggle('soon', !final && left < 60);
     }
-    this.set('tsub', h.timerSub, sub, (el, v) => { el.textContent = v; });
-    const b = G.bossBar;
-    this.set('bossOn', h.boss, !!(b && b.alive), (el, v) => { el.hidden = !v; if (v) h.bossName.textContent = b.def.name; });
-    if (b && b.alive) this.set('bossHp', h.bossFill, Math.round((b.hp / b.maxHp) * 1000), (el, v) => { el.style.width = `${Math.max(0, v / 10)}%`; });
-    const cd = clamp(p.dashCd / DASH_CD, 0, 1);
-    this.set('dash', h.dash, Math.round(cd * 40), (el, v) => { el.style.setProperty('--cd', v / 40); el.classList.toggle('cooling', v > 0); });
-    for (const w of G.weapons) this.set(`w${w.slot}`, null, w.level, () => { const el = $(`#wslot-${w.slot} .wlvl`); if (el) el.textContent = w.level; });
+    // Unterzeile: ebenfalls über einen Zahlenschlüssel, der Text entsteht nur beim Wechsel
+    let sk;
+    const mb = final ? null : CONFIG.MINI_BOSSES[G.miniIdx];
+    if (final) {
+      let alive = false;
+      for (const b of G.bosses) if (b.def.final && b.alive) { alive = true; break; }
+      sk = alive ? -2 : -3;
+    } else if (mb && mb.t - G.time < 30) sk = 1000 + Math.ceil(mb.t - G.time); // Countdown zum Zwischenboss
+    else sk = G.nightmare ? -4 : -5;
+    if (c.tsub !== sk) {
+      c.tsub = sk;
+      h.timerSub.textContent = sk > 0 ? `Zwischenboss in ${sk - 1000} s` : sk === -2 ? 'Endboss!' : sk === -3 ? ''
+        : sk === -4 ? 'Albtraum · bis zum Endboss' : 'bis zum Endboss';
+    }
+    const b = G.bossBar, bossOn = !!(b && b.alive);
+    if (c.bossOn !== bossOn) { c.bossOn = bossOn; h.boss.hidden = !bossOn; if (bossOn) h.bossName.textContent = b.def.name; }
+    if (bossOn) {
+      const v = Math.round((b.hp / b.maxHp) * 1000);
+      if (c.bossHp !== v) { c.bossHp = v; h.bossFill.style.transform = `scaleX(${clamp(v / 1000, 0, 1)})`; }
+    }
+    const cd = Math.round(clamp(p.dashCd / DASH_CD, 0, 1) * 40);
+    if (c.dash !== cd) { c.dash = cd; h.dash.style.setProperty('--cd', cd / 40); h.dash.classList.toggle('cooling', cd > 0); }
+    const wl = this.wlv;
+    for (const w of G.weapons) {
+      if (wl[w.slot] === w.level) continue;
+      wl[w.slot] = w.level;
+      const el = $(`#wslot-${w.slot} .wlvl`); if (el) el.textContent = w.level;
+    }
     this.updateCombo(now);
     if (this.bannerT > 0) {
       this.bannerT -= dt;
-      if (this.bannerT <= 0) $('#banner').classList.remove('show');
+      if (this.bannerT <= 0) $('#banner').classList.remove('show', 'show2');
     }
   },
   // Rumms-Serie: Besiegte, die weniger als 2 s Spielzeit auseinanderliegen, zählen zusammen
@@ -419,17 +459,24 @@ const UI = {
       });
       if (G.combo >= 10 && now - this.comboBumpAt > 150) {
         this.comboBumpAt = now;
-        h.combo.classList.remove('bump'); void h.combo.offsetWidth; h.combo.classList.add('bump');
+        this.replay(h.combo, 'bump');
       }
     } else if (G.combo && G.time - G.comboT >= COMBO_GAP) G.combo = 0;
-    const show = G.combo >= 10 ? G.combo : 0;
-    this.set('combo', h.combo, show, (el, v) => {
-      el.hidden = !v;
-      if (!v) return;
-      h.comboNum.textContent = `×${fmtNum(v)}`;
-      el.dataset.tier = COMBO_STEPS.filter((m) => v >= m).length;
-    });
-    if (show) this.set('comboT', h.comboBar, Math.round(clamp(1 - (G.time - G.comboT) / COMBO_GAP, 0, 1) * 24), (el, v) => { el.style.transform = `scaleX(${v / 24})`; });
+    const show = G.combo >= 10 ? G.combo : 0, c = this.cache;
+    if (c.combo !== show) {
+      c.combo = show;
+      h.combo.hidden = !show;
+      if (show) {
+        h.comboNum.textContent = `×${fmtNum(show)}`;
+        let tier = 0;
+        for (const m of COMBO_STEPS) if (show >= m) tier++;
+        h.combo.dataset.tier = tier;
+      }
+    }
+    if (show) {
+      const v = Math.round(clamp(1 - (G.time - G.comboT) / COMBO_GAP, 0, 1) * 24);
+      if (c.comboT !== v) { c.comboT = v; h.comboBar.style.transform = `scaleX(${v / 24})`; }
+    }
   },
   comboBumpAt: 0,
   rebuildWeapons() {
@@ -444,21 +491,16 @@ const UI = {
       d.innerHTML = w ? `${Icons.weapon(w.id)}<b class="wlvl">${w.level}</b>` : '';
       el.appendChild(d);
     }
-    for (const k of Object.keys(this.cache)) if (k[0] === 'w') delete this.cache[k];
+    this.wlv.length = 0;
   },
   banner(title, sub, dur) {
     const b = $('#banner');
     b.innerHTML = `<strong>${esc(title)}</strong>${sub ? `<span>${esc(sub)}</span>` : ''}`;
-    b.classList.remove('show');
-    void b.offsetWidth;
-    b.classList.add('show');
+    this.replay(b, 'show');
     this.bannerT = dur;
   },
   hurtFlash() {
-    const v = $('#vignette');
-    v.classList.remove('hit');
-    void v.offsetWidth;
-    v.classList.add('hit');
+    this.replay($('#vignette'), 'hit');
   },
 
   // ---------- Kartenwahl ----------
