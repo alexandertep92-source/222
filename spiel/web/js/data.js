@@ -539,7 +539,7 @@ const ACHIEVEMENTS = [
 const DIFFICULTY = {
   easy: { name: 'Leicht', info: 'Schwächere Gegner, dafür weniger Sterne', hp: 0.75, grow: 0, dmg: 0.65, speed: 1, rate: 0.9, crowd: 1, elite: 1, bossHp: 0.7, bossDmg: 0.65, stars: 0.7 },
   normal: { name: 'Normal', info: 'So ist das Spiel gedacht', hp: 1, grow: 0, dmg: 1, speed: 1, rate: 1, crowd: 1, elite: 1, bossHp: 1, bossDmg: 1, stars: 1 },
-  nightmare: { name: 'Albtraum', info: 'Viel stärkere Gegner, doppelt so viele Sterne', hp: 2.1, grow: 0, dmg: 1.5, speed: 1, rate: 1.25, crowd: 1, elite: 1.8, bossHp: 1.8, bossDmg: 1.35, stars: 2 },
+  nightmare: { name: 'Albtraum', info: 'Viel stärkere Gegner, doppelt so viele Sterne', hp: 2.1, grow: 0.07, dmg: 1.75, speed: 1.1, rate: 1.25, crowd: 1.2, elite: 1.3, bossHp: 2, bossDmg: 1.35, stars: 2 },
 };
 
 // ---------- Tagesaufgabe ----------

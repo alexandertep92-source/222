@@ -170,7 +170,7 @@ In der Heldenauswahl stehen drei Stufen, die Wahl bleibt gespeichert:
 |---|---|---|---|
 | **Leicht** | 25 % weniger LP, 35 % weniger Schaden, etwas kleinere Horden | 30 % weniger LP, 35 % weniger Schaden | × 0,7 |
 | **Normal** | so ist das Spiel gedacht | | × 1 |
-| **Albtraum** (nach dem ersten Sieg) | gut doppelte LP, 50 % mehr Schaden, größere Horden, fast doppelt so viele Elite-Gegner | 80 % mehr LP, 35 % mehr Schaden | × 2 |
+| **Albtraum** (nach dem ersten Sieg) | doppelte LP, die jede Minute weiter wachsen, 75 % mehr Schaden, 10 % schneller, dichtere Horden, mehr Elite-Gegner | doppelte LP, 35 % mehr Schaden | × 2 |
 
 Die Tagesaufgabe läuft immer auf *Normal*.
 
