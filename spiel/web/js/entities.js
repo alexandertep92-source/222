@@ -140,14 +140,21 @@ function randomEnemy(x, z, maxR, preferStrong) {
 // ---------- Spielfigur ----------
 const DASH_TIME = 0.26, DASH_CD = 1.6;
 function createPlayer(charDef) {
+  // GPU-Puffer der Figur aus der letzten Runde freigeben (sie ist längst aus der Szene entfernt)
+  if (createPlayer.last) { disposeHero(createPlayer.last); createPlayer.last = null; }
   const model = buildHero(charDef.id);
+  createPlayer.last = model;
   attachHat(model, charDef.id, Profile.hats[charDef.id]);
   W.scene.add(model);
-  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55, 20),
-    new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }));
-  shadow.rotation.x = -Math.PI / 2;
+  if (!createPlayer.shadow) {
+    createPlayer.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55, 20),
+      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }));
+    createPlayer.shadow.rotation.x = -Math.PI / 2;
+  }
+  const shadow = createPlayer.shadow; // einmal für alle Runden
   shadow.visible = !GFX.shadows;
   W.scene.add(shadow);
+  model.traverse((o) => { if (o.isMesh) o.renderOrder = HERO_ORDER; }); // nach dem Leuchtring zeichnen
   const ring = heroMarker();
   model.add(ring); // hängt am Modell: wird mit ihm aus der Szene entfernt
   const y = groundHeight(0, 0);
@@ -157,21 +164,39 @@ function createPlayer(charDef) {
     hp: 100, iframes: 0, dashT: 0, dashCd: 0, dashX: 0, dashZ: 1,
     moving: false, flash: 0, swingT: 0, landK: 0, wet: false, splashT: 0, slowT: 0, slowAmt: 0,
     animT: 0, blinkT: 2, airArm: 0, lean: 0,
+    // Darstellung: Blickrichtung als Winkelfeder (yaw, yawV), Laufrichtung, Neigung, Ziel der Angriffsgeste
+    yaw: 0, yawV: 0, moveYaw: 0, bank: 0, spd: 0, acc: 0, aimYaw: 0, aimT: 0, bowLook: 0, hitN: 0, hitSeen: 0, flipT: 0, lastJumps: 0, realT: 0,
     model, shadow, ring,
   };
 }
 
-// Leuchtring unter dem Helden: wird über allem gezeichnet, damit man ihn auch zwischen
-// vielen Gegnern, hinter Bäumen oder unter der schwebenden Hexe sofort wiederfindet.
-const HERO_RING = { geo: null, edge: null };
+// Leuchtring unter dem Helden: wird über der ganzen Welt gezeichnet, damit man ihn auch zwischen
+// vielen Gegnern, hinter Bäumen oder unter der schwebenden Hexe sofort wiederfindet – aber vor dem
+// Helden selbst, damit er dessen Beine nicht verdeckt. Dazu läuft er in der Liste der undurchsichtigen
+// Teile mit (transparent: false, Mischung von Hand), und der Held kommt mit HERO_ORDER direkt danach.
+const HERO_RING = { geo: null, edge: null, mats: null }, HERO_ORDER = 32;
 function heroMarker() {
-  if (!HERO_RING.geo) { HERO_RING.geo = new THREE.RingGeometry(0.7, 0.95, 40); HERO_RING.edge = new THREE.RingGeometry(0.61, 1.04, 40); }
+  if (!HERO_RING.geo) {
+    HERO_RING.geo = new THREE.RingGeometry(0.75, 0.95, 44); HERO_RING.edge = new THREE.RingGeometry(0.69, 1.01, 44);
+    HERO_RING.geo.rotateX(-Math.PI / 2); HERO_RING.edge.rotateX(-Math.PI / 2);
+    const rm = (color, opacity) => new THREE.MeshBasicMaterial({ color, opacity, depthTest: false, depthWrite: false,
+      blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
+    HERO_RING.mats = [rm(0x1b1530, 0.6), rm(0xffe25a, 0.92)];
+  }
   const g = new THREE.Group();
-  const edge = new THREE.Mesh(HERO_RING.edge, new THREE.MeshBasicMaterial({ color: 0x1b1530, transparent: true, opacity: 0.7, depthTest: false, depthWrite: false }));
-  const ring = new THREE.Mesh(HERO_RING.geo, new THREE.MeshBasicMaterial({ color: 0xffe25a, transparent: true, opacity: 0.95, depthTest: false, depthWrite: false }));
-  edge.renderOrder = 30; ring.renderOrder = 31;
-  for (const m of [edge, ring]) { m.rotation.x = -Math.PI / 2; m.frustumCulled = false; g.add(m); }
+  [HERO_RING.edge, HERO_RING.geo].forEach((geo, i) => {
+    const m = new THREE.Mesh(geo, HERO_RING.mats[i]);
+    m.renderOrder = HERO_ORDER - 2 + i; m.frustumCulled = false; g.add(m);
+  });
   return g;
+}
+// Ring an die Geländeneigung anlegen (er hängt am Modell, das sich um yaw dreht)
+const _ringN = new THREE.Vector3(), _ringUp = new THREE.Vector3(0, 1, 0);
+function tiltRing(ring, x, z, yaw) {
+  const d = 0.7, sx = (groundHeight(x + d, z) - groundHeight(x - d, z)) / (2 * d), sz = (groundHeight(x, z + d) - groundHeight(x, z - d)) / (2 * d);
+  const c = Math.cos(yaw), n = Math.sin(yaw);
+  _ringN.set(-(sx * c - sz * n), 1, -(sx * n + sz * c)).normalize();
+  ring.quaternion.setFromUnitVectors(_ringUp, _ringN);
 }
 
 function updatePlayer(dt) {
@@ -198,6 +223,10 @@ function updatePlayer(dt) {
   const dvx = tx - p.vx, dvz = tz - p.vz, dl = Math.hypot(dvx, dvz), step = accel * dt;
   if (dl <= step) { p.vx = tx; p.vz = tz; } else { p.vx += (dvx / dl) * step; p.vz += (dvz / dl) * step; }
   if (p.moving) p.facing += angleDiff(p.facing, Math.atan2(mx, mz)) * Math.min(1, dt * 15);
+  // Laufrichtung fürs Modell: Eingaberichtung; bei winzigem Ausschlag (Daumen-Zittern) die Bewegungsrichtung
+  if (ml > 0.15) p.moveYaw = Math.atan2(mx, mz);
+  else if (p.vx * p.vx + p.vz * p.vz > 0.16) p.moveYaw = Math.atan2(p.vx, p.vz);
+  if (p.aimT > 0) p.aimT -= dt;
 
   // Sprint: kräftiger Start, sanft auslaufend
   p.dashCd -= dt;
@@ -277,12 +306,111 @@ function renderPlayer(a, dt) {
   const p = G.player, s = G.stats, m = p.model, u = m.userData;
   const x = ilerp(p.px, p.x, a), y = ilerp(p.py, p.y, a), z = ilerp(p.pz, p.z, a);
   m.position.set(x, y, z);
-  m.rotation.y = alerp(p.pfacing, p.facing, a);
   const dashing = p.dashT > 0;
-  const hs = dashing ? s.speed * 2 : Math.hypot(p.vx, p.vz);
-  const run = clamp(hs / s.speed, 0, 1.4);
-  p.animT += dt * (2 + hs * 1.75);
+  const ending = G.state === 'ending' || G.state === 'over';
+  // echte Zeit: Tod und Jubel am Rundenende laufen flüssig weiter, auch wenn die Welt in Zeitlupe steht
+  const now = performance.now(), rdt = p.realT ? clamp((now - p.realT) / 1000, 0, 0.1) : 0;
+  p.realT = now;
+  // Blickrichtung: kritisch gedämpfte Winkelfeder statt Sprung – schnell, aber ohne Ruck und ohne
+  // Überschwingen; exakt gelöst, darum gleich bei 30, 60 oder 120 Bildern pro Sekunde.
+  let target = p.moving ? p.moveYaw : p.facing;
+  if (!p.moving && p.aimT > 0) target = p.aimYaw; // im Stand zum Ziel drehen
+  if (ending && G.victory) target = G.camYaw; // zum Jubeln in die Kamera schauen
+  const ydt = ending ? rdt : dt, om = dashing ? 28 : p.moving ? 22 : 16;
+  const x0 = angleDiff(target, p.yaw), ex = Math.exp(-om * ydt), tmp = (p.yawV + om * x0) * ydt;
+  p.yawV = (p.yawV - om * tmp) * ex;
+  p.yaw = target + (x0 + tmp) * ex;
+  // Tempo und Beschleunigung (geglättet) für Neigung und Laufanimation
+  const hs = Math.hypot(p.vx, p.vz);
+  if (dt > 0) {
+    const sp0 = p.spd;
+    p.spd += ((dashing ? s.speed * 1.6 : hs) - p.spd) * (1 - Math.exp(-dt * 12));
+    p.acc += ((p.spd - sp0) / dt - p.acc) * (1 - Math.exp(-dt * 10));
+    // In Kurven nach innen neigen (proportional zur Drehgeschwindigkeit), beim Anlaufen nach vorn
+    const runK = clamp(p.spd / s.speed, 0, 1);
+    const bankT = p.grounded ? clamp(-p.yawV * 0.028 * runK, -0.28, 0.28) : 0;
+    const leanT = clamp(p.acc * 0.0045, -0.07, 0.11) + (dashing ? 0.1 : 0);
+    p.bank += (bankT - p.bank) * (1 - Math.exp(-dt * 12));
+    p.lean += (leanT - p.lean) * (1 - Math.exp(-dt * 10));
+  }
   const t = G.time;
+  if (u.kay) renderKayHero(p, u.kay, dt, ending, rdt, dashing);
+  else renderToyHero(p, u, dt, hs, dashing);
+  if (u.hat && u.hat.userData.spin) u.hat.userData.spin.rotation.y += dt * (6 + hs * 2);
+  // Treffer: kurz rot aufleuchten und ausklingen; solange der Held danach unverwundbar ist, pulsiert
+  // er sanft hell. (Früher wurde er im Takt ganz ausgeblendet – das sah aus wie Ruckeln.)
+  if (ending) p.flash -= rdt; // am Rundenende rechnet updatePlayer nicht mehr
+  const hitK = clamp(p.flash / 0.15, 0, 1);
+  const invK = ending || !(p.iframes > 0) ? 0 : (0.5 - 0.5 * Math.cos(p.iframes * TAU * 5)) * Math.min(1, p.iframes / 0.12) * (1 - hitK) * 0.15;
+  for (const mt of u.mats) {
+    if (!mt.userData.baseEmissive) mt.userData.baseEmissive = mt.emissive.clone();
+    const E = mt.emissive.copy(mt.userData.baseEmissive);
+    if (p.slowT > 0) E.setRGB(0.06, 0.2, 0.4);
+    E.r += invK + hitK * 0.6; E.g += invK * 0.95 + hitK * 0.04; E.b += invK * 0.85 + hitK * 0.05;
+  }
+  if (p.slowT > 0 && dt > 0 && Math.random() < 0.4) spawnSpark(x + rand(-0.45, 0.45), y + rand(0.2, 1.6), z + rand(-0.45, 0.45), 0, -0.6, 0, 0.5, 0.32, 0xbff4ff, 0);
+  const gh = groundHeight(x, z);
+  if (p.ring) {
+    // Ring bleibt am Boden, auch beim Springen; bei wenig LP pulsiert er rot
+    p.ring.visible = !(ending && !G.victory);
+    p.ring.position.y = gh - y + 0.07;
+    tiltRing(p.ring, x, z, m.rotation.y);
+    const low = p.hp < s.maxHp * 0.3;
+    p.ring.children[1].material.color.setHex(low && Math.sin(t * 9) > 0 ? 0xff5a5a : 0xffe25a);
+  }
+  if (p.shadow.visible) {
+    p.shadow.position.set(x, gh + 0.06, z);
+    p.shadow.scale.setScalar(clamp(1 - (y - gh) / 6, 0.4, 1));
+  }
+}
+
+// KayKit-Figur: Skelett-Animation (models.js, HeroAnim) + Neigen, Stauchen und Salto
+const _heroAnimIn = { speed: 0, grounded: true, vy: 0, dashing: false, dead: false, victory: false };
+function renderKayHero(p, k, dt, ending, rdt, dashing) {
+  const an = k.anim, inp = _heroAnimIn;
+  inp.speed = Math.hypot(p.vx, p.vz); inp.grounded = p.grounded; inp.vy = p.vy; inp.dashing = dashing;
+  inp.dead = ending && !G.victory; inp.victory = ending && G.victory;
+  if (p.hitN !== p.hitSeen) { p.hitSeen = p.hitN; an.hurt(); }
+  if (k.cfg.shoot && !ending) drawBow(p, an);
+  // Oberkörper zum Ziel der letzten Angriffsgeste drehen, die Beine laufen weiter. Mit dem Bogen steht
+  // der Oberkörper schon seitlich, nach rechts bleibt darum weniger Spielraum.
+  an.twistT = p.aimT > 0 && !ending ? clamp(angleDiff(p.yaw, p.aimYaw), k.cfg.shoot ? -0.85 : -1.15, 1.15) : 0;
+  // Am Rundenende echte Zeit (Tod etwas langsamer, damit er in die Zeitlupe passt)
+  an.update(ending ? rdt * (G.victory ? 1 : 0.75) : dt, inp);
+  p.model.rotation.y = p.yaw + an.spinYaw;
+  // Doppelsprung: kleiner Vorwärtssalto um die Körpermitte
+  if (!p.grounded && p.jumpsLeft < p.lastJumps && p.flipT <= 0) p.flipT = 1e-4;
+  p.lastJumps = p.jumpsLeft;
+  if (p.flipT > 0) { p.flipT += dt / 0.48; if (p.flipT >= 1) p.flipT = 0; }
+  k.flip.rotation.x = p.flipT > 0 ? (1 - Math.pow(1 - p.flipT, 3)) * TAU : 0;
+  // Landen: leicht stauchen; Absprung: leicht strecken
+  p.landK *= Math.exp(-dt * 9);
+  let sy = 1 - p.landK * 0.1, sxz = 1 + p.landK * 0.06;
+  if (!p.grounded && p.vy > 3) { sy *= 1.04; sxz *= 0.98; }
+  k.tilt.scale.set(sxz, sy, sxz);
+  k.tilt.rotation.set(p.lean, 0, p.bank);
+}
+
+// Lyra spannt den Bogen schon vor dem Schuss, damit sie die Sehne genau dann loslässt, wenn der Pfeil
+// fliegt (nur Darstellung, der Schuss selbst bleibt in weapons.js).
+function drawBow(p, an) {
+  if (an.drawing()) return;
+  for (const w of G.weapons) {
+    if (w.def.visual !== 'arrow' || !w.st || w.timer <= 0 || w.timer > 0.3) continue;
+    if (G.time < p.bowLook) return;
+    const e = nearestEnemy(p.x, p.z, w.st.range);
+    if (!e) { p.bowLook = G.time + 0.12; return; } // kein Ziel: nicht in jedem Bild neu suchen
+    if (an.draw(w.timer)) { p.aimYaw = Math.atan2(e.x - p.x, e.z - p.z); p.aimT = Math.max(p.aimT, w.timer + 0.3); }
+    return;
+  }
+}
+
+// Formen-Modell (Ersatz ohne KayKit-Figuren): Glieder schwingen von Hand
+function renderToyHero(p, u, dt, hs, dashing) {
+  const s = G.stats, t = G.time;
+  p.model.rotation.y = p.yaw;
+  const run = clamp((dashing ? s.speed * 2 : hs) / s.speed, 0, 1.4);
+  p.animT += dt * (2 + (dashing ? s.speed * 2 : hs) * 1.75);
   const sw = Math.sin(p.animT);
   const legSw = p.grounded ? sw * 0.85 * Math.min(run, 1) : 0;
   u.legL.rotation.x = p.grounded ? legSw : -0.5;
@@ -295,9 +423,9 @@ function renderPlayer(a, dt) {
     const k = p.swingT / 0.2;
     u.armR.rotation.x = -2.6 * Math.sin(k * Math.PI);
   } else u.armR.rotation.x = legSw * 0.8;
-  // Körper: Wippen, Vorlehnen, Landen (Stauchen), Sprung (Strecken), Atmen
-  p.lean += ((dashing ? 0.45 : 0.16 * Math.min(run, 1)) - p.lean) * Math.min(1, dt * 10);
-  u.rig.rotation.x = p.lean;
+  // Körper: Wippen, Vorlehnen, Kurvenlage, Landen (Stauchen), Sprung (Strecken), Atmen
+  u.rig.rotation.x = p.lean + (dashing ? 0.35 : 0.16 * Math.min(run, 1));
+  u.rig.rotation.z = p.bank;
   p.landK *= Math.exp(-dt * 9);
   let sy = 1 - p.landK * 0.28, sxz = 1 + p.landK * 0.18;
   if (!p.grounded && p.vy > 3) { sy *= 1.08; sxz *= 0.95; }
@@ -311,27 +439,24 @@ function renderPlayer(a, dt) {
   if (p.blinkT < 0) p.blinkT = 2.2 + Math.random() * 3;
   for (const e of u.eyes) e.scale.y = blink ? 0.12 : 1;
   if (u.tails) u.tails.rotation.x = 0.4 * Math.min(run, 1) + Math.sin(t * 13) * 0.15;
-  if (u.hat && u.hat.userData.spin) u.hat.userData.spin.rotation.y += dt * (6 + hs * 2);
-  const flick = p.iframes > 0 && p.iframes < 0.55 && Math.floor(p.iframes * 18) % 2 === 0;
-  m.visible = !flick;
-  for (const mt of u.mats) {
-    if (!mt.userData.baseEmissive) mt.userData.baseEmissive = mt.emissive.clone();
-    if (p.flash > 0) mt.emissive.setRGB(0.9, 0.12, 0.12);
-    else if (p.slowT > 0) mt.emissive.setRGB(0.06, 0.2, 0.4);
-    else mt.emissive.copy(mt.userData.baseEmissive);
-  }
-  if (p.slowT > 0 && Math.random() < 0.4) spawnSpark(x + rand(-0.45, 0.45), y + rand(0.2, 1.6), z + rand(-0.45, 0.45), 0, -0.6, 0, 0.5, 0.32, 0xbff4ff, 0);
-  const gh = groundHeight(x, z);
-  if (p.ring) {
-    // Ring bleibt am Boden, auch beim Springen; bei wenig LP pulsiert er rot
-    p.ring.position.y = gh - y + 0.07;
-    const low = p.hp < s.maxHp * 0.3;
-    p.ring.children[1].material.color.setHex(low && Math.sin(G.time * 9) > 0 ? 0xff5a5a : 0xffe25a);
-  }
-  if (p.shadow.visible) {
-    p.shadow.position.set(x, gh + 0.06, z);
-    p.shadow.scale.setScalar(clamp(1 - (y - gh) / 6, 0.4, 1));
-  }
+}
+
+// Angriffsgeste beim Feuern einer Waffe (Aufruf aus weapons.js). aim: Gegner, Winkel oder leer.
+// Gedrosselt in HeroAnim.gesture; der Oberkörper dreht sich kurz zum Ziel.
+const HERO_WEAPON_GESTURE = {
+  swing: 'slash', thrust: 'stab', boomerang: 'throw', rain: 'shoot', chain: 'cast', strike: 'raise', vortex: 'raise',
+  beam: 'cast', lob: 'throw', toss: 'throw', nova: 'chop', whirl: 'spin', smoke: 'throw', root: 'cast', spiral: 'raise',
+};
+function heroAttack(w, aim) {
+  const p = G && G.player, k = p && p.model.userData.kay;
+  if (!k || !w || !w.def) return;
+  const d = w.def;
+  const kind = d.type === 'projectile' ? (d.visual === 'arrow' ? 'shoot' : d.visual === 'fireball' ? 'cast' : 'throw') : HERO_WEAPON_GESTURE[d.type];
+  if (!kind || !k.anim.gesture(kind)) return;
+  let yaw = null;
+  if (typeof aim === 'number') yaw = aim;
+  else if (aim && aim.x !== undefined) yaw = Math.atan2(aim.x - p.x, aim.z - p.z);
+  if (yaw !== null && isFinite(yaw)) { p.aimYaw = yaw; p.aimT = 0.5; }
 }
 
 function hurtPlayer(amount, src) {
@@ -343,7 +468,7 @@ function hurtPlayer(amount, src) {
     return;
   }
   const dmg = amount * (1 - G.stats.armor);
-  p.hp -= dmg; p.iframes = 0.6; p.flash = 0.15;
+  p.hp -= dmg; p.iframes = 0.6; p.flash = 0.15; p.hitN++;
   G.damageTaken += dmg;
   if (src) G.hurtBy[src] = (G.hurtBy[src] || 0) + dmg;
   G.shake = Math.min(1, G.shake + 0.35);
