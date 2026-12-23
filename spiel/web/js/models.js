@@ -1189,23 +1189,66 @@ function limb(a, b, r, color) {
 const RIG_KIND = { leg: 1, arm: 2, wing: 3, ear: 4, tail: 5, spider: 6, lid: 7, wave: 8, head: 9 };
 const enemyRig = (kind, pivot, off = 0) => [RIG_KIND[kind] + off, pivot[0], pivot[1], pivot[2]];
 // Wie mergeParts, dazu je Vertex Drehpunkt und Art des Körperteils (Attribut rigP).
-// Teile ohne rig bleiben starr. Kleine Teile bekommen gröbere Grundformen – Gegner sind oft
-// zu Hunderten im Bild, die Feinheiten sieht man dort nicht.
-const _rigLo = () => new Map([[GEO.ball2, GEO.ball1], [GEO.cone12, GEO.cone], [GEO.cyl12, GEO.cyl], [GEO.rbox, GEO.box]]);
-function mergeRig(parts) {
-  const lo = _rigLo();
-  const geos = parts.map((p) => {
-    let geo = p.geo === GEO.capsule ? GEO.capsuleLo : p.geo;
-    const s = p.scale ? Math.max(...p.scale) : 1;
-    if (s <= 0.3 && lo.has(geo)) geo = lo.get(geo);
-    if (s <= 0.09 && geo === GEO.ball1) geo = GEO.ball;
-    return mergeParts([geo === p.geo ? p : Object.assign({}, p, { geo })]);
+// Teile ohne rig bleiben starr. Gegner sind oft zu Hunderten im Bild und dabei nur 30–60 Pixel
+// groß: Deshalb gibt es zwei Detailstufen mit gröberen Grundformen.
+//   lod 0 (nah):   große Kugeln als Ikosaeder (80 Dreiecke), kleine Teile noch gröber
+//   lod 1 (fern):  alles als sehr grobe, weich schattierte Formen, Winzteile entfallen
+// Gleiche Vertices werden verschmolzen (Index-Geometrie): Der Vertex-Shader läuft dann nur
+// einmal je Ecke statt einmal je Dreiecksecke.
+const ENEMY_PRIM = {};
+function enemyPrim() {
+  if (ENEMY_PRIM.s36) return ENEMY_PRIM;
+  Object.assign(ENEMY_PRIM, {   // Dreiecke je Form in Klammern
+    s36: new THREE.SphereGeometry(0.5, 6, 4),             // (36) weich
+    cap60: new THREE.CapsuleGeometry(0.5, 1, 1, 6),       // (60)
+    cap40: new THREE.CapsuleGeometry(0.5, 1, 1, 4),       // (40)
+    cyl20: new THREE.CylinderGeometry(0.5, 0.5, 1, 5),    // (20)
+    cyl12: new THREE.CylinderGeometry(0.5, 0.5, 1, 3),    // (12)
+    cone12: new THREE.ConeGeometry(0.5, 1, 4),            // (12)
+    rbox48: roundedBox(1, 1, 1, 0.18, 0),                 // (48) statt 192
+    torus100: new THREE.TorusGeometry(0.5, 0.15, 5, 10),  // (100) statt 320
+    torus64: new THREE.TorusGeometry(0.5, 0.15, 4, 8),    // (64)
   });
+  return ENEMY_PRIM;
+}
+// Grundform je Detailstufe. s: größte Skalierung des Teils, r: Dicke (bei Säulen, Kegeln und
+// Kapseln zählt der Querschnitt, nicht die Länge – dünne Beine brauchen kaum Ecken)
+function enemyPrimFor(geo, s, r, lod) {
+  const L = enemyPrim();
+  const round = geo === GEO.ball3 || geo === GEO.ball2 || geo === GEO.ball1 || geo === GEO.sphere;
+  const capsule = geo === GEO.capsule || geo === GEO.capsuleLo, cyl = geo === GEO.cyl12 || geo === GEO.cyl, cone = geo === GEO.cone12 || geo === GEO.cone;
+  if (lod === 0) {
+    if (round) return s > 1.4 ? GEO.ball2 : s > 0.4 ? GEO.ball1 : L.s36;
+    if (capsule) return r <= 0.12 ? L.cap40 : L.cap60;
+    if (cyl) return r <= 0.12 ? L.cyl12 : r <= 0.3 ? L.cyl20 : GEO.cyl;
+    if (cone) return r <= 0.12 ? L.cone12 : r <= 0.3 ? GEO.cone : GEO.cone12;
+    if (geo === GEO.rbox) return s <= 0.35 ? GEO.box : L.rbox48;
+    if (geo === GEO.torus) return L.torus100;
+    return geo;
+  }
+  if (round) return s <= 0.26 ? GEO.ball : L.s36;
+  if (capsule) return L.cap40;
+  if (cyl) return r <= 0.2 ? L.cyl12 : L.cyl20;
+  if (cone) return L.cone12;
+  if (geo === GEO.rbox) return GEO.box;
+  if (geo === GEO.torus) return L.torus64;
+  return geo;
+}
+function mergeRig(parts, lod = 0) {
+  const geos = [], used = [];
+  for (const p of parts) {
+    const sc = p.scale || [1, 1, 1], s = Math.max(sc[0], sc[1], sc[2]), r = Math.max(sc[0], sc[2]);
+    // fern: Winzteile (Lichtpunkte, kleine Nieten) weglassen
+    if (lod === 1 && s <= 0.07 && !p.keep) continue;
+    const geo = enemyPrimFor(p.geo, s, r, lod);
+    geos.push(mergeParts([geo === p.geo ? p : Object.assign({}, p, { geo })]));
+    used.push(p);
+  }
   let n = 0;
   for (const g of geos) n += g.attributes.position.count;
   const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3), rp = new Float32Array(n * 4);
   let o = 0;
-  parts.forEach((p, i) => {
+  used.forEach((p, i) => {
     const g = geos[i], c = g.attributes.position.count, r = p.rig;
     pos.set(g.attributes.position.array, o * 3);
     nor.set(g.attributes.normal.array, o * 3);
@@ -1214,17 +1257,34 @@ function mergeRig(parts) {
     o += c;
     g.dispose();
   });
+  // Verschmelzen: gleiche Position, Normale, Farbe und Gelenk = eine Ecke
+  const map = new Map(), idx = new Uint32Array(n), keep = [];
+  const q = (x) => Math.round(x * 1e4);
+  for (let i = 0; i < n; i++) {
+    const k = q(pos[i * 3]) + ',' + q(pos[i * 3 + 1]) + ',' + q(pos[i * 3 + 2]) + '|' + Math.round(nor[i * 3] * 500) + ',' + Math.round(nor[i * 3 + 1] * 500) + ',' + Math.round(nor[i * 3 + 2] * 500) +
+      '|' + q(col[i * 3]) + ',' + q(col[i * 3 + 1]) + ',' + q(col[i * 3 + 2]) + '|' + rp[i * 4 + 3] + ',' + rp[i * 4] + ',' + rp[i * 4 + 1] + ',' + rp[i * 4 + 2];
+    let j = map.get(k);
+    if (j === undefined) { j = keep.length; map.set(k, j); keep.push(i); }
+    idx[i] = j;
+  }
+  const m = keep.length, P2 = new Float32Array(m * 3), N2 = new Float32Array(m * 3), C2 = new Float32Array(m * 3), R2 = new Float32Array(m * 4);
+  keep.forEach((i, j) => {
+    P2.set(pos.subarray(i * 3, i * 3 + 3), j * 3); N2.set(nor.subarray(i * 3, i * 3 + 3), j * 3);
+    C2.set(col.subarray(i * 3, i * 3 + 3), j * 3); R2.set(rp.subarray(i * 4, i * 4 + 4), j * 4);
+  });
   const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  out.setAttribute('rigP', new THREE.BufferAttribute(rp, 4));
+  out.setAttribute('position', new THREE.BufferAttribute(P2, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(N2, 3));
+  out.setAttribute('color', new THREE.BufferAttribute(C2, 3));
+  out.setAttribute('rigP', new THREE.BufferAttribute(R2, 4));
+  out.setIndex(new THREE.BufferAttribute(m < 65536 ? new Uint16Array(idx) : idx, 1));
   out.computeBoundingSphere();
   return out;
 }
-function enemyGeometry(type) {
+// lod: Detailstufe (siehe mergeRig)
+function enemyGeometry(type, lod = 0) {
   const W_ = 0xffffff, P = 0x15151f;
-  const mp = mergeRig;
+  const mp = (parts) => mergeRig(parts, lod);
   // tag: alle Teile einer Liste bekommen dieselbe Bewegung (z. B. Kopf samt Augen)
   const tag = (r, list) => list.map((q) => Object.assign({ rig: r }, q));
   const eyesAt = (y, z, sp, s) => [

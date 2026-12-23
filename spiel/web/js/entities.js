@@ -552,6 +552,19 @@ const ENEMY_GAIT = {
   shieldBearer: [1.5, 0.06, 0.05], darkKnight: [1.6, 0.06, 0.05], spider: [1.0, 0.04, 0.05], kobold: [0.9, 0.1, 0.1],
   hedgehog: [0.8, 0.05, 0.08], troll: [2.4, 0.12, 0.06], mimic: [1.6, 0, 0], bat: [0, 0, 0], wisp: [0, 0, 0], ghost: [0, 0, 0],
 };
+// Detailstufen nach Abstand zur Kamera (Vielfache des Kameraabstands, damit es im Hoch- und
+// Querformat und beim Boss gleich aussieht): Bis Kameraabstand × Faktor der Grafikstufe zeigt ein
+// Gegner sein volles Modell mit Umriss, dahinter ein einfaches ohne. Der Wechsel hat `band` Meter
+// Spielraum, damit nichts hin und her springt, und der Umriss wird davor über `fade` Meter dünner –
+// beim Wechsel ist er schon weg. Skelett-Figuren: Dreiecke beider Stufen (im Hintergrund vereinfacht).
+// Bei sehr vielen Gegnern hält ein Dreiecks-Budget je Grafikstufe die Last in Grenzen: Wird es
+// überschritten, rückt die Schwelle langsam näher (die Hintersten werden zuerst einfacher).
+// Die einfache Stufe eines Typs kostet einen eigenen Draw-Call: Sie kommt erst zum Zug, wenn sie
+// mindestens `batch` Dreiecke spart (darunter zeichnen die paar Fernen mit dem vollen Modell).
+const ENEMY_LOD = {
+  low: 1.8, mid: 1.8, high: 2.0, band: 0.6, fade: 3, skinNear: 900, skinFar: 550, batch: 2500,
+  budget: { low: 185000, mid: 330000, high: 560000 },
+};
 // Punkt im Gegner-Modell (lokal ox/oy/oz) in Weltkoordinaten
 const _wp = { x: 0, y: 0, z: 0 };
 function enemyPoint(x, y, z, rot, s, ox, oy, oz) {
@@ -579,11 +592,15 @@ function newEnemy() {
     // nur Darstellung (siehe animate/render)
     vrot: 0, pvrot: 0, gait: 0,
     castAt: -9, atkAt: -9, blockAt: -9, hitSeen: -9, castSeen: -9, atkSeen: -9, hitAnimAt: -9,
-    vrotV: 0, mv: 0, gaitR: 0, aT: 0, aR: 1, oK: 0, oT: 0, oR: 1, oW: 0, oOut: false,
+    vrotV: 0, mv: 0, gaitR: 0, aT: 0, aR: 1, oK: 0, oT: 0, oR: 1, oW: 0, oOut: false, lod: 1, vis: 0, ol: 0,
   };
 }
 const Enemies = {
   inst: {}, shadows: null, pool: [], queue: [],
+  lodK: 1,     // Faktor auf die Detail-Schwellen (Dreiecks-Budget, siehe ENEMY_LOD)
+  primed: '',  // Schatten-Programme vorbereitet für: 'r' Formen, 's' Skelette (siehe CrowdMesh.prime)
+  far: {},     // Typ -> einfache Fassung für entfernte Gegner (ohne Umriss)
+  view: null,  // Sichtkegel der Kamera (Hilfsobjekte, einmal angelegt)
   skins: {},   // Typ -> gebackene Skelett-Figur (siehe applySkins)
   init() {
     // Formen-Modelle mit Teile-Animation (Beine, Flügel, Ohren …) im Vertex-Shader
@@ -596,9 +613,14 @@ const Enemies = {
         : mat({ vertexColors: true, rim: 0.3, rough, transparent: ghost, opacity: ghost ? 0.8 : 1 });
       Crowd.rigMaterial(m);
       const solid = !ghost && !wisp;
-      this.inst[id] = new CrowdMesh(enemyGeometry(id), m, CONFIG.MAX_ENEMIES + 60,
+      this.inst[id] = new CrowdMesh(enemyGeometry(id, 0), m, CONFIG.MAX_ENEMIES + 60,
         { shadow: solid && hi, depth: Crowd.rigDepthMaterial(), outline: solid && outline });
+      // fern: gleiches Material (kein neues Shader-Programm), weniger Ecken, kein Umriss
+      this.far[id] = new CrowdMesh(enemyGeometry(id, 1), m, CONFIG.MAX_ENEMIES + 60,
+        { shadow: solid && hi, depth: Crowd.rigDepthMaterial() });
+      if (id !== 'slime' && !ENEMY_SKINS[id] && this.inst[id].mesh.castShadow && !this.primed.includes('r')) { this.inst[id].prime(); this.primed += 'r'; }
     }
+    this.view = { fru: new THREE.Frustum(), pv: new THREE.Matrix4(), sph: new THREE.Sphere() };
     this.shadows = new Instancer(new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }), CONFIG.MAX_ENEMIES + 80);
     // Skelett-Figuren: was schon geladen ist, sofort backen; Fehlendes (Waffen, ggf. Modelle)
@@ -637,9 +659,21 @@ const Enemies = {
         skin: true, shadow: hi, depth: hi ? Crowd.depthMaterial(T) : null,
         outline: GFX.outline ? Crowd.outlineMaterial('skin', 0.035, T.tex) : null,
       });
-      const old = this.inst[id];
+      const old = this.inst[id], oldFar = this.far[id];
       this.inst[id] = cm;
+      if (cm.mesh.castShadow && !this.primed.includes('s')) { cm.prime(); this.primed += 's'; }
       if (old) old.dispose();
+      // bis die vereinfachten Fassungen fertig sind, zeigen alle das volle Modell
+      this.far[id] = null;
+      if (oldFar) oldFar.dispose();
+      const useLod = (L) => {
+        if (this.inst[id] !== cm) return;
+        cm.setGeometry(L[0]);
+        this.far[id] = new CrowdMesh(L[1], cm.mesh.material, CONFIG.MAX_ENEMIES + 60,
+          { skin: true, shadow: cm.mesh.castShadow, depth: cm.mesh.customDepthMaterial });
+      };
+      if (T.lod) useLod(T.lod);
+      else Crowd.lods(T, [ENEMY_LOD.skinNear, ENEMY_LOD.skinFar], (L) => { T.lod = L; useLod(L); });
       this.skins[id] = {
         T, cfg, run, idle, one, scale: (ENEMIES[id].h / T.height) * (cfg.size || 1),
         speed: Math.max(0.05, run.stride / run.dur), tip: cfg.tip && T.tips[cfg.tip],
@@ -682,7 +716,7 @@ const Enemies = {
     e.rootT = 0; e.confT = 0; e.confA = 0;
     // nur Darstellung (siehe animate/render)
     e.castAt = -9; e.atkAt = -9; e.blockAt = -9; e.hitSeen = -9; e.castSeen = -9; e.atkSeen = -9; e.hitAnimAt = -9;
-    e.vrotV = 0; e.mv = 0; e.gaitR = 0; e.aT = 0; e.aR = 1; e.oK = 0; e.oT = 0; e.oR = 1; e.oW = 0; e.oOut = false;
+    e.vrotV = 0; e.mv = 0; e.gaitR = 0; e.aT = 0; e.aR = 1; e.oK = 0; e.oT = 0; e.oR = 1; e.oW = 0; e.oOut = false; e.lod = 1; e.vis = 0; e.ol = 0;
     e.hitT.fill(0);
     // gleich in Richtung Held schauen, statt sich nach dem Auftauchen erst umzudrehen
     e.rot = e.prot = e.vrot = e.pvrot = Math.atan2(G.player.x - x, G.player.z - z);
@@ -1048,141 +1082,192 @@ const Enemies = {
   render(a) {
     const t = G.time, da = a * SIM_DT, fr = Crowd.fr;
     for (const k in this.inst) this.inst[k].begin();
-    const sh = this.shadows, blob = Settings.quality !== 'high';
+    for (const k in this.far) { const f = this.far[k]; if (f) f.begin(); }
+    const q = Settings.quality, sh = this.shadows, blob = q !== 'high';
     sh.begin();
+    // Nur zeichnen, was im Bild ist: Kamera des letzten Bildes (sie wird erst danach nachgeführt),
+    // darum mit Rand; auf Hoch größer, weil Gegner knapp außerhalb noch Schatten ins Bild werfen.
+    const V = this.view, cam = W.camera, cp = cam.position, sp = V.sph;
+    V.pv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    V.fru.setFromProjectionMatrix(V.pv);
+    const margin = q === 'high' ? 3 : 1.2;
+    // Detailstufe nach Abstand zur Kamera (siehe ENEMY_LOD)
+    const nearD = (G.camDist || 11) * this.lodK * (ENEMY_LOD[q] || 1.4), band = ENEMY_LOD.band;
+    const in2 = (nearD - band) * (nearD - band), out2 = (nearD + band) * (nearD + band);
+    const ol = GFX.outline, olEnd = nearD - band, fade = ENEMY_LOD.fade;
+    const shadowX = q === 'high' && GFX.shadows ? 1 : 0;
+    let cost = 0;
+    for (const k in this.far) { const f = this.far[k]; if (f) f.want = 0; }
+    // Vorlauf: sichtbar? Detailstufe, Umriss-Stärke. Gegner mit Umriss kommen zuerst in die
+    // Instancer; der Umriss zeichnet dann nur diesen vorderen Teil (keine leeren Umrisse).
     for (const e of G.enemies) {
-      const inst = this.inst[e.type], S = this.skins[e.type];
-      const x = ilerp(e.px, e.x, a), z = ilerp(e.pz, e.z, a);
-      let y = ilerp(e.py, e.y, a);
-      let sx = e.scale, sy = e.scale, sz = e.scale, tilt = 0, roll = 0, act = 0;
-      const mv = Math.min(1, e.mv), ty = e.type, rot = alerp(e.pvrot, e.vrot, a);
-      const ph = e.gait + e.gaitR * da;
-      let r = 1, g = 1, b = 1;
-      // Ausholen (Nahkampf) bzw. Zaubern/Schießen: 0 -> 1 -> 0
-      const au = (t - Math.max(e.atkAt, e.castAt)) / 0.45;
-      if (au >= 0 && au < 1) act = Math.sin(au * Math.PI);
-      // in Kurven leicht hineinlegen
-      roll = clamp(-e.vrotV * 0.03, -0.2, 0.2) * (e.def.fly ? 1.6 : 1);
-      if (S) {
-        // Skelett: Gang und Gesten kommen aus den gebackenen Clips, hier nur ein leichtes Wiegen
-        tilt = 0.05 * mv;
-      } else if (ty === 'mimic') {
-        if (e.awake) {
-          // Hüpft und schnappt: der Deckel geht beim Sprung auf und beim Landen zu
-          const hp = Math.abs(Math.sin(t * 9 + e.phase));
-          y += hp * 0.4; sy *= 0.9 + hp * 0.2; tilt = -0.12 + hp * 0.1;
-          act = 0.15 + hp * 0.85;
-        } else { sy *= 0.97; act = 0.05 + Math.sin(t * 1.6 + e.phase) * 0.05; }
-      } else if (ty === 'slime' || ty === 'bigSlime' || ty === 'lavaSlime') {
-        const big = ty !== 'slime';
-        if (ty === 'lavaSlime' && !e.dying) FX.glow.add(x, y + 1.1 * e.scale, z, 2.6 * e.scale, 1, 0.5, 0.15, 0.45);
-        // Hüpfen: im Sprung gestreckt, bei der Landung platt; im Stand nur wabbeln
-        const s1 = Math.sin(ph), k = Math.min(1, e.mv * 1.4);
-        y += Math.max(0, s1) * (big ? 0.42 : 0.34) * k * e.scale;
-        const wob = Math.sin(t * (big ? 6 : 9) + e.phase);
-        const st = s1 * 0.17 * k + wob * 0.12 * (1 - k);
-        sy *= 1 + st; sx *= 1 - st * 0.55; sz *= 1 - st * 0.55;
-        tilt = Math.cos(ph) * 0.14 * k;
-      } else if (ty === 'bat') {
-        // Flügelschlag hebt den Körper; leicht nach vorn geneigt
-        y += Math.sin(ph + 0.9) * 0.12;
-        tilt = 0.12 + 0.14 * mv;
-      } else if (ty === 'ghost') {
-        y += Math.sin(t * 2 + e.phase) * 0.2;
-        tilt = 0.1 + 0.14 * mv; roll += Math.sin(t * 1.3 + e.phase) * 0.07;
-        act = Math.max(act, 0.25 + Math.sin(t * 2 + e.phase) * 0.12);
-      } else if (ty === 'wisp') {
-        y += Math.sin(t * 5 + e.phase) * 0.15;
-        roll += Math.sin(t * 3.2 + e.phase) * 0.4; tilt = 0.15;
-        if (!e.dying) FX.glow.add(x, y + 0.32, z, 1.7, 0.45, 0.95, 1, 0.5);
-      } else {
-        const gt = ENEMY_GAIT[ty], s2 = Math.sin(ph);
-        // Körper am höchsten, wenn das Standbein senkrecht steht; dazu Watscheln
-        y += Math.abs(Math.cos(ph)) * gt[1] * mv * e.scale;
-        roll += s2 * gt[2] * mv;
-        tilt = 0.07 * mv;
-        if (e.mode === 2) { tilt = 0.28; act = 0.6; }
-        if (e.mode === 1) {
-          roll = Math.sin(t * 34) * 0.07; tilt = -0.12; act = 0.7 + Math.sin(t * 30) * 0.2;
-          const pu = 0.5 + 0.5 * Math.sin(t * 22);
-          r = 1.3 + pu * 0.6; g = b = 0.75;
-        }
-        if (ty === 'spider' && e.mode === 3) tilt = e.modeT / e.def.pounce.time < 0.5 ? -0.45 : 0.35;
-        if (ty === 'hedgehog') { const pf = 1 + act * 0.16; sx *= pf; sy *= pf; sz *= pf; }
-        if (ty === 'bomber' && !e.dying) {
-          const wp = enemyPoint(x, y, z, rot, e.scale, 0, 1.52, 0.05);
-          if (e.fuseT > 0) {
-            const k = 1 - e.fuseT / e.def.fuse.time, s3 = 1 + k * 0.35 + Math.sin(t * 40) * 0.04 * k;
-            sx *= s3; sy *= s3; sz *= s3; act = k;
-            if (Math.sin(t * (14 + k * 34)) > 0) { r = 2.3; g = b = 1.1; }
-            FX.glow.add(wp.x, wp.y, wp.z, 0.9 + Math.random() * 0.5, 1, 0.6, 0.2, 0.95);
-          } else FX.glow.add(wp.x, wp.y, wp.z, 0.45 + Math.random() * 0.2, 1, 0.7, 0.3, 0.7);
-        } else if (ty === 'frost' && !e.dying) {
-          const wp = enemyPoint(x, y, z, rot, e.scale, 0.44, 0.98, 0.46);
-          FX.glow.add(wp.x, wp.y, wp.z, 1.0 + act * 0.8, 0.55, 0.9, 1, 0.45);
-        } else if (ty === 'shaman' && !e.dying) {
-          const wp = enemyPoint(x, y, z, rot, e.scale, 0.46, 1.74, 0.22);
-          FX.glow.add(wp.x, wp.y, wp.z, 1.3 + Math.exp(-(t - e.castAt) * 4) * 2, 0.45, 1, 0.5, 0.55);
-        }
+      const x = ilerp(e.px, e.x, a), z = ilerp(e.pz, e.z, a), y = ilerp(e.py, e.y, a);
+      sp.center.set(x, y + e.h * 0.5, z); sp.radius = e.h * 0.75 + e.r + margin;
+      if (!V.fru.intersectsSphere(sp)) { e.vis = 0; continue; }
+      const dx = x - cp.x, dy = y - cp.y, dz = z - cp.z, d2 = dx * dx + dy * dy + dz * dz;
+      if (e.lod) { if (d2 < in2) e.lod = 0; } else if (d2 > out2) e.lod = 1;
+      const F = e.lod ? this.far[e.type] : null;
+      if (F) F.want++;
+      e.ol = ol && !e.lod ? clamp((olEnd - Math.sqrt(d2)) / fade, 0, 1) : 0;
+      e.vis = e.ol > 0 ? 1 : 2;
+    }
+    // ferne Stufe je Typ nur, wenn sie genug spart (mit Spielraum, damit sie nicht flackert)
+    for (const k in this.far) {
+      const f = this.far[k];
+      if (!f) continue;
+      const gain = f.want * (this.inst[k].tri - f.tri) * (1 + shadowX);
+      f.use = gain >= (f.use ? ENEMY_LOD.batch * 0.6 : ENEMY_LOD.batch);
+    }
+    for (let pass = 1; pass <= 2; pass++) {
+      if (pass === 2) {
+        for (const k in this.inst) this.inst[k].cut();
+        for (const k in this.far) { const f = this.far[k]; if (f) f.cut(); }
       }
-      if (e.confT > 0 && !e.dying) {
-        const ca = t * 6 + e.phase;
-        FX.glow.add(x + Math.sin(ca) * 0.4, y + e.h + 0.25, z + Math.cos(ca) * 0.4, 0.4, 1, 0.9, 0.4, 0.9);
-        FX.glow.add(x - Math.sin(ca) * 0.4, y + e.h + 0.25, z - Math.cos(ca) * 0.4, 0.4, 1, 0.9, 0.4, 0.9);
-      }
-      // Treffer: kurz zusammenquetschen; Landung: abfedern; Schuss: Rückstoß
-      const hk = Math.exp(-(t - e.hitAt) * 14), lk = Math.exp(-(t - e.landAt) * 10), ck = Math.exp(-(t - e.castAt) * 12);
-      const q = (hk * 0.22 + lk * 0.3 + ck * 0.1) * (S ? 0.35 : 1);
-      sy *= 1 - q; sx *= 1 + q * 0.6; sz *= 1 + q * 0.6;
-      // Auftauchen: aus dem Boden ploppen (Skelette graben sich per Animation heraus)
-      if (e.spawnT > 0 && !S) {
-        const k = 1 - e.spawnT / 0.5, u = k - 1, s = Math.max(0, 1 + 2.7 * u * u * u + 1.7 * u * u);
-        y -= (1 - Math.min(1, k * 1.5)) * e.h * 0.6; sx *= s; sy *= s; sz *= s;
-      }
-      if (e.ay > 0 && !e.dying) tilt = S ? e.spin * 0.5 : e.spin;
-      let fl = e.flash > 0 ? 1 : 0;
-      if (e.dying) {
-        // erst fliegen (Skelette fallen dabei auseinander), am Ende zusammenschrumpfen
-        const k = Math.min(1, Math.max(0, e.dyingT / DYING_TIME) * 2.6);
-        tilt = S ? e.spin * 0.22 : e.spin; sx *= k; sy *= k; sz *= k;
-        if (DYING_TIME - e.dyingT < 0.09) fl = 1;
-        if (!S) { const st = clamp(e.vy * 0.018, -0.14, 0.14); sy *= 1 + st; sx *= 1 - st * 0.5; sz *= 1 - st * 0.5; }
-      }
-      if (fl) { r = g = b = S ? 1.08 : 1.5; } else if (e.elite) { r *= 1.5; g *= 1.2; b *= 0.45; }
-      if (S) {
-        const k = S.scale;
-        if (!inst.add(x, y, z, tilt, rot, roll, sx * k, sy * k, sz * k, r, g, b)) continue;
-        Crowd.frame(S.run, e.aT + e.aR * da, true);
-        let a0 = fr[0], a1 = fr[1], af = fr[2], w = 0, b0 = 0, b1 = 0, bf = 0;
-        if (e.oK) {
-          Crowd.frame(S.one[e.oK], e.oT + e.oR * da, e.oK === EA_CHEER);
-          w = e.oW;
+      for (const e of G.enemies) {
+        if (e.vis !== pass) continue;
+        const x = ilerp(e.px, e.x, a), z = ilerp(e.pz, e.z, a);
+        let y = ilerp(e.py, e.y, a);
+        // wenige Ferne lohnen keinen eigenen Draw-Call: dann mit dem vollen Modell
+        const F = e.lod ? this.far[e.type] : null, far = F && F.use ? F : null;
+        const inst = far || this.inst[e.type], S = this.skins[e.type];
+        cost += inst.tri * (1 + shadowX + (pass === 1 && inst.outline ? 1 : 0));
+        let sx = e.scale, sy = e.scale, sz = e.scale, tilt = 0, roll = 0, act = 0;
+        const mv = Math.min(1, e.mv), ty = e.type, rot = alerp(e.pvrot, e.vrot, a);
+        const ph = e.gait + e.gaitR * da;
+        let r = 1, g = 1, b = 1;
+        // Ausholen (Nahkampf) bzw. Zaubern/Schießen: 0 -> 1 -> 0
+        const au = (t - Math.max(e.atkAt, e.castAt)) / 0.45;
+        if (au >= 0 && au < 1) act = Math.sin(au * Math.PI);
+        // in Kurven leicht hineinlegen
+        roll = clamp(-e.vrotV * 0.03, -0.2, 0.2) * (e.def.fly ? 1.6 : 1);
+        if (S) {
+          // Skelett: Gang und Gesten kommen aus den gebackenen Clips, hier nur ein leichtes Wiegen
+          tilt = 0.05 * mv;
+        } else if (ty === 'mimic') {
+          if (e.awake) {
+            // Hüpft und schnappt: der Deckel geht beim Sprung auf und beim Landen zu
+            const hp = Math.abs(Math.sin(t * 9 + e.phase));
+            y += hp * 0.4; sy *= 0.9 + hp * 0.2; tilt = -0.12 + hp * 0.1;
+            act = 0.15 + hp * 0.85;
+          } else { sy *= 0.97; act = 0.05 + Math.sin(t * 1.6 + e.phase) * 0.05; }
+        } else if (ty === 'slime' || ty === 'bigSlime' || ty === 'lavaSlime') {
+          const big = ty !== 'slime';
+          if (ty === 'lavaSlime' && !e.dying) FX.glow.add(x, y + 1.1 * e.scale, z, 2.6 * e.scale, 1, 0.5, 0.15, 0.45);
+          // Hüpfen: im Sprung gestreckt, bei der Landung platt; im Stand nur wabbeln
+          const s1 = Math.sin(ph), k = Math.min(1, e.mv * 1.4);
+          y += Math.max(0, s1) * (big ? 0.42 : 0.34) * k * e.scale;
+          const wob = Math.sin(t * (big ? 6 : 9) + e.phase);
+          const st = s1 * 0.17 * k + wob * 0.12 * (1 - k);
+          sy *= 1 + st; sx *= 1 - st * 0.55; sz *= 1 - st * 0.55;
+          tilt = Math.cos(ph) * 0.14 * k;
+        } else if (ty === 'bat') {
+          // Flügelschlag hebt den Körper; leicht nach vorn geneigt
+          y += Math.sin(ph + 0.9) * 0.12;
+          tilt = 0.12 + 0.14 * mv;
+        } else if (ty === 'ghost') {
+          y += Math.sin(t * 2 + e.phase) * 0.2;
+          tilt = 0.1 + 0.14 * mv; roll += Math.sin(t * 1.3 + e.phase) * 0.07;
+          act = Math.max(act, 0.25 + Math.sin(t * 2 + e.phase) * 0.12);
+        } else if (ty === 'wisp') {
+          y += Math.sin(t * 5 + e.phase) * 0.15;
+          roll += Math.sin(t * 3.2 + e.phase) * 0.4; tilt = 0.15;
+          if (!e.dying) FX.glow.add(x, y + 0.32, z, 1.7, 0.45, 0.95, 1, 0.5);
         } else {
-          // im Stand: in die Ruhe-Animation überblenden
-          w = 1 - Math.min(1, mv * 1.8);
-          if (w > 0.01) Crowd.frame(S.idle, t * 0.9 + e.phase, true);
+          const gt = ENEMY_GAIT[ty], s2 = Math.sin(ph);
+          // Körper am höchsten, wenn das Standbein senkrecht steht; dazu Watscheln
+          y += Math.abs(Math.cos(ph)) * gt[1] * mv * e.scale;
+          roll += s2 * gt[2] * mv;
+          tilt = 0.07 * mv;
+          if (e.mode === 2) { tilt = 0.28; act = 0.6; }
+          if (e.mode === 1) {
+            roll = Math.sin(t * 34) * 0.07; tilt = -0.12; act = 0.7 + Math.sin(t * 30) * 0.2;
+            const pu = 0.5 + 0.5 * Math.sin(t * 22);
+            r = 1.3 + pu * 0.6; g = b = 0.75;
+          }
+          if (ty === 'spider' && e.mode === 3) tilt = e.modeT / e.def.pounce.time < 0.5 ? -0.45 : 0.35;
+          if (ty === 'hedgehog') { const pf = 1 + act * 0.16; sx *= pf; sy *= pf; sz *= pf; }
+          if (ty === 'bomber' && !e.dying) {
+            const wp = enemyPoint(x, y, z, rot, e.scale, 0, 1.52, 0.05);
+            if (e.fuseT > 0) {
+              const k = 1 - e.fuseT / e.def.fuse.time, s3 = 1 + k * 0.35 + Math.sin(t * 40) * 0.04 * k;
+              sx *= s3; sy *= s3; sz *= s3; act = k;
+              if (Math.sin(t * (14 + k * 34)) > 0) { r = 2.3; g = b = 1.1; }
+              FX.glow.add(wp.x, wp.y, wp.z, 0.9 + Math.random() * 0.5, 1, 0.6, 0.2, 0.95);
+            } else FX.glow.add(wp.x, wp.y, wp.z, 0.45 + Math.random() * 0.2, 1, 0.7, 0.3, 0.7);
+          } else if (ty === 'frost' && !e.dying) {
+            const wp = enemyPoint(x, y, z, rot, e.scale, 0.44, 0.98, 0.46);
+            FX.glow.add(wp.x, wp.y, wp.z, 1.0 + act * 0.8, 0.55, 0.9, 1, 0.45);
+          } else if (ty === 'shaman' && !e.dying) {
+            const wp = enemyPoint(x, y, z, rot, e.scale, 0.46, 1.74, 0.22);
+            FX.glow.add(wp.x, wp.y, wp.z, 1.3 + Math.exp(-(t - e.castAt) * 4) * 2, 0.45, 1, 0.5, 0.55);
+          }
         }
-        if (w > 0.01) { b0 = fr[0]; b1 = fr[1]; bf = fr[2]; }
-        if (w > 0.99) { a0 = b0; a1 = b1; af = bf; w = 0; }
-        inst.anim(a0, a1, af, w, b0, b1, bf, fl);
-        // Leuchtende Stabspitze (Frostwicht): folgt der Hand
-        if (S.tip && !e.dying) {
-          const useB = w > 0.5, hp = Crowd.handPoint(S.T, useB ? b0 : a0, useB ? b1 : a1, useB ? bf : af, S.tip);
-          const wp = enemyPoint(x, y, z, rot, k * e.scale, hp[0], hp[1], hp[2]);
-          FX.glow.add(wp.x, wp.y, wp.z, 0.9 + act * 0.9, 0.55, 0.9, 1, 0.5);
+        if (e.confT > 0 && !e.dying) {
+          const ca = t * 6 + e.phase;
+          FX.glow.add(x + Math.sin(ca) * 0.4, y + e.h + 0.25, z + Math.cos(ca) * 0.4, 0.4, 1, 0.9, 0.4, 0.9);
+          FX.glow.add(x - Math.sin(ca) * 0.4, y + e.h + 0.25, z - Math.cos(ca) * 0.4, 0.4, 1, 0.9, 0.4, 0.9);
         }
-      } else {
-        if (!inst.add(x, y, z, tilt, rot, roll, sx, sy, sz, r, g, b)) continue;
-        inst.pose(ph, mv, act, fl);
+        // Treffer: kurz zusammenquetschen; Landung: abfedern; Schuss: Rückstoß
+        const hk = Math.exp(-(t - e.hitAt) * 14), lk = Math.exp(-(t - e.landAt) * 10), ck = Math.exp(-(t - e.castAt) * 12);
+        const q = (hk * 0.22 + lk * 0.3 + ck * 0.1) * (S ? 0.35 : 1);
+        sy *= 1 - q; sx *= 1 + q * 0.6; sz *= 1 + q * 0.6;
+        // Auftauchen: aus dem Boden ploppen (Skelette graben sich per Animation heraus)
+        if (e.spawnT > 0 && !S) {
+          const k = 1 - e.spawnT / 0.5, u = k - 1, s = Math.max(0, 1 + 2.7 * u * u * u + 1.7 * u * u);
+          y -= (1 - Math.min(1, k * 1.5)) * e.h * 0.6; sx *= s; sy *= s; sz *= s;
+        }
+        if (e.ay > 0 && !e.dying) tilt = S ? e.spin * 0.5 : e.spin;
+        let fl = e.flash > 0 ? 1 : 0;
+        if (e.dying) {
+          // erst fliegen (Skelette fallen dabei auseinander), am Ende zusammenschrumpfen
+          const k = Math.min(1, Math.max(0, e.dyingT / DYING_TIME) * 2.6);
+          tilt = S ? e.spin * 0.22 : e.spin; sx *= k; sy *= k; sz *= k;
+          if (DYING_TIME - e.dyingT < 0.09) fl = 1;
+          if (!S) { const st = clamp(e.vy * 0.018, -0.14, 0.14); sy *= 1 + st; sx *= 1 - st * 0.5; sz *= 1 - st * 0.5; }
+        }
+        if (fl) { r = g = b = S ? 1.08 : 1.5; } else if (e.elite) { r *= 1.5; g *= 1.2; b *= 0.45; }
+        if (S) {
+          const k = S.scale;
+          if (!inst.add(x, y, z, tilt, rot, roll, sx * k, sy * k, sz * k, r, g, b)) continue;
+          inst.fade(e.ol);
+          Crowd.frame(S.run, e.aT + e.aR * da, true);
+          let a0 = fr[0], a1 = fr[1], af = fr[2], w = 0, b0 = 0, b1 = 0, bf = 0;
+          if (e.oK) {
+            Crowd.frame(S.one[e.oK], e.oT + e.oR * da, e.oK === EA_CHEER);
+            w = e.oW;
+          } else {
+            // im Stand: in die Ruhe-Animation überblenden
+            w = 1 - Math.min(1, mv * 1.8);
+            if (w > 0.01) Crowd.frame(S.idle, t * 0.9 + e.phase, true);
+          }
+          if (w > 0.01) { b0 = fr[0]; b1 = fr[1]; bf = fr[2]; }
+          if (w > 0.99) { a0 = b0; a1 = b1; af = bf; w = 0; }
+          inst.anim(a0, a1, af, w, b0, b1, bf, fl);
+          // Leuchtende Stabspitze (Frostwicht): folgt der Hand
+          if (S.tip && !e.dying) {
+            const useB = w > 0.5, hp = Crowd.handPoint(S.T, useB ? b0 : a0, useB ? b1 : a1, useB ? bf : af, S.tip);
+            const wp = enemyPoint(x, y, z, rot, k * e.scale, hp[0], hp[1], hp[2]);
+            FX.glow.add(wp.x, wp.y, wp.z, 0.9 + act * 0.9, 0.55, 0.9, 1, 0.5);
+          }
+        } else {
+          if (!inst.add(x, y, z, tilt, rot, roll, sx, sy, sz, r, g, b)) continue;
+          inst.pose(ph, mv, act, fl);
+          inst.fade(e.ol);
+        }
+        if (blob && !e.dying) {
+          const s = e.r * 2.1;
+          sh.add(x, groundHeight(x, z) + 0.05, z, 0, 0, 0, s, 1, s);
+        }
+        if (e.elite && !e.dying) FX.glow.add(x, y + e.h * 0.6, z, e.r * 3.2, 1, 0.75, 0.2, 0.18);
       }
-      if (blob && !e.dying) {
-        const s = e.r * 2.1;
-        sh.add(x, groundHeight(x, z) + 0.05, z, 0, 0, 0, s, 1, s);
-      }
-      if (e.elite && !e.dying) FX.glow.add(x, y + e.h * 0.6, z, e.r * 3.2, 1, 0.75, 0.2, 0.18);
     }
     for (const k in this.inst) this.inst[k].end();
+    for (const k in this.far) { const f = this.far[k]; if (f) f.end(); }
     sh.end();
+    // Budget halten: Schwelle weich nachführen (wirkt ab dem nächsten Bild)
+    const budget = ENEMY_LOD.budget[q] || ENEMY_LOD.budget.mid;
+    if (cost > budget) this.lodK = Math.max(0.35, this.lodK - 0.03);
+    else if (cost < budget * 0.85) this.lodK = Math.min(1, this.lodK + 0.01);
   },
 };
 
