@@ -27,6 +27,8 @@ besiegt, gewinnt die Runde.
 | Knopf **II** | Esc / P | Pause (Esc / P noch einmal: weiterspielen) |
 
 Die Waffen zielen automatisch. Auf Android pausiert die Zurück-Taste die Runde.
+Unter *Einstellungen* gibt es eine gespiegelte Steuerung für **Linkshänder** (laufen
+rechts, Kamera und Knöpfe links); dort lässt sich auch das Bildwackeln abschalten.
 Ein leuchtender Ring unter dem Helden bleibt auch im dichtesten Getümmel, hinter
 Bäumen und unter Bossen sichtbar. Wird es knapp (unter 30 % LP), blinkt er rot und
 der Bildschirmrand pulsiert.

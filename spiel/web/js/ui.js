@@ -404,10 +404,14 @@ const UI = {
     }
     const retro = $('#set-retro');
     retro.addEventListener('change', () => { Settings.pixel = retro.checked; saveSettings(); applyResolution(); });
-    const ptr = $('#set-pointers');
-    ptr.addEventListener('change', () => { Settings.pointers = ptr.checked; saveSettings(); });
+    for (const key of ['pointers', 'shake']) {
+      const el = $(`#set-${key}`);
+      el.addEventListener('change', () => { Settings[key] = el.checked; saveSettings(); });
+    }
+    const lefty = $('#set-lefty');
+    lefty.addEventListener('change', () => { Settings.lefty = lefty.checked; saveSettings(); Input.reset(); this.syncSettings(); });
     const sens = $('#set-sens');
-    sens.addEventListener('input', () => { Settings.sensitivity = parseFloat(sens.value); saveSettings(); $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)} %`; });
+    sens.addEventListener('input', () => { Settings.sensitivity = parseFloat(sens.value); saveSettings(); $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)}\u00a0%`; });
   },
   syncSettings() {
     $('#set-quality').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.q === Settings.quality));
@@ -415,9 +419,11 @@ const UI = {
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.l === (Settings.landscape || 'auto')));
     for (const key of ['music', 'sfx', 'vibrate', 'numbers', 'autoCam']) $(`#set-${key}`).checked = !!Settings[key];
     $('#set-retro').checked = Settings.pixel === true;
-    $('#set-pointers').checked = Settings.pointers !== false; // alte Spielstände: an
+    for (const key of ['pointers', 'shake']) $(`#set-${key}`).checked = Settings[key] !== false; // alte Spielstände: an
+    $('#set-lefty').checked = Settings.lefty === true;
+    document.body.classList.toggle('lefty', Settings.lefty === true);
     $('#set-sens').value = Settings.sensitivity;
-    $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)} %`;
+    $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)}\u00a0%`;
   },
 
   // ---------- HUD ----------

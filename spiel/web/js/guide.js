@@ -21,7 +21,7 @@ const Toast = {
     const o = this.cur;
     this.cur = null;
     if (this.el) this.el.classList.remove('on');
-    $('#ghost-touch').className = '';
+    $('#ghost-touch').classList.remove('on'); // die Seite bleibt stehen, sonst springt er beim Ausblenden in die Ecke
     if (o && o.pulse) $(o.pulse).classList.remove('pulse');
     if (o && o.onEnd && this.age > 1.5) o.onEnd(); // kaum gesehen (Runde vorbei)? Dann kommt er wieder
   },
@@ -44,23 +44,23 @@ const Toast = {
     this.el.innerHTML = `${o.icon ? `<span class="toast-icon">${o.icon}</span>` : ''}<span class="toast-text">${o.title ? `<b>${esc(o.title)}</b>` : ''}<span>${esc(o.text)}</span></span>`;
     this.el.classList.toggle('foe', !!o.foe);
     this.el.classList.add('on');
-    if (o.touch) $('#ghost-touch').className = `on ${o.touch}`;
+    if (o.touch) $('#ghost-touch').className = `on ${o.touch}`; // für Linkshänder per CSS gespiegelt
     if (o.pulse) $(o.pulse).classList.add('pulse');
   },
   held: false, gap: 0,
 };
 
 // ---------- Einstieg ----------
-// when: ab wann der Hinweis passt · done: erledigt (blendet früher aus) · text: [Handy, Tastatur]
+// when: ab wann der Hinweis passt · done: erledigt (blendet früher aus) · text: [Handy, Tastatur, Handy für Linkshänder]
 const near = (list, r, ok) => list.some((o) => ok(o) && (o.x - G.player.x) ** 2 + (o.z - G.player.z) ** 2 < r * r);
 const GUIDE = [
-  { id: 'move', title: 'Laufen', text: ['Links auf den Bildschirm tippen und ziehen', 'WASD oder Pfeiltasten'], touch: 'left', dur: 25,
+  { id: 'move', title: 'Laufen', text: ['Links auf den Bildschirm tippen und ziehen', 'WASD oder Pfeiltasten', 'Rechts auf den Bildschirm tippen und ziehen'], touch: 'left', dur: 25,
     when: () => G.time > 1, done: () => Guide.moved > 1 },
   { id: 'auto', title: 'Angriff läuft von allein', text: ['Lauf, weich aus und halte die Horde in Reichweite', 'Lauf, weich aus und halte die Horde in Reichweite'], dur: 4.5,
     when: () => Guide.moved > 1.5 && G.time > 4 },
   { id: 'gems', title: 'Kristalle sammeln', text: ['Sie bringen dich auf die nächste Stufe', 'Sie bringen dich auf die nächste Stufe'], dur: 6,
     when: () => G.level === 1 && Pickups.gems.length > 1, done: () => G.level > 1 },
-  { id: 'cam', title: 'Kamera drehen', text: ['Rechts auf dem Bildschirm wischen', 'Mit Q und E'], touch: 'right', dur: 7,
+  { id: 'cam', title: 'Kamera drehen', text: ['Rechts auf dem Bildschirm wischen', 'Mit Q und E', 'Links auf dem Bildschirm wischen'], touch: 'right', dur: 7,
     when: () => G.time > 20, done: () => G.camTouched > 0.2 },
   { id: 'dash', title: 'Sprint', text: ['Ein kurzer Spurt, bei dem dich nichts trifft', 'Umschalt: ein kurzer Spurt, bei dem dich nichts trifft'], pulse: '#btn-dash', dur: 7,
     when: () => G.time > 38, done: () => G.player.dashT > 0 },
@@ -95,7 +95,7 @@ const Guide = {
         if (!g.when()) continue;
         this.open.splice(i, 1);
         Toast.show({
-          id: `tip-${g.id}`, prio: GUIDE.indexOf(g), title: g.title, text: g.text[UI.coarse ? 0 : 1], dur: g.dur, done: g.done,
+          id: `tip-${g.id}`, prio: GUIDE.indexOf(g), title: g.title, text: g.text[!UI.coarse ? 1 : Settings.lefty && g.text[2] ? 2 : 0], dur: g.dur, done: g.done,
           icon: Icons.misc('tip'), touch: UI.coarse ? g.touch : null, pulse: UI.coarse ? g.pulse : null,
           onEnd: () => { Profile.tips[g.id] = 1; saveProfile(); },
         });

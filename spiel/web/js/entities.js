@@ -542,14 +542,14 @@ const Enemies = {
     const m = G.time / 60;
     const e = this.pool.pop() || { hitT: new Float32Array(4) };
     const elite = !!opts.elite;
-    const hpMul = enemyHpScale(m) * (elite ? 5 : 1) * (opts.hpMul || 1) * G.diff.hp;
+    const hpMul = enemyHpScale(m) * (elite ? 5 : 1) * (opts.hpMul || 1) * G.diff.hp * (1 + G.diff.grow * Math.min(m, 15));
     const y = groundHeight(x, z) + (def.fly || 0);
     Object.assign(e, {
       type: typeId, def, x, z, y, px: x, pz: z, py: y, prot: 0,
       vx: 0, vz: 0, kvx: 0, kvz: 0, vy: 0, yOff: 0, ay: 0, avy: 0,
       hp: def.hp * hpMul, maxHp: def.hp * hpMul,
       r: def.r * (elite ? 1.5 : 1), h: def.h * (elite ? 1.5 : 1), scale: elite ? 1.5 : 1,
-      speed: def.speed * (1 + Math.min(m, 15) * 0.012) * (elite ? 0.9 : 1) * rand(0.92, 1.08),
+      speed: def.speed * (1 + Math.min(m, 15) * 0.012) * (elite ? 0.9 : 1) * G.diff.speed * rand(0.92, 1.08),
       dmg: def.dmg * enemyDmgScale(m) * (elite ? 1.5 : 1) * G.diff.dmg,
       xp: def.xp * (1 + m * 0.05) * (elite ? 6 : 1),
       mass: def.mass * (elite ? 3 : 1),
@@ -1086,6 +1086,7 @@ function updateEnemyShots(dt) {
   const p = G.player, list = EnemyShots.list;
   for (let i = list.length - 1; i >= 0; i--) {
     const s = list[i];
+    if (!s) continue; // „Zweites Leben“ löscht alle Schüsse mitten in dieser Schleife
     s.px = s.x; s.py = s.y; s.pz = s.z;
     if (s.homing > 0) {
       // Verfolger lenken langsam zum Spieler und sinken auf Brusthöhe

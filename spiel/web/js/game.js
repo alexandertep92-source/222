@@ -74,10 +74,10 @@ const Input = {
     if (App.state !== 'playing') return;
     if (e.pointerType === 'touch') this.touchUsed = true;
     const [gx, gy] = View.toGame(e.clientX, e.clientY);
-    const w = View.w;
-    if (gx < w * 0.45 && this.joy.id === null) {
+    const w = View.w, L = Settings.lefty; // Linkshänder: laufen rechts, Kamera und Knöpfe links
+    if ((L ? gx > w * 0.55 : gx < w * 0.45) && this.joy.id === null) {
       this.joy.id = e.pointerId; this.joy.active = true;
-      this.joy.ox = clamp(gx, 70, w * 0.45); this.joy.oy = clamp(gy, 70, View.h - 60);
+      this.joy.ox = L ? clamp(gx, w * 0.55, w - 70) : clamp(gx, 70, w * 0.45); this.joy.oy = clamp(gy, 70, View.h - 60);
       this.joy.x = gx; this.joy.y = gy;
     } else if (this.cam.id === null) {
       this.cam.id = e.pointerId; this.cam.lx = gx; this.cam.ly = gy;
@@ -455,7 +455,7 @@ function updateSpawner(dt) {
   if (t > CONFIG.ROUND_SECONDS) rate *= 1.35 + (t - CONFIG.ROUND_SECONDS) / 90;
   if (G.bosses.some((b) => b.alive && !b.def.final)) rate *= 0.45;
   // Nachschub passt sich an: Wer schnell aufräumt, bekommt mehr Gegner; wer untergeht, etwas Luft
-  const full = alive / crowdTarget(Math.min(m, 15));
+  const full = alive / (crowdTarget(Math.min(m, 15)) * G.diff.crowd);
   rate *= full < 1 ? lerp(CONFIG.REFILL[0], 1, full) : Math.max(CONFIG.REFILL[1], 2 - full);
   G.spawnAcc += rate * G.diff.rate * dt;
   G.shotTok = Math.min(4 + m * 0.4, G.shotTok + (CONFIG.SHOT_RATE[0] + CONFIG.SHOT_RATE[1] * m) * dt); // siehe mayShoot
@@ -828,7 +828,7 @@ function updateCamera(dt, a) {
   if (over < 0.8) cy = minY + 0.8 * Math.exp((over - 0.8) / 0.8);
   // Wackeln: weiches Rauschen statt Zufallssprüngen
   G.shake = Math.max(0, G.shake - dt * 1.6);
-  if (G.shake > 0) {
+  if (G.shake > 0 && Settings.shake !== false) {
     const s = G.shake * G.shake * 0.9, t = performance.now() / 1000;
     cx += (Math.sin(t * 37) + Math.sin(t * 23.3)) * 0.5 * s;
     cy += (Math.sin(t * 31.7) + Math.sin(t * 19.1)) * 0.5 * s;
@@ -1309,7 +1309,7 @@ const Overlay = {
         const dx = j.x - j.ox, dy = j.y - j.oy, d = Math.hypot(dx, dy), k = d > 56 ? 56 / d : 1;
         this.drawStick(ctx, j.ox, j.oy, j.ox + dx * k, j.oy + dy * k, 1);
       } else if (coarse) {
-        const x = 112 + UI.safeLeft(), y = H2 - 108;
+        const x = Settings.lefty ? W2 - 112 - UI.safeRight() : 112 + UI.safeLeft(), y = H2 - 108;
         this.drawStick(ctx, x, y, x, y, 0.4);
       }
     }

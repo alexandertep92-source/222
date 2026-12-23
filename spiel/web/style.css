@@ -315,6 +315,10 @@ span.portrait { display: grid; place-items: center; font-size: 28px; }
 .dash { --cd: 0; right: calc(128px + var(--sr)); bottom: calc(38px + var(--sb)); width: 68px; height: 68px; background: radial-gradient(circle at 40% 30%, #c8f7ff, var(--xp) 55%, #1c9cc2); font-size: 15px; overflow: hidden; }
 .dash::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(rgba(27, 21, 48, 0.7) calc(var(--cd) * 360deg), transparent 0); }
 body:not(.coarse) .act { opacity: 0.8; }
+.lefty .jump { right: auto; left: calc(24px + var(--sl)); }
+.lefty .dash { right: auto; left: calc(128px + var(--sl)); }
+.lefty #ghost-touch.left { left: auto; right: calc(112px + var(--sr)); margin-right: -29px; margin-left: 0; }
+.lefty #ghost-touch.right { left: 32%; }
 /* Rumms-Serie: unter der Minikarte */
 .combo { position: absolute; right: calc(14px + var(--sr)); top: calc(184px + var(--st)); width: 112px; display: flex; flex-direction: column; align-items: center; text-align: center; }
 .combo b { font-family: var(--display); font-weight: 400; font-size: 30px; line-height: 1; color: var(--cream); -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; text-shadow: 0 3px 0 var(--ink); font-variant-numeric: tabular-nums; }
@@ -511,6 +515,7 @@ body:not(.coarse) .act { opacity: 0.8; }
   .wslot { width: 36px; height: 36px; padding: 4px; }
   .jump { width: 84px; height: 84px; bottom: calc(16px + var(--sb)); }
   .dash { width: 62px; height: 62px; right: calc(118px + var(--sr)); bottom: calc(28px + var(--sb)); }
+  .lefty .dash { left: calc(118px + var(--sl)); }
   .card { padding: 22px 8px 10px; }
   .card-icon { width: 44px; height: 44px; margin: 6px 0 2px; }
   .choice-box h2 { font-size: 32px; }
