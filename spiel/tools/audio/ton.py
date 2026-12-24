@@ -37,7 +37,6 @@ PAKETE = {
     'piano': 'meta-open-sound/systems/instruments/meta-piano/ogg',
 }
 SF_ORCHESTER = '/usr/share/sounds/sf3/MuseScore_General_Full.sf3'
-SF_ZWEITES = '/usr/share/sounds/sf2/FluidR3_GM.sf2'
 
 benutzt = set()  # (Paket, Datei) – für quellen/ und die Lizenzliste
 

@@ -371,8 +371,13 @@ const Sound = {
     if (!this.play('truhe')) [392, 523, 659, 784, 1046, 1318].forEach((f, i) => this.tone('square', f, f, 0.12, 0.08, i * 0.05));
   },
   // Schatzkobold: freches Kichern beim Auftauchen und Auslachen; gefangen: Goldregen mit Glanz-Akkord
+  // (er lacht bis zu sechsmal je Auftritt: ab dem zweiten Mal leiser)
+  giggleT: -99,
   giggle() {
-    if (this.ok('giggle', 0.8) && !this.play('kichern')) for (let i = 0; i < 5; i++) this.tone('triangle', 620 + 45 * i, 470 + 45 * i, 0.07, 0.12, i * 0.1);
+    if (!this.ok('giggle', 0.8)) return;
+    const t = this.ctx.currentTime, again = t - this.giggleT < 12;
+    this.giggleT = t;
+    if (!this.play('kichern', -1, again ? 0.6 : 1)) for (let i = 0; i < 5; i++) this.tone('triangle', 620 + 45 * i, 470 + 45 * i, 0.07, again ? 0.07 : 0.12, i * 0.1);
   },
   jackpot() {
     if (!this.ok('jackpot', 0.3)) return;
@@ -667,7 +672,7 @@ const Music = {
     this.goal = name; this.goalT = now;
     if (old) {
       const fade = name === 'boss' ? 0.12 : name === 'titel' || from === 'titel' ? 0.22 : from === 'boss' ? 0.3 : 0.1;
-      if (old.name === 'runde') this.pos = this.even(old);
+      if (old.name === 'runde' && old.L) this.pos = this.even(old); // L fehlt, wenn es die Dateien nicht gibt
       old.gain.gain.cancelScheduledValues(now);
       old.gain.gain.setTargetAtTime(0, now, fade);
       for (const q of old.src) { try { q.s.stop(now + fade * 7); } catch (_) { /* schon zu Ende */ } }

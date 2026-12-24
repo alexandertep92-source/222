@@ -275,8 +275,8 @@ gespeichert.
 
 Reines HTML/JavaScript mit [three.js](https://threejs.org) r158 (liegt unter
 `web/js/three.min.js`, MIT-Lizenz). Es gibt keinen Build-Schritt; alle Modelle
-bestehen aus einfachen Formen, alle Töne und die Musik werden mit der
-Web-Audio-API erzeugt.
+bestehen aus einfachen Formen. Geräusche und Musik liegen fertig in `web/audio/`
+(siehe *Ton*).
 
 Die Spiellogik läuft in festen Schritten (60 pro Sekunde); gezeichnet wird mit
 Zwischenwerten zwischen zwei Schritten. Dadurch bewegen sich Figuren und Kamera
@@ -285,7 +285,8 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | Pfad | Inhalt |
 |---|---|
 | `web/js/data.js` | Helden, Waffen, Bücher, Gegner, Bosse, Werkstatt, Erfolge, Hüte und Balancing-Werte |
-| `web/js/core.js` | Hilfsfunktionen, Gelände, Speicher, Ton und Musik |
+| `web/js/core.js` | Hilfsfunktionen, Gelände, Speicher |
+| `web/js/audio.js` | Geräusche, Musik und Mischpult |
 | `web/js/gfx.js` | Renderer, Licht und Schatten, Materialien, Himmel, Leuchtpunkte, Bloom |
 | `web/js/world.js` | Landschaft, Teiche, Gras, Deko, Truhen und Schreine |
 | `web/js/models.js` | Helden, Gegner, Bosse und Porträts |
@@ -298,9 +299,32 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/guide.js` | Hinweise beim Einstieg, Vorstellung neuer Gegner, Gegnerbuch |
 | `web/js/save.js` | Unterbrochene Runde sichern und fortsetzen |
 | `web/js/meta.js` | Tagesaufgabe (Regeln, Serie, Belohnungen) und Heldenränge |
+| `web/audio/` | Geräusche (`g-*.js`), Musik (`m-*.js`), Verzeichnis (`liste.js`) und `LIZENZ.txt` |
+| `tools/` | Werkzeuge, mit denen Modelle, Bilder und Ton gebaut werden |
 | `android/` | Android-Hülle (WebView), baut `Arschhero.apk` |
 
 Die Rundenlänge steht in `web/js/data.js` (`CONFIG.ROUND_SECONDS`).
+
+### Ton
+
+Gut 80 Klangarten mit zusammen über 220 Fassungen, dazu eigens komponierte Musik:
+Titel, Runde, Boss, Sieg und Niederlage, alle um dasselbe kurze Motiv gebaut. Die
+Musik der Runde läuft in vier Ebenen (Grund, Schlagzeug, Melodie, Orchester), die
+mit der Spielzeit dazukommen; bei einem Boss übernimmt ein eigenes Stück.
+
+- **Laden:** erst nach dem Ladebildschirm und im Hintergrund, zuerst die Geräusche,
+  dann die Musik. Fehlt eine Datei, springen einfache erzeugte Töne ein.
+- **Mischung:** höchstens 24 Stimmen, je Klangart begrenzt; viele gleiche Klänge
+  auf einmal werden leiser. Große Ereignisse senken die Musik kurz ab, bei Pause und
+  Kartenwahl rückt sie dumpf in den Hintergrund. Am Ende sitzt ein Begrenzer.
+- **Knöpfe** klingen von selbst: Ein Zuhörer in `audio.js` ordnet jedem Knopf ein
+  Geräusch zu, auch solchen, die später dazukommen.
+- **Lautstärke:** Regler für Musik und Geräusche in den Einstellungen. 80 % ist die
+  vorgesehene Mischung.
+- **Quellen und Lizenzen** stehen in `web/audio/LIZENZ.txt`. Ein Teil der Geräusche
+  steht unter CC BY 4.0: Die Namensnennung unter *So geht's* muss im Spiel bleiben.
+
+Wie der Ton gebaut wird, steht in `tools/README.md`.
 
 ### Android-App
 
