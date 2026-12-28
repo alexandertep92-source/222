@@ -122,3 +122,11 @@ eigenen Waffen, 15-Minuten-Runden). Es hat einen eigenen Workflow
 (`.github/workflows/spiel.yml`) und erscheint als `Rumms.apk` im Release
 [`rumms`](https://github.com/alexandertep92-source/222/releases/tag/rumms).
 Änderungen am Spiel lösen den Build des Browser-Tresors nicht aus.
+
+## Tresor „Stahlfach“
+
+Im Ordner [`stahlfach/`](stahlfach/README.md) liegt eine eigenständige native
+Android-App: Offline-Tresor für Fotos, Videos, Dateien, Notizen und Passwörter
+mit Argon2id, SQLCipher, eigenem Schlüssel je Datei und Köder-PIN. Sie erscheint
+als `Stahlfach.apk` im Release
+[`stahlfach`](https://github.com/alexandertep92-source/222/releases/tag/stahlfach).

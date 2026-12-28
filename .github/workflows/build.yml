@@ -3,14 +3,18 @@ name: Build
 on:
   push:
     branches: ["**"]
-    # Das Spiel (spiel/) hat einen eigenen Workflow.
+    # Das Spiel (spiel/) und der Tresor (stahlfach/) haben eigene Workflows.
     paths-ignore:
       - "spiel/**"
       - ".github/workflows/spiel.yml"
+      - "stahlfach/**"
+      - ".github/workflows/stahlfach.yml"
   pull_request:
     paths-ignore:
       - "spiel/**"
       - ".github/workflows/spiel.yml"
+      - "stahlfach/**"
+      - ".github/workflows/stahlfach.yml"
   workflow_dispatch:
 
 permissions:
