@@ -1,0 +1,7 @@
+<resources>
+    <color name="lack">#0F1816</color>
+    <style name="Theme.Stahlfach" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/lack</item>
+        <item name="android:colorBackground">@color/lack</item>
+    </style>
+</resources>
