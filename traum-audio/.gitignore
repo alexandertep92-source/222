@@ -1,0 +1,6 @@
+# Die eigene Stimme und alles, worin sie zu hören ist, gehört nicht in ein öffentliches Repository
+stimme/
+*.mp3
+*.wav
+*.m4a
+__pycache__/
