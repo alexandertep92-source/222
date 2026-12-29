@@ -389,17 +389,19 @@ function softDotTexture() {
     ctx.fillStyle = g; ctx.fillRect(0, 0, s, s);
   });
 }
-// Hieb-Bogen: hell an der Außenkante, ausfransend nach innen und zu den Enden
+// Hieb-Bogen: hell an der Außenkante, ausfransend nach innen und zu den Enden. Unter dem weißen Grat liegt Blau: So
+// bleibt der Hieb auch auf Schnee zu sehen
 function slashTexture() {
   return canvasTexture(128, (ctx, s) => {
     const img = ctx.createImageData(s, s);
     for (let y = 0; y < s; y++) {
       for (let x = 0; x < s; x++) {
         const u = x / (s - 1), v = 1 - y / (s - 1); // u entlang des Bogens, v von innen (0) nach außen (1)
-        const edge = Math.pow(v, 2.2), ends = Math.sin(u * Math.PI);
-        const a = clamp(edge * ends * 1.4, 0, 1);
+        const edge = Math.pow(v, 2.4), ends = smoothstep(0, 0.42, u) * smoothstep(1, 0.58, u);
+        const a = clamp(edge * ends * 1.35, 0, 1);
         const i = (y * s + x) * 4;
-        img.data[i] = 255; img.data[i + 1] = 255; img.data[i + 2] = 255; img.data[i + 3] = a * 255;
+        const w = smoothstep(0.74, 0.86, v) * (1 - 0.8 * smoothstep(0.93, 0.98, v));
+        img.data[i] = lerp(48, 255, w); img.data[i + 1] = lerp(130, 255, w); img.data[i + 2] = 255; img.data[i + 3] = a * 255;
       }
     }
     ctx.putImageData(img, 0, 0);

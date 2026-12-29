@@ -238,8 +238,8 @@ const WeaponTypes = {
   aura(w, st, dt) {
     const p = G.player;
     if (!w.state.mesh) {
-      const disc = new THREE.Mesh(Effects.geos.disc, new THREE.MeshBasicMaterial({ color: 0xffd65a, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending }));
-      const ring = new THREE.Mesh(Effects.geos.ring, new THREE.MeshBasicMaterial({ color: 0xfff2b0, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending }));
+      const disc = new THREE.Mesh(Effects.geos.disc, Effects.flaeche({ color: 0xffd23a, opacity: 0.15 }));
+      const ring = new THREE.Mesh(Effects.geos.ring, Effects.flaeche({ color: 0xffd84f, opacity: 0.75 }));
       disc.renderOrder = ring.renderOrder = 1;
       W.scene.add(disc, ring);
       w.state.mesh = disc; w.state.ring = ring;
@@ -356,7 +356,7 @@ const WeaponTypes = {
       if (!e) break;
       const T = 0.6 + k * 0.08;
       Projectiles.list.push({ mode: 'meteor', kind: 'meteor', tx: e.x, tz: e.z, t: 0, T, x: e.x, y: 30, z: e.z, w, dmg: st.damage, r: st.area, knock: st.knockback, spin: 0 });
-      warnFx(e.x, e.z, st.area, T);
+      warnFx(e.x, e.z, st.area, T, 0xffb21f, 0.6);
     }
     heroAttack(w); // Held-Animation
   },
@@ -1283,7 +1283,7 @@ function renderProjectiles(a) {
     } else if (w.def.type === 'aura' && w.state.mesh && w.st) {
       // Sonnenkranz (Meisterwaffe): kräftiger, orangegolden
       if (w.evo && !w.state.gold) { w.state.gold = true; w.state.mesh.material.color.set(0xff9a2a); w.state.mesh.material.opacity = 0.22; w.state.ring.material.color.set(0xffd23f); }
-      const gh = groundHeight(ppx, ppz), pulse = 1 + Math.sin(G.time * 4) * 0.03, r = w.st.area * pulse;
+      const gh = bodenHoehe(ppx, ppz), pulse = 1 + Math.sin(G.time * 4) * 0.03, r = w.st.area * pulse;
       w.state.mesh.position.set(ppx, gh + 0.08, ppz);
       w.state.ring.position.set(ppx, gh + 0.1, ppz);
       w.state.mesh.scale.set(r, 1, r);

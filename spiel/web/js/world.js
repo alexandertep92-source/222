@@ -844,6 +844,31 @@ const GLSL_GROUND = `
     if (h < wl) h = wl - (wl - h) * uG[19];
     return h;
   }`;
+// Flächen, die am Boden liegen (Warnkreise, Ringe, Stoßwellen, Heiliger Kreis, Schreine, Schattenscheiben): Jede Ecke
+// sitzt im Vertex-Shader auf der Bodenhöhe, auf Seen auf dem Wasser. So verschwindet am Hang nichts im Gelände und nichts
+// schwebt. Gesetzt werden sie wie jedes Netz: Mitte auf bodenHoehe + kleiner Abstand; das Netz braucht genug Ecken.
+// umbau(shader), name: weitere Änderungen am Shader und ihr Name (gleicher Name = gleiches Programm)
+function bodenHoehe(x, z) { return Math.max(groundHeight(x, z), CONFIG.WATER_LEVEL); }
+function amBoden(m, umbau, name) {
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, groundUniforms());
+    s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
+      ${GLSL_GROUND}
+      float bodenH(vec2 p) { return max(groundH(p), ${CONFIG.WATER_LEVEL.toFixed(2)}); }`)
+      .replace('#include <project_vertex>', `vec4 bp = vec4(transformed, 1.0), bm = vec4(0.0, 0.0, 0.0, 1.0);
+      #ifdef USE_INSTANCING
+        bp = instanceMatrix * bp; bm = instanceMatrix * bm;
+      #endif
+      bp = modelMatrix * bp; bm = modelMatrix * bm;
+      bp.y += bodenH(bp.xz) - bodenH(bm.xz);
+      vec4 mvPosition = viewMatrix * bp;
+      gl_Position = projectionMatrix * mvPosition;`);
+    if (umbau) umbau(s);
+  };
+  m.customProgramCacheKey = () => 'amBoden' + (name || '');
+  m.polygonOffset = true; m.polygonOffsetFactor = -2; m.polygonOffsetUnits = -4;
+  return m;
+}
 
 // ---------- Wetter: fallende Blätter (Herbst), Glühwürmchen (Moor), Schnee (Frost) ----------
 // Ein einziges THREE.Points für alle Karten (ein Draw Call, ein Programm). Jedes Teilchen hat feste
@@ -2789,7 +2814,7 @@ function buildShrineKK() {
     ShrineKK.mat = mat({ vertexColors: true, rough: 0.9, art: false });
     addWind(ShrineKK.mat, 0); // nur der Durchblick: Pfosten verdecken nie die Spielfigur
     ShrineKK.ringGeo = new THREE.RingGeometry(3.25, 3.6, 48);
-    ShrineKK.fillGeo = new THREE.CircleGeometry(3.25, 48);
+    ShrineKK.fillGeo = new THREE.RingGeometry(0, 3.25, 48, 4);
   }
   const g = new THREE.LOD();
   const base = new THREE.Mesh(ShrineKK.geo, ShrineKK.mat); base.castShadow = GFX.shadows;
@@ -2797,11 +2822,11 @@ function buildShrineKK() {
   g.addLevel(base, 0); g.addLevel(baseFar, 30, 0.1);
   const crystalMat = Surf.figur(new THREE.MeshStandardMaterial({ color: 0xc9a6ff, emissive: 0x7a3cf0, emissiveIntensity: 1.4, roughness: 0.2, flatShading: true }), 'juwel');
   const crystal = part(g, GEO.oct, crystalMat, 0.9, 1.6, 0.9, 0, 2.9, 0);
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
+  const ringMat = amBoden(new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
   const ring = new THREE.Mesh(ShrineKK.ringGeo, ringMat);
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12;
   g.add(ring);
-  const fillMat = new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
+  const fillMat = amBoden(new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
   const fill = new THREE.Mesh(ShrineKK.fillGeo, fillMat);
   fill.rotation.x = -Math.PI / 2; fill.position.y = 0.14; fill.scale.setScalar(0.001);
   g.add(fill);
@@ -2863,16 +2888,16 @@ function buildShrineShapes() {
     ShrineParts.geo = mergeParts(parts);
     ShrineParts.mat = mat({ vertexColors: true, rough: 0.92 });
     ShrineParts.ringGeo = new THREE.RingGeometry(3.25, 3.6, 48);
-    ShrineParts.fillGeo = new THREE.CircleGeometry(3.25, 48);
+    ShrineParts.fillGeo = new THREE.RingGeometry(0, 3.25, 48, 4);
   }
   const base = new THREE.Mesh(ShrineParts.geo, ShrineParts.mat); base.castShadow = GFX.shadows; g.add(base);
   const crystalMat = Surf.figur(new THREE.MeshStandardMaterial({ color: 0xc9a6ff, emissive: 0x7a3cf0, emissiveIntensity: 1.4, roughness: 0.2, flatShading: true }), 'juwel');
   const crystal = part(g, GEO.oct, crystalMat, 0.9, 1.6, 0.9, 0, 2.9, 0);
-  const ringMat = new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
+  const ringMat = amBoden(new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
   const ring = new THREE.Mesh(ShrineParts.ringGeo, ringMat);
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12;
   g.add(ring);
-  const fillMat = new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
+  const fillMat = amBoden(new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
   const fill = new THREE.Mesh(ShrineParts.fillGeo, fillMat);
   fill.rotation.x = -Math.PI / 2; fill.position.y = 0.14; fill.scale.setScalar(0.001);
   g.add(fill);

@@ -1622,7 +1622,7 @@ Warmup.add(() => {
   }
   return g;
 });
-Warmup.add(() => { for (const k of ['ring', 'disc', 'slash']) Effects.get(k).visible = false; return null; });
+Warmup.add(() => { for (const k of ['ring', 'disc', 'warn', 'slash']) Effects.get(k).visible = false; return null; });
 // (Die Helden mit Skelett stehen beim Übersetzen schon in der Menüszene, siehe boot().)
 // einfache durchsichtige Fläche (z. B. Spielerschatten ohne Schattenwurf)
 Warmup.add(() => new THREE.Mesh(GEO.box, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false })));

@@ -39,11 +39,14 @@ Claude-App). Handy einfach quer halten. Über **Drehen** im Titelbild oder
 *Einstellungen → Bildschirm* lässt sich die Richtung umkehren oder Hochkant
 wählen.
 
-**Grafikstufen:** *Mittel* (Standard) mit Echtzeit-Schatten, Gras im Wind und
-Leuchteffekten; *Hoch* zusätzlich mit Bloom und schärferen Schatten; *Niedrig*
-für ältere Handys ohne Schatten und Gras. Die Auflösung passt sich automatisch
-an, wenn das Handy nicht hinterherkommt. Auf *Mittel* und *Hoch* haben Helden,
-Gegner, Bosse und Truhen dunkle Comic-Umrisse. Der **Retro-Pixel-Look** (aus,
+**Grafikstufen:** *Mittel* (Standard) mit weichen Schatten, Relief auf Boden und
+Figuren, spiegelnden Seen mit Lichtnetz auf dem Grund, Bodennebel und Gras im
+Wind; *Hoch* zusätzlich mit Umgebungsverdeckung, Lichtstrahlen im Dunst und
+kräftigem Leuchten; *Niedrig* für ältere Handys ohne all das. Starke Handys
+bekommen beim ersten Start von selbst *Hoch*. Kommt das Handy nicht hinterher,
+spart das Spiel zuerst an Spiegelung, Strahlen und Verdeckung und erst danach an
+der Auflösung. Auf *Mittel* und *Hoch* haben Helden, Gegner, Bosse und Truhen
+dunkle Comic-Umrisse. Der **Retro-Pixel-Look** (aus,
 einschaltbar unter *Einstellungen*) zeichnet die Spielwelt in kleiner Auflösung
 und skaliert sie kantig hoch.
 
@@ -289,7 +292,10 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/data.js` | Helden, Waffen, Bücher, Gegner, Bosse, Werkstatt, Erfolge, Hüte und Balancing-Werte |
 | `web/js/core.js` | Hilfsfunktionen, Gelände, Speicher |
 | `web/js/audio.js` | Geräusche, Musik und Mischpult |
-| `web/js/gfx.js` | Renderer, Licht und Schatten, Materialien, Himmel, Leuchtpunkte, Bloom |
+| `web/js/gfx.js` | Renderer, Materialien, Himmel, Leuchtpunkte, Nachbearbeitung |
+| `web/js/surface.js` | Oberflächen: Rauschmuster, Relief, Rauheit, durchscheinendes Laub, Randlicht |
+| `web/js/light.js` | Licht: weiche Schatten, Verdeckung, Spiegelung und Lichtnetz der Seen, Sparen bei Last |
+| `web/js/atmos.js` | Luft und Bild: Bodennebel, Lichtstrahlen, Leuchten, Farbstimmung |
 | `web/js/maps.js` | Aussehen der vier Karten: Boden, Farben, Himmel, Licht, Wetter, Bäume und Orte |
 | `web/js/world.js` | Landschaft, Teiche, Gras, Deko, Truhen und Schreine; baut die Karte um (`setMap`) |
 | `web/js/models.js` | Helden, Gegner, Bosse und Porträts |
@@ -309,6 +315,33 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `android/` | Android-Hülle (WebView), baut `Arschhero.apk` |
 
 Die Rundenlänge steht in `web/js/data.js` (`CONFIG.ROUND_SECONDS`).
+
+### Grafik
+
+Alle Effekte entstehen im Code, ohne zusätzliche Bilddateien. *Niedrig* zeichnet
+wie früher; dort laufen nur Filmkurve und Belichtung.
+
+| Effekt | Mittel | Hoch | Wo |
+|---|---|---|---|
+| Rauschmuster (Erde, Gras, Fels, Holz, Blech …) | ja | ja | `surface.js` |
+| Relief (Normal Mapping) und Rauheit je Oberfläche | ja | ja, feiner; dazu Moos und Schnee auf Fels | `surface.js` |
+| Durchscheinendes Licht in Laub, Gras und Schleimen | ja | ja | `surface.js` |
+| Randlicht (Fresnel) in der Farbe der Karte | ja | ja | `surface.js` |
+| Weiche Sonnenschatten, ziehende Wolkenschatten | ja | ja, am Fuß scharf und oben weich | `light.js` |
+| Umgebungsverdeckung | je Ecke gerechnet, Kontaktschatten | dazu aus der Tiefe des Bildes | `light.js` |
+| Seen spiegeln die Welt | ja | ja, größer | `light.js` |
+| Lichtnetz auf dem Seegrund (Kaustik) | ja | ja, mit Farbsäumen | `light.js` |
+| Bodennebel in Senken, zieht und leuchtet zur Sonne | ja | ja | `atmos.js` |
+| Lichtstrahlen zwischen Bäumen und Wolken | – | ja | `atmos.js` |
+| Leuchten (Bloom) um Kristalle, Augen, Feuer, Magie | – | ja | `atmos.js` |
+| ACES-Filmkurve mit Belichtung und Farbstimmung je Karte | ja | ja, über das ganze Bild | `gfx.js`, `atmos.js` |
+
+- **Werte je Karte** (Nebel, Strahlen, Leuchten, Farbstimmung, Spiegelung …) stehen
+  in `MAP_LOOKS` in `maps.js`.
+- **Keine Ruckler durch neue Shader:** Alle Programme entstehen beim Laden
+  (`Warmup`). Schaltbar sind nur Werte oder ganze Durchläufe.
+- **Sparen bei Last:** `Licht.weniger()` schaltet nacheinander Spiegelung kleiner,
+  Strahlen aus und Verdeckung aus; danach sinkt die Auflösung.
 
 ### Ton
 

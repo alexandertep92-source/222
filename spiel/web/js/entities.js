@@ -153,8 +153,7 @@ function createPlayer(charDef) {
   attachHat(model, charDef.id, Profile.hats[charDef.id]);
   W.scene.add(model);
   if (!createPlayer.shadow) {
-    createPlayer.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55, 20),
-      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false }));
+    createPlayer.shadow = new THREE.Mesh(new THREE.CircleGeometry(0.55, 20), Effects.flaeche({ color: 0x000000, opacity: 0.28 }));
     createPlayer.shadow.rotation.x = -Math.PI / 2;
   }
   const shadow = createPlayer.shadow; // einmal für alle Runden
@@ -682,7 +681,7 @@ const Enemies = {
     // Schockwelle der Bosse (entsteht erst im Kampf), siehe shockwaveMat
     if (typeof Warmup !== 'undefined') Warmup.add(() => new THREE.Mesh(Effects.wallGeo, shockwaveMat()));
     this.shadows = new Instancer(new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false }), CONFIG.MAX_ENEMIES + 80);
+      amBoden(new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false })), CONFIG.MAX_ENEMIES + 80);
     // Skelett-Figuren: was schon geladen ist, sofort backen; Fehlendes (Waffen, ggf. Modelle)
     // nachladen und dann umsteigen – meist noch im Hauptmenü.
     Crowd.init();
@@ -1633,7 +1632,7 @@ function updateEnemyShots(dt) {
     if (pl.t >= pl.warn) {
       if (!pl.on) {
         pl.on = true;
-        pl.fx = Effects.add('disc', pl.x, pl.z, { color: 0x5adf3a, dur: pl.life - pl.warn, r0: pl.r, r1: pl.r, op: 0.42 });
+        pl.fx = Effects.add('warn', pl.x, pl.z, { color: 0x4fd62f, dur: pl.life - pl.warn, r0: pl.r, r1: pl.r, op: 0.8, halt: true });
         smokeBurst(pl.x, groundHeight(pl.x, pl.z) + 0.3, pl.z, 4, 0x6adf4a, 1.4, 1.5);
       }
       if (Math.random() < 0.25) {
@@ -1641,7 +1640,7 @@ function updateEnemyShots(dt) {
         spawnSpark(pl.x + Math.sin(a) * d, groundHeight(pl.x, pl.z) + 0.15, pl.z + Math.cos(a) * d, 0, rand(0.6, 1.4), 0, 0.6, 0.35, 0x9dff5a, 0);
       }
       pl.tick -= dt;
-      if (pl.tick <= 0 && (p.x - pl.x) ** 2 + (p.z - pl.z) ** 2 < pl.r * pl.r && p.y - groundHeight(p.x, p.z) < 0.6) {
+      if (pl.tick <= 0 && pl.t < pl.life - 0.3 && (p.x - pl.x) ** 2 + (p.z - pl.z) ** 2 < pl.r * pl.r && p.y - groundHeight(p.x, p.z) < 0.6) {
         pl.tick = 0.5;
         hurtPlayer(pl.dmg, 'boss');
       }
@@ -1660,10 +1659,10 @@ function updateEnemyShots(dt) {
     w.R += w.speed * dt;
     const d = Math.hypot(p.x - w.x, p.z - w.z);
     const feet = p.y - groundHeight(p.x, p.z);
-    if (!w.hit && Math.abs(d - w.R) < 0.9 && feet < 0.9) { w.hit = true; hurtPlayer(w.dmg, 'boss'); }
+    if (!w.hit && w.R < w.maxR * 0.94 && Math.abs(d - w.R) < 0.9 && feet < 0.9) { w.hit = true; hurtPlayer(w.dmg, 'boss'); }
     w.mesh.scale.set(w.R, 1, w.R);
-    w.mesh.position.set(w.x, groundHeight(w.x, w.z) + 0.3, w.z);
-    w.mesh.material.opacity = 0.8 * (1 - w.R / w.maxR);
+    w.mesh.position.set(w.x, bodenHoehe(w.x, w.z) + 0.4, w.z);
+    w.mesh.material.opacity = Math.min(1, (1 - w.R / w.maxR) * 4);
     if (w.R >= w.maxR) { W.scene.remove(w.mesh); w.mesh.material.dispose(); EnemyShots.waves.splice(i, 1); }
   }
   // Fallende Felsbrocken
@@ -1686,7 +1685,7 @@ function updateEnemyShots(dt) {
 // Enemies.init bei Warmup an: Das Programm entsteht hinter dem Ladebildschirm und bleibt bestehen,
 // auch wenn eine Welle ihr Material am Ende freigibt.
 function shockwaveMat() {
-  return new THREE.MeshBasicMaterial({ color: 0xff8a3a, transparent: true, opacity: 0.8, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, blending: THREE.AdditiveBlending });
+  return Effects.flaeche({ color: 0xffffff, vertexColors: true });
 }
 function addShockwave(x, z, maxR, speed, dmg) {
   const mesh = new THREE.Mesh(Effects.wallGeo, shockwaveMat());
@@ -1714,9 +1713,9 @@ function renderEnemyShots(a) {
   const fi = Effects.fireInst;
   fi.begin();
   for (const f of EnemyShots.fires) {
-    const k = f.t / f.life, fade = Math.min(1, f.t * 5) * (1 - k * k), gy = groundHeight(f.x, f.z);
+    const k = f.t / f.life, fade = Math.min(1, f.t * 5) * (1 - k * k), gy = bodenHoehe(f.x, f.z);
     const fl = 0.85 + Math.sin(GFX.time * 9 + f.x) * 0.15, s = f.r * (0.8 + 0.2 * fade);
-    fi.add(f.x, gy + 0.06, f.z, 0, f.x, 0, s, 1, s, 1.0 * fade * fl, 0.38 * fade * fl, 0.08 * fade);
+    fi.add(f.x, gy + 0.06, f.z, 0, f.x, 0, s, 1, s, 1.0 * fade * fl, 0.24 * fade * fl, 0.03 * fade);
     FX.glow.add(f.x, gy + 0.25, f.z, f.r * 1.4 * fade, 1, 0.5, 0.12, 0.35 * fade);
   }
   fi.end();
@@ -1996,7 +1995,7 @@ function splash(x, z, n) {
     const a = Math.random() * TAU, u = rand(0.5, 1.5);
     spawnSpark(x, y, z, Math.cos(a) * u, rand(2, 4.5), Math.sin(a) * u, rand(0.3, 0.5), 0.3, 0xd8f4ff, 14);
   }
-  if (n > 3) Effects.add('ring', x, z, { color: 0xe8f8ff, dur: 0.5, r0: 0.3, r1: 1.4, op: 0.6, ease: true, y: CONFIG.WATER_LEVEL - groundHeight(x, z) + 0.04 });
+  if (n > 3) Effects.add('ring', x, z, { color: 0xe8f8ff, dur: 0.5, r0: 0.3, r1: 1.4, op: 0.6, ease: true, y: 0.04 });
 }
 // Staub unter den Füßen beim Rennen/Sprinten und ein Staubring nach hartem Aufkommen (Farben der Karte:
 // Sand, Laub, Moorerde, Schnee – MAP_LOOKS.*.dust/ring). Liest nur den Zustand der Spielfigur, ändert nichts an ihr.
@@ -2107,26 +2106,58 @@ const Effects = {
   list: [], pools: {}, beams: null, beamList: [], rockInst: null,
   init() {
     this.geos = {
-      ring: new THREE.RingGeometry(0.82, 1, 48).rotateX(-Math.PI / 2),
-      disc: new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2),
+      ring: new THREE.RingGeometry(0.82, 1, 48, 2).rotateX(-Math.PI / 2),
+      disc: new THREE.RingGeometry(0, 1, 48, 5).rotateX(-Math.PI / 2),
       // Bogen nach vorne (+z), 2,6 rad breit
       slash: arcGeometry(0.25, 1, Math.PI / 2 - 1.3, 2.6, 24),
     };
-    this.wallGeo = new THREE.CylinderGeometry(1, 1, 0.9, 64, 1, true);
+    // Stoßwelle: unten gelb und dicht, nach oben rot auslaufend (Farbe und Deckkraft je Ecke)
+    const wall = this.wallGeo = new THREE.CylinderGeometry(1, 1, 0.9, 72, 2, true), wp = wall.attributes.position, wc = [];
+    for (let i = 0; i < wp.count; i++) { const k = clamp(0.5 - wp.getY(i) / 0.9, 0, 1); wc.push(1, 0.16 + 0.44 * k * k, 0.03 + 0.09 * k * k, 0.12 + 0.88 * k); }
+    wall.setAttribute('color', new THREE.Float32BufferAttribute(wc, 4));
+    // Sie folgen dem Gelände (amBoden): Am Hang reichen sie über ihre eigentliche Hülle hinaus
+    for (const g of [this.geos.ring, this.geos.disc, wall]) { g.computeBoundingSphere(); g.boundingSphere.radius *= 1.35; }
     this.beams = new Instancer(GEO.box, new THREE.MeshBasicMaterial({ color: 0xffffff }), 260, true);
     this.rockInst = new Instancer(GEO.dodeca, mat({ color: 0x8a8478, flat: true, art: 'fels' }), 64, false, true);
-    this.fireInst = new Instancer(new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), 160, true);
+    // Feuerspur: Glut mit weichem Rand. Deckkraft = Helligkeit, damit sie auch auf Schnee leuchtet
+    const glut = new THREE.RingGeometry(0, 1, 14, 3).rotateX(-Math.PI / 2), gp = glut.attributes.position, gc = [];
+    for (let i = 0; i < gp.count; i++) { const f = 1 - smoothstep(0.55, 1, Math.hypot(gp.getX(i), gp.getZ(i))); gc.push(f, f, f); }
+    glut.setAttribute('color', new THREE.Float32BufferAttribute(gc, 3));
+    this.fireInst = new Instancer(glut, amBoden(new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true, transparent: true, depthWrite: false,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor }), (s) => {
+      s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', 'diffuseColor.a = min(outgoingLight.r, 1.0) * 0.85;\n#include <opaque_fragment>');
+    }, 'glut'), 160, true);
+  },
+  // Material für Flächen am Boden. Alle gleich gebaut, damit sie sich ein Shader-Programm teilen
+  // forceSinglePass: durchsichtig + beidseitig zeichnet three.js sonst in zwei Durchgängen und
+  // setzt dabei jedes Bild needsUpdate (Müll und Programm-Prüfung pro Bild)
+  flaeche(opts, umbau, name) {
+    return amBoden(new THREE.MeshBasicMaterial(Object.assign({ transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }, opts)), umbau, name);
+  },
+  // Warnkreis und Giftpfütze: Rand und Fläche zeigen sofort die volle Größe, die Füllung (0…1) wächst bis zum Einschlag.
+  // Der Rand hat außen eine satte und innen eine helle Linie: Eine davon hebt sich von jedem Boden ab (Wiese, Moor, Schnee)
+  warnkreis() {
+    const fuell = { value: 0 };
+    const m = this.flaeche({}, (s) => {
+      s.uniforms.uFuell = fuell;
+      s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vKreis;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvKreis = position.xz;');
+      s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vKreis; uniform float uFuell;')
+        .replace('#include <opaque_fragment>', `float kr = length(vKreis), rand = smoothstep(0.885, 0.905, kr);
+          diffuseColor.a *= max(mix(0.34, 0.66, 1.0 - smoothstep(uFuell - 0.03, uFuell, kr)), rand);
+          outgoingLight = mix(outgoingLight, outgoingLight * 0.35 + 0.65, rand * (1.0 - smoothstep(0.925, 0.945, kr)));
+          #include <opaque_fragment>`);
+    }, 'warnkreis');
+    m.userData.fuell = fuell;
+    return m;
   },
   get(kind) {
     const pool = this.pools[kind] || (this.pools[kind] = []);
     let m = pool.find((x) => !x.visible);
     if (!m) {
-      // forceSinglePass: durchsichtig + beidseitig zeichnet three.js sonst in zwei Durchgängen und
-      // setzt dabei jedes Bild needsUpdate (Müll und Programm-Prüfung pro Bild)
-      const opts = { transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true };
-      if (kind === 'slash') { opts.map = GFX.slashTex; opts.blending = THREE.AdditiveBlending; }
-      m = new THREE.Mesh(this.geos[kind], new THREE.MeshBasicMaterial(opts));
+      m = new THREE.Mesh(this.geos[kind === 'warn' ? 'disc' : kind], kind === 'warn' ? this.warnkreis() : kind !== 'slash' ? this.flaeche()
+        : new THREE.MeshBasicMaterial({ map: GFX.slashTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
+      m.userData.boden = kind !== 'slash';
       m.renderOrder = 2;
       W.scene.add(m);
       pool.push(m);
@@ -2137,6 +2168,7 @@ const Effects = {
   add(kind, x, z, opts) {
     const m = this.get(kind);
     m.material.color.set(opts.color);
+    if (kind === 'slash') m.material.color.multiplyScalar(1.4); // heller als Weiß: strahlt auf Hoch
     const fx = Object.assign({ mesh: m, x, z, t: 0, dur: 0.3, r0: 1, r1: 1, op: 0.7, rot: 0, y: 0.12, follow: null }, opts);
     m.rotation.set(0, fx.rot, 0);
     this.list.push(fx);
@@ -2149,8 +2181,10 @@ const Effects = {
     if (fx.follow) { x = fx.follow.x; z = fx.follow.z; }
     const r = lerp(fx.r0, fx.r1, fx.ease ? 1 - (1 - k) * (1 - k) : k);
     m.scale.set(r, 1, r);
-    m.position.set(x, groundHeight(x, z) + fx.y, z);
-    m.material.opacity = fx.op * (fx.fadeIn ? Math.min(1, k * 3) : 1 - k * k);
+    m.position.set(x, (m.userData.boden ? bodenHoehe(x, z) : groundHeight(x, z)) + fx.y, z);
+    // halt: bleibt bis kurz vor Schluss voll sichtbar (was noch trifft, muss man sehen)
+    m.material.opacity = fx.op * (fx.fadeIn ? Math.min(1, fx.t * 8 + 0.2) : fx.halt ? Math.min(1, fx.t * 6, (fx.dur - fx.t) * 3) : 1 - k * k);
+    if (m.material.userData.fuell) m.material.userData.fuell.value = fx.fadeIn ? k : 2;
   },
   update(dt) {
     for (let i = this.list.length - 1; i >= 0; i--) {
@@ -2180,8 +2214,9 @@ const Effects = {
 function ringFx(x, z, r, color, dur = 0.3, from = 0.3) {
   return Effects.add('ring', x, z, { color, dur, r0: r * from, r1: r, op: 0.85, ease: true });
 }
-function warnFx(x, z, r, dur) {
-  return Effects.add('disc', x, z, { color: 0xff3b3b, dur, r0: r * 0.2, r1: r, op: 0.45, fadeIn: true, y: 0.1 });
+// Rot warnt vor Gegnern; eigene Einschläge (Meteor) bekommen eine andere Farbe
+function warnFx(x, z, r, dur, color = 0xff2f2f, op = 0.85) {
+  return Effects.add('warn', x, z, { color, dur, r0: r, r1: r, op, fadeIn: true, y: 0.1 });
 }
 function slashFx(x, z, angle, r, color, y = 0.9) {
   return Effects.add('slash', x, z, { color, dur: 0.22, r0: r * 0.75, r1: r * 1.05, op: 1, rot: angle, y, ease: true });
