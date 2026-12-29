@@ -597,7 +597,8 @@ function seeMaterial(Sp) {
           c = mix(c, uFoam * mix(uTon * 0.5 + 0.5, vec3(1.0), sonne), foam * 0.9);
           a = mix(uWat.x * 0.66, uWat.y, smoothstep(0.0, 0.6, d));
           k = min((uSp.y + uSp.z * fres) * smoothstep(-0.02, 0.16, d), 0.94) * (1.0 - foam * 0.85) * (1.0 - min(spec * 2.0 + glit * 0.5, 0.85));
-          a = max(max(a, foam), k * uSp.x) * smoothstep(-0.02, 0.04, d);
+          // Saum läuft weich in den Sand aus, bevor das Gelände die Wasserfläche schneidet (sonst sähe man dessen Dreiecke)
+          a = max(max(a, foam), k * uSp.x) * smoothstep(0.0, 0.1, d + kamm * 0.04);
           netz *= 1.0 - max(foam, k * uSp.x * 0.7);
         }
         gl_FragColor = vec4(c, a);
