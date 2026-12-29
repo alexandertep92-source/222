@@ -26,7 +26,7 @@ const MAP_LOOKS = {
     fog: { color: 0xd2e5ef, near: 55, far: 185 },
     sun: { dir: [0.55, 0.75, 0.36], color: 0xffdcaa, power: 3.7 },
     hemi: { sky: 0xb8d6ff, ground: 0x62513a, power: 1.05 },
-    surf: { durch: [0.5, 0.62, 0.06, 1], rand: [1.0, 0.93, 0.78, 1.5, 0.35] }, // Durchlicht im Laub; Randlicht: Farbe, Stärke, Anteil Himmel (surface.js)
+    surf: { durch: [0.5, 0.62, 0.06, 1], rand: [1.0, 0.93, 0.78, 1.5, 0.35] }, // Durchlicht: Farbe, Stärke (, Bäume mal); Randlicht: Farbe, Stärke, Anteil Himmel (surface.js)
     exposure: 1.05, clear: 0x9fd6ff,
     water: { shallow: [0.12, 0.62, 0.62], deep: [0.02, 0.17, 0.34], sky: [0.42, 0.66, 0.9], spec: [1.0, 0.92, 0.75], foam: [0.95, 0.98, 1.0], alpha: [0.55, 0.9], ice: 0 },
     clouds: { color: 0xffffff, emissive: 0xc3d3e6, glow: 0.5 },
@@ -93,7 +93,7 @@ const MAP_LOOKS = {
     fog: { color: 0x3b3b6c, near: 28, far: 165 },
     sun: { dir: [0.5, 0.72, 0.48], color: 0xa8b4ff, power: 2.3 },
     hemi: { sky: 0x8b95e0, ground: 0x3a3352, power: 1.45 },
-    surf: { durch: [0.22, 0.42, 0.4, 0.9], rand: [0.5, 0.68, 1.0, 1.5, 0.6] },
+    surf: { durch: [0.22, 0.42, 0.4, 0.9, 12], rand: [0.5, 0.68, 1.0, 1.5, 0.6] },
     exposure: 1.18, clear: 0x262a5c,
     water: { shallow: [0.05, 0.1, 0.12], deep: [0.008, 0.015, 0.04], sky: [0.2, 0.2, 0.42], spec: [0.85, 0.9, 1.0], foam: [0.45, 0.5, 0.7], alpha: [0.75, 0.95], ice: 0 },
     clouds: { color: 0x5a5a88, emissive: 0x2c2c58, glow: 0.6 },

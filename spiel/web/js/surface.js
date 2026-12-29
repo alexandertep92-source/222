@@ -301,9 +301,9 @@ function surfNoise() {
   }
   surfWrite(data, 7, H, B, 0.13, A, 0.17); clear();
 
-  // 8 Wolken: vier Felder für große Flecken, Ränder und Übergänge
-  surfCells(8, 0.9, rng, F1, F2, ID);
-  for (let i = 0; i < NN; i++) { B[i] = -Math.abs(Q[i]); A[i] = -F1[i] + R[i] * 0.15; }
+  // 8 Wolken: große Flecken (R, G), Schlieren (B) und ein feineres Feld für zerzauste Ränder und Pfützen (A)
+  for (let i = 0; i < NN; i++) B[i] = -Math.abs(Q[i]);
+  surfOctave(A, 14, 14, 1, rng); surfOctave(A, 28, 28, 0.62, rng); surfOctave(A, 56, 56, 0.4, rng);
   surfChannel(data, 8, 0, P, 0.5, 0.19); surfChannel(data, 8, 1, R, 0.5, 0.19); surfChannel(data, 8, 2, B, 0.5, 0.19); surfChannel(data, 8, 3, A, 0.5, 0.19);
   return data;
 }
@@ -360,7 +360,7 @@ const SURF_U = {
   // Lage und Kacheln je Meter stecken zusammen in x (ganze Zahl = Lage, Nachkommateil = Kacheln / 8)
   uArten: { value: Object.values(SURF_ARTEN).map((a) => new THREE.Vector4(SURF_LAGEN.indexOf(a[0]) + a[1] / 8, a[2], a[3], a[4])) },
   uHimmel: { value: [new THREE.Color(0x3f8fe0), new THREE.Color(0xcbe8fb), new THREE.Color(0x3a4a28)] }, // oben, Horizont, Boden
-  uDurch: { value: new THREE.Vector4(0.5, 0.6, 0.1, 1) }, // Farbe durchleuchteter Blätter und Stärke
+  uDurch: { value: new THREE.Vector4(0.5, 0.6, 0.1, 1) }, // Farbe durchleuchteter Blätter und Halme, w: Verstärkung für Bäume und Büsche
   // Boden: Grundlage (Gras oder Schnee), Erde, Laub bzw. Torf, Fels – je (Lage + Kacheln / 8, Relief, Rauheit, Fleckigkeit)
   uLagen: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
   uFarben: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()] }, // Laub/Torf dunkel, hell; Erde dunkel, hell; Fels
@@ -426,33 +426,46 @@ Surf.terrain = function (m) {
         vec2 p = vGPos.xz;
         vec4 M = texture(uRausch, vec3(vec2(p.x * 0.83 + p.y * 0.56, p.y * 0.83 - p.x * 0.56) * 0.037, 8.0));
         // Wege punktgenau (dieselbe Formel wie in groundColor; über das grobe Gitter gäbe es Zacken)
-        float weg = min(abs(sin(p.x * uPfad.x) * uPfad.y - p.y), abs(cos(p.y * uPfad.z) * uPfad.w + uPfadC.x - p.x));
-        weg = (1.0 - smoothstep(0.9, 2.6, weg)) * (1.0 - vGrund.w) * step(max(abs(p.x), abs(p.y)), uPfadC.y);
-        vec3 w = vec3(max(vGrund.x, weg), vGrund.yz);
-        w = smoothstep(0.42, 0.58, w + ((M.r - 0.5) * 0.9 + (M.a - 0.5) * 0.45) * min(w * 4.0, 1.0));
+        vec2 a = vec2(abs(sin(p.x * uPfad.x) * uPfad.y - p.y), abs(cos(p.y * uPfad.z) * uPfad.w + uPfadC.x - p.x));
+        float weg = a.x * a.y * inversesqrt(dot(a, a) + 0.01); // der nähere Weg, an Kreuzungen rund
+        weg = (1.0 - smoothstep(0.6, 2.9, weg)) * (1.0 - vGrund.w) * step(max(abs(p.x), abs(p.y)), uPfadC.y);
+        vec3 w = vec3(max(vGrund.x, weg), vGrund.yz), s = vec3(-1.0);
+        w += ((M.r - 0.5) * 0.7 + (M.a - 0.5) * 1.3) * min(w * 4.0, 1.0);
         vec4 L = uLagen[0];
-        if (max(w.x, vGrund.w) > 0.5) L = uLagen[1];
-        if (w.z > 0.5) L = uLagen[2];
-        if (w.y > 0.5) L = uLagen[3];
+        if (max(w.x, vGrund.w) > 0.5) { L = uLagen[1]; s.x = 1.0; }
+        if (w.z > 0.5) { L = uLagen[2]; s = vec3(-1.0, -1.0, 1.0); }
+        if (w.y > 0.5) { L = uLagen[3]; s = vec3(-1.0, 1.0, -1.0); }
         float lage = floor(L.x), k = fract(L.x) * 8.0;
         vec2 q = p + (M.gb - 0.5) * 1.4;
         vec4 D = texture(uRausch, vec3(q * k, lage));
         ${fine ? `vec4 E = texture(uRausch, vec3(vec2(q.x * 0.6 - q.y * 0.8, q.y * 0.6 + q.x * 0.8) * k * 0.31, lage));
         D.b = D.b * 0.65 + E.b * 0.35; D.rg = D.rg * 0.75 + (vec2(E.r * 0.6 + E.g * 0.8, E.g * 0.6 - E.r * 0.8) + vec2(-0.2, 0.6)) * 0.45 - 0.1;` : ''}
-        // Farbe: große Flecken (heller/dunkler, wärmer/kühler), dann Laub, Erde, Fels
+        // Am Übergang entscheidet das Muster selbst: Halme ragen in den Weg, Kiesel und Blätter liegen im Gras
+        w = smoothstep(0.44, 0.56, w + s * (D.b - 0.5) * 0.7);
+        // Farbe: große Flecken (heller/dunkler, wärmer/kühler), dann Erde, Laub, Fels
         vec3 c = diffuseColor.rgb * (0.8 + M.g * 0.4) * mix(vec3(1.1, 1.0, 0.8), vec3(0.9, 1.0, 1.2), M.r);
-        c = mix(c, mix(uFarben[0], uFarben[1], D.a), w.z);
         c = mix(c, mix(uFarben[2], uFarben[3], M.g), w.x);
+        c = mix(c, mix(uFarben[0], uFarben[1], D.a), w.z);
         c = mix(c, uFarben[4] * (0.75 + M.g * 0.5), w.y);
         c *= 1.0 + (D.b - 0.5) * L.w;
         // Nässe: Ufer und Pfützen dunkler, glatt, fast ohne Relief
-        float nass = smoothstep(0.55, 0.95, vGrund.w) * uNass.x + w.x * (1.0 - w.y) * smoothstep(0.5, 0.6, M.a) * uNass.y;
+        float nass = smoothstep(0.55, 0.95, vGrund.w) * uNass.x + w.x * (1.0 - max(w.y, w.z)) * smoothstep(0.6, 0.68, M.a) * uNass.y;
         c *= 1.0 - 0.45 * nass;
         diffuseColor.rgb = c;
         roughnessFactor = mix(clamp(L.z + (D.a - 0.5) * 0.3, 0.1, 1.0), 0.14, nass);
         vec2 g = (D.rg - 0.5) * L.y * (1.0 - nass * 0.9);
         normal = normalize(normal - viewMatrix[0].xyz * g.x - viewMatrix[2].xyz * g.y);
-        surfW = uNass.z * vec3(0.12, 0.25, 0.5);
+        if (uNass.z > 0.0) {
+          // Schnee: weiche, bläuliche Schattenkanten – und je Zelle ein Korn, das aufblitzt, wenn der Blick passt.
+          // Das Glitzern nimmt den Weg des Randlichts: stärker gegen die Sonne, im Schatten aus
+          surfW = uNass.z * vec3(0.12, 0.25, 0.5);
+          vec2 z = p * 3.6, i = floor(z);
+          vec3 h = fract(vec3(i.xyx) * 0.1031); h += dot(h, h.yzx + 33.33); h = fract((h.xxy + h.yzz) * h.zyx);
+          vec2 o = (z - i - 0.1 - h.xy * 0.8) / 3.6;
+          vec3 v = cameraPosition - vGPos;
+          float e = length(v), korn = min(length(inverse(mat2(dFdx(p), dFdy(p))) * o) * 0.8, length(o) * 150.0);
+          surfR = (1.0 - smoothstep(0.4, 1.2, korn)) * smoothstep(0.8, 1.0, sin(h.z * 40.0 + dot(v / e, vec3(23.0, 11.0, 17.0)))) * smoothstep(34.0, 10.0, e) * (1.0 - max(w.x, w.y)) * (0.3 + 3.7 * h.x * h.y) * uNass.z;
+        }
       }`);
     f = f.replace('#include <lights_fragment_begin>', surfLicht());
     f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; radiance += surfHimmel(reflect(-geometryViewDir, normal), material.roughness) * gl * gl * 1.4; }`);
@@ -482,7 +495,7 @@ Surf.gras = function (m) {
           // Gegenlicht: Blick zur Sonne, stärker zur Spitze hin; seitliche Halme fangen verschieden viel Licht
           vec3 v = normalize(world - cameraPosition);
           float gegen = clamp(dot(v, uSonne) * 0.75 + 0.35, 0.0, 1.0), seite = abs(dot(vec2(-s, c), normalize(uSonne.xz)));
-          vGlut = vec4(uDurch.rgb * (gegen * gegen * uDurch.w), 0.86 + 0.28 * seite);
+          vGlut = vec4(uDurch.rgb * (gegen * gegen), 0.86 + 0.28 * seite);
         }
         ` + vs);
   m.fragmentShader = 'varying vec3 vFuss; varying vec4 vGlut;\n' + m.fragmentShader.replace(fs, `vec3 base = mix(vFuss * 0.8, mix(uBase0, uBase1, vTint), 0.25);`)
@@ -555,7 +568,7 @@ const SURF_KEYS = {
   pine: { gruen: 'nadeln', braun: 'rinde' }, pineRound: { gruen: 'nadeln', braun: 'rinde' },
   pineAutumn: { satt: 'nadeln', gruen: 'nadeln', braun: 'rinde', grau: 'rinde' }, pineAutumnY: { satt: 'nadeln', gruen: 'nadeln', braun: 'rinde', grau: 'rinde' },
   deadTree: { alles: 'rinde' }, deadTreeB: { alles: 'rinde' }, deadTreeS: { alles: 'rinde' }, stump: { alles: 'rinde' }, lumber: { alles: 'rinde' },
-  reed: { alles: 'halm' }, lily: { alles: 'halm' }, blume: { alles: 'halm' }, pilz: { alles: 'pilz' },
+  busch: { alles: 'blaetter' }, reed: { alles: 'halm' }, lily: { alles: 'halm' }, blume: { alles: 'halm' }, pilz: { alles: 'pilz' },
   rockA: { grau: 'fels' }, rockB: { grau: 'fels' }, rockC: { grau: 'fels' },
   fence: { alles: 'eisen' }, fenceBroken: { alles: 'eisen' }, fencePost: { alles: 'mauer' }, cross: { alles: 'brett' },
   lantern: { grau: 'eisen', braun: 'brett', satt: 'glut' }, torch: { grau: 'eisen', satt: 'glut', braun: 'brett' }, campfire: { satt: 'glut', grau: 'mauer' }, leuchtpilz: { alles: 'leuchtpilz' },
@@ -647,6 +660,7 @@ Surf.tagPalette = function (geo, key) {
 // Werte der Karte (applyLook): Umgebungshimmel, Farbe des Durchlichts, Lagen und Farben des Bodens
 Surf.look = function (L) {
   if (!this.on) return;
+  // Bodenfarben stehen in TC (world.js, schon auf die Karte eingestellt): Nicht jede Karte nennt alle
   const U = SURF_U, c = L.colors, H = U.uHimmel.value, F = U.uFarben.value, G = U.uLagen.value, ex = c.extra, s = L.surf || {};
   // Himmel als Umgebung: etwas blasser als am Himmel selbst, unten der beleuchtete Boden
   const grau = (q, k) => { const l = q.r * 0.25 + q.g * 0.6 + q.b * 0.15; q.r += (l - q.r) * k; q.g += (l - q.g) * k; q.b += (l - q.b) * k; };
@@ -656,8 +670,10 @@ Surf.look = function (L) {
   G[1].set(lage('erde', 0.3), 1.0, 0.88, 0.8);
   if (ex === 'moor') G[2].set(lage('erde', 0.3), 0.7, 0.5, 0.6); else G[2].set(lage('laub', 0.42), 1.0, 0.72, 1.0);
   G[3].set(lage('fels', 0.2), 1.3, 0.82, 0.8);
-  F[0].set(ex === 'moor' ? c.bog : c.leafA || c.dirtDark); F[1].set(ex === 'moor' ? c.bog : c.leafB || c.dirt);
-  F[2].set(c.dirtDark); F[3].set(c.dirt); F[4].set(c.rock);
+  // Torf und Laub etwas gedämpft: Der Boden soll sich nicht vor Held und Gegner drängen
+  if (ex === 'moor') { F[0].copy(TC.bog).lerp(TC.grassMid, 0.35); F[1].copy(TC.bog).lerp(TC.meadow, 0.5); }
+  else { F[0].copy(TC.leafA).lerp(TC.dirtDark, 0.45); F[1].copy(TC.leafB).lerp(TC.dirt, 0.4).multiplyScalar(0.85); }
+  F[2].copy(TC.dirtDark); F[3].copy(TC.dirt); F[4].copy(TC.rock);
   U.uPfad.value.set(PATH[0], PATH[1], PATH[2], PATH[3]); U.uPfadC.value.set(PATH[4], CONFIG.MAP_HALF);
   U.uNass.value.set(ex === 'frost' ? 0 : 1, ex === 'moor' ? 1 : 0, ex === 'frost' ? 1 : 0);
   const wi = U.uWiese.value;
@@ -669,5 +685,5 @@ Surf.look = function (L) {
   const rf = s.rand || [1.0, 0.92, 0.76, 1.5, 0.35], sl = _surfC.set(L.sun.color).multiplyScalar(L.sun.power);
   U.uRand.value.set((rf[0] * rf[3]) / sl.r, (rf[1] * rf[3]) / sl.g, (rf[2] * rf[3]) / sl.b, rf[4]);
   const d = s.durch || [0.55, 0.62, 0.08, 1];
-  U.uDurch.value.set(d[0], d[1], d[2], d[3]);
+  U.uDurch.value.set(d[0] * d[3], d[1] * d[3], d[2] * d[3], d[4] || 1);
 };
