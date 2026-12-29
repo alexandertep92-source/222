@@ -259,7 +259,7 @@ class SiteBatch {
         nor[(vo + i) * 3] = v.x; nor[(vo + i) * 3 + 1] = v.y; nor[(vo + i) * 3 + 2] = v.z;
         col[(vo + i) * 3] = (C ? C.getX(i) : 1) * tr; col[(vo + i) * 3 + 1] = (C ? C.getY(i) : 1) * tg; col[(vo + i) * 3 + 2] = (C ? C.getZ(i) : 1) * tb;
       }
-      if (art && Surf.tag(g).attributes.aArt) art.set(g.attributes.aArt.array, vo);
+      if (art && g.attributes.aArt) art.set(g.attributes.aArt.array, vo);
       if (I) for (let i = 0; i < I.count; i++) idx[io++] = vo + I.getX(i);
       else for (let i = 0; i < P.count; i++) idx[io++] = vo + i;
       vo += P.count;
@@ -1422,7 +1422,7 @@ function buildDecorationsShapes() {
     { geo: ball, color: 0x63b447, pos: [0.5, 0.55, 0.2], scale: [0.9, 0.8, 0.9] },
     { geo: ball, color: 0x5aa842, pos: [-0.45, 0.4, -0.25], scale: [0.9, 0.7, 0.8] },
   ]);
-  const bushGeo = bushOf(GEO.ball1), bushLow = bushOf(GEO.ball);
+  const bushGeo = Surf.tag(bushOf(GEO.ball1), 'busch'), bushLow = Surf.tag(bushOf(GEO.ball), 'busch');
   const nearR = decoReach('klein'), midR = decoReach('mittel');
   const pineMat = vc({ rough: 0.9 }), roundMat = vc({ rough: 0.85 }), bushMat = vc({ rough: 0.85 });
   addWind(pineMat, 0.035); addWind(roundMat, 0.045); addWind(bushMat, 0.02, midR);
@@ -1753,7 +1753,7 @@ function buildDecorationsProps() {
     { geo: lobe, color: 0x45c47a, pos: [0.05, 0.82, -0.05], scale: [0.7, 0.55, 0.7], rot: [0, 0.4, 0] },
   ]);
   const lobe = new THREE.SphereGeometry(0.5, 7, 4), lobeLow = new THREE.SphereGeometry(0.5, 5, 3);
-  const bushGeo = bushOf(lobe), bushLow = bushOf(lobeLow);
+  const bushGeo = Surf.tag(bushOf(lobe), 'busch'), bushLow = Surf.tag(bushOf(lobeLow), 'busch');
   lobe.dispose(); lobeLow.dispose();
   const bushes = decoMesh(bushGeo, bushMat, 260, true, midR, { geo: bushLow, dist: GFX.hq ? 40 : 30 });
   for (let i = 0; i < 400 && bushes.count < 240; i++) {
@@ -2166,7 +2166,7 @@ function buildDecoMap(D, kk) {
     { geo: lobe, color: bc[3], pos: [0.05, 0.82, -0.05], scale: [0.7, 0.55, 0.7], rot: [0, 0.4, 0] },
   ]);
   const lobe = new THREE.SphereGeometry(0.5, 7, 4), lobeLow = new THREE.SphereGeometry(0.5, 5, 3);
-  let bushGeo = bushOf(lobe), bushLow = bushOf(lobeLow);
+  let bushGeo = Surf.tag(bushOf(lobe), 'busch'), bushLow = Surf.tag(bushOf(lobeLow), 'busch');
   lobe.dispose(); lobeLow.dispose();
   if (D.bushes.snow) {
     const a = paintGeo(bushGeo, 'snow'), b = paintGeo(bushLow, 'snow');
