@@ -16,6 +16,7 @@ const FOG_END = 185;
 
 function initWorld(canvas) {
   setupRenderer(canvas);
+  Surf.init(); // Rauschen und Oberflächen (Mittel/Hoch, siehe surface.js)
   const scene = new THREE.Scene();
   W.scene = scene;
   scene.fog = new THREE.Fog(GFX.fogColor.clone(), 55, FOG_END);
@@ -132,6 +133,7 @@ function applyLook(L) {
     W.grass.geometry.instanceCount = Math.max(1, Math.round(W.grassCount * gr.density));
   }
   blobMaterial().uniforms.uColor.value.fromArray(L.blob);
+  Surf.look(L);
   W.terrainMat.userData.poolC.value.fromArray(L.pools && L.pools.player ? L.pools.player : [0, 0, 0]);
   if (L.pools) poolMaterial().uniforms.uColor.value.fromArray(L.pools.color);
   setupWeather(L.weather);
@@ -204,6 +206,7 @@ const Props = {
     out.setAttribute('color', new THREE.BufferAttribute(col, 3));
     out.setIndex(new THREE.BufferAttribute(idx, 1));
     out.computeBoundingBox(); out.computeBoundingSphere();
+    Surf.tag(out, key);
     // Bleibt im Zwischenspeicher; beim Kartenwechsel werden nur die Puffer auf der Grafikkarte frei
     // (dispose) und beim nächsten Gebrauch neu hochgeladen
     this.cache[id] = out;
@@ -235,7 +238,7 @@ class SiteBatch {
     let nv = 0, ni = 0;
     for (const it of this.items) { const g = it.geo; nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count; }
     const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3);
-    const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni);
+    const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni), art = Surf.on ? new Float32Array(nv) : null;
     const m = new THREE.Matrix4(), nm = new THREE.Matrix3(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ');
     const p = new THREE.Vector3(), sc = new THREE.Vector3(), v = new THREE.Vector3();
     let vo = 0, io = 0;
@@ -252,11 +255,13 @@ class SiteBatch {
         nor[(vo + i) * 3] = v.x; nor[(vo + i) * 3 + 1] = v.y; nor[(vo + i) * 3 + 2] = v.z;
         col[(vo + i) * 3] = (C ? C.getX(i) : 1) * tr; col[(vo + i) * 3 + 1] = (C ? C.getY(i) : 1) * tg; col[(vo + i) * 3 + 2] = (C ? C.getZ(i) : 1) * tb;
       }
+      if (art && Surf.tag(g).attributes.aArt) art.set(g.attributes.aArt.array, vo);
       if (I) for (let i = 0; i < I.count; i++) idx[io++] = vo + I.getX(i);
       else for (let i = 0; i < P.count; i++) idx[io++] = vo + i;
       vo += P.count;
     }
     const g = new THREE.BufferGeometry();
+    if (art) g.setAttribute('aArt', new THREE.BufferAttribute(art, 1));
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -351,8 +356,11 @@ function moveClouds(dt) {
   }
 }
 // ---------- Gelände ----------
-function groundColor(x, y, z, ny, c) {
+// Mit w (Mittel/Hoch, siehe Surf.terrain) bleibt c die reine Wiesenfarbe, und Erde, Fels, Laub/Torf und Nässe
+// kommen als Gewichte 0…1 in w: Der Shader mischt sie mit unregelmäßigen, klaren Rändern hinein.
+function groundColor(x, y, z, ny, c, w) {
   const WL = CONFIG.WATER_LEVEL;
+  if (w) w[0] = w[1] = w[2] = w[3] = 0;
   const n1 = Math.sin(x * 0.07 + Math.cos(z * 0.05) * 2.2) * 0.5 + 0.5;
   const n2 = Math.sin(z * 0.13 - x * 0.04 + Math.sin(x * 0.09)) * 0.5 + 0.5;
   c.setRGB(0, 0, 0);
@@ -367,23 +375,30 @@ function groundColor(x, y, z, ny, c) {
   // ausgetretene Erdflecken
   const n4 = Math.sin(x * 0.083 + Math.cos(z * 0.061) * 2.9) * Math.cos(z * 0.077 - Math.sin(x * 0.052) * 2.3);
   const inside = Math.max(Math.abs(x), Math.abs(z)) < CONFIG.MAP_HALF;
-  if (n4 > 0.78 && inside) c.lerp(TC.dirtDark, smoothstep(0.78, 0.95, n4) * 0.7);
+  if (n4 > 0.78 && inside) { if (w) w[0] = smoothstep(0.76, 0.93, n4) * 0.75; else c.lerp(TC.dirtDark, smoothstep(0.78, 0.95, n4) * 0.7); }
   const d = Math.hypot(x, z);
-  if (d < 8) c.lerp(TC.dirt, 0.45 * smoothstep(8, 3, d));
+  if (d < 8) { if (w) w[0] = Math.max(w[0], 0.5 * smoothstep(8, 3, d)); else c.lerp(TC.dirt, 0.45 * smoothstep(8, 3, d)); }
   // Trampelpfade mit dunklerem Rand (Verlauf je Karte, PATH)
   const P = PATH, path = Math.min(Math.abs(Math.sin(x * P[0]) * P[1] - z), Math.abs(Math.cos(z * P[2]) * P[3] + P[4] - x));
   if (path < 3.4 && inside) {
     c.lerp(TC.grassShade, 0.35 * smoothstep(3.4, 2.4, path) * smoothstep(1.2, 2.2, path));
-    c.lerp(TC.dirt, 0.8 * smoothstep(2.4, 0.8, path));
+    if (!w) c.lerp(TC.dirt, 0.8 * smoothstep(2.4, 0.8, path)); // mit w rechnet der Shader die Wege selbst
   }
-  if (TC.extra) groundExtra(x, y, z, ny, c, n3, inside, path);
+  if (TC.extra) groundExtra(x, y, z, ny, c, n3, inside, path, w);
   if (y < WL + 0.45) c.lerp(TC.sand, smoothstep(WL + 0.45, WL + 0.05, y));
   if (y < WL - 0.1) c.lerp(TC.lakeBed, smoothstep(WL - 0.1, WL - 0.8, y));
-  c.lerp(TC.rock, smoothstep(0.86, 0.7, ny) * 0.9);
-  const e = Math.max(Math.abs(x), Math.abs(z));
-  c.lerp(TC.rock, smoothstep(CONFIG.MAP_HALF + 14, CONFIG.MAP_HALF + 26, e) * 0.6);
-  const sy = TC.snowY;
-  if (y > sy) c.lerp(TC.snow, smoothstep(sy, sy + 4, y) * (TC.extra === 'frost' ? smoothstep(0.62, 0.8, ny) : 1));
+  const steep = smoothstep(0.86, 0.7, ny) * 0.9, e = Math.max(Math.abs(x), Math.abs(z));
+  const edge = smoothstep(CONFIG.MAP_HALF + 14, CONFIG.MAP_HALF + 26, e) * 0.6;
+  if (!w) { c.lerp(TC.rock, steep); c.lerp(TC.rock, edge); }
+  const sy = TC.snowY, sn = y > sy ? smoothstep(sy, sy + 4, y) * (TC.extra === 'frost' ? smoothstep(0.62, 0.8, ny) : 1) : 0;
+  if (sn > 0) c.lerp(TC.snow, sn);
+  if (w) {
+    // Ufer: Erde und Laub weichen dem Sand (Farbe in c, Art und Nässe über w[3]); Schnee deckt alles zu
+    const shore = smoothstep(WL + 0.5, WL + 0.1, y), k = (1 - shore) * (1 - sn);
+    w[0] *= k; w[2] *= 1 - sn;
+    w[1] = (1 - (1 - steep) * (1 - edge)) * (1 - sn);
+    w[3] = TC.extra === 'frost' ? 0 : shore;
+  }
   return c;
 }
 // Farben des Bodens; setMap stellt sie auf die Karte ein (MAP_LOOKS.*.colors)
@@ -400,18 +415,19 @@ const TC = {
 const PATH = [0.035, 30, 0.029, 38, 12];
 // Was nur eine Karte hat: Laubteppich (Herbst), Heide und Moor am Wasser (Moor), Schneewehen und
 // bläuliche Mulden (Frost)
-function groundExtra(x, y, z, ny, c, n3, inside, path) {
+function groundExtra(x, y, z, ny, c, n3, inside, path, w) {
   const WL = CONFIG.WATER_LEVEL, ex = TC.extra;
   if (ex === 'leaves') {
     // Laub: rostrote Teppiche und goldene Flecken, auf Pfaden zertreten
     const n5 = Math.sin(x * 0.21 + Math.sin(z * 0.17) * 2.3) * Math.sin(z * 0.23 + Math.cos(x * 0.13) * 1.9);
     const onPath = smoothstep(1.2, 2.6, path);
-    if (n5 > 0.4) c.lerp(TC.leafA, smoothstep(0.4, 0.85, n5) * 0.6 * onPath);
+    if (w) w[2] = Math.max(smoothstep(0.3, 0.7, n5), smoothstep(-0.45, -0.8, n5)) * onPath;
+    else if (n5 > 0.4) c.lerp(TC.leafA, smoothstep(0.4, 0.85, n5) * 0.6 * onPath);
     else if (n5 < -0.55) c.lerp(TC.leafB, smoothstep(-0.55, -0.9, n5) * 0.5 * onPath);
   } else if (ex === 'moor') {
     // Moos auf Kuppen, dunkler Torf am Wasser
     if (n3 < -0.2) c.lerp(TC.moss, smoothstep(-0.2, -0.8, n3) * 0.35);
-    if (y < WL + 1.4) c.lerp(TC.bog, smoothstep(WL + 1.4, WL + 0.2, y) * 0.65);
+    if (y < WL + 1.4) { if (w) w[2] = smoothstep(WL + 1.4, WL + 0.2, y); c.lerp(TC.bog, smoothstep(WL + 1.4, WL + 0.2, y) * (w ? 0.3 : 0.65)); }
   } else if (ex === 'frost') {
     // Schneewehen hell, Mulden und Senken eisblau
     const n6 = Math.sin(x * 0.12 + Math.sin(z * 0.09) * 2.6) * Math.sin(z * 0.14 - Math.cos(x * 0.07) * 1.8);
@@ -431,7 +447,7 @@ const Terrain = { hgt: null };
 function buildTerrain() {
   const half = CONFIG.WORLD_HALF, seg = 224, N = 7, cs = seg / N, n1 = cs + 1, cell = (half * 2) / seg;
   const SKIRT = 2.5, nv = n1 * n1 + 4 * n1;
-  const c = new THREE.Color(), e = cell;
+  const c = new THREE.Color(), e = cell, wt = Surf.on ? [0, 0, 0, 0] : null;
   // Randpunkt t der Seite (0 Süd, 1 Nord, 2 West, 3 Ost) im Gitter und seine Kopie unten an der Schürze
   const edge = (side, t) => (side === 0 ? t : side === 1 ? cs * n1 + t : side === 2 ? t * n1 : t * n1 + cs);
   const skirt = (side, t) => n1 * n1 + side * n1 + t;
@@ -444,7 +460,7 @@ function buildTerrain() {
   }
   for (const mesh of W.terrainChunks) {
     const L = mesh.userData.lod, cx = L.cx, cz = L.cz, at = mesh.geometry.attributes;
-    const pos = at.position.array, nor = at.normal.array, col = at.color.array;
+    const pos = at.position.array, nor = at.normal.array, col = at.color.array, gw = wt ? at.aGrund.array : null;
     let yMin = 1e9, yMax = -1e9;
     for (let j = 0; j <= cs; j++) {
       for (let i = 0; i <= cs; i++) {
@@ -454,7 +470,8 @@ function buildTerrain() {
         const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
         pos[k * 3] = x; pos[k * 3 + 1] = y; pos[k * 3 + 2] = z;
         nor[k * 3] = nx; nor[k * 3 + 1] = ny; nor[k * 3 + 2] = nz;
-        groundColor(x, y, z, ny, c);
+        groundColor(x, y, z, ny, c, wt);
+        if (gw) for (let q = 0; q < 4; q++) gw[k * 4 + q] = wt[q] * 255 + 0.5;
         const gid = gj * (seg + 1) + gi; // Index im ganzen Feld: Farbrauschen läuft über die Nähte weiter
         const v = 0.96 + (((Math.sin(gid * 12.9898) * 43758.5453) % 1) + 1) % 1 * 0.06;
         col[k * 3] = c.r * v; col[k * 3 + 1] = c.g * v; col[k * 3 + 2] = c.b * v;
@@ -466,17 +483,20 @@ function buildTerrain() {
       for (let t = 0; t <= cs; t++) {
         const from = edge(side, t), to = skirt(side, t);
         for (let q = 0; q < 3; q++) { pos[to * 3 + q] = pos[from * 3 + q]; nor[to * 3 + q] = nor[from * 3 + q]; col[to * 3 + q] = col[from * 3 + q]; }
+        if (gw) for (let q = 0; q < 4; q++) gw[to * 4 + q] = gw[from * 4 + q];
         pos[to * 3 + 1] -= SKIRT;
       }
     }
     at.position.needsUpdate = true; at.normal.needsUpdate = true; at.color.needsUpdate = true;
+    if (gw) at.aGrund.needsUpdate = true;
     mesh.geometry.computeBoundingSphere();
     L.box[1] = yMin - SKIRT; L.box[4] = yMax;
   }
 }
 // Einmal: 7×7 Stücke mit Puffern, UV, gemeinsamen Index-Puffern und Material
 function makeTerrainChunks(half, seg, N, cs, n1, cell, nv, edge, skirt) {
-  const m = W.terrainMat = mat({ vertexColors: true, map: groundDetailTexture(), rough: 0.96 });
+  // Auf Mittel/Hoch liefert das Rauschen die Struktur (Surf.terrain), sonst eine feine Graszeichnung
+  const m = W.terrainMat = mat({ vertexColors: true, map: Surf.on ? null : groundDetailTexture(), rough: 0.96 });
   // Licht um die Spielfigur (Geistermoor: warmer Schein auf dem Boden, schmiegt sich an jeden Hang).
   // uPool: Mitte und Halbmesser, uPoolC: Farbe mal Stärke (auf den anderen Karten 0 – gleiches Programm)
   const pool = { value: new THREE.Vector4(0, -999, 0, 8) }, poolC = { value: new THREE.Vector3() };
@@ -492,6 +512,7 @@ function makeTerrainChunks(half, seg, N, cs, n1, cell, nv, edge, skirt) {
       #include <tonemapping_fragment>`);
   };
   m.customProgramCacheKey = () => 'ground';
+  Surf.terrain(m);
   // Dreiecke je Auflösung (Schrittweite 1, 2, 4), für alle Stücke gleich
   const lodIndex = [1, 2, 4].map((st) => {
     const idx = [];
@@ -529,6 +550,7 @@ function makeTerrainChunks(half, seg, N, cs, n1, cell, nv, edge, skirt) {
       geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nv * 3), 3));
       geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(nv * 3), 3));
       geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      if (Surf.on) geo.setAttribute('aGrund', new THREE.BufferAttribute(new Uint8Array(nv * 4), 4, true));
       geo.setIndex(lodIndex[0]);
       const x0 = -half + cx * cs * cell, z0 = -half + cz * cs * cell;
       const mesh = new THREE.Mesh(geo, m);
@@ -1019,6 +1041,7 @@ function decoReach(kind) {
 // lod: { geo, dist } – gröbere Fassung für Kacheln, die weiter als dist (m) von der Kamera liegen
 function decoMesh(geo, material, cap, shadow, reach, lod) {
   const t = { geo, material, cap, shadow: shadow && GFX.shadows, items: [], count: 0, shadowMesh: null, mesh: null, far: reach || decoReach('weit'), lod: lod || null, lodMesh: null };
+  Surf.tag(geo); if (lod) Surf.tag(lod.geo);
   Deco.types.push(t);
   return t;
 }
@@ -1453,7 +1476,7 @@ function buildDecorationsShapes() {
   ]);
   const flowerMat = vc({ rough: 0.7 });
   addWind(flowerMat, 0, nearR);
-  const flowers = decoMesh(flowerGeo, flowerMat, 520, false, nearR);
+  const flowers = decoMesh(Surf.tag(flowerGeo, 'blume'), flowerMat, 520, false, nearR);
   const fcols = [0xff6b9a, 0xffffff, 0xb28dff, 0xffd166, 0x6ec6ff, 0xff8a5a].map((h) => new THREE.Color(h));
   for (let i = 0; i < 160; i++) {
     const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
@@ -1472,7 +1495,7 @@ function buildDecorationsShapes() {
   ]);
   const shroomMat = vc({ rough: 0.6 });
   addWind(shroomMat, 0, nearR);
-  const shrooms = decoMesh(shroomGeo, shroomMat, 120, false, nearR);
+  const shrooms = decoMesh(Surf.tag(shroomGeo, 'pilz'), shroomMat, 120, false, nearR);
   for (let i = 0; i < 60; i++) {
     const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
     if (!dry(cx, cz)) continue;
@@ -1755,7 +1778,7 @@ function buildDecorationsProps() {
     { geo: GEO.ball, color: 0xffffff, pos: [0, 0.45, 0], scale: [0.32, 0.12, 0.32], flat: true },
     { geo: GEO.ball, color: 0xffd23f, pos: [0, 0.5, 0], scale: [0.13, 0.1, 0.13], flat: true },
   ]);
-  const flowers = decoMesh(flowerGeo, stillNear, 520, false, nearR);
+  const flowers = decoMesh(Surf.tag(flowerGeo, 'blume'), stillNear, 520, false, nearR);
   const fcols = [0xff6b9a, 0xffffff, 0xb28dff, 0xffd166, 0x6ec6ff, 0xff8a5a].map((h) => new THREE.Color(h));
   for (let i = 0; i < 160; i++) {
     const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
@@ -1772,7 +1795,7 @@ function buildDecorationsProps() {
     { geo: GEO.ball, color: 0xffffff, pos: [0.1, 0.48, 0.08], scale: [0.08, 0.05, 0.08] },
     { geo: GEO.ball, color: 0xffffff, pos: [-0.1, 0.46, -0.06], scale: [0.07, 0.05, 0.07] },
   ]);
-  const shrooms = decoMesh(shroomGeo, stillNear, 120, false, nearR);
+  const shrooms = decoMesh(Surf.tag(shroomGeo, 'pilz'), stillNear, 120, false, nearR);
   for (let i = 0; i < 60; i++) {
     const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
     if (!dry(cx, cz)) continue;
@@ -1822,9 +1845,9 @@ function decoMat(amount, rough, far) {
 // blaugrüne Tannen; snow/frost: Schnee auf allem, was nach oben zeigt (aus den Normalen).
 const _paintC = new THREE.Color(), _paintH = { h: 0, s: 0, l: 0 }, _snowC = new THREE.Color(0xf2f6fb);
 function paintGeo(geo, mode) {
-  const g = geo.clone();
+  const g = Surf.tag(geo).clone(); // Arten vor dem Umfärben bestimmen: Rotes Laub bleibt Laub
   g.userData = {};
-  const c = g.attributes.color, n = g.attributes.normal, S = THREE.SRGBColorSpace, hsl = _paintH, col = _paintC;
+  const art = g.attributes.aArt, c = g.attributes.color, n = g.attributes.normal, S = THREE.SRGBColorSpace, hsl = _paintH, col = _paintC;
   const hue = { red: 0.012, orange: 0.055, gold: 0.115 }[mode];
   for (let i = 0; i < c.count; i++) {
     col.setRGB(c.getX(i), c.getY(i), c.getZ(i));
@@ -1842,6 +1865,7 @@ function paintGeo(geo, mode) {
       else col.setHSL(hsl.h, hsl.s * 0.7, Math.min(0.85, hsl.l * 1.02 + 0.04), S);
       const up = smoothstep(mode === 'snow' ? 0.22 : 0.35, mode === 'snow' ? 0.6 : 0.75, n.getY(i));
       if (up > 0) col.lerp(_snowC, up);
+      if (art && up > 0.5) art.setX(i, SURF_NR.schnee);
     } else if (mode === 'pumpkinY') {
       if (hsl.h < 0.1 && hsl.s > 0.4) col.setHSL(0.11, hsl.s, Math.min(0.7, hsl.l * 1.15), S);
     } else if (mode === 'roofBrown' || mode === 'roofBlue') {
@@ -1997,6 +2021,7 @@ function mapGeo(key, s, kk, opts) {
   const g = def[1]();
   if (s !== def[0]) g.scale(s / def[0], s / def[0], s / def[0]);
   g.computeBoundingBox(); g.computeBoundingSphere();
+  Surf.tag(g, key);
   return (_shapeCache[id] = g);
 }
 
@@ -2166,7 +2191,7 @@ function buildDecoMap(D, kk) {
       { geo: GEO.ball, color: 0xffffff, pos: [0, 0.45, 0], scale: [0.32, 0.12, 0.32], flat: true },
       { geo: GEO.ball, color: 0xffd23f, pos: [0, 0.5, 0], scale: [0.13, 0.1, 0.13], flat: true },
     ]);
-    const flowers = decoMesh(flowerGeo, C.stillNear, D.flowers.n * 4 + 8, false, nearR);
+    const flowers = decoMesh(Surf.tag(flowerGeo, 'blume'), C.stillNear, D.flowers.n * 4 + 8, false, nearR);
     const fcols = D.flowers.colors.map((h) => new THREE.Color(h));
     for (let i = 0; i < D.flowers.n; i++) {
       const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
@@ -2186,7 +2211,7 @@ function buildDecoMap(D, kk) {
       { geo: GEO.ball1, color: 0xffffff, pos: [0, 0.38, 0], scale: [0.42, 0.26, 0.42], flat: true },
       { geo: GEO.ball, color: glowing ? 0xe6fbff : 0xffffff, pos: [0.1, 0.48, 0.08], scale: [0.08, 0.05, 0.08] },
     ]);
-    const shrooms = decoMesh(shroomGeo, C.stillNear, D.shrooms * 3 + 8, false, nearR);
+    const shrooms = decoMesh(Surf.tag(shroomGeo, 'pilz'), C.stillNear, D.shrooms * 3 + 8, false, nearR);
     const cc = capCols.map((h) => new THREE.Color(h));
     for (let i = 0; i < D.shrooms; i++) {
       const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
@@ -2206,7 +2231,7 @@ function buildDecoMap(D, kk) {
       const a = (i / 7) * TAU + (i % 2) * 0.4, d = 0.15 + (i % 3) * 0.28;
       lp.push({ geo: GEO.ball, color: 0xffffff, pos: [Math.cos(a) * d, 0.03, Math.sin(a) * d], scale: [0.34, 0.04, 0.2], rot: [0, a * 1.7, 0] });
     }
-    const litter = decoMesh(mergeParts(lp), C.stillNear, D.litter.n * 2 + 8, false, nearR);
+    const litter = decoMesh(Surf.tag(mergeParts(lp), 'blume'), C.stillNear, D.litter.n * 2 + 8, false, nearR);
     const lc = D.litter.colors.map((h) => new THREE.Color(h)), nrm = new THREE.Vector3();
     for (let i = 0; i < D.litter.n; i++) {
       const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
