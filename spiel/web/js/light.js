@@ -140,10 +140,11 @@ function sonneFilter(hoch) {
     const mat2 DREH = mat2( -0.7373688, 0.6754903, -0.6754903, -0.7373688 );
     float w = 6.2831853 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
     vec2 d = vec2( cos( w ), sin( w ) );
-    // Wie weit vor dem Boden liegt der Schattenwerfer?
+    // Wie weit vor dem Boden liegt der Schattenwerfer? Die erste Probe sitzt genau in der Mitte, sonst übersähe
+    // die Suche schmale Schatten (Zaunlatten, Fuß eines Steins) und ließe dort helle Punkte stehen
     float such = 0.0095, sum = 0.0, nah = 0.0;
     for ( int i = 0; i < 8; i ++ ) {
-      float z = unpackRGBAToDepth( texture2D( karte, p.xy + d * ( sqrt( ( float( i ) + 0.5 ) / 8.0 ) * such ) ) );
+      float z = unpackRGBAToDepth( texture2D( karte, p.xy + d * ( sqrt( float( i ) / 8.0 ) * such ) ) );
       if ( z < p.z ) { sum += z; nah += 1.0; }
       d = DREH * d;
     }
@@ -160,6 +161,10 @@ function sonneFilter(hoch) {
     float rand = sonneRand( p.xy ), s = 1.0;
     if ( rand < 1.0 && p.z < 1.0 ) {
       #ifdef LICHT_BODEN
+        // In der Schattenkarte liegen Rückseiten: Die Unterseite eines Steins steckt mal knapp über, mal knapp unter
+        // dem Boden. Alles bis 25 cm darunter wirft noch Schatten, sonst flimmert die Kante am Fuß (der Boden selbst
+        // steht nicht in der Karte, er kann sich also nicht selbst beschatten).
+        p.z += ${(0.25 / Sonne.tiefe).toFixed(6)};
         s = shadowRadius > 0.0 ? ${hoch ? 'sonneWeich( shadowMap, p, shadowMapSize.x, shadowRadius )' : 'sonneZelt5( p, shadowMapSize.x )'} : sonneAb( p.xy, p.z );
       #else
         p.z += shadowBias;
