@@ -1153,7 +1153,7 @@ const Enemies = {
     const t = G.time, da = a * SIM_DT, fr = Crowd.fr;
     for (const k in this.inst) this.inst[k].begin();
     for (const k in this.far) { const f = this.far[k]; if (f) f.begin(); }
-    const q = Settings.quality, sh = this.shadows, blob = q !== 'high';
+    const q = Settings.quality, sh = this.shadows, blob = !GFX.bloom; // auf Hoch werfen Gegner echte Schatten
     sh.begin();
     // Nur zeichnen, was im Bild ist: Kamera des letzten Bildes (sie wird erst danach nachgeführt),
     // darum mit Rand; auf Hoch größer, weil Gegner knapp außerhalb noch Schatten ins Bild werfen.
@@ -1335,7 +1335,9 @@ const Enemies = {
           inst.pose(ph, mv, act, fl);
           inst.fade(e.ol);
         }
-        if (blob && !e.dying) {
+        if (Kontakt.an) {
+          if (!e.dying) Kontakt.dazu(x, z, e.r, y, e.lod ? 0 : e.h, 0.45);
+        } else if (blob && !e.dying) {
           const s = e.r * 2.1;
           sh.add(x, groundHeight(x, z) + 0.05, z, 0, 0, 0, s, 1, s);
         }

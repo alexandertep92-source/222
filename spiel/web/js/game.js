@@ -1190,7 +1190,12 @@ function trackFps(dt) {
     return;
   }
   if (App.resT < RES.wait) return;
-  if (App.lowN >= RES.lowWin && App.autoQ > RES.min && !(App.downBlock > 0)) {
+  // Zuerst am Licht sparen (Spiegelbild kleiner und seltener, dann AO aus), erst danach an der Schärfe. Zurück geht
+  // es umgekehrt; war es kurz nach dem Hochschalten wieder zu langsam, bleibt es eine Weile dabei.
+  if (App.lowN >= RES.lowWin && Licht.weniger()) {
+    if (App.lastUp && App.resT < 20) App.upBlock = 90;
+    App.lowN = 0; App.resT = 0; App.lastUp = false;
+  } else if (App.lowN >= RES.lowWin && App.autoQ > RES.min && !(App.downBlock > 0)) {
     const q = Math.max(RES.min, Math.round((App.autoQ - RES.step) * 100) / 100);
     App.lowN = 0;
     if (targetPixelRatio(q) >= targetPixelRatio(App.autoQ)) return; // schon an der Untergrenze
@@ -1204,6 +1209,8 @@ function trackFps(dt) {
     App.autoQ = Math.min(0, Math.round((App.autoQ + RES.step) * 100) / 100);
     App.resT = 0; App.highN = 0; App.lastUp = true;
     applyResolution();
+  } else if (App.highN >= RES.highWin && !(App.upBlock > 0) && Licht.mehr()) {
+    App.resT = 0; App.highN = 0; App.lastUp = true;
   }
 }
 // Pixeldichte der 3D-Zeichenfläche für eine Stufe der automatischen Anpassung
@@ -1228,6 +1235,7 @@ function applyResolution() {
     App.resKey = key;
     W.renderer.setDrawingBufferSize(View.w, View.h, pr);
     Post.resize(View.w, View.h, pr);
+    Licht.groesse(View.w, View.h, pr);
     App.redraw = true; // Zeichenfläche ist jetzt leer: im nächsten Bild sofort neu zeichnen
   }
   Overlay.resize();
@@ -1568,6 +1576,7 @@ const Warmup = {
     if (!R.compile) return Promise.resolve();
     const g = this.build();
     W.scene.add(g);
+    if (Licht.an) Licht.erfassen(); // Schatten auf Figuren, Lichter im Spiegelbild: gehört mit zum Programm
     let mats = null;
     try {
       // Stufe Hoch zeichnet die Szene erst in einen Zwischenpuffer (Bloom): für genau dieses Ziel übersetzen
