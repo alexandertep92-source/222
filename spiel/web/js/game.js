@@ -1581,6 +1581,7 @@ const Warmup = {
       // Stufe Hoch zeichnet die Szene erst in einen Zwischenpuffer (Bloom): für genau dieses Ziel übersetzen
       R.setRenderTarget(GFX.bloom && Post.ready ? Post.rtScene : null);
       mats = R.compile(W.scene, W.camera);
+      Licht.vorwaermen(mats);
     } catch (_) { mats = null; } finally { R.setRenderTarget(null); }
     W.scene.remove(g);
     // Mit KHR_parallel_shader_compile übersetzt der Treiber im Hintergrund: warten, bis alle fertig sind

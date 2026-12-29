@@ -112,7 +112,7 @@ const SONNE_WOLKEN = `
 const SONNE_KERN = `
   uniform highp sampler2DShadow uSonneVgl;
   float sonneAb( vec2 uv, float z ) { return textureLod( uSonneVgl, vec3( uv, z ), 0.0 ); }
-  // 3×3-Zelt aus 4 und 5×5-Zelt aus 9 Abfragen: genau zwischen die Texel gesetzt, glatt und ohne Rauschen
+  // 3×3-Zelt aus 4 Abfragen: genau zwischen die Texel gesetzt, glatt und ohne Rauschen
   float sonneZelt3( vec3 p, float n ) {
     vec2 uv = p.xy * n, b = floor( uv + 0.5 ), s = uv + 0.5 - b;
     b = ( b - 0.5 ) / n;
@@ -120,21 +120,14 @@ const SONNE_KERN = `
     return ( w0.x * ( w0.y * sonneAb( o0, p.z ) + w1.y * sonneAb( vec2( o0.x, o1.y ), p.z ) )
       + w1.x * ( w0.y * sonneAb( vec2( o1.x, o0.y ), p.z ) + w1.y * sonneAb( o1, p.z ) ) ) / 16.0;
   }
-  float sonneZelt5( vec3 p, float n ) {
-    vec2 uv = p.xy * n, b = floor( uv + 0.5 ), s = uv + 0.5 - b;
-    b = ( b - 0.5 ) / n;
-    vec2 w0 = 4.0 - 3.0 * s, w2 = 1.0 + 3.0 * s;
-    vec2 o0 = b + ( ( 3.0 - 2.0 * s ) / w0 - 2.0 ) / n, o1 = b + ( ( 3.0 + s ) / 7.0 ) / n, o2 = b + ( s / w2 + 2.0 ) / n;
-    return ( w0.x * ( w0.y * sonneAb( o0, p.z ) + 7.0 * sonneAb( vec2( o0.x, o1.y ), p.z ) + w2.y * sonneAb( vec2( o0.x, o2.y ), p.z ) )
-      + 7.0 * ( w0.y * sonneAb( vec2( o1.x, o0.y ), p.z ) + 7.0 * sonneAb( o1, p.z ) + w2.y * sonneAb( vec2( o1.x, o2.y ), p.z ) )
-      + w2.x * ( w0.y * sonneAb( vec2( o2.x, o0.y ), p.z ) + 7.0 * sonneAb( vec2( o2.x, o1.y ), p.z ) + w2.y * sonneAb( o2, p.z ) ) ) / 144.0;
-  }
   // 0 in der Mitte, 1 am Rand der Schattenkarte: dort laufen die Schatten weich aus
   float sonneRand( vec2 p ) { vec2 q = abs( p - 0.5 ); return smoothstep( 0.42, 0.495, max( q.x, q.y ) ); }
 `;
 // getShadow mit derselben Signatur wie in three.js (shadowRadius < 0: grob, fürs Spiegelbild)
 function sonneFilter(hoch) {
+  // Der große Filter gilt nur dem Boden (LICHT_BODEN) und steht nur in dessen Programm
   return `
+  #ifdef LICHT_BODEN
   ${hoch ? `float sonneWeich( sampler2D karte, vec3 p, float n, float halb ) {
     // gedrehte Vogel-Scheibe: Jeder Bildpunkt startet mit einem anderen Winkel (Interleaved Gradient Noise)
     const mat2 DREH = mat2( -0.7373688, 0.6754903, -0.6754903, -0.7373688 );
@@ -155,7 +148,17 @@ function sonneFilter(hoch) {
       d = DREH * d;
     }
     return s / 16.0;
-  }` : ''}
+  }` : `// 5×5-Zelt aus 9 Abfragen
+  float sonneZelt5( vec3 p, float n ) {
+    vec2 uv = p.xy * n, b = floor( uv + 0.5 ), s = uv + 0.5 - b;
+    b = ( b - 0.5 ) / n;
+    vec2 w0 = 4.0 - 3.0 * s, w2 = 1.0 + 3.0 * s;
+    vec2 o0 = b + ( ( 3.0 - 2.0 * s ) / w0 - 2.0 ) / n, o1 = b + ( ( 3.0 + s ) / 7.0 ) / n, o2 = b + ( s / w2 + 2.0 ) / n;
+    return ( w0.x * ( w0.y * sonneAb( o0, p.z ) + 7.0 * sonneAb( vec2( o0.x, o1.y ), p.z ) + w2.y * sonneAb( vec2( o0.x, o2.y ), p.z ) )
+      + 7.0 * ( w0.y * sonneAb( vec2( o1.x, o0.y ), p.z ) + 7.0 * sonneAb( o1, p.z ) + w2.y * sonneAb( vec2( o1.x, o2.y ), p.z ) )
+      + w2.x * ( w0.y * sonneAb( vec2( o2.x, o0.y ), p.z ) + 7.0 * sonneAb( vec2( o2.x, o1.y ), p.z ) + w2.y * sonneAb( o2, p.z ) ) ) / 144.0;
+  }`}
+  #endif
   float getShadow( sampler2D shadowMap, vec2 shadowMapSize, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
     vec3 p = shadowCoord.xyz;
     float rand = sonneRand( p.xy ), s = 1.0;
@@ -237,7 +240,7 @@ const Spiegel = {
     c.layers.set(SPIEGEL_EBENE);
     this.fr = new THREE.Frustum(); this.voll = new THREE.Matrix4(); this.m = new THREE.Matrix4();
     this.pl = new THREE.Plane(); this.q = new THREE.Vector4(); this.cl = new THREE.Vector4(); this.fc = new THREE.Color();
-    this.welle = wellenTextur(); this.netz = netzTextur();
+    this.welle = wellenTextur(); this.netz = netzTextur(); this.netzRest = netzRechnen(this.netz);
   },
   // Fragt die Grafikkarte, ob vom Wasser wirklich ein Bildpunkt zu sehen ist (oft liegt der See hinter einem Hügel).
   // Die Antwort kommt ein, zwei Bilder später; bis dahin gilt die alte. Ohne Abfragen gilt: sichtbar.
@@ -357,6 +360,8 @@ const Spiegel = {
   // Vor dem Hauptbild: Spiegelbild zeichnen, wenn eines gebraucht wird und an der Reihe ist
   jeBild(dt) {
     if (!this.an) return;
+    // Lichtnetz fertig rechnen, höchstens 2 ms je Bild
+    for (const bis = performance.now() + 2; this.netzRest && performance.now() < bis;) if (this.netzRest.next().done) this.netzRest = null;
     const u = this.uSp.value;
     this.kraft = clamp(this.kraft + (this.sicht ? dt : -dt) * 5, 0, 1);
     this.alt++;
@@ -431,8 +436,16 @@ function wellenTextur() {
 }
 
 // Lichtnetz auf dem Seegrund (Kaustik), kachelbar: Sonnenstrahlen treffen auf eine Wellenfläche, werden dort
-// verschieden stark abgelenkt und sammeln sich auf dem Grund in hellen Linien. Einmal beim Laden gerechnet.
+// verschieden stark abgelenkt und sammeln sich auf dem Grund in hellen Linien. Die Textur ist zuerst schwarz;
+// gerechnet wird sie nach dem Laden in kleinen Häppchen (Spiegel.jeBild), das spart Ladezeit.
 function netzTextur() {
+  const n = 256, t = new THREE.DataTexture(new Uint8Array(n * n), n, n, THREE.RedFormat, THREE.UnsignedByteType);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+  t.anisotropy = Math.min(4, W.maxAniso || 1);
+  t.needsUpdate = true;
+  return t;
+}
+function* netzRechnen(t) {
   const n = 256, rng = mulberry32(21), gx = new Float32Array(n * n), gy = new Float32Array(n * n), h = new Float32Array(n * n);
   const T = TAU / n, ca = new Float32Array(n), sa = new Float32Array(n);
   for (let w = 0; w < 20; w++) {
@@ -444,6 +457,7 @@ function netzTextur() {
       const cb = Math.cos(ky * y * T), sb = Math.sin(ky * y * T);
       for (let x = 0; x < n; x++, o++) { const c = ca[x] * cb - sa[x] * sb; gx[o] += c * ax; gy[o] += c * ay; }
     }
+    yield;
   }
   let q = 0;
   for (let o = 0; o < n * n; o++) q += gx[o] * gx[o] + gy[o] * gy[o];
@@ -459,12 +473,12 @@ function netzTextur() {
         h[j0 + i0] += (1 - fx) * (1 - fy); h[j0 + i1] += fx * (1 - fy); h[j1 + i0] += (1 - fx) * fy; h[j1 + i1] += fx * fy;
       }
     }
+    if ((y & 15) === 15) yield;
   }
-  const t = new THREE.DataTexture(Uint8Array.from(h, (v) => 255 * Math.pow(clamp((v * 0.25 - 0.5) / 3.2, 0, 1), 0.8)), n, n, THREE.RedFormat, THREE.UnsignedByteType);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
-  t.anisotropy = Math.min(4, W.maxAniso || 1);
+  const ton = new Uint8Array(1025), px = t.image.data;
+  for (let i = 0; i <= 1024; i++) ton[i] = 255 * Math.pow(i / 1024, 0.8);
+  for (let o = 0; o < n * n; o++) px[o] = ton[Math.max(0, Math.min(1024, (h[o] - 2) * 80 + 0.5)) | 0]; // (h / 4 − 0,5) / 3,2
   t.needsUpdate = true;
-  return t;
 }
 
 // Wasser und Eis (Mittel und Hoch; auf Niedrig gilt waterMaterial in world.js). Tiefe färbt, Schaum am Ufer und
@@ -850,7 +864,7 @@ const Kontakt = {
 // Beim Laden, einmal je Modell: Das Modell wird grob gerastert, dann tastet jede Ecke 18 Richtungen ab. Wo
 // Baumkronen, Mauern oder der Boden nahe sind, wird die Eckenfarbe dunkler (leicht ins Violette). Kostet im Spiel
 // nichts. Liefert eine Fassung mit eigenen Farben; Positionen, Normalen und Index teilt sie mit dem Original.
-const _eckenAO = new WeakMap(), _aoRicht = [];
+const _eckenAO = new WeakMap(), _aoRicht = new Float64Array(54);
 function eckenAO(g) {
   if (!Licht.an || !g || !g.isBufferGeometry || (g.userData && g.userData.ecken)) return g;
   const alt = _eckenAO.get(g);
@@ -858,7 +872,7 @@ function eckenAO(g) {
   const P = g.attributes.position, N = g.attributes.normal, C = g.attributes.color, I = g.index;
   if (!P || !N || !C || P.isInterleavedBufferAttribute || P.count > 9000 || g.morphAttributes.position) return g;
   if (!g.boundingBox) g.computeBoundingBox();
-  if (!_aoRicht.length) for (let i = 0; i < 18; i++) { const y = 1 - (2 * i + 1) / 18, r = Math.sqrt(1 - y * y), a = i * 2.399963; _aoRicht.push([Math.cos(a) * r, y, Math.sin(a) * r]); }
+  if (!_aoRicht[1]) for (let i = 0; i < 18; i++) { const y = 1 - (2 * i + 1) / 18, r = Math.sqrt(1 - y * y), a = i * 2.399963; _aoRicht[i * 3] = Math.cos(a) * r; _aoRicht[i * 3 + 1] = y; _aoRicht[i * 3 + 2] = Math.sin(a) * r; }
   const b = g.boundingBox, L = Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z), s = L / 24;
   if (!(L > 0.2)) return g;
   const x0 = b.min.x - s, y0 = b.min.y - s, z0 = b.min.z - s;
@@ -877,20 +891,23 @@ function eckenAO(g) {
   }
   const R = clamp(L * 0.4, 0.5, 1.8), st = Math.ceil(R / s), steht = b.min.y < 0.25 && b.min.y > -1.5; // steht auf dem Boden?
   const col = new Float32Array(P.count * 3), K = GFX.bloom ? 0.62 : 0.85, c = C.array, ci = C.itemSize;
+  const D = _aoRicht, fern = new Float64Array(st + 1), nxy = nx * nz, grund = -y0 / s;
+  for (let q = 1; q <= st; q++) fern[q] = 1 - q / (st + 1);
   for (let i = 0; i < P.count; i++) {
     const o = i * 3, ax = n[o], ay = n[o + 1], az = n[o + 2];
-    const px = p[o] + ax * s * 1.2, py = p[o + 1] + ay * s * 1.2, pz = p[o + 2] + az * s * 1.2;
+    // Startpunkt und Strahlen in Rasterschritten
+    const px = (p[o] - x0) / s + ax * 1.2, py = (p[o + 1] - y0) / s + ay * 1.2, pz = (p[o + 2] - z0) / s + az * 1.2;
     let zu = 0, sum = 0;
-    for (let k = 0; k < 18; k++) {
-      const d = _aoRicht[k], w = ax * d[0] + ay * d[1] + az * d[2];
+    for (let k = 0; k < 54; k += 3) {
+      const dx = D[k], dy = D[k + 1], dz = D[k + 2], w = ax * dx + ay * dy + az * dz;
       if (w < 0.1) continue;
       sum += w;
       for (let q = 1; q <= st; q++) {
-        const y = py + d[1] * s * q, fern = 1 - q / (st + 1);
-        if (steht && y < 0) { zu += w * 0.55 * (0.4 + 0.6 * fern); break; }
-        const vx = Math.floor((px + d[0] * s * q - x0) / s), vy = Math.floor((y - y0) / s), vz = Math.floor((pz + d[2] * s * q - z0) / s);
-        if (vx < 0 || vy < 0 || vz < 0 || vx >= nx || vy >= ny || vz >= nz) { if (!steht || d[1] >= 0) break; continue; }
-        if (V[(vy * nz + vz) * nx + vx]) { zu += w * (0.35 + 0.65 * fern); break; }
+        const y = py + dy * q;
+        if (steht && y < grund) { zu += w * 0.55 * (0.4 + 0.6 * fern[q]); break; }
+        const vx = Math.floor(px + dx * q), vy = Math.floor(y), vz = Math.floor(pz + dz * q);
+        if (vx < 0 || vy < 0 || vz < 0 || vx >= nx || vy >= ny || vz >= nz) { if (!steht || dy >= 0) break; continue; }
+        if (V[vy * nxy + vz * nx + vx]) { zu += w * (0.35 + 0.65 * fern[q]); break; }
       }
     }
     const a = sum ? Math.min(0.62, (zu / sum) * K) : 0;
@@ -917,6 +934,13 @@ const Licht = {
     if (!GFX.hq || !renderer.capabilities.isWebGL2 || !Sonne.aufbau()) return;
     this.an = true;
     Spiegel.aufbau();
+    // Android kann der App im Hintergrund die Grafik entziehen. Kommt sie wieder, baut three.js alles neu auf – nur die
+    // Abfrage des Spiegels nicht: Sie gehört zum alten Kontext und antwortete nie mehr. Und der Spiegel muss wieder
+    // auf die erste Schattenkarte warten.
+    renderer.domElement.addEventListener('webglcontextrestored', () => {
+      Sonne.bilder = 0; Spiegel.q2 = null; Spiegel.frei = true;
+      if (W.water) Spiegel.frage(W.water);
+    });
   },
   // Aus initWorld, wenn Licht, Himmel und Gras stehen und bevor die erste Karte gebaut wird
   welt() {
@@ -929,6 +953,19 @@ const Licht = {
       W.sky.material.uniforms.fogC = { value: this.himmel };
     }
     if (W.grass) Sonne.gras(W.grass.material);
+  },
+  // Aus Warmup.run: Auch die Vollbild-Durchläufe (AO, Leuchten, Zusammensetzen) im Hintergrund übersetzen lassen, sonst
+  // hielten sie das erste Bild auf. mats: die Materialien, auf die der Warmlauf wartet
+  vorwaermen(mats) {
+    if (!this.an || !GFX.bloom || !Post.ready || !mats) return;
+    const R = W.renderer, q = Post.quad, alt = q.material;
+    for (const m of [SchirmAO.m, SchirmAO.glatt, ...Object.values(Post).filter((x) => x && x.isMaterial)]) {
+      q.material = m;
+      R.setRenderTarget(m === Post.comp ? null : Post.rtA); // aufs Ziel kommt es an: Nur der Schirm bekommt Tonwertkurve und sRGB
+      R.compile(Post.qScene, Post.qCam);
+      mats.add(m);
+    }
+    q.material = alt;
   },
   // Aus setMap, wenn die neue Welt steht
   karte(L) {
