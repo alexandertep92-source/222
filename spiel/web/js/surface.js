@@ -326,7 +326,7 @@ const SURF_ARTEN = {
   rinde:    ['holz', 0.75, 1.5, 0.85, 0],
   brett:    ['holz', 1.0, 0.8, 0.7, 0],
   eisen:    ['blech', 1.6, 0.8, 0.5, 0.5],
-  gold:     ['blech', 1.2, 0.3, 0.3, 0.65],
+  gold:     ['blech', 1.2, 0.25, 0.32, 0.7],
   dach:     ['holz', 1.3, 1.1, 0.75, 0],
   kuerbis:  ['blech', 0.5, 0.35, 0.42, -0.5],
   pilz:     ['blech', 0.6, 0.3, 0.45, -0.5],
@@ -339,7 +339,7 @@ const SURF_ARTEN = {
   leder:    ['blech', 2.2, 0.7, 0.5, 0],
   stahl:    ['blech', 1.0, 0.26, 0.3, 0.55],
   griff:    ['holz', 2.2, 0.7, 0.6, 0],
-  juwel:    ['wolken', 1, 0, 0.12, -0.5],
+  juwel:    ['wolken', 1, 0, 0.15, -0.2],
   auge:     ['wolken', 1, 0, 0.15, 0],
   fell:     ['holz', 1.8, 0.8, 0.8, -0.1],
   panzer:   ['blech', 1.4, 0.5, 0.32, -0.12],
@@ -549,7 +549,9 @@ function surfArt(sh, welt, moos) {
   if (moos) surfUse(sh, ['uMoos']);
   let f = SURF_ART_PARS + (welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n') + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
   f = f.replace('#include <lights_fragment_begin>', surfLicht());
-  f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; radiance += surfHimmel(reflect(-geometryViewDir, normal), material.roughness) * gl * (0.4 + 1.2 * metalnessFactor);
+  f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; vec3 h = surfHimmel(reflect(-geometryViewDir, normal), material.roughness);
+    // Metall spiegelt die Helligkeit des Himmels, kaum seine Farbe: Unter blauem Himmel würde Gold sonst oliv
+    radiance += mix(h, vec3(dot(h, vec3(0.32, 0.56, 0.12))), metalnessFactor) * gl * (0.4 + 1.2 * metalnessFactor);
     reflectedLight.indirectSpecular += uHimmel[1] * (uRand.w * surfR * saturate(dot(nonPerturbedNormal, viewMatrix[1].xyz) * 0.6 + 0.5)); }`);
   sh.fragmentShader = f;
 }
@@ -561,10 +563,11 @@ Surf.props = function (m) {
 };
 // Figuren und lose Teile (hängt an mat() in gfx.js): Das Muster klebt am Modell, auch wenn es sich bewegt.
 // art: Art für das ganze Material (Teile ohne aArt); groesse: Maßstab des Modells, 0 = aus der Skalierung des Teils.
-// Randlicht: m.userData.rand (addRim in gfx.js), ohne Angabe dezent
+// Randlicht: m.userData.rand (addRim in gfx.js), ohne Angabe dezent. Juwelen und Münzen haben große ebene Flächen;
+// dort überzöge es die ganze Fläche und bliche die Beute aus
 Surf.figur = function (m, art, groesse) {
   if (!this.on || !m.isMeshStandardMaterial) return m;
-  const v = new THREE.Vector3(SURF_NR[art] || 0, groesse || 0, m.userData.rand === undefined ? 0.4 : m.userData.rand);
+  const v = new THREE.Vector3(SURF_NR[art] || 0, groesse || 0, m.userData.rand !== undefined ? m.userData.rand : art === 'juwel' || art === 'gold' ? 0.1 : 0.4);
   surfHook(m, 'figur', (sh) => { surfArt(sh, false); sh.uniforms.uFigur = { value: v }; });
   return m;
 };
