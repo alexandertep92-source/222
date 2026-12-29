@@ -22,10 +22,14 @@ unangenehm, aber harmlos und geht nach kurzer Zeit vorbei. Wer zu Psychosen neig
 |---|---|
 | 0 bis 12:30 | Üben: elfmal der Dreiklang (500, 625, 750 Hz), jedes Mal gefolgt von zwei Sätzen |
 | 12:30 | Klangschale: Ende der Übung |
-| 12:30 bis 28 | Loslassen: die Umgebung kreist sanft, alles wird leiser und dunkler, die Sätze werden seltener |
-| 30 bis 118 | 13 Klanginseln (Meer, Bach, Wind, Regen, Sterne) mit je sechs Signalen und zwölf Sätzen, dazwischen Stille |
+| 12:30 bis 28 | Loslassen: Klänge kreisen um den Kopf, alles wird leiser und dunkler, die Sätze werden seltener |
+| 30 bis 117 | 13 Gruppen mit je sechs Signalen und zwölf Sätzen, dazwischen spielt die Musik ohne Pause weiter |
+| 117 bis 120 | Ausblenden |
 
-Dazu läuft ein binauraler Beat mit 6 Hz: links 247 Hz, rechts 253 Hz, darüber leiser 372 und 378 Hz.
+Unter allem liegt ein tiefes, vibrierendes Fundament (47 bis 83 Hz), das ohne Lücke durchläuft und im Tempo des Beats
+bebt. Darüber wandert die Musik durch 18 Klangräume mit eigener Tonart, Fläche, eigenen Instrumenten und eigenem Rhythmus.
+Ein Xylophon zieht sich in sieben Oktaven und immer neuer Reihenfolge durch die ganze Zeit. Der binaurale Beat wechselt
+von Raum zu Raum zwischen 4,5 und 10 Hz, meist zwei zugleich auf verschiedenen Tonhöhen. Naturgeräusche gibt es keine.
 
 ## Was belegt ist
 
@@ -33,10 +37,9 @@ Dazu läuft ein binauraler Beat mit 6 Hz: links 247 Hz, rechts 253 Hz, darüber 
 |---|---|
 | Vor dem Schlaf geübtes Signal, im Schlaf wiederholt | Am besten untersucht, aber uneinheitlich. Labor: [50 % mit Signal, 17 % ohne](https://cronfa.swansea.ac.uk/Record/cronfa53997). App zu Hause: [von 0,74 auf 2,11 luzide Träume pro Woche](https://pmc.ncbi.nlm.nih.gov/articles/PMC11542932). Größte Studie: [38 % gegen 28 %, nicht signifikant](https://www.biorxiv.org/content/10.1101/2024.06.21.600133v2) |
 | Früh aufwachen, wach bleiben, Vorsatz fassen | [Gut belegt](https://pmc.ncbi.nlm.nih.gov/articles/PMC7379166), zu Hause in etwa 16 bis 18 % der Nächte |
-| Stille statt Dauerrauschen in der Traumphase | [Rosa Rauschen kostete rund 19 Minuten REM-Schlaf](https://www.pennmedicine.org/news/pink-noise-reduces-rem-sleep-and-may-harm-sleep-quality) |
-| Kurze Geräuschszenen | [Verkehrslärm im REM tauchte in 78 % der Träume auf](https://journals.ub.uni-heidelberg.de/index.php/IJoDR/article/view/24881), kleine Studie |
+| Kein Rauschen, auch kein leises | [Rosa Rauschen kostete rund 19 Minuten REM-Schlaf](https://www.pennmedicine.org/news/pink-noise-reduces-rem-sleep-and-may-harm-sleep-quality). Ob leise Musik über die ganze Nacht besser abschneidet, ist nicht untersucht; sie ist hier Geschmackssache |
 | Eigene Stimme im Schlaf | Schwach belegt, winzige Studien. [Fremde Stimmen stören den Schlaf eher als vertraute](https://www.jneurosci.org/content/42/9/1791) |
-| Binauraler Beat, 6 Hz | Wirkung auf Hirnwellen [umstritten: 5 Studien dafür, 8 dagegen](https://pmc.ncbi.nlm.nih.gov/articles/PMC10198548). Für luzide Träume keine Studie gefunden |
+| Binaurale Beats, 4,5 bis 10 Hz | Wirkung auf Hirnwellen [umstritten: 5 Studien dafür, 8 dagegen](https://pmc.ncbi.nlm.nih.gov/articles/PMC10198548). Für luzide Träume keine Studie gefunden |
 | 432 Hz, 528 Hz, unhörbare Botschaften | Kein brauchbarer Beleg, deshalb nicht enthalten |
 
 Die Angaben stammen aus Kurzfassungen und Suchauszügen, die Volltexte waren nicht zugänglich. Diese Datei selbst wurde in
@@ -52,6 +55,6 @@ Die Stimme liegt in `stimme/NN_x.wav` (Mono, 44,1 kHz, 16 Bit). `NN` ist die Num
 Fassung. Der Ordner und die fertige Datei sind absichtlich nicht im Repository, weil es öffentlich ist. Ohne sie entsteht
 dieselbe Fassung ohne Stimme.
 
-Die Sätze wurden aus einer kurzen Aufnahme erzeugt: Eine freie deutsche Sprecherstimme
-([Thorsten-Voice](https://www.thorsten-voice.de), Piper) spricht den Satz vor, danach ersetzt
-[kNN-VC](https://github.com/bshall/knn-vc) jeden Klangmoment durch die ähnlichsten Momente aus der eigenen Aufnahme.
+Die Sätze wurden aus einer kurzen eigenen Aufnahme erzeugt, mit
+[Chatterbox Multilingual](https://github.com/resemble-ai/chatterbox) (MIT-Lizenz), danach gemastert. Chatterbox versieht
+seine Ausgabe mit einem unhörbaren Wasserzeichen, das sie als künstlich erzeugt kennzeichnet.
