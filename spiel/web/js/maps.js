@@ -148,6 +148,7 @@ const MAP_LOOKS = {
     grass: { base: [[0.42, 0.48, 0.56], [0.5, 0.56, 0.62]], tip: [[0.36, 0.3, 0.16], [0.46, 0.4, 0.22]], light: 0.95, density: 0.35 },
     sky: { top: 0x3e74bd, mid: 0x93bce4, bottom: 0xdfeaf5, sun: [1.0, 0.96, 0.88], sunGlow: 0.9, moon: null, moonGlow: 0, stars: 0 },
     fog: { color: 0xdbe5ef, near: 50, far: 185 },
+    geist: 0x8fa6ff, // weiße Geister wären auf Schnee kaum zu sehen
     haze: { density: 0.014, fall: 0.22, max: 0.65, scale: 0.1, patch: 0.6, wind: 0.12, sun: [0.95, 0.97, 1.0, 0.35], focus: 6, horizon: 0.26 },
     rays: { color: [0.86, 0.93, 1.0], power: 1.7, density: 0.02, fall: 0.12, sun: 1.6, base: 0.4 }, bloom: { from: 1.35, knee: 0.5, power: 0.5, cover: 0.8 },
     grade: { contrast: 1.14, sat: 1.13, edge: 0.45, low: [0.92, 0.98, 1.08], high: [0.99, 1.0, 1.02] },

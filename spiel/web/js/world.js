@@ -144,6 +144,7 @@ function applyLook(L) {
   if (L.pools) poolMaterial().uniforms.uColor.value.fromArray(L.pools.color);
   setupWeather(L.weather);
   atmosKarte(L); // Bodennebel, Lichtstrahlen, Leuchten und Bildton (atmos.js)
+  Enemies.karte(L);
 }
 
 // ---------- Hilfen für Modelle aus Grundformen ----------

@@ -677,6 +677,7 @@ const Enemies = {
         { shadow: solid && hi, depth: Crowd.rigDepthMaterial() });
       if (id !== 'slime' && !ENEMY_SKINS[id] && this.inst[id].mesh.castShadow && !this.primed.includes('r')) { this.inst[id].prime(); this.primed += 'r'; }
     }
+    this.karte(W.look);
     this.view = { fru: new THREE.Frustum(), pv: new THREE.Matrix4(), sph: new THREE.Sphere() };
     // Schockwelle der Bosse (entsteht erst im Kampf), siehe shockwaveMat
     if (typeof Warmup !== 'undefined') Warmup.add(() => new THREE.Mesh(Effects.wallGeo, shockwaveMat()));
@@ -697,6 +698,11 @@ const Enemies = {
         try { this.applySkins(true); } catch (err) { console.warn('Skelett-Gegner nicht umgestellt:', err && err.message); }
       });
     }
+  },
+  // Farbe der Geister je Karte (aus applyLook)
+  karte(L) {
+    const g = this.inst.ghost;
+    if (g) g.mesh.material.color.set((L && L.geist) || 0xffffff);
   },
   // Baut für jeden Skelett-Typ die gebackene Figur und tauscht das Formen-Modell aus.
   // final: auch ohne Waffen bauen, die endgültig fehlen (sonst auf sie warten).
@@ -1574,6 +1580,25 @@ function mayShoot(e, cost) {
 const EnemyShots = { list: [], inst: null, waves: [], rocks: [], blasts: [], pools: [], fires: [] };
 // Eine gemeinsame Farbe pro Kugelfarbe (wird nur gelesen) statt einer neuen pro Schuss
 const _orbColors = {};
+// Geschosse der Gegner: dunkler Rand, satte Farbe, heller Kern – so heben sie sich von Schnee, Wiese und Moor ab
+function kugelMaterial() {
+  const m = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vStirn;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        vec3 kn = normal;
+        #ifdef USE_INSTANCING
+          kn = mat3(instanceMatrix) * kn;
+        #endif
+        vStirn = dot(normalize(mat3(modelViewMatrix) * kn), normalize(-mvPosition.xyz));`);
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vStirn;')
+      .replace('#include <opaque_fragment>', `outgoingLight *= mix(0.12, 1.0, smoothstep(0.42, 0.56, vStirn));
+        outgoingLight = mix(outgoingLight, outgoingLight * 1.6 + 0.7, smoothstep(0.78, 1.0, vStirn));
+        #include <opaque_fragment>`);
+  };
+  m.customProgramCacheKey = () => 'kugel';
+  return m;
+}
 function orbColor(hex) { return _orbColors[hex] || (_orbColors[hex] = new THREE.Color(hex)); }
 function fireEnemyOrb(x, y, z, dx, dz, speed, dmg, color, slow, slowT) {
   if (EnemyShots.list.length >= 380) return null; // mehr kann nicht gezeichnet werden: lieber gar nicht schießen
@@ -1706,7 +1731,7 @@ function renderEnemyShots(a) {
   inst.begin();
   for (const s of EnemyShots.list) {
     const x = ilerp(s.px, s.x, a), y = ilerp(s.py, s.y, a), z = ilerp(s.pz, s.z, a);
-    inst.add(x, y, z, 0, 0, 0, s.r * 2, s.r * 2, s.r * 2, s.color.r * 2.2, s.color.g * 2.2, s.color.b * 2.2);
+    inst.add(x, y, z, 0, 0, 0, s.r * 2.2, s.r * 2.2, s.r * 2.2, s.color.r, s.color.g, s.color.b);
     FX.glow.add(x, y, z, s.homing !== undefined ? 3 : 1.6, s.color.r, s.color.g, s.color.b, 0.55);
   }
   inst.end();
