@@ -261,6 +261,7 @@ const Spiegel = {
     // Dingen und bekommt AO; Wasser liegt über allem und bekommt keine
     const wm = waterMaterial();
     wm.uniforms.uNetz.value.fromArray(L.water.caustics || [0, 0, 0]);
+    wm.uniforms.uFoam.value.multiplyScalar(m[3] || 1);
     wm.transparent = !this.eis; wm.blendSrcAlpha = this.eis ? THREE.ZeroFactor : THREE.OneFactor;
     const g = W.water && W.water.geometry, B = [];
     if (g) {
@@ -526,8 +527,8 @@ function seeMaterial(Sp) {
           float riss = smoothstep(0.03, 0.0, cr) * 0.7 + smoothstep(0.018, 0.0, cr2) * 0.3 * smoothstep(0.2, 0.8, d);
           ${hoch ? `float ct = abs(sin(qt.x * 0.61 - sin(qt.y * 0.43) * 2.1) * sin(qt.y * 0.37 + sin(qt.x * 0.52) * 2.2));
           c = mix(c, uFoam, smoothstep(0.05, 0.0, ct) * 0.2 * smoothstep(0.1, 0.6, d));` : ''}
-          float reif = smoothstep(0.5, 0.78, n * 0.62 + n2 * 0.38);
-          c = mix(c, uFoam, max(riss, reif * 0.42));
+          float reif = smoothstep(0.54, 0.82, n * 0.62 + n2 * 0.38);
+          c = mix(c, uFoam, max(riss, reif * 0.36));
           vec3 ton = mix(uTon, vec3(1.0), sonne);
           c *= ton;
           float fres = pow(1.0 - max(v.y, 0.0), 3.0);
@@ -536,9 +537,9 @@ function seeMaterial(Sp) {
           c += uSpec * spec * 0.6 * sonne * (1.0 - reif * 0.6);
           if (dist < 40.0) c += uSpec * smoothstep(0.9, 0.99, sin(q.x * 9.3) * sin(q.y * 8.1) * sin((q.x - q.y) * 5.7)) * 0.6 * sonne;
           float du = d + (n2 - 0.5) * 0.22 + (tr - 0.5) * 0.14; // ausgefranstes Ufer
-          float rime = smoothstep(0.46, 0.1, du);
+          float rime = smoothstep(0.34, 0.08, du);
           c = mix(c, uFoam * ton, rime * 0.85);
-          a = max(mix(uWat.x, uWat.y, smoothstep(0.0, 0.5, d)), rime) * smoothstep(0.02, 0.3, du);
+          a = max(mix(uWat.x, uWat.y, smoothstep(0.0, 0.5, d)), rime) * smoothstep(0.0, 0.17, du);
           k = (uSp.y + uSp.z * fres) * (1.0 - rime * 0.9) * (1.0 - riss * 0.8) * (1.0 - reif * 0.55);
           neig = vec2(n2 - 0.5, tr - 0.5) * 0.25;
         } else {
@@ -588,7 +589,7 @@ function seeMaterial(Sp) {
           vec2 f = -v.xz / max(length(v.xz), 0.001);
           vec2 off = vec2(neig.x * f.y - neig.y * f.x, dot(neig, f)) * vec2(0.05, 0.1) * uSp.w / (0.6 + dist * 0.045);
           vec2 uv = clamp(vSp.xy / vSp.w + off, uSpR.xy, uSpR.zw);
-          vec3 sp = uWat.z > 0.5 ? spiegelWeich(uv, ${hoch ? '2.4' : '2.0'}) : textureLod(uSpTex, uv, 0.0).rgb;
+          vec3 sp = uWat.z > 0.5 ? spiegelWeich(uv, ${hoch ? '2.4' : '2.0'}) * vec3(0.76, 0.89, 1.0) : textureLod(uSpTex, uv, 0.0).rgb;
           gl_FragColor.rgb = mix(gl_FragColor.rgb, sp, k * uSp.x);
         }
         #include <fog_fragment>
@@ -634,6 +635,8 @@ const SchirmAO = {
           rs = min(rs, uG.y * 0.16);
           // Normale aus den Nachbarn, die auf derselben Fläche liegen
           vec3 l = P - ort(p0 - ivec2(1, 0)), r = ort(p0 + ivec2(1, 0)) - P, u = P - ort(p0 - ivec2(0, 1)), o = ort(p0 + ivec2(0, 1)) - P;
+          if (p0.x < 1) l = r; else if (p0.x > int(uG.x) - 2) r = l; // am Bildrand fehlt ein Nachbar
+          if (p0.y < 1) u = o; else if (p0.y > int(uG.y) - 2) o = u;
           vec3 N = normalize(cross(abs(l.z) < abs(r.z) ? l : r, abs(u.z) < abs(o.z) ? u : o)), V = normalize(-P);
           float r1 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
           float r2 = fract(52.9829189 * fract(dot(gl_FragCoord.yx + 17.3, vec2(0.06711056, 0.00583715))));
@@ -649,7 +652,7 @@ const SchirmAO = {
               float t = (float(i) + r2) / 3.0;
               ivec2 q = ivec2(round(w * (rs * (t * t * 0.8 + t * 0.2) + 1.6)));
               vec3 a = ort(p0 + q) - P, b = ort(p0 - q) - P;
-              float la = dot(a, a), lb = dot(b, b);
+              float la = dot(a, a) + 1e-5, lb = dot(b, b) + 1e-5;
               // kleiner Vorhalt (0,04): leicht gewölbter Boden verdeckt sich nicht selbst
               c0 = max(c0, mix(t0, dot(a, V) / sqrt(la) - 0.04, clamp(1.3 - 1.3 * la / R2, 0.0, 1.0)));
               c1 = max(c1, mix(t1, dot(b, V) / sqrt(lb) - 0.04, clamp(1.3 - 1.3 * lb / R2, 0.0, 1.0)));
@@ -984,21 +987,39 @@ const Licht = {
     Spiegel.jeBild(dt || 1 / 60);
   },
 
-  // Sparen bei Last (aus trackFps), ohne einen Shader neu zu übersetzen: erst das Spiegelbild kleiner und seltener –
-  // aber nur, wenn gerade ein See im Bild ist, sonst brächte es nichts –, dann die Umgebungsverdeckung aus. Erst
-  // danach (false) ist die Auflösung an der Reihe.
+  // Sparen bei Last (aus trackFps), ohne einen Shader neu zu übersetzen. weniger() nimmt die erste Stufe, die gerade
+  // etwas bringt, mehr() holt sie in umgekehrter Reihenfolge zurück; beide geben false, wenn nichts (mehr) zu tun
+  // ist – dann ist die Auflösung an der Reihe. Weitere Stufen einfach in die Liste setzen.
+  stufen: [
+    { // Spiegelbild kleiner und seltener – nur, wenn gerade ein See im Bild ist, sonst brächte es nichts. Auch zurück
+      // nur dann: Nur mit See im Bild zeigt eine gute Bildrate, dass Luft dafür da ist
+      weniger() { return Licht.sparS < 2 && Spiegel.haeufig > 0.4 && this.setzen(1); },
+      mehr() { return Licht.sparS > 0 && Spiegel.haeufig > 0.4 && this.setzen(-1); },
+      setzen(d) { Licht.sparS += d; Spiegel.groesse(Licht.w, Licht.h, Licht.pr); return true; },
+    },
+    { // Umgebungsverdeckung aus (nur Hoch)
+      weniger() { return SchirmAO.an && !Licht.ohneAO && (Licht.ohneAO = true); },
+      mehr() { if (!Licht.ohneAO) return false; Licht.ohneAO = false; return true; },
+    },
+  ],
+  // War eine Stufe kurz nach dem Zurückholen wieder zu viel, bleibt sie gesperrt: 90 s, dann 5, 15 … Minuten. So
+  // springt das Bild auf Handys, die knapp daneben liegen, nicht ständig hin und her.
   weniger() {
     if (!this.an) return false;
-    if (this.sparS < 2 && Spiegel.haeufig > 0.4) { this.sparS++; Spiegel.groesse(this.w, this.h, this.pr); return true; }
-    if (SchirmAO.an && !this.ohneAO) { this.ohneAO = true; return true; }
+    for (const s of this.stufen) {
+      if (!s.weniger()) continue;
+      if (GFX.time - s.hoch < 20) { s.fehl = (s.fehl || 0) + 1; s.bis = GFX.time + 30 * 3 ** Math.min(s.fehl, 4); }
+      s.hoch = -99;
+      return true;
+    }
     return false;
   },
-  // Wieder mehr, in umgekehrter Reihenfolge. Das Spiegelbild nur, während ein See im Bild ist: Nur dann zeigt
-  // die gute Bildrate, dass Luft dafür da ist
   mehr() {
     if (!this.an) return false;
-    if (this.ohneAO) { this.ohneAO = false; return true; }
-    if (this.sparS > 0 && Spiegel.haeufig > 0.4) { this.sparS--; Spiegel.groesse(this.w, this.h, this.pr); return true; }
+    for (let i = this.stufen.length - 1; i >= 0; i--) {
+      const s = this.stufen[i];
+      if (!(s.bis > GFX.time) && s.mehr()) { s.hoch = GFX.time; return true; }
+    }
     return false;
   },
 };
