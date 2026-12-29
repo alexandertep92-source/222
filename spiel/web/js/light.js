@@ -430,7 +430,7 @@ function wellenTextur() {
   }
   const t = new THREE.DataTexture(d, n, n, THREE.RGBAFormat, THREE.UnsignedByteType);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
-  t.anisotropy = Math.min(4, W.maxAniso || 1);
+  t.anisotropy = GFX.bloom ? Math.min(2, W.maxAniso || 1) : 1; // mehr sieht man auf bewegtem Wasser nicht, kostet aber viel
   t.needsUpdate = true;
   return t;
 }
@@ -441,7 +441,7 @@ function wellenTextur() {
 function netzTextur() {
   const n = 256, t = new THREE.DataTexture(new Uint8Array(n * n), n, n, THREE.RedFormat, THREE.UnsignedByteType);
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
-  t.anisotropy = Math.min(4, W.maxAniso || 1);
+  t.anisotropy = GFX.bloom ? Math.min(2, W.maxAniso || 1) : 1;
   t.needsUpdate = true;
   return t;
 }

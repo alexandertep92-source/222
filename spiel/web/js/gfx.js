@@ -327,7 +327,7 @@ function canvasTexture(size, draw, opts = {}) {
   const t = new THREE.CanvasTexture(c);
   if (opts.repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(opts.repeat, opts.repeat); }
   t.colorSpace = opts.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  t.anisotropy = Math.min(8, W.maxAniso || 1);
+  t.anisotropy = Math.min(2, W.maxAniso || 1); // 8 kostete auf Niedrig (Boden) ein Fünftel der Bildzeit
   return t;
 }
 // Feine Grasstruktur für den Boden (hell um 1.0, wird mit den Bodenfarben multipliziert)
