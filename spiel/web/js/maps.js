@@ -7,7 +7,7 @@
 // lineare RGB-Werte (so rechnen die Shader).
 // ground.own: vier Wellen und eine Grundhöhe (siehe groundHeight in core.js); null = Grüne Hügel.
 // surf: Oberflächen auf Mittel/Hoch – durch: Farbe und Stärke des Lichts, das durch Blätter scheint; rand: Farbe und
-// Stärke des Randlichts und Anteil, der vom Himmel kommt.
+// Stärke des Randlichts und Anteil, der vom Himmel kommt; moos: was auf Hoch oben auf Fels und Mauern liegt.
 // ground.lake: Tiefe der Teiche als Anteil (ohne Angabe 0,3 wie auf den Grünen Hügeln).
 // haze: Bodennebel (nur Mittel und Hoch, siehe Dunst in atmos.js). density: Dichte auf Höhe der Seen (1/m), fall:
 // Abfall nach oben (1/m), max: höchster Anteil; Schwaden: scale (1/m), patch Stärke, wind Tempo; sun: Farbe zur Sonne
@@ -36,7 +36,7 @@ const MAP_LOOKS = {
     grade: { contrast: 1.05, sat: 1.08, edge: 0.5, low: [0.97, 0.99, 1.05], high: [1.02, 1.0, 0.97] },
     sun: { dir: [0.55, 0.75, 0.36], color: 0xffdcaa, power: 3.7 },
     hemi: { sky: 0xb8d6ff, ground: 0x62513a, power: 1.05 },
-    surf: { durch: [0.5, 0.62, 0.06, 1], rand: [1.0, 0.93, 0.78, 1.5, 0.35] }, // Durchlicht: Farbe, Stärke (, Bäume mal); Randlicht: Farbe, Stärke, Anteil Himmel (surface.js)
+    surf: { durch: [0.5, 0.62, 0.06, 1], rand: [1.0, 0.93, 0.78, 1.5, 0.35], moos: [0x6f9a3c, 0.9] }, // Durchlicht: Farbe, Stärke (, Bäume mal); Randlicht: Farbe, Stärke, Anteil Himmel; Moos auf Fels (Hoch): Farbe, Deckung (surface.js)
     exposure: 1.05, clear: 0x9fd6ff,
     water: { shallow: [0.12, 0.62, 0.62], deep: [0.02, 0.17, 0.34], sky: [0.42, 0.66, 0.9], spec: [1.0, 0.92, 0.75], foam: [0.95, 0.98, 1.0], alpha: [0.55, 0.9], ice: 0, mirror: [0.36, 0.75, 1], caustics: [0.62, 0.66, 0.46] },
     clouds: { color: 0xffffff, emissive: 0xc3d3e6, glow: 0.5 }, cloudShade: 0.42,
@@ -65,7 +65,7 @@ const MAP_LOOKS = {
     grade: { contrast: 1.05, sat: 1.05, edge: 0.55, low: [0.97, 0.97, 1.06], high: [1.03, 1.0, 0.95] },
     sun: { dir: [0.66, 0.42, 0.62], color: 0xffbf7a, power: 3.5 },
     hemi: { sky: 0xc4cde0, ground: 0x6e4a2a, power: 1.05 },
-    surf: { durch: [0.95, 0.42, 0.05, 1], rand: [1.0, 0.74, 0.36, 1.7, 0.3] },
+    surf: { durch: [0.95, 0.42, 0.05, 1], rand: [1.0, 0.74, 0.36, 1.7, 0.3], moos: [0x9a8a34, 0.85] },
     exposure: 1.05, clear: 0xe8c99a,
     water: { shallow: [0.16, 0.42, 0.36], deep: [0.03, 0.12, 0.18], sky: [0.85, 0.66, 0.45], spec: [1.0, 0.78, 0.5], foam: [0.98, 0.93, 0.82], alpha: [0.6, 0.92], ice: 0, mirror: [0.42, 0.75, 1], caustics: [0.62, 0.46, 0.26] },
     clouds: { color: 0xfff3e3, emissive: 0xe9b98a, glow: 0.55 }, cloudShade: 0.38,
@@ -109,7 +109,7 @@ const MAP_LOOKS = {
     grade: { contrast: 1.06, sat: 1.1, edge: 0.7, low: [0.95, 0.97, 1.08], high: [1.02, 1.01, 0.98] },
     sun: { dir: [0.5, 0.72, 0.48], color: 0xa8b4ff, power: 2.3 },
     hemi: { sky: 0x8b95e0, ground: 0x3a3352, power: 1.45 },
-    surf: { durch: [0.22, 0.42, 0.4, 0.9, 12], rand: [0.5, 0.68, 1.0, 1.5, 0.6] },
+    surf: { durch: [0.22, 0.42, 0.4, 0.9, 12], rand: [0.5, 0.68, 1.0, 1.5, 0.6], moos: [0x4d7a5e, 0.85] },
     exposure: 1.18, clear: 0x262a5c,
     water: { shallow: [0.05, 0.1, 0.12], deep: [0.008, 0.015, 0.04], sky: [0.2, 0.2, 0.42], spec: [0.85, 0.9, 1.0], foam: [0.45, 0.5, 0.7], alpha: [0.75, 0.95], ice: 0, mirror: [0.55, 0.6, 0.8, 0.55], caustics: [0.07, 0.1, 0.19] },
     clouds: { color: 0x5a5a88, emissive: 0x2c2c58, glow: 0.6 }, cloudShade: 0,
@@ -153,7 +153,7 @@ const MAP_LOOKS = {
     grade: { contrast: 1.14, sat: 1.13, edge: 0.45, low: [0.92, 0.98, 1.08], high: [0.99, 1.0, 1.02] },
     sun: { dir: [0.5, 0.62, 0.6], color: 0xffefd8, power: 3.7 },
     hemi: { sky: 0xaac6ff, ground: 0x7d8ea6, power: 1.0 },
-    surf: { durch: [0.4, 0.62, 0.45, 0.8], rand: [0.72, 0.9, 1.0, 1.4, 0.35] },
+    surf: { durch: [0.4, 0.62, 0.45, 0.8], rand: [0.72, 0.9, 1.0, 1.4, 0.35], moos: [0xf2f7fd, 1] },
     exposure: 1.14, clear: 0xc8dcf0,
     water: { shallow: [0.5, 0.68, 0.8], deep: [0.18, 0.34, 0.52], sky: [0.75, 0.85, 0.95], spec: [1.0, 0.98, 0.92], foam: [0.92, 0.95, 1.0], alpha: [0.92, 0.97], ice: 1, mirror: [0.26, 0.6, 0.5], caustics: null },
     clouds: { color: 0xf3f6fa, emissive: 0xc9d4e2, glow: 0.55 }, cloudShade: 0.36,
