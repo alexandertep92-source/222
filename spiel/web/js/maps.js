@@ -7,6 +7,9 @@
 // lineare RGB-Werte (so rechnen die Shader).
 // ground.own: vier Wellen und eine Grundhöhe (siehe groundHeight in core.js); null = Grüne Hügel.
 // ground.lake: Tiefe der Teiche als Anteil (ohne Angabe 0,3 wie auf den Grünen Hügeln).
+// haze: Bodennebel (nur Mittel und Hoch, siehe Dunst in atmos.js). density: Dichte auf Höhe der Seen (1/m), fall:
+// Abfall nach oben (1/m), max: höchster Anteil; Schwaden: scale (1/m), patch Stärke, wind Tempo; sun: Farbe zur Sonne
+// (im Moor zum Mond) hin (lineares RGB) und Stärke, focus Bündelung; horizon: bis zu welcher Höhe der Himmel dunstig ist.
 // deco: Baumarten mit Gewicht (w), Haine, verstreute Bäume, Waldrand; Orte (sites) mit Anzahl; hero: Ort, der im
 // Titelbild hinter den Helden steht (mit freier Sicht dorthin).
 
@@ -22,6 +25,7 @@ const MAP_LOOKS = {
     grass: { base: [[0.035, 0.14, 0.02], [0.06, 0.2, 0.025]], tip: [[0.15, 0.4, 0.05], [0.28, 0.5, 0.07]], light: 1, density: 1 },
     sky: { top: 0x1f6fd6, mid: 0x6db8f2, bottom: 0xcbe8fb, sun: [1.0, 0.93, 0.75], sunGlow: 1, moon: null, moonGlow: 0, stars: 0 },
     fog: { color: 0xd2e5ef, near: 55, far: 185 },
+    haze: { density: 0.015, fall: 0.3, max: 0.6, scale: 0.11, patch: 0.55, wind: 0.07, sun: [1.0, 0.9, 0.7, 0.6], focus: 5, horizon: 0.24 },
     sun: { dir: [0.55, 0.75, 0.36], color: 0xffdcaa, power: 3.7 },
     hemi: { sky: 0xb8d6ff, ground: 0x62513a, power: 1.05 },
     exposure: 1.05, clear: 0x9fd6ff,
@@ -47,6 +51,7 @@ const MAP_LOOKS = {
     grass: { base: [[0.11, 0.1, 0.02], [0.16, 0.12, 0.025]], tip: [[0.5, 0.36, 0.08], [0.62, 0.48, 0.13]], light: 1, density: 0.85 },
     sky: { top: 0x4a74b8, mid: 0x96b4d6, bottom: 0xf3d3a0, sun: [1.0, 0.66, 0.36], sunGlow: 1.3, moon: null, moonGlow: 0, stars: 0 },
     fog: { color: 0xeed2a2, near: 48, far: 180 },
+    haze: { density: 0.024, fall: 0.28, max: 0.7, scale: 0.12, patch: 0.6, wind: 0.05, sun: [1.0, 0.6, 0.26, 0.85], focus: 4, horizon: 0.26 },
     sun: { dir: [0.66, 0.42, 0.62], color: 0xffbf7a, power: 3.5 },
     hemi: { sky: 0xc4cde0, ground: 0x6e4a2a, power: 1.05 },
     exposure: 1.05, clear: 0xe8c99a,
@@ -87,6 +92,7 @@ const MAP_LOOKS = {
     grass: { base: [[0.02, 0.05, 0.05], [0.035, 0.065, 0.06]], tip: [[0.1, 0.16, 0.15], [0.16, 0.2, 0.2]], light: 1, density: 0.7 },
     sky: { top: 0x0b0d2b, mid: 0x262a5c, bottom: 0x4b4a80, sun: [0.6, 0.65, 1.0], sunGlow: 0, moon: [0.3, 0.13, -0.945], moonGlow: 1, stars: 1 },
     fog: { color: 0x3b3b6c, near: 28, far: 165 },
+    haze: { density: 0.06, fall: 0.4, max: 0.75, scale: 0.13, patch: 0.75, wind: 0.09, sun: [0.3, 0.33, 0.62, 0.7], focus: 6, horizon: 0.26 },
     sun: { dir: [0.5, 0.72, 0.48], color: 0xa8b4ff, power: 2.3 },
     hemi: { sky: 0x8b95e0, ground: 0x3a3352, power: 1.45 },
     exposure: 1.18, clear: 0x262a5c,
@@ -127,6 +133,7 @@ const MAP_LOOKS = {
     grass: { base: [[0.42, 0.48, 0.56], [0.5, 0.56, 0.62]], tip: [[0.36, 0.3, 0.16], [0.46, 0.4, 0.22]], light: 0.95, density: 0.35 },
     sky: { top: 0x3e74bd, mid: 0x93bce4, bottom: 0xdfeaf5, sun: [1.0, 0.96, 0.88], sunGlow: 0.9, moon: null, moonGlow: 0, stars: 0 },
     fog: { color: 0xdbe5ef, near: 50, far: 185 },
+    haze: { density: 0.018, fall: 0.22, max: 0.65, scale: 0.1, patch: 0.6, wind: 0.12, sun: [1.0, 0.96, 0.88, 0.55], focus: 6, horizon: 0.26 },
     sun: { dir: [0.5, 0.62, 0.6], color: 0xfff1e0, power: 3.1 },
     hemi: { sky: 0xcfe0ff, ground: 0x7d8ea6, power: 1.15 },
     exposure: 0.95, clear: 0xc8dcf0,

@@ -1088,6 +1088,7 @@ function loop(now) {
   trackFps(dt);
   GFX.time += dt;
   GFX.timeUniform.value = GFX.time;
+  Dunst.jeBild(GFX.time);
   FX.glow.begin(); FX.soft.begin();
   let alpha = 1, vdt = dt;
   if (G && (App.state === 'playing' || App.state === 'ending')) {

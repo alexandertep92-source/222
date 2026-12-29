@@ -33,6 +33,7 @@ function setupRenderer(canvas) {
   renderer.setClearColor(0x9fd6ff);
   W.renderer = renderer;
   W.maxAniso = renderer.capabilities.getMaxAnisotropy();
+  Dunst.aufbau(renderer); // Nebel mit Höhe (atmos.js): vor dem ersten Material
 }
 
 function setupLights(scene) {
@@ -405,11 +406,12 @@ function buildSkyDome(scene) {
       // Horizont = Nebelfarbe (dasselbe Farbobjekt): Gelände und Himmel gehen nahtlos ineinander über
       fogC: { value: W.scene.fog ? W.scene.fog.color : GFX.fogColor },
       sunC: { value: new THREE.Color().setRGB(1.0, 0.93, 0.75) }, moonDir: { value: new THREE.Vector3(0.3, 0.13, -0.95).normalize() },
-      extra: { value: new THREE.Vector4(1, 0, 0, 0) }, uTime: GFX.timeUniform,
+      extra: { value: new THREE.Vector4(1, 0, 0, 0) }, uTime: GFX.timeUniform, uDunst: { value: Dunst.w },
     },
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
     fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 fogC; varying vec3 vDir;
       uniform vec3 sunC; uniform vec3 moonDir; uniform vec4 extra; uniform float uTime;
+      ${Dunst.an ? 'uniform vec4 uDunst[5];' : ''}
       void main(){
         float y = vDir.y;
         vec3 dir = normalize(vDir);
@@ -442,7 +444,11 @@ function buildSkyDome(scene) {
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         // wie fog_fragment der Materialien (nach der Farbraum-Umrechnung), damit der Ton exakt passt
-        gl_FragColor.rgb = mix(fogC, gl_FragColor.rgb, smoothstep(-0.03, 0.22, y));
+        ${Dunst.an ? `// zur Sonne hin leuchtet der Dunst (wie dunstSonne in atmos.js); feines Rauschen gegen Farbstufen
+        vec3 dunstC = mix(fogC, uDunst[3].rgb, pow(max(dot(dir, uDunst[2].xyz), 0.0), uDunst[3].w) * uDunst[2].w);
+        gl_FragColor.rgb = mix(dunstC, gl_FragColor.rgb, smoothstep(-0.03, uDunst[4].z, y));
+        gl_FragColor.rgb += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;`
+          : 'gl_FragColor.rgb = mix(fogC, gl_FragColor.rgb, smoothstep(-0.03, 0.22, y));'}
         // der Mond scheint durch den Dunst am Horizont
         gl_FragColor.rgb = mix(gl_FragColor.rgb, moonC, moonA * extra.y);
       }`,
