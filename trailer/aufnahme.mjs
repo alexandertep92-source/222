@@ -25,6 +25,8 @@ const patches = {
   'entities.js': [
     ['if (DYING_TIME - e.dyingT < 0.09) fl = 1;', 'fl = G.time - e.hitAt < 0.05 ? 1 : 0;'],
     ['  e.flash = 0.08;', '  e.flash = 0.05;'],
+    ['Particles.sparks.length >= 600', 'Particles.sparks.length >= 3000'], ['Particles.smoke.length >= 380', 'Particles.smoke.length >= 900'],
+    ['new PointCloud(400, false)', 'new PointCloud(1000, false)'],
     ['        if (S) {\n          const k = S.scale;', '        if (window.__weg) { const wk = window.__weg(e, x, y, z); if (wk <= 0) continue; sx *= wk; sy *= wk; sz *= wk; }\n        if (S) {\n          const k = S.scale;'],
   ],
   'core.js': [['particles: 480, numbers: 60, grass: 8000, glow: 1800', 'particles: 1100, numbers: 60, grass: 13000, glow: 4000']],

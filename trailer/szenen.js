@@ -215,13 +215,13 @@ function wucht(x, z, r, o = {}) {
   const f = o.flug || 1, L = [];
   for (const e of G.enemies) if (e.alive && !e.keep && Math.hypot(e.x - x, e.z - z) < r) L.push(e);
   for (const e of L) {
-    const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz) || 1, k = f * (1.25 - 0.5 * d / r);
+    const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz) || 1, k = f * (1.25 - 0.5 * d / r) * rand(0.65, 1.3);
     killEnemy(e, null, dx / d, dz / d);
     e.vy *= k; e.kvx *= k; e.kvz *= k; e.dyingT = 1.8;
   }
   ringFx(x, z, r * 1.25, o.color ?? 0xffe9a0, 0.5, 0.15);
   if (o.feuer) feuerball(x, z, r * 0.8, o.feuer === true ? undefined : o.feuer, o.kern);
-  else { Effects.add('disc', x, z, { color: o.color ?? 0xfff1b0, dur: 0.22, r0: r * 0.4, r1: r, op: 0.35, ease: true }); spawnSpark(x, groundHeight(x, z) + 0.8, z, 0, 0, 0, 0.12, r * 1.1, o.color ?? 0xffe0a0, 0); sparkBurst(x, groundHeight(x, z) + 0.5, z, 20, o.color ?? 0xffe9a0, 10, 0.45); }
+  else { Effects.add('disc', x, z, { color: o.color ?? 0xfff1b0, dur: 0.22, r0: r * 0.4, r1: r, op: o.scheibe ?? 0.2, ease: true }); spawnSpark(x, groundHeight(x, z) + 0.8, z, 0, 0, 0, 0.12, r * 1.1, o.color ?? 0xffe0a0, 0); sparkBurst(x, groundHeight(x, z) + 0.5, z, 20, o.color ?? 0xffe9a0, 10, 0.45); }
   if (o.wolke) for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; Particles.smoke.push(_setParticle(_particle(), x + Math.sin(a) * 0.8, groundHeight(x, z) + 0.3, z + Math.cos(a) * 0.8, Math.sin(a) * r * 1.5, 0.8, Math.cos(a) * r * 1.5, 0.6, o.wolke, ...(W.look ? W.look.dust : [0.8, 0.7, 0.55]), 0)); }
   if (o.brocken) spawnBurst(x, groundHeight(x, z) + 0.4, z, o.brocken, o.stein ?? 0x7a6248, 11, 0.6);
   G.shake = Math.max(G.shake, o.shake ?? 0.8);
@@ -268,17 +268,17 @@ const SZENEN = {
   s06: {
     frames: 50, hero: 'knight', karte: 'hills', pre: 0.8, seed: 21, flug: 1.25, nah: 2.0,
     speed: (t) => (t < 0.41 ? 1 : t < 0.7 ? 0.38 : 0.6),
-    setup(S) { ort(0, -2.6, 0); S.w = waffe('sword', 8); heer(viele(300), -16, 16, -24, 2, { x: 0, z: 0, speed: 0.12 }); G.player.y = G.player.py = groundHeight(0, 0) + 7.5; hoehe(7.5); },
+    setup(S) { ort(0, -2.6, 0); S.w = waffe('sword', 8); heer(viele(300), -16, 16, -24, 2, { x: 0, z: 0, speed: 0.12 }); G.player.y = G.player.py = groundHeight(0, 0) + 4.4; hoehe(4.4); },
     tick(S, t, i) {
       const p = G.player;
-      if (i < 24) { p.z = mix(-2.6, 0, clamp((i + 1) / 24, 0, 1)); if (i < 0) hoehe(7.5); else sturz(i, 24, 7.5); }
+      if (i < 24) { p.z = mix(-2.2, 0, clamp((i + 1) / 24, 0, 1)); if (i < 0) hoehe(4.4); else sturz(i, 24, 4.4); }
       if (i === 13) geste('chop', 0);
-      if (i === 24) { p.grounded = true; wucht(0, 0, 10, { flug: 1.2, shake: 1, wolke: 1.1, brocken: 30 }); ringFx(0, 0, 16, 0xffffff, 0.5, 0.1); for (let k = 0; k < 3; k++) slashFx(0, 0, k * 2.1, 5, k ? 0xffe27a : 0xffffff); for (let k = 0; k < 10; k++) sparkBurst(Math.sin(k) * 2, groundHeight(0, 0) + 0.3, Math.cos(k) * 2, 6, 0xffd66a, 11, 0.45); }
+      if (i === 24) { p.grounded = true; wucht(0, 0, 10, { flug: 1.2, shake: 1, wolke: 0.7, brocken: 22, color: 0xffc860 }); for (let k = 0; k < 3; k++) slashFx(0, 0, k * 2.1, 5, k ? 0xffe27a : 0xffffff); for (let k = 0; k < 10; k++) sparkBurst(Math.sin(k) * 2, groundHeight(0, 0) + 0.3, Math.cos(k) * 2, 6, 0xffd66a, 11, 0.45); }
     },
     cam(c, t, S) {
       const p = G.player, k = easeOut((t - 0.4) / 0.4), v = easeIn(t / 0.4);
-      c.fov = mix(62, 56, k); boden(c.position, mix(1.7, 1.9, k), mix(4.0, 5.4, k), mix(0.5, 1.15, k));
-      S.ziel.set(0, t < 0.4 ? mix(p.y + 0.9, groundHeight(0, 0) + 1.3, v * 0.3) : groundHeight(0, 0) + mix(1.1, 1.75, k), p.z); S.roll = mix(-0.14, 0.03, ease(t / 0.55));
+      c.fov = mix(56, 52, k); boden(c.position, mix(1.5, 1.8, k), mix(3.4, 5.0, k), mix(0.45, 1.1, k));
+      S.ziel.set(0, t < 0.4 ? p.y + mix(0.75, 1.15, v) : groundHeight(0, 0) + mix(1.15, 1.7, k), p.z); S.roll = mix(-0.14, 0.03, ease(t / 0.55));
     },
   },
   // Goldene Himmelshämmer kreisen, die Kamera kreist gegenläufig
@@ -286,7 +286,7 @@ const SZENEN = {
     frames: 50, hero: 'knight', karte: 'hills', pre: 1.1, seed: 22, nah: 2.8, kegel: 1.2,
     setup(S) { ort(0, 0, 0); S.w = waffe('hammers', 8, { amount: 5, area: 0.15, damage: 9, duration: 0.2, speed: 0.5 }); horde(viele(330), 3.4, 24, { speed: 0.9 }); },
     tick(S, t, i) { lauf(0); if (i === -26 || i === -4 || i === 18) feuer(S.w); if (i === 0 || i === 24) wucht(G.player.x, G.player.z, 6.5, { flug: 1.2, shake: 0.7, color: 0xffd23f }); },
-    cam(c, t, S) { const k = t / 0.8, a = mix(-0.9, 0.55, ease(k)), r = 6.2, p = G.player; c.fov = 54; c.position.set(p.x + Math.sin(a) * r, p.y + mix(4.6, 3.1, k), p.z + Math.cos(a) * r); S.ziel.set(p.x, p.y + 1.1, p.z); S.roll = mix(-0.12, 0.1, k); },
+    cam(c, t, S) { const k = t / 0.8, a = mix(-0.9, 0.55, ease(k)), r = 6.2, p = G.player; c.fov = 54; c.position.set(p.x + Math.sin(a) * r, p.y + mix(4.8, 4.0, k), p.z + Math.cos(a) * r); S.ziel.set(p.x, p.y + 1.1, p.z); S.roll = mix(-0.12, 0.1, k); },
   },
   s08: {
     frames: 26, hero: 'knight', karte: 'hills', pre: 0.7, seed: 23, flug: 1.2,
@@ -315,7 +315,7 @@ const SZENEN = {
   // Lyra im Profil, von rechts rennt die Horde an, ein Pfeilgewitter fällt vom Himmel
   s10: {
     frames: 50, hero: 'archer', karte: 'autumn', pre: 1.2, seed: 31, flug: 1.15,
-    setup(S) { S.a = 1.75; ort(0, 0, S.a); S.w = waffe('arrowRain', 8, { amount: 6, area: 0.3, damage: 8, duration: 0.6 }); S.b = waffe('longbow', 8, { amount: 3 }); heer(viele(360), -20, 9, 4.6, 40, { speed: 1.3, yaw: S.a }); },
+    setup(S) { S.a = 1.75; ort(0, 0, S.a); S.w = waffe('arrowRain', 8, { amount: 6, area: 0.3, damage: 8, duration: 0.6 }); S.b = waffe('longbow', 8, { amount: 3 }); heer(viele(320), -20, 9, 5.0, 42, { speed: 1.3, yaw: S.a, hp: 0.01 }); },
     tick(S, t, i) {
       if (i === -26 || i === -4 || i === 14) feuer(S.w);
       if (i === -18) G.player.model.userData.kay.anim.draw(0.3);
@@ -390,14 +390,13 @@ const SZENEN = {
   },
   // ---------- Drop 1: Ninja im Schnee ----------
   s13: {
-    frames: 50, hero: 'ninja', karte: 'frost', pre: 0.9, seed: 51, flug: 1.1, nah: 2.0, kegel: 1.15,
-    setup(S) { ort(0, -16, 0); S.w = waffe('dragonBlade', 8, { amount: 3, area: 0.4, damage: 9 }); heer(viele(260), -11, 11, 5, 46, { speed: 0.5 }); },
+    frames: 50, hero: 'ninja', karte: 'frost', pre: 0.9, seed: 51, flug: 1.1, nah: 2.0, kegel: 1.15, brocken: 0.08, nahKram: 3.8,
+    setup(S) { ort(0, -16, 0); S.w = waffe('dragonBlade', 8); heer(viele(260), -11, 11, 5, 46, { speed: 0.5 }); },
     tick(S, t, i) {
       lauf(0);
-      if (i === -16 || i === 8 || i === 28) feuer(S.w);
       if (i === 0 || i === 24) { sprint(); G.shake = 0.6; const p = G.player; sparkBurst(p.x, p.y + 0.8, p.z + 1, 26, 0xff7a3a, 10, 0.5); ringFx(p.x, p.z, 5, 0xff6a3a, 0.35, 0.1); }
       const p = G.player;
-      if (i >= -10) { const L = []; Grid.query(p.x, p.z + 1.0, 2.4, (e) => { if (e.alive) L.push(e); }); for (const e of L) { killEnemy(e, null, (e.x - p.x) || 0.4, 0.5); e.dyingT = 1.5; sparkBurst(e.x, e.y + 0.8, e.z, 3, 0xffb070, 7, 0.4); } if (i % 4 === 0) slashFx(p.x, p.z + 0.6, rand(-1, 1), 2.7, i % 8 ? 0xff5a3a : 0xffffff); }
+      if (i >= -10) { const L = []; Grid.query(p.x, p.z + 1.0, 2.4, (e) => { if (e.alive) L.push(e); }); for (const e of L) { killEnemy(e, null, (e.x - p.x) || 0.4, 0.5); e.dyingT = 1.5; sparkBurst(e.x, e.y + 0.8, e.z, 4, 0xff8a3a, 8, 0.45); } if (i % 4 === 0) slashFx(p.x, p.z + 0.6, rand(-1, 1), 2.7, i % 8 ? 0xff3a1a : 0xffd0a0); }
       for (let n = 0; n < 2; n++) spawnSpark(p.x + rand(-0.4, 0.4), p.y + rand(0.2, 1.3), p.z - 0.3, rand(-0.5, 0.5), rand(0, 1), -2, 0.35, rand(0.3, 0.7), n ? 0xff5a1a : 0xffb050, -1);
     },
     cam(c, t, S) { const k = ease(t / 0.8); c.fov = mix(64, 70, k); rel(c.position, 0, mix(-3.9, -3.0, k), mix(1.6, -1.1, k), mix(1.9, 1.25, k)); rel(S.ziel, 0, 4.5, 0, 1.25); S.roll = mix(0.14, -0.08, k); },
@@ -410,14 +409,14 @@ const SZENEN = {
       if (i === -3 || i === 6 || i === 14) feuer(S.k);
       if (i === -6 || i === 9) feuer(S.w);
       if (i === -2) geste('spin', 0.3);
-      if (i === 0) { wucht(0, 0, 5, { color: 0xbfe9ff, shake: 0.6 }); for (let k = 0; k < 16; k++) { const a = k / 16 * TAU, y = G.player.y + 0.9; beamFx([{ x: Math.sin(a) * 0.6, y, z: Math.cos(a) * 0.6 }, { x: Math.sin(a) * 9, y: y - 2, z: Math.cos(a) * 9 }], k % 2 ? 0xffe27a : 0xffffff); } }
+      if (i === 0) { wucht(0, 0, 5, { color: 0xbfe9ff, shake: 0.6 }); for (let k = 0; k < 9; k++) { const a = 2.2 + k / 9 * 4.0, y = G.player.y + 0.9; beamFx([{ x: Math.sin(a) * 1.2, y, z: Math.cos(a) * 1.2 }, { x: Math.sin(a) * 12, y: y - 2, z: Math.cos(a) * 12 }], k % 2 ? 0xffb020 : 0x9fd8ff); } }
     },
     cam(c, t, S) { const k = t / 0.4, a = mix(0.9, 0.2, k); c.fov = 56; c.position.set(Math.sin(a) * 4.1, groundHeight(0, 0) + 0.8, Math.cos(a) * 4.1); S.ziel.set(0, G.player.y + 0.55, 0); S.roll = mix(0.2, 0.05, k); },
   },
   s15: {
     frames: 26, hero: 'ninja', karte: 'frost', pre: 0.9, seed: 53, flug: 1.25, kegel: 1.3,
     setup(S) { ort(0, 0, 0); S.w = waffe('kusarigama', 8, { amount: 2, area: 0.1, damage: 9 }); horde(viele(260), 2.4, 17, { speed: 0.5 }); },
-    tick(S, t, i) { if (i === -8 || i === 8) feuer(S.w); if (i === 0) wucht(0, 0, 6.5, { color: 0xdfe9ff, shake: 0.8 }); if ((i + 3) % 9 === 0) geste('spin'); if (i >= 0 && i % 5 === 0) slashFx(0, 0, i * 0.9, 3.2, 0xffffff); },
+    tick(S, t, i) { if (i === -8 || i === 8) feuer(S.w); if (i === 0) wucht(0, 0, 6.5, { color: 0x7fb4ff, shake: 0.8, scheibe: 0.08 }); if ((i + 3) % 9 === 0) geste('spin'); if (i >= 0 && i % 5 === 0) slashFx(0, 0, i * 0.9, 3.2, 0xffffff); },
     cam(c, t, S) { const k = t / 0.4, a = mix(-0.7, 0.3, k); c.fov = 56; c.position.set(Math.sin(a) * 4.9, groundHeight(0, 0) + mix(2.6, 1.6, k), Math.cos(a) * 4.9); S.ziel.set(0, G.player.y + 1.0, 0); S.roll = -0.12; },
   },
   // ---------- Drop 1: Zwerg ----------
@@ -434,11 +433,11 @@ const SZENEN = {
   },
   // Grumbel spaltet die Erde: Glut bricht im Kreis auf
   s17: {
-    frames: 50, hero: 'dwarf', karte: 'hills', pre: 0.9, seed: 62, flug: 1.2, kegel: 1.3, speed: (t) => (t < 0.05 ? 1 : t < 0.36 ? 0.5 : 0.8),
+    frames: 50, hero: 'dwarf', karte: 'hills', pre: 0.9, seed: 62, flug: 1.2, kegel: 1.3, nahKram: 4.2, speed: (t) => (t < 0.05 ? 1 : t < 0.36 ? 0.5 : 0.8),
     setup(S) { ort(0, 0, 0); S.w = waffe('quake', 8, { area: 0.6, damage: 0 }); horde(viele(330), 2.6, 21, { speed: 0.3 }); },
     tick(S, t, i) {
       if (i === -9) geste('chop', 0);
-      if (i === 0) { feuer(S.w); wucht(0, 0, 8, { color: 0xff8a3a, shake: 1, wolke: 1, brocken: 34 }); }
+      if (i === 0) { feuer(S.w); wucht(0, 0, 8, { color: 0xff7a2a, shake: 1, wolke: 0.6, brocken: 24 }); }
       if (i >= 0 && i < 24 && i % 3 === 0) for (let k = 0; k < 7; k++) { const a = k / 7 * TAU + 0.3, r = 1.5 + i * 0.35, x = Math.sin(a) * r, z = Math.cos(a) * r; spawnSpark(x, groundHeight(x, z) + 0.3, z, 0, rand(3, 7), 0, 0.5, 1.3, k % 2 ? 0xff5a10 : 0xffa030, 6); }
       if (i === 24) { wucht(0, 0, 15, { color: 0xff6a2a, flug: 1.2, shake: 1 }); for (let k = 0; k < 9; k++) feuerball(Math.sin(k / 9 * TAU) * 8, Math.cos(k / 9 * TAU) * 8, 3.2); }
     },
@@ -461,32 +460,33 @@ const SZENEN = {
     tick(S, t, i) {
       const p = G.player, e = S.k;
       if (i === 48) {
-        S.lauf = true; e.mode = TR_RUN; e.modeT = 999; e.x = e.px = 0; e.z = e.pz = -14; p.x = p.px = -0.3; p.z = p.pz = -18.6;
-        heer(viele(150), -7, 7, -26, -6, { x: 0, z: -18.6, speed: 0 }).forEach((o) => { o.speed = rand(6.4, 7.6); });
+        S.lauf = true; e.mode = TR_RUN; e.modeT = 999; e.x = e.px = 0; e.z = e.pz = -14; p.x = p.px = -1.5; p.z = p.pz = -16.6;
+        heer(viele(190), -9, 9, -17, -1.6, { x: 0, z: -17.6, speed: 0 }).forEach((o) => { o.speed = rand(6.6, 7.8); });
       }
-      if (i >= 48) { lauf(Math.atan2(e.x - p.x, e.z - p.z)); if (i % 9 === 0) geste('slash', 0); if (i % 5 === 0) { dropCoins(e.x, e.z - 0.4, 2); sparkBurst(e.x, e.y + 1.4, e.z - 0.3, 4, 0xffd23f, 4, 0.3); } }
+      if (i >= 48) { lauf(0); { const v = Math.hypot(p.vx, p.vz); if (v > 7.3) { p.vx *= 7.3 / v; p.vz *= 7.3 / v; } p.x += (-1.5 + Math.sin(t * 9) * 0.2 - p.x) * 0.2; } if (i % 16 === 0) geste('slash', 0); if (i % 5 === 0) { dropCoins(e.x, e.z - 0.4, 2); sparkBurst(e.x, e.y + 1.4, e.z - 0.3, 4, 0xffd23f, 4, 0.3); } }
     },
     cam(c, t, S) {
       const e = S.k;
-      if (t < 0.8 - 1e-4) { const k = t / 0.8; c.fov = 40; boden(c.position, mix(1.0, 0.5, k), mix(3.7, 3.0, k), mix(0.8, 1.0, k)); S.ziel.set(0.05, e.y + 1.0, 0); S.roll = mix(-0.1, 0.1, k); } else {
-        const k = (t - 0.8) / 0.8; c.fov = 52; c.position.set(mix(1.5, -1.0, ease(k)), groundHeight(e.x, e.z) + mix(0.75, 1.2, k), e.z + mix(3.5, 3.9, k)); S.ziel.set(e.x * 0.7, e.y + 1.15, e.z - 0.6); S.roll = Math.sin(t * 13) * 0.05;
+      if (t < 0.8 - 1e-4) { const k = t / 0.8; c.fov = 42; boden(c.position, mix(1.0, 0.5, k), mix(4.3, 3.7, k), mix(0.8, 1.0, k)); S.ziel.set(0.1, e.y + 1.28, 0); S.roll = mix(-0.1, 0.1, k); } else {
+        const k = (t - 0.8) / 0.8; c.fov = 50; c.position.set(mix(1.3, 0.3, ease(k)), groundHeight(e.x, e.z) + mix(0.8, 1.5, k), e.z + mix(3.6, 4.1, k)); S.ziel.set(e.x * 0.5 - 0.35, e.y + 1.2, e.z - 0.6); S.roll = Math.sin(t * 13) * 0.05;
       }
     },
   },
   // Erwischt! Der Sack platzt, es regnet Gold
   s20: {
     frames: 50, hero: 'knight', karte: 'hills', pre: 0.6, seed: 82, nah: 1.5, kegel: 0, beute: 1, nahKram: 1.0, speed: (t) => (t < 0.06 ? 1 : 0.55),
-    setup(S) { ort(0, -1.9, 0); S.w = waffe('sword', 8); const e = S.k = setze('treasure', 0, 0, {}); e.keep = 1; e.scale = 1.3; e.healT = 999; e.mode = TR_LAUGH; e.modeT = 999; e.cdx = 1; e.cdz = 300; e.trailT = -1; G.loot = e; S.y = e.y; Treasure.steer = function () { this.mx = this.mz = this.sp = 0; this.face = 0.2; return true; }; },
+    setup(S) { ort(-1.7, -0.7, 0.6); S.w = waffe('sword', 8); const e = S.k = setze('treasure', 0, 0, {}); e.keep = 1; e.scale = 1.3; e.healT = 999; e.mode = TR_LAUGH; e.modeT = 999; e.cdx = 1; e.cdz = 300; e.trailT = -1; G.loot = e; S.y = e.y; Treasure.steer = function () { this.mx = this.mz = this.sp = 0; this.face = 0.2; return true; }; },
     tick(S, t, i) {
-      if (i === -7) geste('chop', 0);
+      if (i === -7) geste('chop', 0.9);
+      if (i === 22) G.player.model.userData.kay.anim.cheer(1);
       if (i === 0) {
-        const e = S.k; killEnemy(e, null, 0.35, 0.8); e.dyingT = 2.4; e.vy = 9; e.kvx = 1.6; e.kvz = 1.4;
+        const e = S.k; killEnemy(e, null, 0.35, 0.8); e.dyingT = 2.4; e.vy = 10; e.kvx = 3.6; e.kvz = 1.2;
         G.shake = 0.8; slashFx(0, 0, 0, 3.2, 0xfff1b0); ringFx(0, 0, 8, 0xffd23f, 0.6, 0.1); spawnSpark(0, S.y + 1, 0, 0, 0, 0, 0.14, 6, 0xffd23f, 0); sparkBurst(0, S.y + 1, 0, 60, 0xffd23f, 11, 0.5);
       }
-      if (i >= 0 && i < 34) for (let n = 0; n < 2; n++) { dropCoins(rand(-0.7, 0.7), rand(-0.7, 0.7), 3); const L = Pickups.coins; for (let m = Math.max(0, L.length - 2); m < L.length; m++) { L[m].vy = rand(9, 14); L[m].vx *= 1.5; L[m].vz = rand(-2, 6); L[m].att = false; } }
-      for (const c of Pickups.coins) c.att = false;
+      for (const c of Pickups.coins) { c.att = false; if (!c.neu) { c.neu = 1; const a = Math.random() * TAU, v = Math.sqrt(Math.random()) * 5.5; c.vx = Math.sin(a) * v; c.vz = Math.cos(a) * v; c.vy = rand(7, 16); } }
+      if (i >= 0 && i < 36) for (let n = 0; n < 3; n++) dropCoins(rand(-0.4, 0.4), rand(-0.4, 0.4), 3);
     },
-    cam(c, t, S) { const k = easeOut(t / 0.8); c.fov = mix(50, 58, k); boden(c.position, mix(1.7, 1.2, k), mix(4.0, 5.2, k), mix(0.9, 0.6, k)); S.ziel.set(0, S.y + mix(1.2, 2.3, k), 0); S.roll = mix(0.08, -0.03, k); },
+    cam(c, t, S) { const k = easeOut(t / 0.8); c.fov = mix(48, 56, k); boden(c.position, mix(1.7, 0.9, k), mix(4.4, 5.4, k), mix(0.9, 0.6, k)); S.ziel.set(-0.3, S.y + mix(1.2, 2.1, k), 0); S.roll = mix(0.08, -0.03, k); },
   },
   // Legendäre Belohnung: das echte Kartenbild des Spiels
   s21: {
