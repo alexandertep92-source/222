@@ -63,7 +63,7 @@
       <button id="btn-settings" class="btn ghost small">Einstellungen</button>
     </div>
     <div class="title-wrap">
-      <h1 class="logo" aria-label="Arschhero"><span>ARSCH</span><em>HERO</em></h1>
+      <h1 class="logo"><img src="logo.svg" alt="Arschhero" width="943" height="187"></h1>
       <p class="tagline">15 Minuten. Fünf Helden. Endlose Horden.<br>Und am Ende wartet der Große Rummser.</p>
       <div class="title-buttons">
         <div class="row play-row">
@@ -272,7 +272,7 @@
   <!-- Ladebildschirm: Fortschritt aus dem Laden der Figuren, dem Aufbau der Welt und dem Vorab-Übersetzen der Shader -->
   <div id="loading" class="loading" role="status" aria-live="polite">
     <div class="ld-box">
-      <div class="ld-logo" aria-hidden="true"><span>ARSCH</span><em>HERO</em></div>
+      <img class="ld-logo" src="logo.svg" alt="" width="943" height="187">
       <div class="ld-bar" aria-hidden="true"><i id="ld-fill"></i></div>
       <p id="ld-text" class="ld-text">Lade …</p>
     </div>
@@ -341,7 +341,6 @@
     var fonts = document.fonts && document.fonts.load
       ? Promise.race([Promise.all([document.fonts.load('40px "Lilita One"'), document.fonts.load('900 16px Nunito')]), wait(1500)])
       : Promise.resolve();
-    fonts.then(function () { el.classList.add('fonts'); }, function () { el.classList.add('fonts'); });
     function fail(e) {
       failed = true;
       el.classList.add('error');
