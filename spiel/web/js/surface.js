@@ -24,7 +24,7 @@
 
 const Surf = {
   on: false,      // Mittel/Hoch mit WebGL2
-  fine: false,    // Hoch: zweiter Maßstab am Boden, Moos und Reif auf Requisiten, Relief auf den Gegnern
+  fine: false,    // Hoch: bei schrägem Blick schärfer gefiltert, Moos bzw. Schnee auf Fels und Mauern
   tex: null, ms: 0, ready: false,
   init() {
     const r = W.renderer;
@@ -48,7 +48,7 @@ function surfTexture() {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
   t.generateMipmaps = true;
-  t.anisotropy = Settings.quality === 'high' ? Math.min(4, W.maxAniso || 1) : 1;
+  t.anisotropy = Surf.fine ? Math.min(2, W.maxAniso || 1) : 1;
   t.needsUpdate = true;
   const fill = (d, ms) => { if (Surf.ready) return; Surf.ready = true; Surf.ms = Math.round(ms); data.set(d); t.needsUpdate = true; };
   const here = () => { if (Surf.ready) return; const t0 = performance.now(); const d = surfNoise(); fill(d, performance.now() - t0); };
@@ -368,6 +368,7 @@ const SURF_U = {
   uWiese: { value: [0, 1, 2, 3, 4, 5].map(() => new THREE.Color()) }, uWieseLicht: { value: new THREE.Vector3(1, 1, 1) }, // Wiesenfarben und Licht darauf (Gras)
   uSonne: { value: GFX.sunDir }, // Richtung zur Sonne (Welt)
   uRand: { value: new THREE.Vector4(1, 1, 1, 0.3) }, // Randlicht: Farbe (bezogen auf das Sonnenlicht), w: Anteil vom Himmel
+  uMoos: { value: new THREE.Vector4(0.15, 0.32, 0.05, 1) }, // Moos bzw. Schnee auf Fels und Mauern (Hoch): Farbe, Deckung
   uGlut: { value: 1 }, // Verstärkung für alles, was selbst leuchtet (Arten glut, leuchtpilz)
   uNass: { value: new THREE.Vector3() }, // Nässe am Ufer, Pfützen auf den Wegen, Schnee (Glitzern, bläulicher Schatten)
 };
@@ -412,11 +413,11 @@ function surfHook(m, key, fn) {
 // ---------- Boden ----------
 // Die Karte liefert je Ecke die Wiesenfarbe (color) und vier Gewichte (aGrund): Erde/Weg, Fels, Laub bzw. Torf,
 // Nässe. Das Rauschen macht aus den weichen Verläufen klare, unregelmäßige Ränder; je Punkt gilt dann genau
-// eine Lage (ein Zugriff auf die Textur statt vier).
+// eine Lage (ein Zugriff auf die Textur statt vier). Zwei Maßstäbe: große, gedrehte Flecken (M) verschieben und
+// färben das feine Muster (D), so kachelt nichts sichtbar.
 Surf.terrain = function (m) {
   if (!this.on) return;
-  const fine = this.fine;
-  surfHook(m, 'boden' + (fine ? '2' : ''), (sh) => {
+  surfHook(m, 'boden', (sh) => {
     surfUse(sh, ['uRausch', 'uHimmel', 'uRand', 'uLagen', 'uFarben', 'uNass', 'uPfad', 'uPfadC']);
     sh.vertexShader = 'attribute vec4 aGrund;\nvarying vec4 vGrund;\n' + surfPut(sh.vertexShader, 'begin_vertex', 'vGrund = aGrund;');
     let f = 'uniform sampler2DArray uRausch;\nuniform vec4 uLagen[4];\nuniform vec3 uFarben[5];\nuniform vec3 uNass;\nuniform vec4 uPfad;\nuniform vec2 uPfadC;\nvarying vec4 vGrund;\n'
@@ -424,7 +425,9 @@ Surf.terrain = function (m) {
     f = surfPut(f, 'normal_fragment_maps', `
       {
         vec2 p = vGPos.xz;
-        vec4 M = texture(uRausch, vec3(vec2(p.x * 0.83 + p.y * 0.56, p.y * 0.83 - p.x * 0.56) * 0.037, 8.0));
+        // Punktgröße am Boden in Metern, geschätzt: Für die großen Muster reicht das als Mipstufe (spart die teure Filterung)
+        float weit = length(vViewPosition), fuss = 0.00026 * weit * max(8.0, weit);
+        vec4 M = textureLod(uRausch, vec3(vec2(p.x * 0.83 + p.y * 0.56, p.y * 0.83 - p.x * 0.56) * 0.037, 8.0), log2(max(1.0, fuss * 9.5)));
         // Wege punktgenau (dieselbe Formel wie in groundColor; über das grobe Gitter gäbe es Zacken)
         vec2 a = vec2(abs(sin(p.x * uPfad.x) * uPfad.y - p.y), abs(cos(p.y * uPfad.z) * uPfad.w + uPfadC.x - p.x));
         float weg = a.x * a.y * inversesqrt(dot(a, a) + 0.01); // der nähere Weg, an Kreuzungen rund
@@ -438,8 +441,6 @@ Surf.terrain = function (m) {
         float lage = floor(L.x), k = fract(L.x) * 8.0;
         vec2 q = p + (M.gb - 0.5) * 1.4;
         vec4 D = texture(uRausch, vec3(q * k, lage));
-        ${fine ? `vec4 E = texture(uRausch, vec3(vec2(q.x * 0.6 - q.y * 0.8, q.y * 0.6 + q.x * 0.8) * k * 0.31, lage));
-        D.b = D.b * 0.65 + E.b * 0.35; D.rg = D.rg * 0.75 + (vec2(E.r * 0.6 + E.g * 0.8, E.g * 0.6 - E.r * 0.8) + vec2(-0.2, 0.6)) * 0.45 - 0.1;` : ''}
         // Am Übergang entscheidet das Muster selbst: Halme ragen in den Weg, Kiesel und Blätter liegen im Gras
         w = smoothstep(0.44, 0.56, w + s * (D.b - 0.5) * 0.7);
         // Farbe: große Flecken (heller/dunkler, wärmer/kühler), dann Erde, Laub, Fels
@@ -462,9 +463,8 @@ Surf.terrain = function (m) {
           vec2 z = p * 3.6, i = floor(z);
           vec3 h = fract(vec3(i.xyx) * 0.1031); h += dot(h, h.yzx + 33.33); h = fract((h.xxy + h.yzz) * h.zyx);
           vec2 o = (z - i - 0.1 - h.xy * 0.8) / 3.6;
-          vec3 v = cameraPosition - vGPos;
-          float e = length(v), korn = min(length(inverse(mat2(dFdx(p), dFdy(p))) * o) * 0.8, length(o) * 150.0);
-          surfR = (1.0 - smoothstep(0.4, 1.2, korn)) * smoothstep(0.8, 1.0, sin(h.z * 40.0 + dot(v / e, vec3(23.0, 11.0, 17.0)))) * smoothstep(34.0, 10.0, e) * (1.0 - max(w.x, w.y)) * (0.3 + 3.7 * h.x * h.y) * uNass.z;
+          float korn = min(length(inverse(mat2(dFdx(p), dFdy(p))) * o) * 0.8, length(o) * 150.0);
+          surfR = (1.0 - smoothstep(0.4, 1.2, korn)) * smoothstep(0.8, 1.0, sin(h.z * 40.0 + dot((cameraPosition - vGPos) / weit, vec3(23.0, 11.0, 17.0)))) * smoothstep(34.0, 10.0, weit) * (1.0 - max(w.x, w.y)) * (0.3 + 3.7 * h.x * h.y) * uNass.z;
         }
       }`);
     f = f.replace('#include <lights_fragment_begin>', surfLicht());
@@ -505,7 +505,7 @@ Surf.gras = function (m) {
 // ---------- Requisiten und Figuren ----------
 // Hauptrichtung des Dreiecks (aus den Ableitungen der Ruhelage), ein Zugriff auf die Textur, dann Relief,
 // Farbe und Rauheit. welt: Ruhelage = Weltlage (Requisiten), sonst Lage im Modell (Figuren).
-const surfArtFrag = (welt) => `
+const surfArtFrag = (welt, moos) => `
       {
         ${welt ? '#define vRuhe vWPos' : ''}
         float lage = floor(vArt.x), k = fract(vArt.x) * 8.0;
@@ -525,6 +525,12 @@ const surfArtFrag = (welt) => `
         }`}
         diffuseColor.rgb *= 1.0 + (D.b - 0.5) * min(vArt.y, 1.0) * 0.75;
         if (vArt.z >= 0.0) { roughnessFactor = clamp(vArt.z + (D.a - 0.5) * 0.3 * min(vArt.y + 0.2, 1.0), 0.05, 1.0); metalnessFactor = vArt.w > 1.0 ? 0.0 : max(vArt.w, 0.0); }
+        ${moos ? `if (lage == 4.0) { // Moos bzw. Schnee auf Fels und Mauern: oben und stellenweise, die Risse bleiben frei
+          float m = dot(nonPerturbedNormal, viewMatrix[1].xyz) + (D.b - 0.5) * 1.1 + 0.22 * sin(vRuhe.x * 0.7 + vRuhe.y * 0.9) * sin(vRuhe.z * 0.8 - vRuhe.y * 0.6);
+          m = smoothstep(0.7, 0.82, m) * uMoos.w;
+          diffuseColor.rgb = mix(diffuseColor.rgb, uMoos.rgb * (0.65 + 0.7 * D.a), m);
+          roughnessFactor = mix(roughnessFactor, 0.9, m);
+        }` : ''}
         totalEmissiveRadiance += diffuseColor.rgb * (max(vArt.w - 1.0, 0.0) * uGlut);
         float fres = 1.0 - saturate(dot(nonPerturbedNormal, normalize(vViewPosition)));
         surfR = fres * fres * fres * ${welt ? '0.22' : 'uFigur.z'};
@@ -535,12 +541,13 @@ const surfArtFrag = (welt) => `
         if (surfD > 0.55 && surfD <= 1.0) surfT = surfT * 1.1 + uDurch.rgb * uDurch.w * dot(surfT, vec3(0.3, 0.5, 0.2));
       }`;
 const SURF_ART_PARS = 'uniform sampler2DArray uRausch;\nuniform vec4 uDurch;\nuniform float uGlut;\nflat varying vec4 vArt;\n' + SURF_HIMMEL + SURF_WERTE;
-function surfArt(sh, welt) {
+function surfArt(sh, welt, moos) {
   surfUse(sh, ['uRausch', 'uHimmel', 'uRand', 'uArten', 'uDurch', 'uGlut']);
   sh.vertexShader = `attribute float aArt;\nuniform vec4 uArten[${SURF_U.uArten.value.length}];\nflat varying vec4 vArt;\n${welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n'}`
     + surfPut(sh.vertexShader, 'project_vertex', welt ? 'vArt = uArten[int(aArt + 0.5)];' : `vArt = uArten[int(aArt + uFigur.x + 0.5)];
       vRuhe = position * (uFigur.y > 0.0 ? vec3(uFigur.y) : vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz)));`);
-  let f = SURF_ART_PARS + (welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt));
+  if (moos) surfUse(sh, ['uMoos']);
+  let f = SURF_ART_PARS + (welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n') + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
   f = f.replace('#include <lights_fragment_begin>', surfLicht());
   f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; radiance += surfHimmel(reflect(-geometryViewDir, normal), material.roughness) * gl * (0.4 + 1.2 * metalnessFactor);
     reflectedLight.indirectSpecular += uHimmel[1] * (uRand.w * surfR * saturate(dot(nonPerturbedNormal, viewMatrix[1].xyz) * 0.6 + 0.5)); }`);
@@ -548,7 +555,8 @@ function surfArt(sh, welt) {
 }
 // Requisiten: feste Dinge in der Welt. Hängt an addWind (gfx.js); vWPos ist dort die Lage vor dem Wiegen
 Surf.props = function (m) {
-  if (this.on) surfHook(m, 'art', (sh) => surfArt(sh, true));
+  const moos = this.fine;
+  if (this.on) surfHook(m, 'art' + (moos ? '2' : ''), (sh) => surfArt(sh, true, moos));
   return m;
 };
 // Figuren und lose Teile (hängt an mat() in gfx.js): Das Muster klebt am Modell, auch wenn es sich bewegt.
@@ -671,7 +679,7 @@ Surf.look = function (L) {
   if (ex === 'moor') G[2].set(lage('erde', 0.3), 0.7, 0.5, 0.6); else G[2].set(lage('laub', 0.42), 1.0, 0.72, 1.0);
   G[3].set(lage('fels', 0.2), 1.3, 0.82, 0.8);
   // Torf und Laub etwas gedämpft: Der Boden soll sich nicht vor Held und Gegner drängen
-  if (ex === 'moor') { F[0].copy(TC.bog).lerp(TC.grassMid, 0.35); F[1].copy(TC.bog).lerp(TC.meadow, 0.5); }
+  if (ex === 'moor') { F[0].copy(TC.bog).lerp(TC.grassMid, 0.35); F[1].copy(TC.bog).lerp(TC.dirt, 0.5); }
   else { F[0].copy(TC.leafA).lerp(TC.dirtDark, 0.45); F[1].copy(TC.leafB).lerp(TC.dirt, 0.4).multiplyScalar(0.85); }
   F[2].copy(TC.dirtDark); F[3].copy(TC.dirt); F[4].copy(TC.rock);
   U.uPfad.value.set(PATH[0], PATH[1], PATH[2], PATH[3]); U.uPfadC.value.set(PATH[4], CONFIG.MAP_HALF);
@@ -681,6 +689,8 @@ Surf.look = function (L) {
   // Licht auf ebenem Boden (Sonne und Himmel), damit die unbeleuchteten Halme dazu passen
   const sc = _surfC.set(L.sun.color).multiplyScalar(L.sun.power * GFX.sunDir.y), wl = U.uWieseLicht.value.set(sc.r, sc.g, sc.b), hc = _surfC.set(L.hemi.sky);
   wl.set(wl.x + hc.r * L.hemi.power, wl.y + hc.g * L.hemi.power, wl.z + hc.b * L.hemi.power).multiplyScalar(1 / Math.PI);
+  const mo = _surfC.set(s.moos ? s.moos[0] : 0x6f9a3c);
+  U.uMoos.value.set(mo.r, mo.g, mo.b, s.moos ? s.moos[1] : 0.9);
   // Randlicht: Zielfarbe der Karte geteilt durch das Sonnenlicht (im Shader kommt das Licht samt Schatten wieder dazu)
   const rf = s.rand || [1.0, 0.92, 0.76, 1.5, 0.35], sl = _surfC.set(L.sun.color).multiplyScalar(L.sun.power);
   U.uRand.value.set((rf[0] * rf[3]) / sl.r, (rf[1] * rf[3]) / sl.g, (rf[2] * rf[3]) / sl.b, rf[4]);
