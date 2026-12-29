@@ -1002,12 +1002,24 @@ const Licht = {
       mehr() { if (!Licht.ohneAO) return false; Licht.ohneAO = false; return true; },
     },
   ],
+  // War eine Stufe kurz nach dem Zurückholen wieder zu viel, bleibt sie gesperrt: 90 s, dann 5, 15 … Minuten. So
+  // springt das Bild auf Handys, die knapp daneben liegen, nicht ständig hin und her.
   weniger() {
-    if (this.an) for (const s of this.stufen) if (s.weniger()) return true;
+    if (!this.an) return false;
+    for (const s of this.stufen) {
+      if (!s.weniger()) continue;
+      if (GFX.time - s.hoch < 20) { s.fehl = (s.fehl || 0) + 1; s.bis = GFX.time + 30 * 3 ** Math.min(s.fehl, 4); }
+      s.hoch = -99;
+      return true;
+    }
     return false;
   },
   mehr() {
-    if (this.an) for (let i = this.stufen.length - 1; i >= 0; i--) if (this.stufen[i].mehr()) return true;
+    if (!this.an) return false;
+    for (let i = this.stufen.length - 1; i >= 0; i--) {
+      const s = this.stufen[i];
+      if (!(s.bis > GFX.time) && s.mehr()) { s.hoch = GFX.time; return true; }
+    }
     return false;
   },
 };
