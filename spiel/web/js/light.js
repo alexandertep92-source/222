@@ -232,7 +232,7 @@ const Spiegel = {
     c.layers.set(SPIEGEL_EBENE);
     this.fr = new THREE.Frustum(); this.voll = new THREE.Matrix4(); this.m = new THREE.Matrix4();
     this.pl = new THREE.Plane(); this.q = new THREE.Vector4(); this.cl = new THREE.Vector4(); this.fc = new THREE.Color();
-    this.welle = wellenTextur();
+    this.welle = wellenTextur(); this.netz = netzTextur();
   },
   // Fragt die Grafikkarte, ob vom Wasser wirklich ein Bildpunkt zu sehen ist (oft liegt der See hinter einem Hügel).
   // Die Antwort kommt ein, zwei Bilder später; bis dahin gilt die alte. Ohne Abfragen gilt: sichtbar.
@@ -260,7 +260,7 @@ const Spiegel = {
     // Eis kommt vor den Figuren und dem Leuchtring des Helden (der liegt sonst darunter), zählt also zu den festen
     // Dingen und bekommt AO; Wasser liegt über allem und bekommt keine
     const wm = waterMaterial();
-    wm.uniforms.uNetz.value = m[3] === undefined ? 0.7 : m[3];
+    wm.uniforms.uNetz.value.fromArray(L.water.caustics || [0, 0, 0]);
     wm.transparent = !this.eis; wm.blendSrcAlpha = this.eis ? THREE.ZeroFactor : THREE.OneFactor;
     const g = W.water && W.water.geometry, B = [];
     if (g) {
@@ -424,9 +424,47 @@ function wellenTextur() {
   return t;
 }
 
+// Lichtnetz auf dem Seegrund (Kaustik), kachelbar: Sonnenstrahlen treffen auf eine Wellenfläche, werden dort
+// verschieden stark abgelenkt und sammeln sich auf dem Grund in hellen Linien. Einmal beim Laden gerechnet.
+function netzTextur() {
+  const n = 256, rng = mulberry32(21), gx = new Float32Array(n * n), gy = new Float32Array(n * n), h = new Float32Array(n * n);
+  const T = TAU / n, ca = new Float32Array(n), sa = new Float32Array(n);
+  for (let w = 0; w < 20; w++) {
+    const k = 3 + 4 * rng(), a = rng() * TAU, kx = Math.round(Math.cos(a) * k), ky = Math.round(Math.sin(a) * k), l = Math.hypot(kx, ky), ph = rng() * TAU;
+    if (l < 1) continue;
+    const ax = kx / Math.pow(l, 1.6), ay = ky / Math.pow(l, 1.6);
+    for (let i = 0; i < n; i++) { ca[i] = Math.cos(kx * i * T + ph); sa[i] = Math.sin(kx * i * T + ph); }
+    for (let y = 0, o = 0; y < n; y++) {
+      const cb = Math.cos(ky * y * T), sb = Math.sin(ky * y * T);
+      for (let x = 0; x < n; x++, o++) { const c = ca[x] * cb - sa[x] * sb; gx[o] += c * ax; gy[o] += c * ay; }
+    }
+  }
+  let q = 0;
+  for (let o = 0; o < n * n; o++) q += gx[o] * gx[o] + gy[o] * gy[o];
+  q = (0.024 * n) / Math.sqrt(q / (n * n)); // Brennweite: die Linien ziehen sich gerade eben zusammen
+  // vier Strahlen je Punkt (Ablenkung dazwischen gemittelt), jeder verteilt sein Licht auf vier Nachbarn
+  for (let y = 0; y < n; y++) {
+    for (let x = 0; x < n; x++) {
+      const o = y * n + x, r = y * n + ((x + 1) & 255), u = ((y + 1) & 255) * n + x, d = ((y + 1) & 255) * n + ((x + 1) & 255);
+      for (let k = 0; k < 4; k++) {
+        const s = (k & 1) * 0.5, t = (k >> 1) * 0.5, a = (1 - s) * (1 - t), b = s * (1 - t), c = (1 - s) * t, e = s * t;
+        const px = x + s + (gx[o] * a + gx[r] * b + gx[u] * c + gx[d] * e) * q + 1024, py = y + t + (gy[o] * a + gy[r] * b + gy[u] * c + gy[d] * e) * q + 1024;
+        const i = Math.floor(px), j = Math.floor(py), fx = px - i, fy = py - j, i0 = i & 255, i1 = (i + 1) & 255, j0 = (j & 255) * n, j1 = ((j + 1) & 255) * n;
+        h[j0 + i0] += (1 - fx) * (1 - fy); h[j0 + i1] += fx * (1 - fy); h[j1 + i0] += (1 - fx) * fy; h[j1 + i1] += fx * fy;
+      }
+    }
+  }
+  const t = new THREE.DataTexture(Uint8Array.from(h, (v) => 255 * Math.pow(clamp((v * 0.25 - 0.5) / 3.2, 0, 1), 0.8)), n, n, THREE.RedFormat, THREE.UnsignedByteType);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter; t.generateMipmaps = true;
+  t.anisotropy = Math.min(4, W.maxAniso || 1);
+  t.needsUpdate = true;
+  return t;
+}
+
 // Wasser und Eis (Mittel und Hoch; auf Niedrig gilt waterMaterial in world.js). Tiefe färbt, Schaum am Ufer und
 // Glitzern wie bisher; dazu Wellen aus zwei wandernden Lagen, das Spiegelbild und die Schatten der Welt.
 function seeMaterial(Sp) {
+  const hoch = GFX.bloom;
   const v3 = (r, g, b) => ({ value: new THREE.Vector3(r, g, b) });
   const m = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, fog: true,
@@ -434,7 +472,7 @@ function seeMaterial(Sp) {
       uTime: GFX.timeUniform, sunDir: { value: GFX.sunDir },
       uShallow: v3(0.12, 0.62, 0.62), uDeep: v3(0.02, 0.17, 0.34), uSkyC: v3(0.42, 0.66, 0.9),
       uSpec: v3(1.0, 0.92, 0.75), uFoam: v3(0.95, 0.98, 1.0), uWat: v3(0.55, 0.9, 0),
-      uTon: Sonne.ton, uNetz: { value: 1 }, uWelle: { value: Sp.welle }, uSpTex: Sp.uTex, uSpM: Sp.uM, uSp: Sp.uSp, uSpR: Sp.uSpR, uSpG: Sp.uSpG,
+      uTon: Sonne.ton, uNetz: v3(0, 0, 0), uWelle: { value: Sp.welle }, uNetzTex: { value: Sp.netz }, uSpTex: Sp.uTex, uSpM: Sp.uM, uSp: Sp.uSp, uSpR: Sp.uSpR, uSpG: Sp.uSpG,
     }),
     vertexShader: `attribute float depth; varying float vDepth; varying vec3 vWorld; varying vec4 vSp; varying vec4 vSonne;
       uniform mat4 uSpM; uniform mat4 uSonneM;
@@ -446,19 +484,20 @@ function seeMaterial(Sp) {
         #include <fog_vertex>
       }`,
     fragmentShader: `uniform float uTime; uniform vec3 sunDir; varying float vDepth; varying vec3 vWorld; varying vec4 vSp; varying vec4 vSonne;
-      uniform vec3 uShallow; uniform vec3 uDeep; uniform vec3 uSkyC; uniform vec3 uSpec; uniform vec3 uFoam; uniform vec3 uWat; uniform vec3 uTon; uniform float uNetz;
-      uniform sampler2D uWelle; uniform sampler2D uSpTex; uniform vec4 uSp; uniform vec4 uSpR; uniform vec2 uSpG;
+      uniform vec3 uShallow; uniform vec3 uDeep; uniform vec3 uSkyC; uniform vec3 uSpec; uniform vec3 uFoam; uniform vec3 uWat; uniform vec3 uTon; uniform vec3 uNetz;
+      uniform sampler2D uWelle; uniform sampler2D uNetzTex; uniform sampler2D uSpTex; uniform vec4 uSp; uniform vec4 uSpR; uniform vec2 uSpG;
       ${SONNE_KERN}
       #include <fog_pars_fragment>
-      // unscharf: fünf Abfragen in einer verkleinerten Stufe, versetzt – weich und ohne Kästchen
+      // unscharf: ein paar versetzte Abfragen in einer verkleinerten Stufe – weich und ohne Kästchen
       vec3 spiegelWeich(vec2 uv, float stufe) {
         vec2 t = 0.8 * exp2(stufe) / uSpG;
-        vec3 s = textureLod(uSpTex, uv, stufe).rgb * 0.28;
+        ${hoch ? `vec3 s = textureLod(uSpTex, uv, stufe).rgb * 0.28;
         s += textureLod(uSpTex, clamp(uv + vec2(t.x, t.y * 0.4), uSpR.xy, uSpR.zw), stufe).rgb * 0.18;
         s += textureLod(uSpTex, clamp(uv + vec2(-t.x * 0.4, t.y), uSpR.xy, uSpR.zw), stufe).rgb * 0.18;
         s += textureLod(uSpTex, clamp(uv - vec2(t.x, t.y * 0.4), uSpR.xy, uSpR.zw), stufe).rgb * 0.18;
         s += textureLod(uSpTex, clamp(uv - vec2(-t.x * 0.4, t.y), uSpR.xy, uSpR.zw), stufe).rgb * 0.18;
-        return s;
+        return s;` : `return (textureLod(uSpTex, clamp(uv + vec2(t.x * 0.7, t.y * 0.5), uSpR.xy, uSpR.zw), stufe).rgb + textureLod(uSpTex, clamp(uv + vec2(-t.x * 0.7, t.y * 0.5), uSpR.xy, uSpR.zw), stufe).rgb
+          + textureLod(uSpTex, clamp(uv - vec2(0.0, t.y * 0.8), uSpR.xy, uSpR.zw), stufe).rgb) / 3.0;`}
       }
       void main(){
         float d = vDepth;
@@ -473,6 +512,7 @@ function seeMaterial(Sp) {
         vec3 c;
         float a, k; // Deckkraft; Anteil des Spiegelbilds
         vec2 neig;  // Neigung der Oberfläche (verzerrt das Spiegelbild)
+        vec3 netz = vec3(0.0); // Licht auf dem Grund, kommt am Ende dazu
         if (uWat.z > 0.5) {
           // Eis: glatte Fläche mit trüben Einschlüssen, Risse an der Oberfläche und (versetzt) in der Tiefe,
           // verwehter Raureif. Zum Ufer hin geht es über dichten Reif weich in den Schnee über
@@ -483,9 +523,9 @@ function seeMaterial(Sp) {
           c *= 0.84 + 0.34 * tr;
           float cr = abs(sin(q.x * 0.47 + sin(q.y * 0.39) * 2.3) * sin(q.y * 0.53 + sin(q.x * 0.31) * 1.9));
           float cr2 = abs(sin(q.x * 1.31 - q.y * 0.87 + sin(q.y * 0.6) * 1.2));
-          float ct = abs(sin(qt.x * 0.61 - sin(qt.y * 0.43) * 2.1) * sin(qt.y * 0.37 + sin(qt.x * 0.52) * 2.2));
           float riss = smoothstep(0.03, 0.0, cr) * 0.7 + smoothstep(0.018, 0.0, cr2) * 0.3 * smoothstep(0.2, 0.8, d);
-          c = mix(c, uFoam, smoothstep(0.05, 0.0, ct) * 0.2 * smoothstep(0.1, 0.6, d));
+          ${hoch ? `float ct = abs(sin(qt.x * 0.61 - sin(qt.y * 0.43) * 2.1) * sin(qt.y * 0.37 + sin(qt.x * 0.52) * 2.2));
+          c = mix(c, uFoam, smoothstep(0.05, 0.0, ct) * 0.2 * smoothstep(0.1, 0.6, d));` : ''}
           float reif = smoothstep(0.5, 0.78, n * 0.62 + n2 * 0.38);
           c = mix(c, uFoam, max(riss, reif * 0.42));
           vec3 ton = mix(uTon, vec3(1.0), sonne);
@@ -494,8 +534,7 @@ function seeMaterial(Sp) {
           c = mix(c, uSkyC, fres * 0.45 * (1.0 - uSp.x));
           float spec = pow(max(dot(reflect(-sunDir, normalize(vec3((n2 - 0.5) * 0.12, 1.0, (tr - 0.5) * 0.12))), v), 0.0), 60.0);
           c += uSpec * spec * 0.6 * sonne * (1.0 - reif * 0.6);
-          float glit = sin(q.x * 9.3) * sin(q.y * 8.1) * sin((q.x - q.y) * 5.7);
-          c += uSpec * smoothstep(0.9, 0.99, glit) * 0.6 * sonne;
+          if (dist < 40.0) c += uSpec * smoothstep(0.9, 0.99, sin(q.x * 9.3) * sin(q.y * 8.1) * sin((q.x - q.y) * 5.7)) * 0.6 * sonne;
           float du = d + (n2 - 0.5) * 0.22 + (tr - 0.5) * 0.14; // ausgefranstes Ufer
           float rime = smoothstep(0.46, 0.1, du);
           c = mix(c, uFoam * ton, rime * 0.85);
@@ -509,7 +548,7 @@ function seeMaterial(Sp) {
           neig = l1.xy + l2.xy * 0.75;
           float kamm = l1.z + l2.z * 0.7; // Höhe der Wellen
           vec3 n = normalize(vec3(-neig.x * 0.42, 1.0, -neig.y * 0.42));
-          float nv = max(dot(n, v), 0.0), fres = pow(1.0 - nv, 4.0), flach = smoothstep(0.75, 0.1, d);
+          float nv = max(dot(n, v), 0.0), fres = pow(1.0 - nv, 4.0);
           c = mix(uShallow, uDeep, smoothstep(0.02, 1.15, d + kamm * 0.12));
           c *= mix(uTon, vec3(1.0), sonne);
           c = mix(c, uSkyC, fres * 0.55 * (1.0 - uSp.x));
@@ -517,18 +556,29 @@ function seeMaterial(Sp) {
           c += (uShallow * 0.3 + 0.02) * smoothstep(0.12, 0.62, kamm) * mix(0.5, 1.0, sonne);
           float spec = pow(max(dot(reflect(-sunDir, n), v), 0.0), 160.0);
           float glit = smoothstep(0.2, 0.34, l1.z * l2.z * 4.0 * step(0.0, l1.z)) * smoothstep(0.35, 0.9, fract(l2.x * 7.0 + l1.y * 5.0 + uTime * 0.6));
-          // Lichtnetz am Grund, solange das Wasser flach ist
-          float netz = pow(max(1.0 - abs(l1.z - l2.z * 0.8) * 3.6, 0.0), 8.0) * flach * smoothstep(0.0, 0.12, d) * sonne * uNetz;
+          // Lichtnetz auf dem Grund (Kaustik), solange das Wasser flach ist; am äußersten Saum läuft es aus. Es liegt
+          // dort, wo der Blick den Grund trifft – nicht auf der Oberfläche –, und die Wellen darüber lassen es zittern
+          float flach = smoothstep(0.02, 0.16, d) * smoothstep(1.2, 0.2, d) * sonne;
+          if (flach * uNetz.g > 0.002) {
+            vec2 g = q - v.xz / max(v.y, 0.3) * d;
+            vec2 g1 = g * 0.16 + uTime * vec2(0.017, 0.011) + neig * 0.035;
+            ${hoch ? `// ein zweites Netz läuft dagegen und lässt die Linien aufblitzen und verlöschen; Rot, Grün und Blau brechen
+            // verschieden stark (Farbsäume)
+            vec2 g2 = g.yx * 0.137 + vec2(0.37, 0.71) + uTime * vec2(-0.015, 0.014) - neig.yx * 0.035, f = vec2(0.004, 0.0026);
+            netz = vec3(texture2D(uNetzTex, g1 + f).r, texture2D(uNetzTex, g1).r, texture2D(uNetzTex, g1 - f).r) * (0.6 + 1.7 * texture2D(uNetzTex, g2).r);` : `netz = vec3(texture2D(uNetzTex, g1).r * 0.85);`}
+            netz *= uNetz * flach;
+          }
           // Schaum: schmaler, ausgefranster Saum am Ufer und dünne Linien, die zum Ufer wandern
           float wob = sin(uTime * 1.9 + q.x * 0.9 + q.y * 0.7), saum = d + kamm * 0.07 - wob * 0.012;
           float foam = smoothstep(0.1, 0.035, saum) * (0.8 + 0.2 * wob);
           float band = abs(fract(d * 3.4 - uTime * 0.2 + kamm * 0.35) - 0.5);
           foam = max(foam, smoothstep(0.1, 0.03, band) * smoothstep(0.62, 0.2, d) * smoothstep(-0.12, 0.3, l2.z + l1.z * 0.6) * 0.55);
-          c += uSpec * spec * 2.6 * sonne + (uSpec * 0.5 + 0.5) * glit * (0.3 + fres) * sonne + (uSpec * 0.6 + uShallow) * netz * 0.7;
+          c += uSpec * spec * 2.6 * sonne + (uSpec * 0.5 + 0.5) * glit * (0.3 + fres) * sonne;
           c = mix(c, uFoam * mix(uTon * 0.5 + 0.5, vec3(1.0), sonne), foam * 0.9);
           a = mix(uWat.x * 0.66, uWat.y, smoothstep(0.0, 0.6, d));
           k = min((uSp.y + uSp.z * fres) * smoothstep(-0.02, 0.16, d), 0.94) * (1.0 - foam * 0.85) * (1.0 - min(spec * 2.0 + glit * 0.5, 0.85));
-          a = max(max(max(a, foam), netz * 0.5), k * uSp.x) * smoothstep(-0.02, 0.04, d);
+          a = max(max(a, foam), k * uSp.x) * smoothstep(-0.02, 0.04, d);
+          netz *= 1.0 - max(foam, k * uSp.x * 0.7);
         }
         gl_FragColor = vec4(c, a);
         #include <tonemapping_fragment>
@@ -538,13 +588,16 @@ function seeMaterial(Sp) {
           vec2 f = -v.xz / max(length(v.xz), 0.001);
           vec2 off = vec2(neig.x * f.y - neig.y * f.x, dot(neig, f)) * vec2(0.05, 0.1) * uSp.w / (0.6 + dist * 0.045);
           vec2 uv = clamp(vSp.xy / vSp.w + off, uSpR.xy, uSpR.zw);
-          vec3 sp = uWat.z > 0.5 ? spiegelWeich(uv, 2.4) : textureLod(uSpTex, uv, 0.0).rgb;
+          vec3 sp = uWat.z > 0.5 ? spiegelWeich(uv, ${hoch ? '2.4' : '2.0'}) : textureLod(uSpTex, uv, 0.0).rgb;
           gl_FragColor.rgb = mix(gl_FragColor.rgb, sp, k * uSp.x);
         }
         #include <fog_fragment>
+        // Deckkraft schon eingerechnet (Mischung: Farbe + Grund · (1 − Deckkraft)), damit das Lichtnetz den Grund
+        // darunter aufhellt, statt ihn zu überdecken
+        gl_FragColor.rgb = gl_FragColor.rgb * gl_FragColor.a + netz * (1.0 - smoothstep(fogNear, fogFar, vFogDepth));
       }`,
   });
-  Licht.deckung(m);
+  Licht.deckung(m); m.blendSrc = THREE.OneFactor;
   return m;
 }
 
