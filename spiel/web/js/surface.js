@@ -425,9 +425,7 @@ Surf.terrain = function (m) {
     f = surfPut(f, 'normal_fragment_maps', `
       {
         vec2 p = vGPos.xz;
-        // Punktgröße am Boden in Metern, geschätzt: Für die großen Muster reicht das als Mipstufe (spart die teure Filterung)
-        float weit = length(vViewPosition), fuss = 0.00026 * weit * max(8.0, weit);
-        vec4 M = textureLod(uRausch, vec3(vec2(p.x * 0.83 + p.y * 0.56, p.y * 0.83 - p.x * 0.56) * 0.037, 8.0), log2(max(1.0, fuss * 9.5)));
+        vec4 M = texture(uRausch, vec3(vec2(p.x * 0.83 + p.y * 0.56, p.y * 0.83 - p.x * 0.56) * 0.037, 8.0));
         // Wege punktgenau (dieselbe Formel wie in groundColor; über das grobe Gitter gäbe es Zacken)
         vec2 a = vec2(abs(sin(p.x * uPfad.x) * uPfad.y - p.y), abs(cos(p.y * uPfad.z) * uPfad.w + uPfadC.x - p.x));
         float weg = a.x * a.y * inversesqrt(dot(a, a) + 0.01); // der nähere Weg, an Kreuzungen rund
@@ -463,7 +461,7 @@ Surf.terrain = function (m) {
           vec2 z = p * 3.6, i = floor(z);
           vec3 h = fract(vec3(i.xyx) * 0.1031); h += dot(h, h.yzx + 33.33); h = fract((h.xxy + h.yzz) * h.zyx);
           vec2 o = (z - i - 0.1 - h.xy * 0.8) / 3.6;
-          float korn = min(length(inverse(mat2(dFdx(p), dFdy(p))) * o) * 0.8, length(o) * 150.0);
+          float weit = length(vViewPosition), korn = min(length(inverse(mat2(dFdx(p), dFdy(p))) * o) * 0.8, length(o) * 150.0);
           surfR = (1.0 - smoothstep(0.4, 1.2, korn)) * smoothstep(0.8, 1.0, sin(h.z * 40.0 + dot((cameraPosition - vGPos) / weit, vec3(23.0, 11.0, 17.0)))) * smoothstep(34.0, 10.0, weit) * (1.0 - max(w.x, w.y)) * (0.3 + 3.7 * h.x * h.y) * uNass.z;
         }
       }`);
