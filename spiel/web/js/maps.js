@@ -58,13 +58,13 @@ const MAP_LOOKS = {
     mist: null, pools: null,
     deco: {
       seed: 4711,
-      hero: { kind: 'mill', x: 9, z: -48, ry: 0.35 }, // im Titelbild hinter den Helden
+      hero: { kind: 'farm', x: -6.7, z: -31, ry: 0.4 }, // im Titelbild hinter den Helden
       trees: [
         { key: 'pineAutumn', s: 0.95, w: 4 }, { key: 'pineAutumnY', s: 1.15, w: 3 },
         { key: 'pine', s: 4.2, w: 3, paint: 'red' }, { key: 'pineRound', s: 4.0, w: 3, paint: 'orange' },
         { key: 'pineRound', s: 4.0, w: 2, paint: 'gold' }, { key: 'pine', s: 4.2, w: 1.5 },
       ],
-      groves: 18, grovePer: [6, 13], scatter: 95, border: 300, borderMix: [0, 1, 2, 3, 4, 5],
+      groves: 15, grovePer: [6, 12], scatter: 90, border: 200, borderMix: [0, 1, 2, 3, 4, 5],
       bushes: { n: 220, colors: [0xb4542a, 0xd4762e, 0x9a3b22, 0xe5a33e] },
       rocks: 80, stumps: 44, flowers: { n: 70, colors: [0xffd166, 0xff8a5a, 0xffffff] }, shrooms: 90,
       litter: { n: 260, colors: [0xd0602a, 0xb33a1e, 0xe29a35, 0x8f4a22] },
@@ -104,7 +104,7 @@ const MAP_LOOKS = {
         { key: 'deadTree', s: 1.05, w: 3 }, { key: 'deadTreeB', s: 1.1, w: 3 }, { key: 'deadTreeS', s: 1.25, w: 2 },
         { key: 'pine', s: 4.2, w: 3, paint: 'night' }, { key: 'pineRound', s: 4.0, w: 1.5, paint: 'night' },
       ],
-      groves: 14, grovePer: [5, 10], scatter: 85, border: 300, borderMix: [3, 3, 4, 0, 1],
+      groves: 14, grovePer: [5, 10], scatter: 85, border: 220, borderMix: [3, 3, 4, 0, 1],
       bushes: { n: 150, colors: [0x2d4a48, 0x3a5a55, 0x274040, 0x4b4a66] },
       rocks: 80, stumps: 50, flowers: null, shrooms: 110, glowShrooms: true,
       litter: null,

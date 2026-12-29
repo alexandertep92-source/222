@@ -2082,8 +2082,9 @@ function buildDecoMap(D, kk) {
     return list[list.length - 1];
   };
   const placeTree = (x, z, collide, k) => {
-    const s = 0.8 + rng() * 0.6, y = gh(x, z) - 0.08;
-    decoAdd(k.t, x, y, z, rng() * TAU, s, s * (0.9 + rng() * 0.3), s, jitter(1));
+    const s = 0.8 + rng() * 0.6, y = gh(x, z) - 0.08, ry = rng() * TAU, sy = s * (0.9 + rng() * 0.3), c = jitter(1);
+    if (!k) return; // nur mitgezählt (Waldrand auf Niedrig)
+    decoAdd(k.t, x, y, z, ry, s, sy, s, c);
     if (collide) { addObstacle(x, z, k.r * s + 0.15, 99); decoBlob(x, z, (k.dead ? 1.2 : 1.6) * s, 0.75); }
   };
   for (let k = 0; k < D.groves; k++) {
@@ -2106,7 +2107,10 @@ function buildDecoMap(D, kk) {
     const off = H + 6 + rng() * 26;
     const x = side === 0 ? off : side === 1 ? -off : t, z = side === 2 ? off : side === 3 ? -off : t;
     const y = gh(x, z);
-    if (y < (W.map === 'frost' ? 24 : 14) && y > WL + 0.3) placeTree(x, z, false, borderKinds[Math.floor(rng() * borderKinds.length)]);
+    // Der Waldrand ist nur Kulisse: Auf Niedrig bleibt jeder dritte Baum weg. Gewürfelt wird trotzdem, damit
+    // auf der Karte selbst alles am selben Platz steht.
+    const kind = borderKinds[Math.floor(rng() * borderKinds.length)];
+    if (y < (W.map === 'frost' ? 24 : 14) && y > WL + 0.3) placeTree(x, z, false, GFX.hq || i % 3 ? kind : null);
   }
   // --- Baumstümpfe ---
   const snowy = W.map === 'frost';

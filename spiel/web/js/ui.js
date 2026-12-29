@@ -222,7 +222,7 @@ const UI = {
     $('#map-pick').hidden = typeof setMap !== 'function';
     $('#map-pick').classList.toggle('locked', !ok);
     $('#map-name').innerHTML = `${ok ? '' : Icons.misc('lock')}<span>${esc(M.name)}</span>${Profile.mapWins && Profile.mapWins[id] ? Icons.misc('check') : ''}`;
-    $('#map-info').textContent = !ok ? M.needText : M.stars === 1 ? M.info : `${M.info} · Sterne ×${numDe(M.stars, 1)}`;
+    $('#map-info').textContent = !ok ? M.needText : M.stars === 1 ? M.info : `${M.info} · Sterne\u00a0×${numDe(M.stars, 1)}`;
     this.syncStart();
   },
   stepMap(d) {

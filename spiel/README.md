@@ -274,9 +274,11 @@ gespeichert.
 ## Technik
 
 Reines HTML/JavaScript mit [three.js](https://threejs.org) r158 (liegt unter
-`web/js/three.min.js`, MIT-Lizenz). Es gibt keinen Build-Schritt; alle Modelle
-bestehen aus einfachen Formen. Geräusche und Musik liegen fertig in `web/audio/`
-(siehe *Ton*).
+`web/js/three.min.js`, MIT-Lizenz). Es gibt keinen Build-Schritt. Die Figuren, ihre
+Animationen und die meisten Requisiten stammen aus den KayKit-Paketen (CC0) und liegen
+fertig verpackt in `web/assets/`; Schleime, Tiere, Bosse und viele Kleinteile entstehen
+im Code aus einfachen Formen. Fehlt ein Paket, springt überall ein Modell aus dem Code
+ein. Geräusche und Musik liegen in `web/audio/` (siehe *Ton*).
 
 Die Spiellogik läuft in festen Schritten (60 pro Sekunde); gezeichnet wird mit
 Zwischenwerten zwischen zwei Schritten. Dadurch bewegen sich Figuren und Kamera
@@ -288,8 +290,10 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/core.js` | Hilfsfunktionen, Gelände, Speicher |
 | `web/js/audio.js` | Geräusche, Musik und Mischpult |
 | `web/js/gfx.js` | Renderer, Licht und Schatten, Materialien, Himmel, Leuchtpunkte, Bloom |
-| `web/js/world.js` | Landschaft, Teiche, Gras, Deko, Truhen und Schreine |
+| `web/js/maps.js` | Aussehen der vier Karten: Boden, Farben, Himmel, Licht, Wetter, Bäume und Orte |
+| `web/js/world.js` | Landschaft, Teiche, Gras, Deko, Truhen und Schreine; baut die Karte um (`setMap`) |
 | `web/js/models.js` | Helden, Gegner, Bosse und Porträts |
+| `web/js/crowd.js` | Hunderte animierte Gegner in wenigen Zeichenaufrufen |
 | `web/js/entities.js` | Spielfigur, Gegner, Sammelobjekte, Partikel, Effekte |
 | `web/js/weapons.js` | Verhalten der 25 Waffen |
 | `web/js/bosses.js` | Zwischenbosse und Endboss |
@@ -299,6 +303,7 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/guide.js` | Hinweise beim Einstieg, Vorstellung neuer Gegner, Gegnerbuch |
 | `web/js/save.js` | Unterbrochene Runde sichern und fortsetzen |
 | `web/js/meta.js` | Tagesaufgabe (Regeln, Serie, Belohnungen) und Heldenränge |
+| `web/assets/` | Figuren, Animationen und Requisiten (Base64 in `.js`, damit sie auch über `file://` laden) und `LIZENZ.txt` |
 | `web/audio/` | Geräusche (`g-*.js`), Musik (`m-*.js`), Verzeichnis (`liste.js`) und `LIZENZ.txt` |
 | `tools/` | Werkzeuge, mit denen Modelle, Bilder und Ton gebaut werden |
 | `android/` | Android-Hülle (WebView), baut `Arschhero.apk` |
