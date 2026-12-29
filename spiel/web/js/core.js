@@ -247,12 +247,23 @@ const AutoQuality = {
     return tier === 0 ? 'low' : tier === 2 ? 'high' : tier === 1 ? 'mid' : null;
   },
   apply() {
-    if (Settings.qualityPicked || Settings.qualityAuto) return;
+    if (Settings.qualityPicked) return;
+    if (QUALITY[Settings.qualityDown]) { // letzte Runde war zu langsam, siehe tiefer()
+      Settings.quality = Settings.qualityAuto = Settings.qualityDown; Settings.qualityDown = ''; saveSettings(); return;
+    }
+    if (Settings.qualityAuto) return;
     if (Settings.quality !== 'mid') { Settings.qualityPicked = true; saveSettings(); return; }
     const q = this.detect();
     Settings.qualityAuto = q || 'mid';
     if (q && QUALITY[q]) Settings.quality = q;
     saveSettings();
+  },
+  // Aus trackFps: Alles Sparen ist ausgeschöpft und es ruckelt trotzdem. Dann startet das Spiel beim nächsten Mal eine
+  // Stufe tiefer – nur bei automatischer Wahl; in der laufenden Runde ändert sich nichts.
+  tiefer(fps) {
+    if (Settings.qualityPicked || Settings.qualityDown) return;
+    const q = Settings.quality === 'high' ? 'mid' : Settings.quality === 'mid' && fps < 27 ? 'low' : '';
+    if (q) { Settings.qualityDown = q; saveSettings(); }
   },
 };
 AutoQuality.apply();

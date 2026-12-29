@@ -3,7 +3,7 @@
 
 let G = null; // Zustand der laufenden Runde
 const App = { state: 'loading', lastT: 0, menuT: 0, fps: 60, frameAcc: 0, frames: 0, autoQ: 0, acc: 0, slowAcc: 0, slowState: null, redraw: false,
-  steady: 0, resT: 0, lowN: 0, highN: 0, upBlock: 0, lastUp: false,
+  steady: 0, resT: 0, lowN: 0, highN: 0, upBlock: 0, lastUp: false, zuLahm: 0,
   alpha: 1, cpuAcc: 0, cpuMs: 0, downBlock: 0, probe: null, resKey: '', running: false };
 
 // ---------- Bildschirm: Querformat erzwingen, auch wenn die App im Hochformat bleibt ----------
@@ -1174,7 +1174,7 @@ function trackFps(dt) {
   const cpuBound = App.cpuMs > RES.cpuLimit * (1000 / App.fps);
   App.frameAcc = 0; App.frames = 0; App.steady = 0; App.cpuAcc = 0;
   if (App.fps < 42 && !capped30 && !cpuBound) { App.lowN++; App.highN = 0; }
-  else if (App.fps > 56) { App.highN++; App.lowN = 0; }
+  else if (App.fps > 56) { App.highN++; App.lowN = 0; if (App.highN >= RES.highWin) App.zuLahm = 0; }
   else { App.lowN = 0; App.highN = 0; }
   // Nachmessen nach dem Senken (das erste Fenster mit dem Umschalt-Ruckler zählt nicht)
   const pb = App.probe;
@@ -1198,20 +1198,26 @@ function trackFps(dt) {
   } else if (App.lowN >= RES.lowWin && App.autoQ > RES.min && !(App.downBlock > 0)) {
     const q = Math.max(RES.min, Math.round((App.autoQ - RES.step) * 100) / 100);
     App.lowN = 0;
-    if (targetPixelRatio(q) >= targetPixelRatio(App.autoQ)) return; // schon an der Untergrenze
+    if (targetPixelRatio(q) >= targetPixelRatio(App.autoQ)) return ausgereizt(); // schon an der Untergrenze
     // kurz nach dem Hochschalten wieder zu langsam: eine Weile nicht mehr hochschalten
     if (App.lastUp && App.resT < 20) App.upBlock = 90;
     App.probe = { q: App.autoQ, before: App.fps, sum: 0, n: 0 };
     App.autoQ = q;
     App.resT = 0; App.lastUp = false;
     applyResolution();
-  } else if (App.highN >= RES.highWin && App.autoQ < 0 && !(App.upBlock > 0)) {
+  } else if (App.lowN >= RES.lowWin) ausgereizt();
+  else if (App.highN >= RES.highWin && App.autoQ < 0 && !(App.upBlock > 0)) {
     App.autoQ = Math.min(0, Math.round((App.autoQ + RES.step) * 100) / 100);
     App.resT = 0; App.highN = 0; App.lastUp = true;
     applyResolution();
   } else if (App.highN >= RES.highWin && !(App.upBlock > 0) && Licht.mehr()) {
     App.resT = 0; App.highN = 0; App.lastUp = true;
   }
+}
+// Nichts mehr zu sparen und trotzdem zu langsam: nach gut 25 s die nächsttiefere Grafikstufe für den nächsten Start merken
+function ausgereizt() {
+  App.lowN = 0; App.resT = 0;
+  if (++App.zuLahm >= 4) AutoQuality.tiefer(App.fps);
 }
 // Pixeldichte der 3D-Zeichenfläche für eine Stufe der automatischen Anpassung
 function targetPixelRatio(autoQ) {
