@@ -546,37 +546,25 @@ const Post = {
     this.rtScene = new THREE.WebGLRenderTarget(4, 4, { type, samples: r.capabilities.isWebGL2 ? 4 : 0 });
     // Tiefe des Bildes für die Umgebungsverdeckung (SchirmAO in light.js)
     if (Licht.an) this.rtScene.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
-    this.rtA = new THREE.WebGLRenderTarget(4, 4, { type });
-    this.rtB = new THREE.WebGLRenderTarget(4, 4, { type });
     const vs = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
-    this.bright = new THREE.ShaderMaterial({
-      uniforms: { tex: { value: null } }, vertexShader: vs, depthTest: false, depthWrite: false,
-      fragmentShader: `uniform sampler2D tex; varying vec2 vUv;
-        void main(){ vec3 c = texture2D(tex, vUv).rgb; float l = max(max(c.r, c.g), c.b);
-          gl_FragColor = vec4(c * smoothstep(0.85, 1.6, l), 1.0); }`,
-    });
-    this.blur = new THREE.ShaderMaterial({
-      uniforms: { tex: { value: null }, dir: { value: new THREE.Vector2() } }, vertexShader: vs, depthTest: false, depthWrite: false,
-      fragmentShader: `uniform sampler2D tex; uniform vec2 dir; varying vec2 vUv;
-        void main(){
-          vec3 c = texture2D(tex, vUv).rgb * 0.227;
-          c += texture2D(tex, vUv + dir * 1.385).rgb * 0.316; c += texture2D(tex, vUv - dir * 1.385).rgb * 0.316;
-          c += texture2D(tex, vUv + dir * 3.231).rgb * 0.07; c += texture2D(tex, vUv - dir * 3.231).rgb * 0.07;
-          gl_FragColor = vec4(c, 1.0); }`,
-    });
-    if (Licht.an) SchirmAO.aufbau(vs);
+    Leuchten.aufbau(vs, type); // Schein um alles, was heller als Weiß ist (atmos.js)
+    if (Licht.an) { SchirmAO.aufbau(vs); Strahlen.aufbau(vs); }
     this.comp = new THREE.ShaderMaterial({
-      uniforms: Object.assign({ tex: { value: null }, bloom: { value: null }, strength: { value: 0.7 } }, SchirmAO.werte()), vertexShader: vs, depthTest: false, depthWrite: false,
-      fragmentShader: `uniform sampler2D tex; uniform sampler2D bloom; uniform float strength; varying vec2 vUv;
+      uniforms: Object.assign({ tex: { value: null }, bloom: { value: null }, uHell: Leuchten.uHell }, SchirmAO.werte(), Strahlen.werte(), Bildton.werte()), vertexShader: vs, depthTest: false, depthWrite: false,
+      fragmentShader: `uniform sampler2D tex; uniform sampler2D bloom; uniform vec3 uHell; varying vec2 vUv;
         ${SchirmAO.an ? AO_MISCHEN : ''}
+        ${Strahlen.an ? STRAHLEN_MISCHEN : ''}
+        ${BILDTON}
         void main(){
           vec4 s = texture2D(tex, vUv);
           ${SchirmAO.an ? 'if (uAo.z > 0.0) s.rgb *= aoTon(s.rgb, clamp(s.a - 1.0, 0.0, 1.0));' : ''}
-          vec3 c = s.rgb + texture2D(bloom, vUv).rgb * strength;
-          vec2 q = vUv - 0.5; c *= 1.0 - dot(q, q) * 0.55;
+          ${Strahlen.an ? 'if (uStrahlLicht.w > 0.0) s.rgb = strahlen(s.rgb, vUv, uZ.x / (uZ.y - texelFetch(tTiefe, ivec2(gl_FragCoord.xy), 0).x));' : ''}
+          vec3 c = s.rgb + texture2D(bloom, vUv).rgb * uHell.z;
+          vec2 q = vUv - 0.5; c *= 1.0 - dot(q, q) * uTon.z;
           gl_FragColor = vec4(c, 1.0);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
+          gl_FragColor.rgb = bildton(gl_FragColor.rgb);
         }`,
     });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.comp);
@@ -589,8 +577,7 @@ const Post = {
     if (!this.ready) return;
     const W2 = Math.max(4, Math.round(w * pr)), H2 = Math.max(4, Math.round(h * pr));
     this.rtScene.setSize(W2, H2);
-    this.rtA.setSize(Math.max(4, W2 >> 2), Math.max(4, H2 >> 2));
-    this.rtB.setSize(Math.max(4, W2 >> 2), Math.max(4, H2 >> 2));
+    Leuchten.groesse(W2, H2); Strahlen.groesse(W2, H2);
     SchirmAO.groesse(W2, H2);
   },
   pass(m, target) { this.quad.material = m; W.renderer.setRenderTarget(target); W.renderer.render(this.qScene, this.qCam); },
@@ -599,17 +586,9 @@ const Post = {
     r.setRenderTarget(this.rtScene);
     r.render(scene, camera);
     SchirmAO.jeBild(camera, this.rtScene.depthTexture);
-    this.bright.uniforms.tex.value = this.rtScene.texture;
-    this.pass(this.bright, this.rtA);
-    const iw = 1 / this.rtA.width, ih = 1 / this.rtA.height;
-    for (let i = 0; i < 2; i++) {
-      this.blur.uniforms.tex.value = this.rtA.texture; this.blur.uniforms.dir.value.set(iw * (i + 1), 0);
-      this.pass(this.blur, this.rtB);
-      this.blur.uniforms.tex.value = this.rtB.texture; this.blur.uniforms.dir.value.set(0, ih * (i + 1));
-      this.pass(this.blur, this.rtA);
-    }
+    Strahlen.jeBild(camera, this.rtScene.depthTexture);
+    this.comp.uniforms.bloom.value = Leuchten.jeBild(this.rtScene.texture);
     this.comp.uniforms.tex.value = this.rtScene.texture;
-    this.comp.uniforms.bloom.value = this.rtA.texture;
     this.pass(this.comp, null);
   },
 };

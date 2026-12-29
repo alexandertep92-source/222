@@ -594,7 +594,7 @@ function seeMaterial(Sp) {
         #include <fog_fragment>
         // Deckkraft schon eingerechnet (Mischung: Farbe + Grund · (1 − Deckkraft)), damit das Lichtnetz den Grund
         // darunter aufhellt, statt ihn zu überdecken
-        gl_FragColor.rgb = gl_FragColor.rgb * gl_FragColor.a + netz * (1.0 - smoothstep(fogNear, fogFar, vFogDepth));
+        gl_FragColor.rgb = gl_FragColor.rgb * gl_FragColor.a + netz * (1.0 - fogFactor);
       }`,
   });
   Licht.deckung(m); m.blendSrc = THREE.OneFactor;
@@ -785,7 +785,7 @@ const Kontakt = {
           }
           vec3 f = mix(vec3(1.0), uTon, s) * (1.0 - k * k * (3.0 - 2.0 * k) * vS.y);
           #ifdef USE_FOG
-            f = mix(f, vec3(1.0), smoothstep(fogNear * 0.7, fogFar * 0.8, vFogDepth));
+            f = mix(f, vec3(1.0), max(smoothstep(fogNear * 0.7, fogFar * 0.8, vFogDepth), ${Dunst.an ? 'vDunst.x' : '0.0'}));
           #endif
           gl_FragColor = vec4(f, 1.0);
         }`,

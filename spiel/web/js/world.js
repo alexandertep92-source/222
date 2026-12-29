@@ -139,7 +139,7 @@ function applyLook(L) {
   W.terrainMat.userData.poolC.value.fromArray(L.pools && L.pools.player ? L.pools.player : [0, 0, 0]);
   if (L.pools) poolMaterial().uniforms.uColor.value.fromArray(L.pools.color);
   setupWeather(L.weather);
-  Dunst.karte(L);
+  atmosKarte(L); // Bodennebel, Lichtstrahlen, Leuchten und Bildton (atmos.js)
 }
 
 // ---------- Hilfen für Modelle aus Grundformen ----------
