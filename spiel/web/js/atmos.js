@@ -367,7 +367,7 @@ function saeulenMaterial(farbe) {
       void main(){
         float k = abs(dot(normalize(vN), normalize(vV))), h = 1.0 - vUv.y;
         float s = 0.78 + 0.22 * sin(vUv.x * 37.699 + sin(vUv.y * 6.0 - uTime * 1.3) * 1.4 + uTime * 0.5);
-        gl_FragColor = vec4(farbe * (1.0 + h * h * 0.6), k * k * h * h * s * opacity * 3.0);
+        gl_FragColor = vec4(farbe * (1.0 + h * h * ${schein ? '0.6' : '0.0'}), k * k * h * h * s * opacity * ${schein ? '3.0' : '1.5'});
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         ${schein ? SCHEIN_ENDE : '#include <fog_fragment>'}
