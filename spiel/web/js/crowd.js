@@ -488,7 +488,7 @@ const Crowd = {
           }
           ${CROWD_FLASH_FRAG}`)
         .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += crowdEye * vCrowdGlow * 2.2 + vec3(1.0, 0.92, 0.85) * vCrowdFlash * 0.3;')
-        .replace('#include <tonemapping_fragment>', `
+        .replace('#include <tonemapping_fragment>', Surf.on ? '#include <tonemapping_fragment>' : `
           #ifdef USE_MAP
           {
             float facing = clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0);
@@ -499,7 +499,8 @@ const Crowd = {
           #endif
           #include <tonemapping_fragment>`);
     });
-    return Surf.figur(m, '', 1);
+    m.userData.rand = 0.75;
+    return Surf.figur(m, '', 1); // Randlicht dort als Fresnel, sonst (Niedrig) das feste oben
   },
 
   // Schatten (nur Grafikstufe Hoch): Tiefen-Material mit derselben Verformung

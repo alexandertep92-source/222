@@ -16,6 +16,9 @@
 // 5) Durchlicht (Subsurface Scattering): Licht läuft weich um die Schattenkante (je Farbkanal verschieden weit –
 //    Haut rötlich, Schnee bläulich) und scheint im Gegenlicht durch Blätter, Gras, Pilze, Kürbisse und Gelee.
 //    Der Schatten anderer Dinge dämpft es mit.
+// 6) Randlicht (Fresnel): Kanten, an denen der Blick streift, fangen Licht – kräftig auf der Seite zur Sonne und im
+//    Gegenlicht, schwach vom Himmel, in der Farbe der Karte, im Schatten gedämpft. Helden und Bosse deutlich,
+//    Gegner etwas weniger, Truhen, Beute und Requisiten dezent (ersetzt das feste Randlicht aus gfx.js).
 //
 // Auf Niedrig (oder ohne WebGL2) ist alles aus: Surf.on = false, die Materialien bleiben unverändert.
 
@@ -306,7 +309,9 @@ function surfNoise() {
 }
 
 // ---------- Arten ----------
-// Was ist das für ein Material? [Lage, Kacheln je Meter, Relief, Rauheit, Metall (> 0) oder Durchlicht (< 0)]
+// Was ist das für ein Material? [Lage, Kacheln je Meter, Relief, Rauheit, Metall (0…1) oder Durchlicht (< 0)]
+// Metall über 1: leuchtet selbst (Wert minus 1 mal Eigenfarbe, geht als totalEmissiveRadiance ins Bild; uGlut
+// verstärkt alles Leuchtende gemeinsam).
 // Rauheit -1: so lassen, wie es das Material vorgibt. Die Nummer (Reihenfolge) steht je Ecke in aArt; fehlt
 // das Attribut, liest der Shader 0 = neutral.
 // Durchlicht 0,55–1: Laub (leuchtet in der Laubfarbe der Karte, uDurch), sonst in der eigenen Farbe.
@@ -339,6 +344,8 @@ const SURF_ARTEN = {
   fell:     ['holz', 1.8, 0.8, 0.8, -0.1],
   panzer:   ['blech', 1.4, 0.5, 0.32, -0.12],
   moos:     ['gras', 1.2, 1.2, 0.9, -0.4],
+  glut:     ['wolken', 1, 0, 0.6, 1.9],
+  leuchtpilz: ['wolken', 1, 0, 0.45, 1.55],
   // Gelee: Durchlicht über 1 heißt, dass Licht im Inneren weiterläuft und die Schattenseite leuchtet
   gelee:    ['wolken', 1, 0, 0.12, -1.9],
   geist:    ['wolken', 1, 0, 0.5, -1.7],
@@ -360,6 +367,8 @@ const SURF_U = {
   uPfad: { value: new THREE.Vector4() }, uPfadC: { value: new THREE.Vector2() }, // Trampelpfade (PATH) und halbe Kartengröße
   uWiese: { value: [0, 1, 2, 3, 4, 5].map(() => new THREE.Color()) }, uWieseLicht: { value: new THREE.Vector3(1, 1, 1) }, // Wiesenfarben und Licht darauf (Gras)
   uSonne: { value: GFX.sunDir }, // Richtung zur Sonne (Welt)
+  uRand: { value: new THREE.Vector4(1, 1, 1, 0.3) }, // Randlicht: Farbe (bezogen auf das Sonnenlicht), w: Anteil vom Himmel
+  uGlut: { value: 1 }, // Verstärkung für alles, was selbst leuchtet (Arten glut, leuchtpilz)
   uNass: { value: new THREE.Vector3() }, // Nässe am Ufer, Pfützen auf den Wegen, Schnee (Glitzern, bläulicher Schatten)
 };
 
@@ -371,6 +380,8 @@ vec3 surfHimmel(vec3 r, float rauh) {
   float y = dot(r, viewMatrix[1].xyz), w = 0.05 + rauh * 0.7;
   return mix(uHimmel[2], mix(uHimmel[1], uHimmel[0], smoothstep(0.0, 0.7, y)), smoothstep(-w, w, y));
 }`;
+// Zwischenwerte: Durchlicht (Weite, Farbe, Stärke) und Randlicht (Stärke mal Fresnel)
+const SURF_WERTE = '\nuniform vec4 uRand;\nvec3 surfW = vec3(0.0), surfT = vec3(0.0); float surfD = 0.0, surfR = 0.0;\n';
 // Licht der Sonne (nach dem Schatten, vor bzw. nach dem normalen Licht): Es läuft um die Schattenkante
 // (surfW: wie weit, je Farbkanal) und scheint von hinten durch (surfD: wie stark, surfT: Farbe). surfD > 1: Gelee
 const SURF_DURCH = `
@@ -378,6 +389,8 @@ const SURF_DURCH = `
       float nl = dot(geometryNormal, directLight.direction);
       vec3 rand = max(nl + surfW, 0.0) / (1.0 + surfW) - max(nl, 0.0);
       float gegen = saturate(dot(geometryViewDir, -normalize(directLight.direction + geometryNormal * 0.45)));
+      float hinten = saturate(-dot(geometryViewDir, directLight.direction));
+      reflectedLight.directSpecular += directLight.color * uRand.rgb * (surfR * saturate(dot(nonPerturbedNormal, directLight.direction) * 0.65 + 0.35) * (0.6 + 1.6 * hinten * hinten));
       float innen = 0.5 - 0.5 * nl, gel = max(surfD - 1.0, 0.0);
       reflectedLight.directDiffuse += directLight.color * RECIPROCAL_PI * (rand * material.diffuseColor + surfT * (min(surfD, 1.0) * (0.1 * innen + gegen * gegen * gegen * (1.0 - 0.6 * gel)) + gel * innen * innen * 0.7));
     }`;
@@ -404,10 +417,10 @@ Surf.terrain = function (m) {
   if (!this.on) return;
   const fine = this.fine;
   surfHook(m, 'boden' + (fine ? '2' : ''), (sh) => {
-    surfUse(sh, ['uRausch', 'uHimmel', 'uLagen', 'uFarben', 'uNass', 'uPfad', 'uPfadC']);
+    surfUse(sh, ['uRausch', 'uHimmel', 'uRand', 'uLagen', 'uFarben', 'uNass', 'uPfad', 'uPfadC']);
     sh.vertexShader = 'attribute vec4 aGrund;\nvarying vec4 vGrund;\n' + surfPut(sh.vertexShader, 'begin_vertex', 'vGrund = aGrund;');
     let f = 'uniform sampler2DArray uRausch;\nuniform vec4 uLagen[4];\nuniform vec3 uFarben[5];\nuniform vec3 uNass;\nuniform vec4 uPfad;\nuniform vec2 uPfadC;\nvarying vec4 vGrund;\n'
-      + SURF_HIMMEL + '\nvec3 surfW = vec3(0.0), surfT = vec3(0.0); float surfD = 0.0;\n' + sh.fragmentShader;
+      + SURF_HIMMEL + SURF_WERTE + sh.fragmentShader;
     f = surfPut(f, 'normal_fragment_maps', `
       {
         vec2 p = vGPos.xz;
@@ -498,22 +511,26 @@ const surfArtFrag = (welt) => `
           if (det > 0.0) normal = normalize(normal - (T * g.x + B * g.y) * (faceDirection * inversesqrt(det)));
         }`}
         diffuseColor.rgb *= 1.0 + (D.b - 0.5) * min(vArt.y, 1.0) * 0.75;
-        if (vArt.z >= 0.0) { roughnessFactor = clamp(vArt.z + (D.a - 0.5) * 0.3 * min(vArt.y + 0.2, 1.0), 0.05, 1.0); metalnessFactor = max(vArt.w, 0.0); }
+        if (vArt.z >= 0.0) { roughnessFactor = clamp(vArt.z + (D.a - 0.5) * 0.3 * min(vArt.y + 0.2, 1.0), 0.05, 1.0); metalnessFactor = vArt.w > 1.0 ? 0.0 : max(vArt.w, 0.0); }
+        totalEmissiveRadiance += diffuseColor.rgb * (max(vArt.w - 1.0, 0.0) * uGlut);
+        float fres = 1.0 - saturate(dot(nonPerturbedNormal, normalize(vViewPosition)));
+        surfR = fres * fres * fres * ${welt ? '0.22' : 'uFigur.z'};
         diffuseColor.rgb *= 1.0 + 0.7 * metalnessFactor; // Metall spiegelt mehr, als die Farbpalette hergibt: gleich hell wie vorher
         surfD = max(-vArt.w, 0.0);
         surfW = min(surfD, 1.0) * 0.7 * diffuseColor.rgb / (max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) + 0.05);
         surfT = diffuseColor.rgb;
         if (surfD > 0.55 && surfD <= 1.0) surfT = surfT * 1.1 + uDurch.rgb * uDurch.w * dot(surfT, vec3(0.3, 0.5, 0.2));
       }`;
-const SURF_ART_PARS = 'uniform sampler2DArray uRausch;\nuniform vec4 uDurch;\nflat varying vec4 vArt;\nvec3 surfW = vec3(0.0), surfT = vec3(0.0); float surfD = 0.0;\n' + SURF_HIMMEL + '\n';
+const SURF_ART_PARS = 'uniform sampler2DArray uRausch;\nuniform vec4 uDurch;\nuniform float uGlut;\nflat varying vec4 vArt;\n' + SURF_HIMMEL + SURF_WERTE;
 function surfArt(sh, welt) {
-  surfUse(sh, ['uRausch', 'uHimmel', 'uArten', 'uDurch']);
-  sh.vertexShader = `attribute float aArt;\nuniform vec4 uArten[${SURF_U.uArten.value.length}];\nflat varying vec4 vArt;\n${welt ? '' : 'uniform vec2 uFigur;\nvarying vec3 vRuhe;\n'}`
+  surfUse(sh, ['uRausch', 'uHimmel', 'uRand', 'uArten', 'uDurch', 'uGlut']);
+  sh.vertexShader = `attribute float aArt;\nuniform vec4 uArten[${SURF_U.uArten.value.length}];\nflat varying vec4 vArt;\n${welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n'}`
     + surfPut(sh.vertexShader, 'project_vertex', welt ? 'vArt = uArten[int(aArt + 0.5)];' : `vArt = uArten[int(aArt + uFigur.x + 0.5)];
       vRuhe = position * (uFigur.y > 0.0 ? vec3(uFigur.y) : vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz)));`);
-  let f = SURF_ART_PARS + (welt ? '' : 'varying vec3 vRuhe;\n') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt));
+  let f = SURF_ART_PARS + (welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt));
   f = f.replace('#include <lights_fragment_begin>', surfLicht());
-  f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; radiance += surfHimmel(reflect(-geometryViewDir, normal), material.roughness) * gl * (0.4 + 1.2 * metalnessFactor); }`);
+  f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; radiance += surfHimmel(reflect(-geometryViewDir, normal), material.roughness) * gl * (0.4 + 1.2 * metalnessFactor);
+    reflectedLight.indirectSpecular += uHimmel[1] * (uRand.w * surfR * saturate(dot(nonPerturbedNormal, viewMatrix[1].xyz) * 0.6 + 0.5)); }`);
   sh.fragmentShader = f;
 }
 // Requisiten: feste Dinge in der Welt. Hängt an addWind (gfx.js); vWPos ist dort die Lage vor dem Wiegen
@@ -522,10 +539,11 @@ Surf.props = function (m) {
   return m;
 };
 // Figuren und lose Teile (hängt an mat() in gfx.js): Das Muster klebt am Modell, auch wenn es sich bewegt.
-// art: Art für das ganze Material (Teile ohne aArt); groesse: Maßstab des Modells, 0 = aus der Skalierung des Teils
+// art: Art für das ganze Material (Teile ohne aArt); groesse: Maßstab des Modells, 0 = aus der Skalierung des Teils.
+// Randlicht: m.userData.rand (addRim in gfx.js), ohne Angabe dezent
 Surf.figur = function (m, art, groesse) {
   if (!this.on || !m.isMeshStandardMaterial) return m;
-  const v = new THREE.Vector2(SURF_NR[art] || 0, groesse || 0);
+  const v = new THREE.Vector3(SURF_NR[art] || 0, groesse || 0, m.userData.rand === undefined ? 0.4 : m.userData.rand);
   surfHook(m, 'figur', (sh) => { surfArt(sh, false); sh.uniforms.uFigur = { value: v }; });
   return m;
 };
@@ -540,7 +558,7 @@ const SURF_KEYS = {
   reed: { alles: 'halm' }, lily: { alles: 'halm' }, blume: { alles: 'halm' }, pilz: { alles: 'pilz' },
   rockA: { grau: 'fels' }, rockB: { grau: 'fels' }, rockC: { grau: 'fels' },
   fence: { alles: 'eisen' }, fenceBroken: { alles: 'eisen' }, fencePost: { alles: 'mauer' }, cross: { alles: 'brett' },
-  lantern: { grau: 'eisen', braun: 'brett', satt: 'neutral' }, torch: { grau: 'eisen', satt: 'neutral' }, campfire: { satt: 'neutral', grau: 'mauer' },
+  lantern: { grau: 'eisen', braun: 'brett', satt: 'glut' }, torch: { grau: 'eisen', satt: 'glut', braun: 'brett' }, campfire: { satt: 'glut', grau: 'mauer' }, leuchtpilz: { alles: 'leuchtpilz' },
   pumpkin: { satt: 'kuerbis', braun: 'rinde', grau: 'rinde' }, jack: { satt: 'kuerbis', braun: 'kuerbis', grau: 'neutral' },
   candles: { grau: 'pilz', braun: 'neutral' }, skull: { alles: 'knochen' }, sack: { alles: 'stoff' },
   chest: { satt: 'gold', braun: 'brett', grau: 'eisen' }, chestFar: { satt: 'gold', braun: 'brett', grau: 'eisen' },
@@ -550,12 +568,12 @@ const SURF_KEYS = {
 };
 // Gegner aus Grundformen, Geschosse und Hüte: hex = Art für genau diese Farbe, alles = der Rest
 Object.assign(SURF_KEYS, {
-  slime: { alles: 'gelee' }, bigSlime: { alles: 'gelee' }, ghost: { alles: 'geist' }, bat: { alles: 'fell' }, bomber: { alles: 'pilz' }, spitter: { alles: 'halm' },
-  lavaSlime: { alles: 'neutral', hex: { '3a2622': 'fels', '2a1a18': 'fels' } },
-  boar: { alles: 'fell', hex: { d99a86: 'haut' } }, hedgehog: { alles: 'fell', hex: { c9a07a: 'haut' } }, spider: { alles: 'panzer' },
-  golem: { alles: 'neutral', hex: { '7c7f86': 'fels', '6c6f76': 'fels', '8e9199': 'fels', '9a9da5': 'fels', '5e9c46': 'moos' } },
+  slime: { alles: 'gelee' }, bigSlime: { alles: 'gelee' }, ghost: { alles: 'geist' }, bat: { alles: 'fell', hex: { ff3b3b: 'glut' } }, bomber: { alles: 'pilz' }, spitter: { alles: 'halm' },
+  lavaSlime: { alles: 'glut', hex: { '3a2622': 'fels', '2a1a18': 'fels' } },
+  boar: { alles: 'fell', hex: { d99a86: 'haut' } }, hedgehog: { alles: 'fell', hex: { c9a07a: 'haut' } }, spider: { alles: 'panzer', hex: { ff3b3b: 'glut', ff6a5a: 'glut' } },
+  golem: { alles: 'glut', hex: { '7c7f86': 'fels', '6c6f76': 'fels', '8e9199': 'fels', '9a9da5': 'fels', '5e9c46': 'moos' } },
   shaman: { alles: 'leder', hex: { '6fb44f': 'haut', '7cc35a': 'haut', '8fd46a': 'haut', e9e4d4: 'knochen', '7a5a3a': 'griff' } },
-  kobold: { alles: 'haut', hex: { dfe6ee: 'stahl', '6a4428': 'griff', ffd166: 'gold' } },
+  kobold: { alles: 'haut', hex: { dfe6ee: 'stahl', '6a4428': 'griff', ffd166: 'gold', ffe14a: 'glut' } },
   troll: { alles: 'haut', hex: { '8a8478': 'fels', '7a4f2a': 'griff', f4f0e2: 'knochen', '3a4a2a': 'haar' } },
   mimic: { alles: 'brett', hex: { ffcf4a: 'gold', fff6e0: 'knochen', ff7aa8: 'haut', '5a0a1a': 'haut' } },
   treasure: { alles: 'stoff', hex: { ffcf33: 'gold', '86cc4e': 'haut', '5f9a38': 'haut', '6a3d22': 'leder', '7a4a26': 'leder' } },
@@ -647,6 +665,9 @@ Surf.look = function (L) {
   // Licht auf ebenem Boden (Sonne und Himmel), damit die unbeleuchteten Halme dazu passen
   const sc = _surfC.set(L.sun.color).multiplyScalar(L.sun.power * GFX.sunDir.y), wl = U.uWieseLicht.value.set(sc.r, sc.g, sc.b), hc = _surfC.set(L.hemi.sky);
   wl.set(wl.x + hc.r * L.hemi.power, wl.y + hc.g * L.hemi.power, wl.z + hc.b * L.hemi.power).multiplyScalar(1 / Math.PI);
+  // Randlicht: Zielfarbe der Karte geteilt durch das Sonnenlicht (im Shader kommt das Licht samt Schatten wieder dazu)
+  const rf = s.rand || [1.0, 0.92, 0.76, 1.5, 0.35], sl = _surfC.set(L.sun.color).multiplyScalar(L.sun.power);
+  U.uRand.value.set((rf[0] * rf[3]) / sl.r, (rf[1] * rf[3]) / sl.g, (rf[2] * rf[3]) / sl.b, rf[4]);
   const d = s.durch || [0.55, 0.62, 0.08, 1];
   U.uDurch.value.set(d[0], d[1], d[2], d[3]);
 };

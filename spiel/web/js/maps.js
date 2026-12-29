@@ -6,6 +6,8 @@
 // Farben als Hex (sRGB). Wasser-, Gras-, Nebelschwaden- und Sonnenscheinfarben (sky.sun) stehen als
 // lineare RGB-Werte (so rechnen die Shader).
 // ground.own: vier Wellen und eine Grundhöhe (siehe groundHeight in core.js); null = Grüne Hügel.
+// surf: Oberflächen auf Mittel/Hoch – durch: Farbe und Stärke des Lichts, das durch Blätter scheint; rand: Farbe und
+// Stärke des Randlichts und Anteil, der vom Himmel kommt.
 // ground.lake: Tiefe der Teiche als Anteil (ohne Angabe 0,3 wie auf den Grünen Hügeln).
 // deco: Baumarten mit Gewicht (w), Haine, verstreute Bäume, Waldrand; Orte (sites) mit Anzahl; hero: Ort, der im
 // Titelbild hinter den Helden steht (mit freier Sicht dorthin).
@@ -24,6 +26,7 @@ const MAP_LOOKS = {
     fog: { color: 0xd2e5ef, near: 55, far: 185 },
     sun: { dir: [0.55, 0.75, 0.36], color: 0xffdcaa, power: 3.7 },
     hemi: { sky: 0xb8d6ff, ground: 0x62513a, power: 1.05 },
+    surf: { durch: [0.5, 0.62, 0.06, 1], rand: [1.0, 0.93, 0.78, 1.5, 0.35] }, // Durchlicht im Laub; Randlicht: Farbe, Stärke, Anteil Himmel (surface.js)
     exposure: 1.05, clear: 0x9fd6ff,
     water: { shallow: [0.12, 0.62, 0.62], deep: [0.02, 0.17, 0.34], sky: [0.42, 0.66, 0.9], spec: [1.0, 0.92, 0.75], foam: [0.95, 0.98, 1.0], alpha: [0.55, 0.9], ice: 0 },
     clouds: { color: 0xffffff, emissive: 0xc3d3e6, glow: 0.5 },
@@ -49,6 +52,7 @@ const MAP_LOOKS = {
     fog: { color: 0xeed2a2, near: 48, far: 180 },
     sun: { dir: [0.66, 0.42, 0.62], color: 0xffbf7a, power: 3.5 },
     hemi: { sky: 0xc4cde0, ground: 0x6e4a2a, power: 1.05 },
+    surf: { durch: [0.95, 0.42, 0.05, 1], rand: [1.0, 0.74, 0.36, 1.7, 0.3] },
     exposure: 1.05, clear: 0xe8c99a,
     water: { shallow: [0.16, 0.42, 0.36], deep: [0.03, 0.12, 0.18], sky: [0.85, 0.66, 0.45], spec: [1.0, 0.78, 0.5], foam: [0.98, 0.93, 0.82], alpha: [0.6, 0.92], ice: 0 },
     clouds: { color: 0xfff3e3, emissive: 0xe9b98a, glow: 0.55 },
@@ -89,6 +93,7 @@ const MAP_LOOKS = {
     fog: { color: 0x3b3b6c, near: 28, far: 165 },
     sun: { dir: [0.5, 0.72, 0.48], color: 0xa8b4ff, power: 2.3 },
     hemi: { sky: 0x8b95e0, ground: 0x3a3352, power: 1.45 },
+    surf: { durch: [0.22, 0.42, 0.4, 0.9], rand: [0.5, 0.68, 1.0, 1.5, 0.6] },
     exposure: 1.18, clear: 0x262a5c,
     water: { shallow: [0.05, 0.1, 0.12], deep: [0.008, 0.015, 0.04], sky: [0.2, 0.2, 0.42], spec: [0.85, 0.9, 1.0], foam: [0.45, 0.5, 0.7], alpha: [0.75, 0.95], ice: 0 },
     clouds: { color: 0x5a5a88, emissive: 0x2c2c58, glow: 0.6 },
@@ -129,6 +134,7 @@ const MAP_LOOKS = {
     fog: { color: 0xdbe5ef, near: 50, far: 185 },
     sun: { dir: [0.5, 0.62, 0.6], color: 0xfff1e0, power: 3.1 },
     hemi: { sky: 0xcfe0ff, ground: 0x7d8ea6, power: 1.15 },
+    surf: { durch: [0.4, 0.62, 0.45, 0.8], rand: [0.72, 0.9, 1.0, 1.4, 0.35] },
     exposure: 0.95, clear: 0xc8dcf0,
     water: { shallow: [0.5, 0.68, 0.8], deep: [0.18, 0.34, 0.52], sky: [0.75, 0.85, 0.95], spec: [1.0, 0.98, 0.92], foam: [0.92, 0.95, 1.0], alpha: [0.92, 0.97], ice: 1 },
     clouds: { color: 0xf3f6fa, emissive: 0xc9d4e2, glow: 0.55 },

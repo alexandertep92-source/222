@@ -647,7 +647,7 @@ function kayRecolor(id, map, look) {
 function kayMaterial(id, data, cfg) {
   const src = data.material, map = cfg.look ? kayRecolor(id, src.map, cfg.look) : src.map;
   const m = GFX.hq ? new THREE.MeshStandardMaterial({ map, roughness: 0.8, metalness: 0 }) : new THREE.MeshLambertMaterial({ map });
-  addRim(m, 0.18);
+  addRim(m, 0.18, 1);
   return Surf.figur(m, '', Array.isArray(cfg.scale) ? cfg.scale[1] : cfg.scale);
 }
 
@@ -1693,7 +1693,7 @@ function buildBossModel(model) {
   const root = new THREE.Group(), g = new THREE.Group();
   root.add(g);
   const parts = { rig: g };
-  const M = (color, o = {}) => mat(Object.assign({ color, rim: 0.25 }, o));
+  const M = (color, o = {}) => mat(Object.assign({ color, rim: 0.25, rand: 1 }, o));
   if (model === 'slimeKing') {
     parts.body = part(g, GEO.ball3, M(0x4fc63e, { rough: 0.3, art: 'gelee' }), 4.6, 3.6, 4.6, 0, 1.75, 0);
     part(g, GEO.ball3, M(0x3fa832, { rough: 0.4, art: 'gelee' }), 4.9, 1.0, 4.9, 0, 0.45, 0);

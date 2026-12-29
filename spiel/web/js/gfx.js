@@ -120,7 +120,8 @@ function updateSun(x, z) {
 // ---------- Materialien ----------
 // mat({ color, vertexColors, rough, metal, emissive, flat, rim }) – Standard-Material auf Mittel/Hoch,
 // Lambert auf Niedrig. rim: heller Rand für Figuren (Comic-Look). art: Oberfläche (SURF_ARTEN in surface.js) für
-// Teile ohne eigene Auszeichnung je Ecke; false: ganz ohne (Wolken, Splitter).
+// Teile ohne eigene Auszeichnung je Ecke; false: ganz ohne (Wolken, Splitter). rand: Stärke des Fresnel-Randlichts
+// auf Mittel/Hoch (ohne Angabe aus rim).
 function mat(o = {}) {
   const base = {};
   if (o.color !== undefined) base.color = o.color;
@@ -139,12 +140,15 @@ function mat(o = {}) {
   } else {
     m = new THREE.MeshLambertMaterial(base);
   }
-  if (o.rim) addRim(m, o.rim === true ? 0.32 : o.rim);
+  if (o.rim) addRim(m, o.rim === true ? 0.32 : o.rim, o.rand);
   if (o.art !== false) Surf.figur(m, o.art);
   return m;
 }
 
-function addRim(m, strength) {
+// Heller Rand. Mit Oberflächen (Mittel/Hoch) übernimmt das Fresnel-Randlicht in Surf.figur (surface.js): Hier wird
+// dann nur die Stärke gemerkt.
+function addRim(m, strength, rand) {
+  if (Surf.on && m.isMeshStandardMaterial) { m.userData.rand = rand === undefined ? strength * 2.6 : rand; return; }
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (sh, r) => {
     if (prev) prev(sh, r);

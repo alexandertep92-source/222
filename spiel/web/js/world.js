@@ -2212,7 +2212,7 @@ function buildDecoMap(D, kk) {
       { geo: GEO.ball1, color: 0xffffff, pos: [0, 0.38, 0], scale: [0.42, 0.26, 0.42], flat: true },
       { geo: GEO.ball, color: glowing ? 0xe6fbff : 0xffffff, pos: [0.1, 0.48, 0.08], scale: [0.08, 0.05, 0.08] },
     ]);
-    const shrooms = decoMesh(Surf.tag(shroomGeo, 'pilz'), C.stillNear, D.shrooms * 3 + 8, false, nearR);
+    const shrooms = decoMesh(Surf.tag(shroomGeo, glowing ? 'leuchtpilz' : 'pilz'), C.stillNear, D.shrooms * 3 + 8, false, nearR);
     const cc = capCols.map((h) => new THREE.Color(h));
     for (let i = 0; i < D.shrooms; i++) {
       const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;
