@@ -54,11 +54,14 @@ function setupLights(scene) {
     sun.shadow.radius = 3;
   }
   W.sun = sun; W.hemi = hemi;
-  // Achsen der Schattenkamera (Sonne steht fest): zum Einrasten am Texelraster
-  const f = GFX.sunDir.clone().negate();
-  GFX.shadowRight = new THREE.Vector3().crossVectors(f, new THREE.Vector3(0, 1, 0)).normalize();
-  GFX.shadowUp = new THREE.Vector3().crossVectors(GFX.shadowRight, f).normalize();
-  GFX.shadowC = new THREE.Vector3();
+  GFX.shadowRight = new THREE.Vector3(); GFX.shadowUp = new THREE.Vector3(); GFX.shadowC = new THREE.Vector3();
+  updateShadowAxes();
+}
+// Achsen der Schattenkamera zum Einrasten am Texelraster; neu, wenn die Karte die Sonne versetzt (applyLook)
+function updateShadowAxes() {
+  const f = GFX.shadowC.copy(GFX.sunDir).negate();
+  GFX.shadowRight.crossVectors(f, _up).normalize();
+  GFX.shadowUp.crossVectors(GFX.shadowRight, f).normalize();
 }
 
 // Sichtfeld der Kamera für dieses Bild (nach dem Setzen der Kamera, vor dem Zeichnen). Das Seitenverhältnis
@@ -111,6 +114,7 @@ function updateSun(x, z) {
     updateDecoShadows(x, z);
   }
   drawDecoGlows(x, z);
+  drawMapFx(x, z);
 }
 
 // ---------- Materialien ----------
@@ -346,6 +350,24 @@ function puffTexture() {
     }
   });
 }
+// Blatt für fallendes Laub: Umriss mit Stiel und Mittelrippe (weiß, wird je Teilchen eingefärbt)
+function leafTexture() {
+  return canvasTexture(64, (ctx, s) => {
+    ctx.clearRect(0, 0, s, s);
+    ctx.translate(s / 2, s / 2);
+    ctx.fillStyle = 'rgba(255,255,255,1)';
+    ctx.beginPath();
+    ctx.moveTo(0, -s * 0.42);
+    ctx.bezierCurveTo(s * 0.34, -s * 0.22, s * 0.3, s * 0.2, 0, s * 0.34);
+    ctx.bezierCurveTo(-s * 0.3, s * 0.2, -s * 0.34, -s * 0.22, 0, -s * 0.42);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(160,160,160,1)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, -s * 0.36); ctx.lineTo(0, s * 0.45); ctx.stroke();
+    ctx.lineWidth = 1.2;
+    for (const k of [-0.16, 0, 0.16]) { ctx.beginPath(); ctx.moveTo(0, s * k); ctx.lineTo(s * 0.16, s * (k - 0.1)); ctx.moveTo(0, s * k); ctx.lineTo(-s * 0.16, s * (k - 0.1)); ctx.stroke(); }
+  }, { srgb: false });
+}
 function softDotTexture() {
   return canvasTexture(64, (ctx, s) => {
     const g = ctx.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
@@ -371,6 +393,8 @@ function slashTexture() {
 }
 
 // ---------- Himmel ----------
+// Farben, Sonnenschein, Mond und Sterne stellt die Karte ein (applyLook in world.js).
+// extra: x Sonnenschein, y Mond, z Sterne
 function buildSkyDome(scene) {
   const geo = new THREE.SphereGeometry(250, 32, 16);
   const m = new THREE.ShaderMaterial({
@@ -380,20 +404,47 @@ function buildSkyDome(scene) {
       bottom: { value: new THREE.Color(0xcbe8fb) }, sunDir: { value: GFX.sunDir },
       // Horizont = Nebelfarbe (dasselbe Farbobjekt): Gelände und Himmel gehen nahtlos ineinander über
       fogC: { value: W.scene.fog ? W.scene.fog.color : GFX.fogColor },
+      sunC: { value: new THREE.Color().setRGB(1.0, 0.93, 0.75) }, moonDir: { value: new THREE.Vector3(0.3, 0.13, -0.95).normalize() },
+      extra: { value: new THREE.Vector4(1, 0, 0, 0) }, uTime: GFX.timeUniform,
     },
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
     fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 fogC; varying vec3 vDir;
+      uniform vec3 sunC; uniform vec3 moonDir; uniform vec4 extra; uniform float uTime;
       void main(){
         float y = vDir.y;
+        vec3 dir = normalize(vDir);
         vec3 c = mix(bottom, mid, smoothstep(-0.05, 0.2, y));
         c = mix(c, top, smoothstep(0.2, 0.9, y));
-        float s = max(dot(normalize(vDir), sunDir), 0.0);
-        c += vec3(1.0, 0.93, 0.75) * (pow(s, 900.0) * 2.5 + pow(s, 40.0) * 0.35 + pow(s, 6.0) * 0.12);
+        float s = max(dot(dir, sunDir), 0.0);
+        c += sunC * (pow(s, 900.0) * 2.5 + pow(s, 40.0) * 0.35 + pow(s, 6.0) * 0.12) * extra.x;
+        float moonA = 0.0;
+        vec3 moonC = vec3(0.0);
+        if (extra.y > 0.0) {
+          // Mond: Scheibe mit leichten Flecken und weitem, kühlem Hof
+          float m = dot(dir, moonDir);
+          vec3 mr = dir - moonDir * m;
+          float spot = sin(mr.x * 700.0 + 1.3) * sin(mr.y * 650.0) * sin(mr.z * 690.0 + 0.4);
+          moonA = smoothstep(0.99925, 0.99945, m);
+          moonC = vec3(1.0, 0.96, 0.86) * (1.25 - 0.12 * smoothstep(0.2, 0.8, spot));
+          c += vec3(0.45, 0.48, 0.85) * (pow(max(m, 0.0), 300.0) * 0.5 + pow(max(m, 0.0), 24.0) * 0.18) * extra.y;
+        }
+        if (extra.z > 0.0) {
+          // Sterne: zufällige Punkte im oberen Himmel, die leise funkeln
+          vec2 g = vec2(atan(dir.z, dir.x) * 95.0, dir.y * 160.0);
+          vec2 id = floor(g), f = fract(g) - 0.5;
+          float h = fract(sin(dot(id, vec2(127.1, 311.7))) * 43758.5453);
+          vec2 o = vec2(fract(h * 13.7), fract(h * 71.3)) - 0.5;
+          float st = step(0.93, h) * smoothstep(0.17, 0.0, length(f - o * 0.6));
+          st *= 0.55 + 0.45 * sin(uTime * (1.5 + h * 3.0) + h * 40.0);
+          c += vec3(0.85, 0.88, 1.0) * st * extra.z * smoothstep(0.08, 0.35, y);
+        }
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         // wie fog_fragment der Materialien (nach der Farbraum-Umrechnung), damit der Ton exakt passt
         gl_FragColor.rgb = mix(fogC, gl_FragColor.rgb, smoothstep(-0.03, 0.22, y));
+        // der Mond scheint durch den Dunst am Horizont
+        gl_FragColor.rgb = mix(gl_FragColor.rgb, moonC, moonA * extra.y);
       }`,
   });
   const sky = new THREE.Mesh(geo, m);
