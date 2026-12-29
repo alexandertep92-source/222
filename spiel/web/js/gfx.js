@@ -34,7 +34,7 @@ function setupRenderer(canvas) {
   W.renderer = renderer;
   W.maxAniso = renderer.capabilities.getMaxAnisotropy();
   Licht.aufbau(renderer); // weiche Schatten, Spiegelung, AO (light.js): vor dem ersten Material
-  Dunst.aufbau(renderer); // Nebel mit Höhe (atmos.js): ebenfalls vor dem ersten Material
+  atmosAufbau(renderer); // Nebel mit Höhe, Leuchten (atmos.js): ebenfalls vor dem ersten Material
 }
 
 function setupLights(scene) {
@@ -485,14 +485,17 @@ class PointCloud {
     g.setAttribute('color', new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('size', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
     this.uniforms = { map: { value: GFX.dotTex }, scale: { value: 300 } };
+    const weich = !additive && Sonne.an; // Rauch und Nebelschwaden laufen am Boden weich aus (atmos.js)
     const m = new THREE.ShaderMaterial({
-      uniforms: Object.assign({}, THREE.UniformsLib.fog, this.uniforms),
+      uniforms: Object.assign({}, THREE.UniformsLib.fog, this.uniforms, weich ? Object.assign({ uTime: GFX.timeUniform, uWolkeTex: { value: Sonne.wolkeTex } }, groundUniforms()) : {}),
       transparent: true, depthWrite: false, fog: true,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       vertexShader: `attribute float size; attribute vec4 color; varying vec4 vCol; uniform float scale;
         #include <fog_pars_vertex>
+        ${weich ? GLSL_GROUND + WEICH_VERT : ''}
         void main(){
           vCol = color;
+          ${weich ? 'weich(position, size);' : ''}
           vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
           gl_PointSize = size * scale / max(-mvPosition.z, 0.5);
           gl_Position = projectionMatrix * mvPosition;
@@ -500,9 +503,13 @@ class PointCloud {
         }`,
       fragmentShader: `uniform sampler2D map; varying vec4 vCol;
         #include <fog_pars_fragment>
+        ${weich ? WEICH_FRAG : ''}
         void main(){
           vec4 t = texture2D(map, gl_PointCoord);
+          ${weich ? 't.a *= weich();' : ''}
           gl_FragColor = vec4(vCol.rgb, vCol.a * t.a);
+          ${additive && GFX.bloom ? `// Auf Hoch wird im Licht gemischt, nicht im fertigen Bild: kräftigere Farbe, heller Kern, weicher Rand
+          gl_FragColor = vec4(vCol.rgb * (0.4 + 0.6 * vCol.rgb) * (1.2 + 1.6 * t.a), vCol.a * t.a * t.a * 1.25);` : ''}
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           #include <fog_fragment>

@@ -965,7 +965,7 @@ function drawMapFx(x, z) {
     rx = ((rx + box * 0.5) % box + box) % box - box * 0.5;
     rz = ((rz + box * 0.5) % box + box) % box - box * 0.5;
     const wx = x + rx, wz = z + rz, d = Math.hypot(rx, rz);
-    let a = M.alpha * smoothstep(5, 11, d) * smoothstep(box * 0.5, box * 0.38, Math.max(Math.abs(rx), Math.abs(rz)));
+    let a = M.alpha * (Dunst.an ? 0.8 : 1) * smoothstep(5, 11, d) * smoothstep(box * 0.5, box * 0.38, Math.max(Math.abs(rx), Math.abs(rz)));
     const wy = groundHeight(wx, wz) + 0.4 + sw * 0.6;
     a *= smoothstep(4, 9, Math.hypot(wx - cam.x, wy - cam.y, wz - cam.z));
     if (a < 0.01) continue;
@@ -1199,15 +1199,16 @@ function blobShader(amount, fade, additive) {
 // Kontaktschatten verschwinden weich vor der Reichweite von Büschen und Felsen (sonst lägen weit weg
 // dunkle Flecken ohne Busch); unter Bäumen fällt das im Nebel nicht auf.
 function blobMaterial() { return Deco.blobMat || (Deco.blobMat = blobShader(GFX.shadows ? 0.42 : 0.6, decoReach('mittel'), false)); }
-function poolMaterial() { return Deco.poolMat || (Deco.poolMat = blobShader(0.55, 96, true)); }
+function poolMaterial() { return Deco.poolMat || (Deco.poolMat = GFX.hq ? kreisMaterial(1, 96) : blobShader(0.55, 96, true)); }
 function buildBlobs() {
   if (Deco.blobs.length) Deco.blobMesh = blobMesh(Deco.blobs, blobMaterial(), 0.07, 1);
-  if (Deco.pools.length) Deco.poolMesh = blobMesh(Deco.pools, poolMaterial(), 0.1, 2);
+  if (Deco.pools.length) Deco.poolMesh = blobMesh(Deco.pools, poolMaterial(), 0.1, 2, GFX.hq ? 8 : 1);
 }
 // Flecken [x, z, Radius, Stärke, …] flach auf den Boden legen (nach der Hangneigung gekippt)
-function blobMesh(B, m, lift, order) {
+// teile: Unterteilung, damit sich große Flecken an den Boden schmiegen (kreisMaterial in atmos.js)
+function blobMesh(B, m, lift, order, teile = 1) {
   const n = B.length / 4;
-  const geo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+  const geo = new THREE.PlaneGeometry(2, 2, teile, teile).rotateX(-Math.PI / 2);
   const strength = new Float32Array(n);
   geo.setAttribute('aStrength', new THREE.InstancedBufferAttribute(strength, 1));
   const mesh = new THREE.InstancedMesh(geo, m, n);
@@ -2744,9 +2745,7 @@ function buildChestKK(free) {
     THREE.LOD.prototype.update.call(this, camera);
     if (lid.rotation.x !== 0) { near.visible = true; far.visible = false; }
   };
-  // forceSinglePass: durchsichtig + beidseitig in einem Durchgang (sonst zwei Durchgänge mit needsUpdate je Bild)
-  const glow = new THREE.Mesh(ChestKK.glowGeo,
-    new THREE.MeshBasicMaterial({ color: free ? 0xc58bff : 0xffd75e, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, blending: THREE.AdditiveBlending }));
+  const glow = new THREE.Mesh(ChestKK.glowGeo, saeulenMaterial(free ? 0xc58bff : 0xffd75e));
   glow.position.y = 3.5;
   g.add(glow);
   g.userData = { lid, glow };
@@ -2825,8 +2824,7 @@ function buildChestShapes(free) {
   const body = new THREE.Mesh(geos.body, ChestParts.mat); body.castShadow = GFX.shadows; g.add(body);
   const lid = new THREE.Group(); lid.position.set(0, 0.76, -0.45); g.add(lid);
   const lidMesh = new THREE.Mesh(geos.lid, ChestParts.mat); lidMesh.castShadow = GFX.shadows; lid.add(lidMesh);
-  const glow = new THREE.Mesh(ChestParts.glowGeo,
-    new THREE.MeshBasicMaterial({ color: free ? 0xc58bff : 0xffd75e, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, blending: THREE.AdditiveBlending }));
+  const glow = new THREE.Mesh(ChestParts.glowGeo, saeulenMaterial(free ? 0xc58bff : 0xffd75e));
   glow.position.y = 3.5;
   g.add(glow);
   addOutline(g, 0.04);
