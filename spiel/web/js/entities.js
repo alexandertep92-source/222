@@ -671,10 +671,10 @@ const Enemies = {
         : mat({ vertexColors: true, rim: 0.3, rough, transparent: ghost, opacity: ghost ? 0.8 : 1 });
       Crowd.rigMaterial(m);
       const solid = !ghost && !wisp;
-      this.inst[id] = new CrowdMesh(enemyGeometry(id, 0), m, CONFIG.MAX_ENEMIES + 60,
+      this.inst[id] = new CrowdMesh(Surf.tag(enemyGeometry(id, 0), id), m, CONFIG.MAX_ENEMIES + 60,
         { shadow: solid && hi, depth: Crowd.rigDepthMaterial(), outline: solid && outline });
       // fern: gleiches Material (kein neues Shader-Programm), weniger Ecken, kein Umriss
-      this.far[id] = new CrowdMesh(enemyGeometry(id, 1), m, CONFIG.MAX_ENEMIES + 60,
+      this.far[id] = new CrowdMesh(Surf.tag(enemyGeometry(id, 1), id), m, CONFIG.MAX_ENEMIES + 60,
         { shadow: solid && hi, depth: Crowd.rigDepthMaterial() });
       if (id !== 'slime' && !ENEMY_SKINS[id] && this.inst[id].mesh.castShadow && !this.primed.includes('r')) { this.inst[id].prime(); this.primed += 'r'; }
     }
@@ -1764,25 +1764,25 @@ function dropItem(x, z, kind) {
   Pickups.items.push({ x, z, px: x, pz: z, kind, att: false, sp: 0, t: 0, mesh, life: 60 });
 }
 function initPickups() {
-  const gemMat = GFX.hq ? new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x404040, roughness: 0.15, metalness: 0.1, flatShading: true })
+  const gemMat = GFX.hq ? Surf.figur(new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x404040, roughness: 0.15, metalness: 0.1, flatShading: true }), 'juwel')
     : new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x404040, flatShading: true });
   Pickups.gemInst = new Instancer(GEO.oct, gemMat, 560, true);
   const coinGeo = mergeParts([
     { geo: GEO.cyl12, color: 0xffd23f, scale: [0.6, 0.08, 0.6], rot: [Math.PI / 2, 0, 0] },
     { geo: GEO.cyl12, color: 0xffe680, pos: [0, 0, 0.045], scale: [0.4, 0.02, 0.4], rot: [Math.PI / 2, 0, 0] },
   ]);
-  Pickups.coinInst = new Instancer(coinGeo, mat({ vertexColors: true, metal: 0.5, rough: 0.3, emissive: 0x4a3400 }), COIN_CAP + 10);
+  Pickups.coinInst = new Instancer(coinGeo, mat({ vertexColors: true, metal: 0.5, rough: 0.3, emissive: 0x4a3400, art: 'gold' }), COIN_CAP + 10);
   const food = new THREE.Group();
-  shape(food, GEO.ball2, mat({ color: 0xb5562d, rough: 0.6, rim: true }), 0.7, 0.55, 0.55, 0.15, 0, 0);
-  shape(food, GEO.capsule, mat({ color: 0xf6efd8 }), 0.12, 0.3, 0.12, -0.35, 0, 0, 0, 0, Math.PI / 2);
-  shape(food, GEO.ball2, mat({ color: 0xf6efd8 }), 0.2, 0.2, 0.2, -0.62, 0.07, 0);
-  shape(food, GEO.ball2, mat({ color: 0xf6efd8 }), 0.2, 0.2, 0.2, -0.62, -0.07, 0);
+  shape(food, GEO.ball2, mat({ color: 0xb5562d, rough: 0.6, rim: true, art: 'haut' }), 0.7, 0.55, 0.55, 0.15, 0, 0);
+  shape(food, GEO.capsule, mat({ color: 0xf6efd8, art: 'knochen' }), 0.12, 0.3, 0.12, -0.35, 0, 0, 0, 0, Math.PI / 2);
+  shape(food, GEO.ball2, mat({ color: 0xf6efd8, art: 'knochen' }), 0.2, 0.2, 0.2, -0.62, 0.07, 0);
+  shape(food, GEO.ball2, mat({ color: 0xf6efd8, art: 'knochen' }), 0.2, 0.2, 0.2, -0.62, -0.07, 0);
   Pickups.foodModel = food;
   const mag = new THREE.Group();
   const tor = new THREE.Mesh(new THREE.TorusGeometry(0.35, 0.12, 8, 16, Math.PI), mat({ color: 0xe63946, rough: 0.4, rim: true }));
   tor.rotation.z = Math.PI; mag.add(tor);
-  box(mag, mat({ color: 0xdfe6ee, metal: 0.6, rough: 0.3 }), 0.24, 0.2, 0.24, -0.35, 0.05, 0);
-  box(mag, mat({ color: 0xdfe6ee, metal: 0.6, rough: 0.3 }), 0.24, 0.2, 0.24, 0.35, 0.05, 0);
+  box(mag, mat({ color: 0xdfe6ee, metal: 0.6, rough: 0.3, art: 'stahl' }), 0.24, 0.2, 0.24, -0.35, 0.05, 0);
+  box(mag, mat({ color: 0xdfe6ee, metal: 0.6, rough: 0.3, art: 'stahl' }), 0.24, 0.2, 0.24, 0.35, 0.05, 0);
   Pickups.magnetModel = mag;
   // Essen und Magnet entstehen erst in der Runde: ihre Shader vorab übersetzen (Warmup gibt es mit Paket P)
   if (typeof Warmup !== 'undefined') { Warmup.add(() => food.clone()); Warmup.add(() => mag.clone()); }
@@ -1901,7 +1901,7 @@ function renderPickups(a) {
 const Particles = { list: [], inst: null, sparks: [], smoke: [], streaks: null, pool: [], dustT: 0, airVy: 0, inAir: false };
 const FX = { glow: null, soft: null, dt: 1 / 60 };
 function initParticles() {
-  Particles.inst = new Instancer(GEO.rbox, mat({ color: 0xffffff, rough: 0.7 }), 520, true);
+  Particles.inst = new Instancer(GEO.rbox, mat({ color: 0xffffff, rough: 0.7, art: false }), 520, true);
   Particles.streaks = new Instancer(GEO.box, new THREE.MeshBasicMaterial({
     color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
   }), 600, true);
@@ -2112,7 +2112,7 @@ const Effects = {
     };
     this.wallGeo = new THREE.CylinderGeometry(1, 1, 0.9, 64, 1, true);
     this.beams = new Instancer(GEO.box, new THREE.MeshBasicMaterial({ color: 0xffffff }), 260, true);
-    this.rockInst = new Instancer(GEO.dodeca, mat({ color: 0x8a8478, flat: true }), 64, false, true);
+    this.rockInst = new Instancer(GEO.dodeca, mat({ color: 0x8a8478, flat: true, art: 'fels' }), 64, false, true);
     this.fireInst = new Instancer(new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), 160, true);
   },

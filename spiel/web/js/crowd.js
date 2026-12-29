@@ -425,6 +425,7 @@ const Crowd = {
     }
     geo.setAttribute('crowdN', new THREE.BufferAttribute(smooth, 3));
     geo.setIndex(index);
+    Surf.tagPalette(geo, 'skel');
     geo.computeBoundingBox();
     const bb = geo.boundingBox;
     return { geo, map, tips, height: bb.max.y - Math.max(0, bb.min.y), radius: Math.max(bb.max.x, -bb.min.x, bb.max.z, -bb.min.z) };
@@ -498,7 +499,7 @@ const Crowd = {
           #endif
           #include <tonemapping_fragment>`);
     });
-    return m;
+    return Surf.figur(m, '', 1);
   },
 
   // Schatten (nur Grafikstufe Hoch): Tiefen-Material mit derselben Verformung
@@ -890,6 +891,7 @@ function crowdLodGeos(W, idx) {
     const g = new THREE.BufferGeometry();
     for (const k in A) g.setAttribute(k, A[k]);
     g.setIndex(new THREE.BufferAttribute(ix, 1));
+    if (!A.aArt && Surf.on) A.aArt = Surf.tagPalette(g, 'skel').attributes.aArt; // Oberfläche je Ecke, auch von allen geteilt
     return g;
   });
 }

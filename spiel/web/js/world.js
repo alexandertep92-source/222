@@ -283,7 +283,7 @@ class SiteBatch {
 // Wolken: KayKit-Wolken (je Art ein InstancedMesh) oder, ohne Modelle, Wolkenballen.
 // Farbe und Leuchten stellt die Karte ein (applyLook).
 function buildClouds() {
-  const cloudMat = mat({ color: 0xffffff, emissive: 0xc3d3e6, emissiveIntensity: 0.5, rough: 1, vertexColors: Props.ok() });
+  const cloudMat = mat({ color: 0xffffff, emissive: 0xc3d3e6, emissiveIntensity: 0.5, rough: 1, vertexColors: Props.ok(), art: false });
   cloudMat.fog = false;
   W.cloudMat = cloudMat;
   const rng = mulberry32(77), puffs = [];
@@ -496,7 +496,7 @@ function buildTerrain() {
 // Einmal: 7×7 Stücke mit Puffern, UV, gemeinsamen Index-Puffern und Material
 function makeTerrainChunks(half, seg, N, cs, n1, cell, nv, edge, skirt) {
   // Auf Mittel/Hoch liefert das Rauschen die Struktur (Surf.terrain), sonst eine feine Graszeichnung
-  const m = W.terrainMat = mat({ vertexColors: true, map: Surf.on ? null : groundDetailTexture(), rough: 0.96 });
+  const m = W.terrainMat = mat({ vertexColors: true, map: Surf.on ? null : groundDetailTexture(), rough: 0.96, art: false });
   // Licht um die Spielfigur (Geistermoor: warmer Schein auf dem Boden, schmiegt sich an jeden Hang).
   // uPool: Mitte und Halbmesser, uPoolC: Farbe mal Stärke (auf den anderen Karten 0 – gleiches Programm)
   const pool = { value: new THREE.Vector4(0, -999, 0, 8) }, poolC = { value: new THREE.Vector3() };
@@ -791,6 +791,7 @@ function buildGrass() {
         #include <fog_fragment>
       }`,
   });
+  Surf.gras(m);
   const mesh = new THREE.Mesh(geo, m);
   mesh.frustumCulled = false;
   W.scene.add(mesh);
@@ -1349,7 +1350,7 @@ function buildDecorationsShapes() {
   const H = CONFIG.MAP_HALF, WL = CONFIG.WATER_LEVEL;
   const dry = (x, z, m = 0.35) => groundHeight(x, z) > WL + m;
   const free = (x, z, r) => Math.hypot(x, z) > 14 && obstacleFree(x, z, r) && dry(x, z);
-  const vc = (o = {}) => mat(Object.assign({ vertexColors: true }, o));
+  const vc = (o = {}) => mat(Object.assign({ vertexColors: true, art: false }, o));
   const tint = new THREE.Color();
   const jitter = (base) => tint.setRGB(base * (0.85 + rng() * 0.3), base * (0.88 + rng() * 0.24), base * (0.85 + rng() * 0.3));
 
@@ -1836,7 +1837,7 @@ const _decoMats = {};
 function decoMat(amount, rough, far) {
   const k = amount + '|' + rough + '|' + far;
   if (_decoMats[k]) return _decoMats[k];
-  const m = mat({ vertexColors: true, rough });
+  const m = mat({ vertexColors: true, rough, art: false });
   addWind(m, amount, far);
   return (_decoMats[k] = m);
 }
@@ -2658,7 +2659,7 @@ function mapProgramProbe() {
   }
   if (!Props.ok()) {
     // Grüne Hügel aus Grundformen: Felsen mit harten Kanten
-    const m = mat({ vertexColors: true, rough: 0.95, flat: true });
+    const m = mat({ vertexColors: true, rough: 0.95, flat: true, art: false });
     addWind(m, 0, far);
     const im = new THREE.InstancedMesh(box, m, 1);
     im.setColorAt(0, _white);
@@ -2760,7 +2761,7 @@ function buildShrineKK() {
     // ferne Stufe (ab 30 m zur Kamera): ohne die kleinen Kerzen – 40 % der Dreiecke
     B.items = B.items.filter((it) => it.geo !== Props.geo('candles', 1));
     ShrineKK.farGeo = B.geometry();
-    ShrineKK.mat = mat({ vertexColors: true, rough: 0.9 });
+    ShrineKK.mat = mat({ vertexColors: true, rough: 0.9, art: false });
     addWind(ShrineKK.mat, 0); // nur der Durchblick: Pfosten verdecken nie die Spielfigur
     ShrineKK.ringGeo = new THREE.RingGeometry(3.25, 3.6, 48);
     ShrineKK.fillGeo = new THREE.CircleGeometry(3.25, 48);
@@ -2769,7 +2770,7 @@ function buildShrineKK() {
   const base = new THREE.Mesh(ShrineKK.geo, ShrineKK.mat); base.castShadow = GFX.shadows;
   const baseFar = new THREE.Mesh(ShrineKK.farGeo, ShrineKK.mat); baseFar.castShadow = GFX.shadows;
   g.addLevel(base, 0); g.addLevel(baseFar, 30, 0.1);
-  const crystalMat = new THREE.MeshStandardMaterial({ color: 0xc9a6ff, emissive: 0x7a3cf0, emissiveIntensity: 1.4, roughness: 0.2, flatShading: true });
+  const crystalMat = Surf.figur(new THREE.MeshStandardMaterial({ color: 0xc9a6ff, emissive: 0x7a3cf0, emissiveIntensity: 1.4, roughness: 0.2, flatShading: true }), 'juwel');
   const crystal = part(g, GEO.oct, crystalMat, 0.9, 1.6, 0.9, 0, 2.9, 0);
   const ringMat = new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
   const ring = new THREE.Mesh(ShrineKK.ringGeo, ringMat);
@@ -2841,7 +2842,7 @@ function buildShrineShapes() {
     ShrineParts.fillGeo = new THREE.CircleGeometry(3.25, 48);
   }
   const base = new THREE.Mesh(ShrineParts.geo, ShrineParts.mat); base.castShadow = GFX.shadows; g.add(base);
-  const crystalMat = new THREE.MeshStandardMaterial({ color: 0xc9a6ff, emissive: 0x7a3cf0, emissiveIntensity: 1.4, roughness: 0.2, flatShading: true });
+  const crystalMat = Surf.figur(new THREE.MeshStandardMaterial({ color: 0xc9a6ff, emissive: 0x7a3cf0, emissiveIntensity: 1.4, roughness: 0.2, flatShading: true }), 'juwel');
   const crystal = part(g, GEO.oct, crystalMat, 0.9, 1.6, 0.9, 0, 2.9, 0);
   const ringMat = new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
   const ring = new THREE.Mesh(ShrineParts.ringGeo, ringMat);

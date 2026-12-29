@@ -119,7 +119,8 @@ function updateSun(x, z) {
 
 // ---------- Materialien ----------
 // mat({ color, vertexColors, rough, metal, emissive, flat, rim }) – Standard-Material auf Mittel/Hoch,
-// Lambert auf Niedrig. rim: heller Rand für Figuren (Comic-Look).
+// Lambert auf Niedrig. rim: heller Rand für Figuren (Comic-Look). art: Oberfläche (SURF_ARTEN in surface.js) für
+// Teile ohne eigene Auszeichnung je Ecke; false: ganz ohne (Wolken, Splitter).
 function mat(o = {}) {
   const base = {};
   if (o.color !== undefined) base.color = o.color;
@@ -139,6 +140,7 @@ function mat(o = {}) {
     m = new THREE.MeshLambertMaterial(base);
   }
   if (o.rim) addRim(m, o.rim === true ? 0.32 : o.rim);
+  if (o.art !== false) Surf.figur(m, o.art);
   return m;
 }
 
