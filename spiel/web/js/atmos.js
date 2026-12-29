@@ -347,12 +347,13 @@ const WEICH_FRAG = `
     return a * mix(1.0, smoothstep(0.25, 0.75, texture2D(uWolkeTex, vWolk.xy + q * vWolk.z).r) * 1.25, vWolk.w);
   }`;
 // Lichtsäule über Truhen: unten hell, nach oben und zu den Rändern weich auslaufend, mit langsam ziehenden Schlieren.
-// opacity stellt das Spiel ein (Puls, geöffnet = 0); im Nebel verblasst sie, statt zum hellen Rechteck zu werden.
+// opacity stellt das Spiel ein (Puls, geöffnet = 0). Sie ist ein Wegweiser für die Ferne: Aus der Nähe wird sie schwach
+// und lässt unten die Truhe frei; im Nebel verblasst sie, statt zum hellen Rechteck zu werden.
 function saeulenMaterial(farbe) {
   const schein = Dunst.an;
   const m = new THREE.ShaderMaterial(Object.assign({
     transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: true,
-    uniforms: Object.assign({}, THREE.UniformsLib.fog, { farbe: { value: new THREE.Color(farbe).multiplyScalar(GFX.bloom ? 1.5 : 1) }, uTime: GFX.timeUniform }),
+    uniforms: Object.assign({}, THREE.UniformsLib.fog, { farbe: { value: new THREE.Color(farbe).multiplyScalar(GFX.bloom ? 1.25 : 1) }, uTime: GFX.timeUniform }),
     vertexShader: `varying vec2 vUv; varying vec3 vN; varying vec3 vV;
       #include <fog_pars_vertex>
       void main(){
@@ -367,7 +368,8 @@ function saeulenMaterial(farbe) {
       void main(){
         float k = abs(dot(normalize(vN), normalize(vV))), h = 1.0 - vUv.y;
         float s = 0.78 + 0.22 * sin(vUv.x * 37.699 + sin(vUv.y * 6.0 - uTime * 1.3) * 1.4 + uTime * 0.5);
-        gl_FragColor = vec4(farbe * (1.0 + h * h * ${schein ? '0.6' : '0.0'}), k * k * h * h * s * opacity * ${schein ? '3.0' : '1.5'});
+        float fern = mix(0.22, 1.0, smoothstep(5.0, 18.0, length(vV))) * mix(0.3, 1.0, smoothstep(0.05, 0.3, vUv.y));
+        gl_FragColor = vec4(farbe * (1.0 + h * h * ${schein ? '0.6' : '0.0'}), k * k * h * h * s * fern * opacity * ${schein ? '3.2' : '1.8'});
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         ${schein ? SCHEIN_ENDE : '#include <fog_fragment>'}
