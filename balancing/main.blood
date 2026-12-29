@@ -1,0 +1,67 @@
+/// Balancing-Simulator für Arschhero: misst Waffen einzeln und spielt ganze Runden durch.
+namespace balancing
+
+/// `simulator WAS`: Balancing von Arschhero durchrechnen.
+@derive(cli.Command)
+pub struct Args {
+    @cli.Command(positional: true, help: "waffen (jede Waffe einzeln), runden (ganze Runden) oder vergleich (gegen das echte Spiel)")
+    was: str,
+    @cli.Command(short: "n", help: "Durchläufe je Waffe und Lage (Standard 16) oder Runden je Held (Standard 400)")
+    laeufe: Option<u64>,
+    @cli.Command(help: "nur dieser Held, zum Beispiel ninja oder Kenji")
+    held: Option<str>,
+    @cli.Command(help: "easy, normal oder nightmare (nur bei runden)", default: "normal")
+    stufe: str,
+    @cli.Command(help: "Karten zufällig wählen statt überlegt (nur bei runden)")
+    zufall: bool,
+    @cli.Command(help: "Wert ausprobieren, zum Beispiel sword.damage=22 (mehrfach möglich)")
+    setze: Vec<str>,
+    @cli.Command(help: "Datei mit den Spielwerten", default: "werte.txt")
+    werte: str,
+    @cli.Command(help: "Datei mit Bäumen und Felsen", default: "gelaende.txt")
+    gelaende: str,
+    @cli.Command(help: "Messung aus dem echten Spiel (nur bei vergleich)", default: "gegenprobe.txt")
+    messung: str,
+    @cli.Command(help: "Startzahl des Zufalls: gleiche Zahl, gleiches Ergebnis", default: "1")
+    saat: u64,
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
+    try {
+        let args = cli.parse<Args>(std.os.args())?
+        let text = provide { std.tasks.PoolTasks } { run(args)? }
+        std.sys.Stdio.write_out(text)?
+        0
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("Datei nicht lesbar (Aufruf aus dem Ordner balancing?)")
+            1
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("Datei ist kein Text")
+            1
+        },
+        BadValue { what } => {
+            std.sys.Stdio.eprintln("Fehler: $what")
+            2
+        },
+        u => cli.report(u),
+    }
+}
+
+/// Führt den Auftrag aus und gibt den Bericht als Text zurück.
+pub fn run(args: Args) -> str needs { std.sys.Fs, std.tasks.Tasks } fails { BadValue, std.sys.IoError, std.Malformed } {
+    let v = Values.parse("${std.sys.Fs.read_text(args.werte)?}\n${std.sys.Fs.read_text(args.gelaende)?}")?
+    for s in args.setze { v.override(s)? }
+    let heroes: Vec<u64> = []
+    if args.held is .Some(h) { heroes.push(v.hero(h)?) } else {
+        for i in 0..v.heroes.len() { heroes.push(i) }
+    }
+    let seed = args.saat * 1000003
+    match args.was {
+        "waffen" => weapons_report(v, v.diffs[v.level("normal")?], heroes, args.laeufe ?? 16, seed),
+        "runden" => rounds_report(v, heroes, v.diffs[v.level(args.stufe)?], args.stufe, args.laeufe ?? 400, seed, !args.zufall),
+        "vergleich" => compare_report(v, v.diffs[v.level("normal")?], std.sys.Fs.read_text(args.messung)?, args.laeufe ?? 16, seed)?,
+        _ => fail BadValue { what: "unbekannter Auftrag ${args.was}, erlaubt sind waffen, runden und vergleich" },
+    }
+}

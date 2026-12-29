@@ -1,0 +1,44 @@
+Ganze Runden: 400 je Held, Stufe normal, Karten überlegt gewählt, ohne Werkstatt
+Aus spiel/web/js/data.js, Stand fc2ec70 erzeugt (werkzeug/werte-holen.mjs) – nicht von Hand ändern.
+In jeder Runde fehlt eine der fünf Waffen des Helden. Wird es ohne sie leichter, ist sie schwach.
+Anteil: Schaden der Waffe an der Runde, wenn sie dabei war (vier gleich gute Waffen hätten je 25 %).
+
+Bruno: 7 % Siege, 11 % erreichen den Endboss, mittlere Runde 10,3 Minuten, 2,3 Meisterwaffen
+  Waffe              Anteil   Siege ohne sie   Minuten ohne sie
+  Schwert              31 %              1 %                9,9
+  Heiliger Kreis        9 %             13 %               10,5
+  Schildwurf           22 %              4 %               10,3
+  Lanzenstoß           17 %             11 %               10,4
+  Himmelshämmer        46 %              5 %               10,4
+
+Lyra: 40 % Siege, 44 % erreichen den Endboss, mittlere Runde 12,6 Minuten, 2,8 Meisterwaffen
+  Waffe              Anteil   Siege ohne sie   Minuten ohne sie
+  Langbogen            18 %             28 %               10,8
+  Pfeilregen           59 %             16 %               10,9
+  Wurfmesser            7 %             68 %               15,7  nicht wertbar: fliegt in Blickrichtung, der Bot zielt nicht
+  Falke                11 %             64 %               15,8
+  Dornenranken         31 %             25 %               11,8
+
+Zappo: 66 % Siege, 72 % erreichen den Endboss, mittlere Runde 15,6 Minuten, 3,4 Meisterwaffen
+  Waffe              Anteil   Siege ohne sie   Minuten ohne sie
+  Blitzstab            18 %             74 %               15,6
+  Feuerball            19 %             71 %               15,7
+  Meteor               35 %             71 %               15,6
+  Schwarzes Loch       42 %             45 %               15,6
+  Arkanstrahl          11 %             68 %               15,6
+
+Kenji: 24 % Siege, 26 % erreichen den Endboss, mittlere Runde 10,1 Minuten, 2,1 Meisterwaffen
+  Waffe              Anteil   Siege ohne sie   Minuten ohne sie
+  Shuriken             12 %             39 %               10,9
+  Kunai                23 %             25 %               10,1
+  Drachenklinge        24 %             26 %               10,2
+  Rauchbombe           22 %             13 %                9,5
+  Kettensichel         44 %             16 %               10,0
+
+Grumbel: 34 % Siege, 36 % erreichen den Endboss, mittlere Runde 11,1 Minuten, 2,5 Meisterwaffen
+  Waffe              Anteil   Siege ohne sie   Minuten ohne sie
+  Bomben               44 %              9 %                8,7
+  Erdbeben             22 %             46 %               12,1
+  Minen                27 %             30 %               11,4
+  Kanonenturm          25 %             46 %               12,9
+  Spitzhacken           7 %             39 %               11,3

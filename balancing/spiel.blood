@@ -1,0 +1,1549 @@
+namespace balancing
+
+// Spielzustand und alles, was keine Waffe ist: Held, Gegner, Bosse, Geschosse, Beute, Nachschub.
+// Nachgebaut nach entities.js, bosses.js und game.js; die Welt ist hier flach, Bäume und Felsen stehen in gelaende.txt.
+
+pub const TAU: f64 = 6.283185307179586
+const CELL: f64 = 2.5
+const HALF: f64 = 140.0
+const GRID: u64 = 112
+/// Waffennummer für Schaden, der keiner Waffe gehört (Knallpilze).
+pub const NO_ARM: u64 = 99
+
+/// Ein Gegner oder Boss. Plätze werden wiederverwendet, `uid` ist bei jedem Erscheinen neu.
+@derive(Copy)
+pub struct Body {
+    pub kind: u64 = 0
+    pub uid: u64 = 0
+    pub alive: bool = false
+    pub boss: bool = false
+    pub elite: bool = false
+    pub awake: bool = true
+    pub x: f64 = 0.0
+    pub z: f64 = 0.0
+    pub vx: f64 = 0.0
+    pub vz: f64 = 0.0
+    pub kx: f64 = 0.0
+    pub kz: f64 = 0.0
+    pub y: f64 = 0.0
+    pub ay: f64 = 0.0
+    pub avy: f64 = 0.0
+    pub hop: f64 = 0.0
+    pub hop_cd: f64 = 0.0
+    pub hp: f64 = 0.0
+    pub max_hp: f64 = 0.0
+    pub r: f64 = 0.0
+    pub h: f64 = 0.0
+    pub scale: f64 = 1.0
+    pub speed: f64 = 0.0
+    pub dmg: f64 = 0.0
+    pub xp: f64 = 0.0
+    pub mass: f64 = 1.0
+    pub fly: f64 = 0.0
+    pub shield: f64 = 0.0
+    pub rot: f64 = 0.0
+    pub phase: f64 = 0.0
+    pub spawn_t: f64 = 0.0
+    pub slow_t: f64 = 0.0
+    pub slow: f64 = 0.0
+    pub root_t: f64 = 0.0
+    pub conf_t: f64 = 0.0
+    pub conf_a: f64 = 0.0
+    pub shoot_t: f64 = 0.0
+    pub fuse_t: f64 = 0.0
+    pub heal_t: f64 = 0.0
+    pub trail_t: f64 = 0.0
+    pub cd: f64 = 0.0
+    /// 0 läuft, 1 scharrt, 2 stürmt, 3 springt
+    pub mode: u64 = 0
+    pub mode_t: f64 = 0.0
+    pub sx: f64 = 0.0
+    pub sz: f64 = 0.0
+    pub tx: f64 = 0.0
+    pub tz: f64 = 0.0
+    pub hit_t: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    pub whirl: [u64; 4] = [0, 0, 0, 0]
+    pub burn_t: f64 = 0.0
+    pub burn_tick: f64 = 0.0
+    pub burn_dps: f64 = 0.0
+    pub burn_arm: u64 = 0
+}
+
+/// Zustand eines Bosses; sein Körper steht in `Game.foes`.
+@derive(Copy)
+pub struct BossRun {
+    pub body: u64
+    pub kind: u64
+    pub walking: bool = true
+    pub attack: Attack = .Slam
+    pub t: f64 = 0.0
+    pub cd: f64 = 3.0
+    pub next: u64 = 0
+    pub waves: u64 = 0
+    pub emit: f64 = 0.0
+    pub circle: f64 = 1.0
+    pub angry: bool = false
+    pub lift: f64 = 0.0
+}
+
+@derive(Copy)
+pub struct Player {
+    pub x: f64 = 0.0
+    pub z: f64 = 0.0
+    pub y: f64 = 0.0
+    pub vx: f64 = 0.0
+    pub vz: f64 = 0.0
+    pub vy: f64 = 0.0
+    pub facing: f64 = 0.0
+    pub hp: f64 = 100.0
+    pub safe_t: f64 = 0.0
+    pub dash_t: f64 = 0.0
+    pub dash_cd: f64 = 0.0
+    pub dash_x: f64 = 0.0
+    pub dash_z: f64 = 1.0
+    pub slow_t: f64 = 0.0
+    pub slow: f64 = 0.0
+    pub jump: bool = false
+    pub dash: bool = false
+    pub mx: f64 = 0.0
+    pub mz: f64 = 0.0
+}
+
+/// Ausgerechnete Heldenwerte (`recalcStats`).
+@derive(Copy)
+pub struct Stats {
+    pub max_hp: f64 = 100.0
+    pub regen: f64 = 0.0
+    pub armor: f64 = 0.0
+    pub evasion: f64 = 0.0
+    pub speed: f64 = 6.0
+    pub damage: f64 = 1.0
+    pub haste: f64 = 1.0
+    pub area: f64 = 1.0
+    pub amount: f64 = 0.0
+    pub crit: f64 = 0.05
+    pub luck: f64 = 0.0
+    pub xp_gain: f64 = 1.0
+    pub pickup: f64 = 3.2
+    pub gold: f64 = 1.0
+    pub proj_speed: f64 = 1.0
+}
+
+@derive(Copy)
+pub struct Orb {
+    pub x: f64
+    pub z: f64
+    pub y: f64
+    pub vx: f64
+    pub vz: f64
+    pub life: f64 = 5.0
+    pub dmg: f64
+    pub r: f64 = 0.35
+    pub slow: f64 = 0.0
+    pub slow_t: f64 = 0.0
+    pub homing: f64 = 0.0
+    pub low: bool = false
+}
+
+/// Fläche oder Ereignis am Boden: Felsbrocken, Giftpfütze, Feuer, Schockwelle.
+@derive(Copy)
+pub struct Hazard {
+    pub x: f64
+    pub z: f64
+    pub r: f64
+    pub dmg: f64
+    pub t: f64 = 0.0
+    pub life: f64 = 0.0
+    pub tick: f64 = 0.0
+    pub hit: bool = false
+}
+
+@derive(Copy)
+pub struct Blast { pub x: f64, pub z: f64, pub r: f64, pub dmg: f64 }
+
+/// Beute am Boden: Erfahrung und Gold, oder Essen (`item` 1) und Magnet (`item` 2).
+@derive(Copy)
+pub struct Drop {
+    pub x: f64
+    pub z: f64
+    pub xp: f64 = 0.0
+    pub gold: f64 = 0.0
+    pub item: u64 = 0
+    pub life: f64 = 1000000.0
+    pub pull: bool = false
+    pub speed: f64 = 0.0
+}
+
+@derive(Copy)
+pub struct Chest { pub x: f64, pub z: f64, pub free: bool, pub rarity: u64, pub open: bool = false }
+
+@derive(Copy)
+pub struct Shrine { pub x: f64, pub z: f64, pub charge: f64 = 0.0, pub used: bool = false }
+
+@derive(Copy)
+priv struct Split { x: f64, z: f64, n: u64 }
+
+pub struct Game {
+    pub rng: std.rand.Rng
+    pub h: f64
+    pub t: f64 = 0.0
+    pub hero: u64
+    pub diff: Difficulty
+    pub p: Player = Player {}
+    pub s: Stats = Stats {}
+    pub mods: [f64; 15] = [0.0; 15]
+    pub tomes: Vec<u64> = []
+    pub arms: Vec<Arm> = []
+    pub shots: Vec<Shot> = []
+    pub zones: Vec<Zone> = []
+    pub foes: Vec<Body> = []
+    pub bosses: Vec<BossRun> = []
+    pub free: Vec<u64> = []
+    pub head: Vec<u32> = []
+    pub next: Vec<u32> = []
+    pub scratch: Vec<u64> = []
+    pub splits: Vec<Split> = []
+    pub orbs: Vec<Orb> = []
+    pub rocks: Vec<Hazard> = []
+    pub pools: Vec<Hazard> = []
+    pub fires: Vec<Hazard> = []
+    pub waves: Vec<Hazard> = []
+    pub blasts: Vec<Blast> = []
+    pub drops: Vec<Drop> = []
+    pub chests: Vec<Chest> = []
+    pub shrines: Vec<Shrine> = []
+    pub uid: u64 = 1
+    pub alive: u64 = 0
+    pub elites: u64 = 0
+    pub level: u64 = 1
+    pub xp: f64 = 0.0
+    pub pending: u64 = 0
+    pub gold: f64 = 0.0
+    pub chests_bought: f64 = 0.0
+    pub kills: u64 = 0
+    pub hits: u64 = 0
+    pub spawn_acc: f64 = 0.0
+    pub next_horde: f64 = 75.0
+    pub next_elite: f64 = 120.0
+    pub next_food: f64 = 0.0
+    pub relocate_t: f64 = 0.0
+    pub shot_tok: f64 = 0.0
+    pub mini: u64 = 0
+    pub final_out: bool = false
+    pub busy: bool = false
+    pub evo_n: u64 = 0
+    /// Waffentest: Der Held stirbt nicht, steigt nicht auf und bekommt keine Karten.
+    pub lab: bool = false
+    pub won: bool = false
+    pub lost: bool = false
+}
+
+pub fn Game.rand(mut g: Game, lo: f64, hi: f64) -> f64 { lo + (hi - lo) * g.rng.unit() }
+/// Trifft mit Wahrscheinlichkeit `p` je Sechzigstelsekunde zu, egal wie lang der Schritt ist.
+fn Game.odds60(mut g: Game, p: f64) -> bool { g.rng.unit() < p * g.h * 60.0 }
+
+pub fn hypot(x: f64, z: f64) -> f64 { (x * x + z * z).sqrt() }
+/// Nimmt Eintrag `i` heraus; der letzte rückt an seine Stelle.
+pub fn remove<T>(mut list: Vec<T>, i: u64) {
+    let last = list.len() - 1
+    if i != last { list.swap(i, last) }
+    list.truncate(last)
+}
+
+pub fn lerp(a: f64, b: f64, k: f64) -> f64 { a + (b - a) * k }
+pub fn angle_diff(a: f64, b: f64) -> f64 {
+    let d = b - a
+    while d > TAU / 2.0 { d -= TAU }
+    while d < - TAU / 2.0 { d += TAU }
+    d
+}
+fn clamp(x: f64, lo: f64, hi: f64) -> f64 {
+    if x < lo { lo } else if x > hi { hi } else { x }
+}
+
+// ---------- Suche ----------
+
+fn cell(v: f64) -> u64 { clamp(((v + HALF) / CELL).floor(), 0.0, (GRID - 1).to_f64()).to_u64() }
+
+/// Schiebt einen Kreis aus allen Hindernissen heraus (`pushOutOfObstacles`); `feet`: Höhe der Füße.
+pub fn Values.push_out(v: Values, x: f64, z: f64, r: f64, feet: f64) -> (f64, f64, bool) {
+    if v.near.is_empty() { return (x, z, false) }
+    let px = x
+    let pz = z
+    let hit = false
+    for i in v.near[cell(z) * GRID + cell(x)] {
+        let o = v.obstacles[i]
+        if feet > o.h { continue }
+        let dx = px - o.x
+        let dz = pz - o.z
+        let rr = o.r + r
+        let d2 = dx * dx + dz * dz
+        if d2 >= rr * rr || d2 <= 0.000001 { continue }
+        let d = d2.sqrt()
+        px += dx * (rr - d) / d
+        pz += dz * (rr - d) / d
+        hit = true
+    }
+    (px, pz, hit)
+}
+
+priv fn Game.regrid(mut g: Game) {
+    for i in 0..g.head.len() { g.head[i] = 0 }
+    for i in 0..g.foes.len() {
+        if !g.foes[i].alive || g.foes[i].boss { continue }
+        let c = cell(g.foes[i].z) * GRID + cell(g.foes[i].x)
+        g.next[i] = g.head[c]
+        g.head[c] = (i + 1).to_u32()
+    }
+}
+
+/// Sammelt alle lebenden Gegner und Bosse, deren Körper den Kreis berührt.
+pub fn Game.query(g: Game, x: f64, z: f64, r: f64, mut out: Vec<u64>) {
+    out.clear()
+    let reach = r + 1.3
+    let x0 = cell(x - reach)
+    let x1 = cell(x + reach)
+    for gz in cell(z - reach)..(cell(z + reach) + 1) {
+        for gx in x0..(x1 + 1) {
+            let i = g.head[gz * GRID + gx].to_u64()
+            while i != 0 {
+                let k = i - 1
+                let dx = g.foes[k].x - x
+                let dz = g.foes[k].z - z
+                let rr = r + g.foes[k].r
+                if dx * dx + dz * dz <= rr * rr && g.foes[k].alive { out.push(k) }
+                i = g.next[k].to_u64()
+            }
+        }
+    }
+    for b in g.bosses {
+        let e = g.foes[b.body]
+        let rr = r + e.r
+        if e.alive && (e.x - x) * (e.x - x) + (e.z - z) * (e.z - z) <= rr * rr { out.push(b.body) }
+    }
+}
+
+/// Nächster Gegner. `prefer_boss`: Bosse in Reichweite werden bei jedem zweiten Schuss bevorzugt.
+pub fn Game.nearest(mut g: Game, x: f64, z: f64, max: f64, prefer_boss: bool) -> Option<u64> {
+    if prefer_boss && !g.bosses.is_empty() && g.rng.unit() < 0.5 {
+        for b in g.bosses {
+            let e = g.foes[b.body]
+            if e.alive && hypot(e.x - x, e.z - z) < max + e.r { return .Some(b.body) }
+        }
+    }
+    g.nearest_except(x, z, max, [])
+}
+
+pub fn Game.nearest_except(g: Game, x: f64, z: f64, max: f64, skip: Vec<u64>) -> Option<u64> {
+    let best: Option<u64> = .None
+    let bd = max * max
+    for i in 0..g.foes.len() {
+        if !g.foes[i].alive { continue }
+        let dx = g.foes[i].x - x
+        let dz = g.foes[i].z - z
+        let d = dx * dx + dz * dz
+        if d < bd && !skip.contains(i) {
+            bd = d
+            best = .Some(i)
+        }
+    }
+    best
+}
+
+/// Zufälliger Gegner im Umkreis. `strong`: mit 40 % Chance ein Boss oder Elite-Gegner, falls da.
+pub fn Game.random_foe(mut g: Game, x: f64, z: f64, max: f64, strong: bool) -> Option<u64> {
+    let out: Option<u64> = .None
+    let best: Option<u64> = .None
+    let n: f64 = 0.0
+    let m: f64 = 0.0
+    for i in 0..g.foes.len() {
+        if !g.foes[i].alive { continue }
+        let dx = g.foes[i].x - x
+        let dz = g.foes[i].z - z
+        if dx * dx + dz * dz >= max * max { continue }
+        n += 1.0
+        if g.rng.unit() * n < 1.0 { out = .Some(i) }
+        if strong && (g.foes[i].boss || g.foes[i].elite) {
+            m += 1.0
+            if g.rng.unit() * m < 1.0 { best = .Some(i) }
+        }
+    }
+    if m > 0.0 && g.rng.unit() < 0.4 { best } else { out }
+}
+
+// ---------- Held ----------
+
+pub fn Game.recalc(mut g: Game, v: Values) {
+    let c = v.heroes[g.hero].base
+    let before = g.s.max_hp
+    g.s = Stats {
+        max_hp: c.max_hp + g.mods[ST_HP],
+        regen: v.rules.base_regen + c.regen + g.mods[ST_REGEN],
+        armor: (c.armor + g.mods[ST_ARMOR]).min(0.7),
+        evasion: (c.evasion + g.mods[ST_EVASION]).min(0.6),
+        speed: c.speed * (1.0 + g.mods[ST_SPEED]),
+        damage: 1.0 + g.mods[ST_DAMAGE],
+        haste: 1.0 + g.mods[ST_HASTE],
+        area: 1.0 + c.area + g.mods[ST_AREA],
+        amount: g.mods[ST_AMOUNT],
+        crit: 0.05 + c.crit + g.mods[ST_CRIT],
+        luck: g.mods[ST_LUCK],
+        xp_gain: 1.0 + c.xp_gain + g.mods[ST_XP],
+        pickup: 3.2 * (1.0 + g.mods[ST_PICKUP]),
+        gold: 1.0 + g.mods[ST_GOLD],
+        proj_speed: 1.0 + c.proj_speed,
+    }
+    if g.s.max_hp > before { g.p.hp += g.s.max_hp - before }
+    g.p.hp = g.p.hp.min(g.s.max_hp)
+}
+
+/// Schaden am Helden, wie `hurtPlayer`.
+fn Game.hurt(mut g: Game, v: Values, amount: f64) {
+    if g.p.safe_t > 0.0 || g.p.dash_t > 0.0 { return }
+    if g.rng.unit() < g.s.evasion {
+        g.p.safe_t = 0.3
+        return
+    }
+    g.hits += 1
+    g.p.safe_t = v.rules.hit_pause
+    if g.lab { return }
+    g.p.hp -= amount * (1.0 - g.s.armor)
+    if g.p.hp <= 0.0 { g.lost = true }
+}
+
+priv fn Game.move_hero(mut g: Game, v: Values) {
+    let h = g.h
+    let p = g.p
+    let ml = hypot(p.mx, p.mz)
+    if ml > 1.0 {
+        p.mx = p.mx / ml
+        p.mz = p.mz / ml
+    }
+    let moving = ml > 0.05
+    p.slow_t -= h
+    let speed = g.s.speed * (if p.slow_t > 0.0 { 1.0 - p.slow } else { 1.0 })
+    let tx = p.mx * speed
+    let tz = p.mz * speed
+    let ground = p.y <= 0.0
+    let accel = if !moving { if ground { 58.0 } else { 14.0 } } else if !ground { 28.0 } else if p.vx * tx + p.vz * tz < 0.0 { 95.0 } else { 62.0 }
+    let dl = hypot(tx - p.vx, tz - p.vz)
+    if dl <= accel * h {
+        p.vx = tx
+        p.vz = tz
+    } else {
+        p.vx += (tx - p.vx) / dl * accel * h
+        p.vz += (tz - p.vz) / dl * accel * h
+    }
+    if moving { p.facing += angle_diff(p.facing, p.mx.atan2(p.mz)) * (h * 15.0).min(1.0) }
+    p.dash_cd -= h
+    if p.dash && p.dash_cd <= 0.0 {
+        p.dash_t = 0.26
+        p.dash_cd = 1.6
+        p.dash_x = if moving { p.mx } else { p.facing.sin() }
+        p.dash_z = if moving { p.mz } else { p.facing.cos() }
+    }
+    p.dash = false
+    let vx = p.vx
+    let vz = p.vz
+    if p.dash_t > 0.0 {
+        let k = 1.0 - p.dash_t / 0.26
+        let mult = lerp(3.7, 1.3, 1.0 - (1.0 - k) * (1.0 - k))
+        vx = p.dash_x * speed * mult
+        vz = p.dash_z * speed * mult
+        p.dash_t -= h
+    }
+    if p.jump && ground { p.vy = 10.2 }
+    p.jump = false
+    if p.y > 0.0 || p.vy > 0.0 {
+        let grav = (if p.vy > 0.0 { 50.0 } else { 40.0 }) * (if p.vy.abs() < 1.8 { 0.55 } else { 1.0 })
+        p.vy -= grav * h
+        p.y += p.vy * h
+        if p.y <= 0.0 {
+            p.y = 0.0
+            p.vy = 0.0
+        }
+    }
+    let half = v.rules.map_half
+    p.x = clamp(p.x + vx * h, - half, half)
+    p.z = clamp(p.z + vz * h, - half, half)
+    let (ox, oz, _) = v.push_out(p.x, p.z, 0.45, p.y)
+    p.x = ox
+    p.z = oz
+    p.hp = (p.hp + g.s.regen * h).min(g.s.max_hp)
+    p.safe_t -= h
+    g.p = p
+}
+
+fn Game.price(g: Game, v: Values) -> f64 {
+    let n = g.chests_bought
+    let r = v.rules
+    ((r.chest_base_price + r.chest_price_step * n + r.chest_price_curve * n * n * n) * (1.0 + 0.05 * g.t / 60.0)).round()
+}
+
+/// Der Test-Bot des Spiels (`botMove`): weicht Gegnern aus, steuert Truhen, Schreine und Bosse an.
+priv fn Game.steer(mut g: Game, v: Values) {
+    let p = g.p
+    let vx = 0.0
+    let vz = 0.0
+    for i in 0..g.foes.len() {
+        if !g.foes[i].alive || g.foes[i].boss { continue }
+        let dx = p.x - g.foes[i].x
+        let dz = p.z - g.foes[i].z
+        let d2 = dx * dx + dz * dz
+        if d2 > 250.0 { continue }
+        if d2 < 30.0 {
+            let w = 2.0 / d2.max(0.3)
+            vx += dx * w
+            vz += dz * w
+        }
+        if g.foes[i].fuse_t > 0.0 && d2 < 16.0 {
+            let w = 10.0 / d2.max(0.3)
+            vx += dx * w
+            vz += dz * w
+        }
+        if g.foes[i].mode >= 1 {
+            let (fx, fz) = g.foes[i].rot.sin_cos()
+            let side = if dx * fz - dz * fx < 0.0 { - 1.6 } else { 1.6 }
+            vx += fz * side
+            vz -= fx * side
+        }
+    }
+    let goal: Option<(f64, f64)> = .None
+    let keep = 0.0
+    for b in g.bosses {
+        let e = g.foes[b.body]
+        goal = .Some((e.x, e.z))
+        keep = e.r + 5.0
+        break
+    }
+    if keep == 0.0 {
+        let best = 1000000000.0
+        let price = g.price(v)
+        for c in g.chests {
+            let d = hypot(c.x - p.x, c.z - p.z)
+            if !c.open && (c.free || g.gold >= price) && d < best {
+                best = d
+                goal = .Some((c.x, c.z))
+            }
+        }
+        for s in g.shrines {
+            let d = hypot(s.x - p.x, s.z - p.z) + 10.0
+            if !s.used && d < best {
+                best = d
+                goal = .Some((s.x, s.z))
+            }
+        }
+    }
+    if goal is .Some(q) {
+        let dx = q.0 - p.x
+        let dz = q.1 - p.z
+        let d = hypot(dx, dz).max(0.001)
+        let k = if keep > 0.0 { clamp((d - keep) / 3.0, - 1.5, 1.0) } else { 1.0 }
+        let around = if keep > 0.0 { 0.5 } else { 0.0 }
+        vx += dx / d * k * 0.8 + dz / d * around
+        vz += dz / d * k * 0.8 - dx / d * around
+    }
+    if hypot(vx, vz) < 0.05 {
+        vx = (g.t * 0.3).sin()
+        vz = (g.t * 0.3).cos()
+    }
+    let jump = g.odds60(0.01)
+    let dash = g.odds60(0.004)
+    for q in g.pools {
+        let d = hypot(p.x - q.x, p.z - q.z).max(0.1)
+        if d < q.r + 1.5 {
+            vx += (p.x - q.x) / d * 3.0
+            vz += (p.z - q.z) / d * 3.0
+        }
+    }
+    for f in g.fires {
+        let d = hypot(p.x - f.x, p.z - f.z).max(0.1)
+        if d < f.r + 0.8 {
+            vx += (p.x - f.x) / d * 1.5
+            vz += (p.z - f.z) / d * 1.5
+        }
+    }
+    for s in g.orbs {
+        let dx = p.x - s.x
+        let dz = p.z - s.z
+        let d2 = dx * dx + dz * dz
+        if s.homing > 0.0 && d2 < 6.0 { dash = true }
+        if s.low && p.y <= 0.0 && d2 < 4.84 && dx * s.vx + dz * s.vz > 0.0 { jump = true }
+    }
+    for w in g.waves {
+        let gap = hypot(p.x - w.x, p.z - w.z) - w.r
+        if gap > 0.0 && gap < 1.6 { jump = true }
+    }
+    g.p.mx = vx
+    g.p.mz = vz
+    g.p.jump = jump
+    g.p.dash = dash
+}
+
+// ---------- Gegner ----------
+
+/// Setzt einen Gegner in die Welt; `factor` ist ein Zusatzfaktor auf die Lebenspunkte.
+pub fn Game.spawn(mut g: Game, v: Values, kind: u64, x: f64, z: f64, elite: bool, factor: f64) -> u64 {
+    let d = v.foes[kind].base
+    let m = g.t / 60.0
+    let m15 = m.min(15.0)
+    let hp = d.hp * curve(v.hp, m) * (if elite { 5.0 } else { 1.0 }) * factor * g.diff.hp * (1.0 + g.diff.grow * m15)
+    let big = if elite { 1.5 } else { 1.0 }
+    let b = Body {
+        kind, uid: g.uid, alive: true, elite, x, z, hp, max_hp: hp, r: d.r * big, h: d.h * big, scale: big,
+        speed: d.speed * (1.0 + m15 * 0.012) * (if elite { 0.9 } else { 1.0 }) * g.diff.speed * g.rand(0.92, 1.08),
+        dmg: d.dmg * curve(v.dmg, m) * big * g.diff.dmg,
+        xp: d.xp * (1.0 + m * 0.05) * (if elite { 6.0 } else { 1.0 }),
+        mass: d.mass * (if elite { 3.0 } else { 1.0 }),
+        fly: d.fly, y: d.fly, shield: d.shield, awake: d.mimic_wake == 0.0, spawn_t: 0.5, phase: g.rand(0.0, TAU),
+        rot: (g.p.x - x).atan2(g.p.z - z),
+    }
+    if d.ranged_cd > 0.0 { b.shoot_t = g.rand(1.0, d.ranged_cd) }
+    if d.spikes_cd > 0.0 { b.shoot_t = g.rand(1.0, d.spikes_cd) }
+    if d.lob_cd > 0.0 { b.shoot_t = g.rand(1.5, d.lob_cd) }
+    if d.charge_cd > 0.0 { b.cd = g.rand(1.0, d.charge_cd) }
+    if d.pounce_cd > 0.0 { b.cd = g.rand(1.0, d.pounce_cd) }
+    if d.blink_cd > 0.0 { b.cd = g.rand(2.0, d.blink_cd) }
+    if d.heal_cd > 0.0 { b.heal_t = g.rand(1.5, d.heal_cd) }
+    g.uid += 1
+    g.place(b)
+}
+
+priv fn Game.place(mut g: Game, b: Body) -> u64 {
+    if (try g.free.pop()).ok() is .Some(i) {
+        g.foes[i] = b
+        return i
+    }
+    g.foes.push(b)
+    g.next.push(0)
+    g.foes.len() - 1
+}
+
+priv fn Game.orb(mut g: Game, x: f64, z: f64, y: f64, a: f64, speed: f64, dmg: f64) -> bool {
+    if g.orbs.len() >= 380 { return false }
+    g.orbs.push(Orb { x, z, y, vx: a.sin() * speed, vz: a.cos() * speed, dmg })
+    true
+}
+
+/// Fernkampf im Takt: Jeder Schuss kostet Marken, ohne Marke wartet der Schütze.
+priv fn Game.may_shoot(mut g: Game, i: u64, cost: f64) -> bool {
+    if g.shot_tok >= cost {
+        g.shot_tok -= cost
+        return true
+    }
+    g.foes[i].shoot_t = g.rand(0.3, 0.9)
+    false
+}
+
+priv fn Game.heal(mut g: Game, x: f64, z: f64, me: u64, d: FoeStats) {
+    let q = std.mem.take(mut g.scratch)
+    g.query(x, z, d.heal_r, mut q)
+    for i in q {
+        if i != me && !g.foes[i].boss { g.foes[i].hp = (g.foes[i].hp + g.foes[i].max_hp * d.heal_pct).min(g.foes[i].max_hp) }
+    }
+    g.scratch = move q
+}
+
+priv fn Game.update_foes(mut g: Game, v: Values) {
+    let h = g.h
+    let m = g.t / 60.0
+    let half = v.rules.map_half + 2.0
+    let rage = curve(v.dmg, m) * g.diff.dmg
+    if !g.splits.is_empty() {
+        let sp = std.mem.take(mut g.splits)
+        for s in sp {
+            for k in 0..s.n {
+                if g.alive >= v.rules.max_enemies.to_u64() + 40 { break }
+                let a = k.to_f64() / s.n.to_f64() * TAU + g.rng.unit()
+                // slime steht als erste Art in werte.txt
+                let i = g.spawn(v, 0, s.x + a.sin() * 0.4, s.z + a.cos() * 0.4, false, 0.8)
+                g.foes[i].spawn_t = 0.0
+                g.foes[i].kx = a.sin() * 5.0
+                g.foes[i].kz = a.cos() * 5.0
+                g.foes[i].avy = 6.5
+                g.foes[i].ay = 0.001
+                g.alive += 1
+            }
+        }
+    }
+    g.regrid()
+    let decay = (- 6.0 * h).exp()
+    let air = (- 1.5 * h).exp()
+    for i in 0..g.foes.len() {
+        if !g.foes[i].alive || g.foes[i].boss { continue }
+        let e = g.foes[i]
+        e.spawn_t -= h
+        e.slow_t -= h
+        // durch die Luft geschleudert: keine Steuerung bis zur Landung
+        if e.ay > 0.0 || e.avy > 0.0 {
+            if e.mode == 3 {
+                e.mode = 0
+                e.hop = 0.0
+            }
+            e.avy -= 32.0 * h
+            e.ay += e.avy * h
+            e.x += e.kx * h
+            e.z += e.kz * h
+            e.kx = e.kx * air
+            e.kz = e.kz * air
+            if e.ay <= 0.0 {
+                e.ay = 0.0
+                e.avy = 0.0
+                e.vx = 0.0
+                e.vz = 0.0
+            }
+            g.foes[i] = e
+            continue
+        }
+        let d = v.foes[e.kind].base
+        let p = g.p
+        let dx = p.x - e.x
+        let dz = p.z - e.z
+        let dist = hypot(dx, dz).max(0.001)
+        let mx = dx / dist
+        let mz = dz / dist
+        let face = dx.atan2(dz)
+        let slow_k = if e.slow_t > 0.0 { 1.0 - e.slow } else { 1.0 }
+        let sp = e.speed * slow_k * (if e.spawn_t > 0.0 { 0.25 } else { 1.0 })
+        let rr = e.r + 0.45
+        if d.fly == 0.0 { sp = sp * (std.f64.smoothstep(rr * 0.8, rr * 1.6, dist) * 0.85 + 0.15) }
+        if d.fuse_time > 0.0 {
+            if e.fuse_t > 0.0 {
+                e.fuse_t -= h
+                sp = sp * 0.12
+                if e.fuse_t <= 0.0 {
+                    if dist < d.fuse_r * e.scale + 0.3 && p.y < 2.5 { g.hurt(v, d.fuse_dmg * rage) }
+                    g.foes[i].alive = false
+                    g.free.push(i)
+                    continue
+                }
+            } else if dist < d.fuse_range && e.spawn_t <= 0.0 && e.conf_t <= 0.0 { e.fuse_t = d.fuse_time }
+        }
+        if d.trail_every > 0.0 && e.spawn_t <= 0.0 {
+            e.trail_t -= h
+            if e.trail_t <= 0.0 {
+                e.trail_t = d.trail_every
+                if g.fires.len() < 150 { g.fires.push(Hazard { x: e.x, z: e.z, r: d.trail_r * e.scale, dmg: d.trail_dmg * rage, life: d.trail_life }) }
+            }
+        }
+        if !e.awake {
+            if dist < d.mimic_wake || e.hp < e.max_hp { e.awake = true } else {
+                g.foes[i] = e
+                continue
+            }
+        }
+        if e.root_t > 0.0 {
+            e.root_t -= h
+            sp = 0.0
+        }
+        if e.conf_t > 0.0 {
+            e.conf_t -= h
+            if g.rng.unit() < h * 1.5 { e.conf_a = g.rand(0.0, TAU) }
+            mx = e.conf_a.sin()
+            mz = e.conf_a.cos()
+            face = e.conf_a
+            sp = if e.root_t > 0.0 { 0.0 } else { e.speed * 0.5 * slow_k }
+            e.mode = 0
+            e.hop = 0.0
+        } else {
+            let keep = if d.ranged_cd > 0.0 { d.ranged_keep } else { d.keep }
+            if keep > 0.0 {
+                if dist < keep {
+                    mx = - mx * 0.5
+                    mz = - mz * 0.5
+                } else if dist < keep + 2.5 { sp = sp * 0.1 }
+            }
+            e.shoot_t -= h
+            if e.shoot_t <= 0.0 && e.spawn_t <= 0.0 {
+                g.foes[i].shoot_t = e.shoot_t
+                if d.ranged_cd > 0.0 && dist < d.ranged_range && g.may_shoot(i, 1.0) {
+                    if g.orb(e.x, e.z, 1.1, face, d.ranged_speed, d.ranged_dmg * rage) {
+                        let k = g.orbs.len() - 1
+                        g.orbs[k].slow = d.ranged_slow
+                        g.orbs[k].slow_t = d.ranged_slow_t
+                    }
+                    g.foes[i].shoot_t = d.ranged_cd * g.rand(0.85, 1.15)
+                } else if d.spikes_cd > 0.0 && dist < d.spikes_range && g.may_shoot(i, 2.0) {
+                    let off = g.rand(0.0, TAU)
+                    for k in 0..d.spikes_n.to_u64() {
+                        let a = off + k.to_f64() / d.spikes_n * TAU
+                        if g.orb(e.x + a.sin() * e.r, e.z + a.cos() * e.r, 0.55, a, d.spikes_speed, d.spikes_dmg * rage) {
+                            let o = g.orbs.len() - 1
+                            g.orbs[o].low = true
+                            g.orbs[o].r = 0.28
+                            g.orbs[o].life = d.spikes_range / d.spikes_speed
+                        }
+                    }
+                    g.foes[i].shoot_t = d.spikes_cd * g.rand(0.85, 1.15)
+                } else if d.lob_cd > 0.0 && dist < d.lob_range && dist > d.lob_min && g.may_shoot(i, 1.5) {
+                    g.rocks.push(Hazard { x: p.x + p.vx * 0.5, z: p.z + p.vz * 0.5, r: 1.8, dmg: d.lob_dmg * rage })
+                    g.foes[i].shoot_t = d.lob_cd * g.rand(0.85, 1.2)
+                }
+                e.shoot_t = g.foes[i].shoot_t
+            }
+            if d.swarm0 > 0.0 {
+                let w = (g.t * 3.2 + e.phase).sin() * 0.75
+                mx -= dz / dist * w
+                mz += dx / dist * w
+            }
+            if d.heal_cd > 0.0 && e.spawn_t <= 0.0 {
+                e.heal_t -= h
+                if e.heal_t <= 0.0 {
+                    e.heal_t = d.heal_cd * g.rand(0.9, 1.1)
+                    g.heal(e.x, e.z, i, d)
+                }
+            }
+            if d.charge_cd > 0.0 {
+                e.cd -= h
+                if e.mode == 1 {
+                    e.mode_t -= h
+                    sp = 0.0
+                    if e.mode_t <= 0.0 {
+                        e.mode = 2
+                        e.mode_t = d.charge_time
+                        e.tx = e.rot.sin()
+                        e.tz = e.rot.cos()
+                    }
+                } else if e.mode == 0 && e.cd <= 0.0 && dist > d.charge_min && dist < d.charge_max && e.spawn_t <= 0.0 && e.root_t <= 0.0 {
+                    e.mode = 1
+                    e.mode_t = d.charge_windup
+                }
+            }
+            if d.pounce_cd > 0.0 && e.mode == 0 {
+                e.cd -= h
+                if e.cd <= 0.0 && dist > d.pounce_min && dist < d.pounce_max && e.spawn_t <= 0.0 && e.root_t <= 0.0 {
+                    e.mode = 3
+                    e.mode_t = 0.0
+                    e.sx = e.x
+                    e.sz = e.z
+                    e.tx = clamp(p.x + p.vx * 0.3, - half, half)
+                    e.tz = clamp(p.z + p.vz * 0.3, - half, half)
+                }
+            }
+            if d.blink_cd > 0.0 && e.spawn_t <= 0.0 {
+                e.cd -= h
+                if e.cd <= 0.0 && dist > d.blink_min && e.root_t <= 0.0 {
+                    e.cd = d.blink_cd * g.rand(0.8, 1.3)
+                    let a = g.rand(0.0, TAU)
+                    let r = g.rand(3.0, 4.5)
+                    e.x = clamp(p.x + a.sin() * r, - half, half)
+                    e.z = clamp(p.z + a.cos() * r, - half, half)
+                    e.vx = 0.0
+                    e.vz = 0.0
+                    e.spawn_t = 0.35
+                    g.foes[i] = e
+                    continue
+                }
+            }
+        }
+        if e.mode == 3 {
+            e.mode_t += h
+            let k = (e.mode_t / d.pounce_time).min(1.0)
+            e.x = lerp(e.sx, e.tx, k)
+            e.z = lerp(e.sz, e.tz, k)
+            e.hop = (k * TAU / 2.0).sin() * d.pounce_height
+            if k >= 1.0 {
+                e.mode = 0
+                e.hop = 0.0
+                e.cd = d.pounce_cd * g.rand(0.8, 1.2)
+                e.vx = 0.0
+                e.vz = 0.0
+            }
+            e.kx = e.kx * decay
+            e.kz = e.kz * decay
+            g.foes[i] = e
+            continue
+        }
+        if e.mode == 2 {
+            e.mode_t -= h
+            let cs = if e.root_t > 0.0 { 0.0 } else { d.charge_speed * slow_k }
+            e.vx = e.tx * cs
+            e.vz = e.tz * cs
+            if e.mode_t <= 0.0 || e.root_t > 0.0 {
+                e.mode = 0
+                e.cd = d.charge_cd * g.rand(0.8, 1.2)
+            }
+        } else {
+            let k = (h * 7.0).min(1.0)
+            e.vx += (mx * sp - e.vx) * k
+            e.vz += (mz * sp - e.vz) * k
+            e.rot += angle_diff(e.rot, face) * (h * (if e.mode == 1 { 12.0 } else { 7.0 })).min(1.0)
+        }
+        e.x += (e.vx + e.kx) * h
+        e.z += (e.vz + e.kz) * h
+        e.kx = e.kx * decay
+        e.kz = e.kz * decay
+        g.foes[i] = e
+    }
+    g.push_apart()
+    // Rand, Höhe und Kontaktschaden
+    for i in 0..g.foes.len() {
+        if !g.foes[i].alive || g.foes[i].boss { continue }
+        if v.foes[g.foes[i].kind].base.phase == 0.0 {
+            let (ox, oz, _) = v.push_out(g.foes[i].x, g.foes[i].z, g.foes[i].r * 0.8, g.foes[i].ay)
+            g.foes[i].x = ox
+            g.foes[i].z = oz
+        }
+        g.foes[i].x = clamp(g.foes[i].x, - half, half)
+        g.foes[i].z = clamp(g.foes[i].z, - half, half)
+        g.foes[i].y = g.foes[i].ay + g.foes[i].hop + g.foes[i].fly
+        let dx = g.foes[i].x - g.p.x
+        let dz = g.foes[i].z - g.p.z
+        let rr = g.foes[i].r + 0.45
+        let d2 = dx * dx + dz * dz
+        if d2 >= (rr + 0.12) * (rr + 0.12) { continue }
+        let e = g.foes[i]
+        if e.ay > 0.0 || e.spawn_t > 0.0 || e.conf_t > 0.0 || !e.awake { continue }
+        if g.p.y < e.y + e.h - 0.05 && g.p.y + 1.7 > e.y {
+            g.hurt(v, if e.mode == 2 { e.dmg * 1.4 } else { e.dmg })
+            if e.fly == 0.0 && d2 < rr * rr * 0.8 {
+                let d = d2.sqrt().max(0.01)
+                let push = (rr * 0.9 - d) / d * 0.3
+                g.foes[i].x += dx * push
+                g.foes[i].z += dz * push
+            }
+        }
+    }
+}
+
+/// Gegner schieben sich gegenseitig weg; Weggeschleuderte schubsen ihre Nachbarn mit.
+priv fn Game.push_apart(mut g: Game) {
+    for i in 0..g.foes.len() {
+        if !g.foes[i].alive || g.foes[i].boss || g.foes[i].fly > 0.0 || g.foes[i].ay > 0.0 || g.foes[i].mode == 3 { continue }
+        let gx = cell(g.foes[i].x)
+        let gz = cell(g.foes[i].z)
+        for cz in (std.num.max(gz, 1) - 1)..std.num.min(gz + 2, GRID) {
+            for cx in (std.num.max(gx, 1) - 1)..std.num.min(gx + 2, GRID) {
+                let q = g.head[cz * GRID + cx].to_u64()
+                while q != 0 {
+                    let j = q - 1
+                    q = g.next[j].to_u64()
+                    if j <= i { continue }
+                    let dx = g.foes[j].x - g.foes[i].x
+                    let dz = g.foes[j].z - g.foes[i].z
+                    let rr = g.foes[i].r + g.foes[j].r
+                    let d2 = dx * dx + dz * dz
+                    if d2 >= rr * rr || d2 <= 0.000001 { continue }
+                    if !g.foes[j].alive || g.foes[j].fly > 0.0 || g.foes[j].ay > 0.0 { continue }
+                    g.shove(i, j, dx, dz, d2.sqrt(), rr)
+                }
+            }
+        }
+    }
+}
+
+priv fn Game.shove(mut g: Game, i: u64, j: u64, dx: f64, dz: f64, d: f64, rr: f64) {
+    let a = g.foes[i]
+    let b = g.foes[j]
+    let ov = (rr - d) / d * 0.35
+    let wa = b.mass / (a.mass + b.mass)
+    let wb = 1.0 - wa
+    a.x -= dx * ov * wa
+    a.z -= dz * ov * wa
+    b.x += dx * ov * wb
+    b.z += dz * ov * wb
+    let ka = a.kx * a.kx + a.kz * a.kz
+    let kb = b.kx * b.kx + b.kz * b.kz
+    // die Dämpfung gilt je Sechzigstelsekunde
+    let damp = 1.0 - 0.15 * g.h * 60.0
+    let give = 0.3 * g.h * 60.0
+    if ka > 20.0 && ka > kb {
+        b.kx += a.kx * give * wb
+        b.kz += a.kz * give * wb
+        a.kx = a.kx * damp
+        a.kz = a.kz * damp
+    } else if kb > 20.0 {
+        a.kx += b.kx * give * wa
+        a.kz += b.kz * give * wa
+        b.kx = b.kx * damp
+        b.kz = b.kz * damp
+    }
+    // stark eingequetscht: der Leichtere klettert über den anderen hinweg
+    if d < rr * 0.42 && g.t > a.hop_cd && g.t > b.hop_cd {
+        if a.mass <= b.mass { g.climb(mut a) } else { g.climb(mut b) }
+    }
+    g.foes[i] = a
+    g.foes[j] = b
+}
+
+priv fn Game.climb(mut g: Game, mut c: Body) {
+    if c.mode != 0 || c.spawn_t > 0.0 { return }
+    let dx = g.p.x - c.x
+    let dz = g.p.z - c.z
+    let d = hypot(dx, dz).max(0.001)
+    c.ay = 0.001
+    c.avy = 5.5 + g.rng.unit() * 1.5
+    c.kx = dx / d * 2.6
+    c.kz = dz / d * 2.6
+    c.hop_cd = g.t + 2.5 + g.rng.unit() * 2.0
+}
+
+/// Belohnung und Folgen eines besiegten Gegners (`killEnemy`).
+pub fn Game.slay(mut g: Game, v: Values, i: u64) {
+    let e = g.foes[i]
+    g.foes[i].alive = false
+    if e.boss {
+        g.slay_boss(v, i)
+        return
+    }
+    g.kills += 1
+    g.free.push(i)
+    let d = v.foes[e.kind].base
+    if d.split_n > 0.0 { g.splits.push(Split { x: e.x, z: e.z, n: d.split_n.to_u64() + (if e.elite { 3u64 } else { 0u64 }) }) }
+    if d.fuse_time > 0.0 { g.blasts.push(Blast { x: e.x, z: e.z, r: d.fuse_r * e.scale, dmg: e.max_hp * 1.2 }) }
+    // auch im Waffentest: Der Bot läuft zu diesen Truhen und damit durchs Getümmel
+    if e.elite { g.chests.push(Chest { x: e.x, z: e.z, free: true, rarity: 2 }) }
+    if g.lab { return }
+    let m = g.t / 60.0
+    let gold = 1.0
+    if d.gold > 0.0 { gold += d.gold * (1.0 + m * 0.12) } else if e.elite { gold += 30.0 + m * 2.0 } else if g.rng.unit() < 0.15 { gold += (1.0 + (m / 2.0).floor()) * (if d.xp >= 4.0 { 2.0 } else { 1.0 }) }
+    g.drop(e.x, e.z, e.xp, gold)
+    let r = v.rules
+    let low = (r.food_below - g.p.hp / g.s.max_hp).max(0.0)
+    if g.t >= g.next_food && g.rng.unit() < r.food_base + r.food_hurt * low {
+        g.drops.push(Drop { x: e.x, z: e.z, item: 1, life: 60.0 })
+        g.next_food = g.t + r.food_pause + r.food_pause_per_min * m
+    } else if g.rng.unit() < 0.0035 { g.drops.push(Drop { x: e.x, z: e.z, item: 2, life: 60.0 }) }
+}
+
+priv fn Game.drop(mut g: Game, x: f64, z: f64, xp: f64, gold: f64) {
+    if g.drops.len() >= 520 {
+        let k = g.rng.below(520)
+        g.drops[k].xp += xp
+        g.drops[k].gold += gold * g.s.gold
+        return
+    }
+    g.drops.push(Drop { x, z, xp, gold: gold * g.s.gold })
+}
+
+// ---------- Bosse ----------
+
+pub fn Game.spawn_boss(mut g: Game, v: Values, kind: u64) {
+    let d = v.bosses[kind].base
+    let a = g.rand(0.0, TAU)
+    let half = v.rules.map_half - 4.0
+    let x = clamp(g.p.x + a.sin() * 24.0, - half, half)
+    let z = clamp(g.p.z + a.cos() * 24.0, - half, half)
+    let hp = d.hp * g.diff.boss_hp
+    let b = Body { kind, uid: g.uid, alive: true, boss: true, x, z, hp, max_hp: hp, r: d.r, h: d.h, speed: d.speed, mass: 999.0, dmg: d.dmg * curve(v.dmg, g.t / 60.0) * 0.7 * g.diff.boss_dmg, rot: (g.p.x - x).atan2(g.p.z - z) }
+    g.uid += 1
+    let body = g.place(b)
+    g.bosses.push(BossRun { body, kind, circle: if g.rng.unit() < 0.5 { - 1.0 } else { 1.0 } })
+}
+
+priv fn Game.slay_boss(mut g: Game, v: Values, i: u64) {
+    for k in 0..g.bosses.len() {
+        if g.bosses[k].body != i { continue }
+        let d = v.bosses[g.bosses[k].kind].base
+        let e = g.foes[i]
+        if d.r#final > 0.0 { g.won = true }
+        g.drop(e.x, e.z, d.xp, d.gold)
+        g.chests.push(Chest { x: e.x + 2.0, z: e.z, free: true, rarity: 3 })
+        remove(mut g.bosses, k)
+        // der Platz bleibt bis Rundenende belegt, damit Verweise nicht auf neue Gegner zeigen
+        return
+    }
+}
+
+priv fn Game.update_bosses(mut g: Game, v: Values) {
+    let h = g.h
+    let half = v.rules.map_half
+    for k in 0..g.bosses.len() {
+        let b = g.bosses[k]
+        let e = g.foes[b.body]
+        let d = v.bosses[b.kind].base
+        let p = g.p
+        let dx = p.x - e.x
+        let dz = p.z - e.z
+        let dist = hypot(dx, dz).max(0.001)
+        let face = dx.atan2(dz)
+        b.t += h
+        e.slow_t -= h
+        let slow = if e.slow_t > 0.0 { 1.0 - e.slow } else { 1.0 }
+        if !b.angry && e.hp < e.max_hp * 0.5 {
+            b.angry = true
+            e.speed = e.speed * 1.2
+        }
+        b.lift = if d.hover > 0.0 { 0.9 } else { 0.0 }
+        // Pause bis zum nächsten Angriff, wenn dieser hier fertig ist
+        let rest: Option<(f64, f64)> = .None
+        if b.walking {
+            e.rot += angle_diff(e.rot, face) * (h * 4.0).min(1.0)
+            if d.keep > 0.0 {
+                let mx = - dz / dist * 0.7 * b.circle
+                let mz = dx / dist * 0.7 * b.circle
+                let dir = if dist > d.keep + 3.0 { 1.0 } else if dist < d.keep - 3.0 { - 1.0 } else { 0.0 }
+                e.x += (mx + dx / dist * dir) * e.speed * slow * h
+                e.z += (mz + dz / dist * dir) * e.speed * slow * h
+                if g.rng.unit() < h * 0.15 { b.circle = - b.circle }
+            } else if dist > e.r + 0.4 {
+                e.x += dx / dist * e.speed * slow * h
+                e.z += dz / dist * e.speed * slow * h
+            }
+            b.cd -= h
+            if b.cd <= 0.0 {
+                // im Waffentest ohne Helfer: nur die ersten vier Angriffe des Endbosses
+                b.attack = v.bosses[b.kind].attacks[b.next % (if g.lab { 4 } else { v.bosses[b.kind].attacks.len() })]
+                b.next += 1
+                b.walking = false
+                b.t = 0.0
+                b.waves = 0
+                b.emit = 0.0
+                let j = dist.min(12.0)
+                e.sx = e.x
+                e.sz = e.z
+                e.tx = e.x + dx / dist * j
+                e.tz = e.z + dz / dist * j
+            }
+        } else {
+            match b.attack {
+                .Slam => {
+                    let q = b.t.min(1.0)
+                    b.lift = (q * TAU / 2.0).sin() * 4.5
+                    e.x = lerp(e.sx, e.tx, q)
+                    e.z = lerp(e.sz, e.tz, q)
+                    if q >= 1.0 {
+                        g.waves.push(Hazard { x: e.x, z: e.z, r: 0.5, dmg: e.dmg * 0.6 })
+                        if dist < e.r + 1.6 && p.y < 1.0 { g.hurt(v, e.dmg) }
+                        rest = .Some((2.0, 3.0))
+                    }
+                },
+                .Charge => {
+                    if b.t < 0.85 {
+                        e.rot += angle_diff(e.rot, face) * (h * 6.0).min(1.0)
+                    } else if b.t < 1.95 {
+                        e.x += e.rot.sin() * 17.0 * slow * h
+                        e.z += e.rot.cos() * 17.0 * slow * h
+                    } else { rest = .Some((1.8, 2.8)) }
+                },
+                .Burst => {
+                    if b.t > 0.4 + b.waves.to_f64() * 0.5 && b.waves < 3 {
+                        for n in 0..16u64 {
+                            let a = b.waves.to_f64() * 0.2 + n.to_f64() / 16.0 * TAU
+                            g.low_orb(e, a, 8.0, e.dmg * 0.45)
+                        }
+                        b.waves += 1
+                    }
+                    if b.t > 1.9 { rest = .Some((2.0, 3.0)) }
+                },
+                .Rocks => {
+                    if b.t > 0.35 && b.waves == 0 {
+                        b.waves = 1
+                        let n: u64 = if d.r#final > 0.0 { 6 } else { 4 }
+                        for q in 0..n {
+                            let a = g.rand(0.0, TAU)
+                            let r = if q == 0 { 0.0 } else { g.rand(2.0, 7.0) }
+                            g.rocks.push(Hazard { x: p.x + a.sin() * r + p.vx * 0.6, z: p.z + a.cos() * r + p.vz * 0.6, r: 2.2, dmg: e.dmg * 0.7 })
+                        }
+                    }
+                    if b.t > 1.2 { rest = .Some((1.8, 2.6)) }
+                },
+                .Summon => {
+                    if b.t > 0.5 && b.waves == 0 {
+                        b.waves = 1
+                        let helpers = v.bosses[b.kind].summon.len()
+                        let n: u64 = if d.r#final > 0.0 { 10 } else if helpers > 0 { 8 } else { 6 }
+                        for q in 0..n {
+                            let a = q.to_f64() / n.to_f64() * TAU
+                            let kind = if helpers > 0 { v.bosses[b.kind].summon[g.rng.below(helpers)] } else { g.pick_kind(v) }
+                            let _ = g.spawn(v, kind, e.x + a.sin() * (e.r + 3.0), e.z + a.cos() * (e.r + 3.0), false, 1.0)
+                        }
+                    }
+                    if b.t > 1.0 { rest = .Some((1.5, 2.5)) }
+                },
+                .Spiral => {
+                    if b.t > 0.3 && b.t < 2.3 {
+                        b.emit += h
+                        while b.emit >= 0.09 {
+                            b.emit -= 0.09
+                            for n in 0..3u64 { g.low_orb(e, b.t * 2.6 * b.circle + n.to_f64() / 3.0 * TAU, 7.5, e.dmg * 0.35) }
+                        }
+                    }
+                    if b.t > 2.6 { rest = .Some((1.6, 2.4)) }
+                },
+                .Homing => {
+                    if b.t > 0.5 && b.waves == 0 {
+                        b.waves = 1
+                        for n in 0..3u64 {
+                            let a = e.rot + (n.to_f64() - 1.0) * 0.8
+                            if g.orb(e.x + a.sin() * 1.6, e.z + a.cos() * 1.6, 1.0, a, 6.4, e.dmg * 0.55) {
+                                let o = g.orbs.len() - 1
+                                g.orbs[o].homing = 4.2
+                                g.orbs[o].r = 0.55
+                                g.orbs[o].life = 6.5
+                            }
+                        }
+                    }
+                    if b.t > 1.0 { rest = .Some((1.2, 2.0)) }
+                },
+                .Blink => {
+                    if b.t >= 0.45 && b.waves == 0 {
+                        b.waves = 1
+                        let a = g.rand(0.0, TAU)
+                        let r = g.rand(8.0, 11.0)
+                        e.x = p.x + a.sin() * r
+                        e.z = p.z + a.cos() * r
+                    }
+                    if b.t > 0.9 {
+                        b.walking = true
+                        b.cd = 0.5
+                    }
+                },
+                .Puddles => {
+                    if b.t > 0.4 && b.waves == 0 {
+                        b.waves = 1
+                        for n in 0..3u64 {
+                            let a = g.rand(0.0, TAU)
+                            let r = if n == 0 { 0.0 } else { g.rand(2.5, 5.0) }
+                            g.pools.push(Hazard { x: p.x + a.sin() * r + p.vx * 0.4, z: p.z + a.cos() * r + p.vz * 0.4, r: 2.6, dmg: e.dmg * 0.22, life: 5.9 })
+                        }
+                    }
+                    if b.t > 1.0 { rest = .Some((1.5, 2.3)) }
+                },
+            }
+        }
+        if rest is .Some(w) {
+            b.walking = true
+            b.cd = g.rand(w.0, w.1) * (if b.angry { 0.65 } else { 1.0 })
+        }
+        e.x = clamp(e.x, - half, half)
+        e.z = clamp(e.z, - half, half)
+        g.foes[b.body] = e
+        g.bosses[k] = b
+        let ex = p.x - e.x
+        let ez = p.z - e.z
+        let dd = hypot(ex, ez).max(0.01)
+        let blinking = !b.walking && b.attack == Attack.Blink
+        if !blinking && dd < e.r + 0.45 && p.y < b.lift + e.h * 0.85 && p.y + 1.7 > b.lift {
+            g.hurt(v, if !b.walking && b.attack == Attack.Charge { e.dmg * 1.2 } else { e.dmg })
+            let push = e.r + 0.45 - dd
+            g.p.x += ex / dd * push
+            g.p.z += ez / dd * push
+        }
+    }
+}
+
+priv fn Game.low_orb(mut g: Game, e: Body, a: f64, speed: f64, dmg: f64) {
+    if g.orb(e.x + a.sin() * e.r, e.z + a.cos() * e.r, 0.55, a, speed, dmg) {
+        let o = g.orbs.len() - 1
+        g.orbs[o].low = true
+    }
+}
+
+// ---------- Gefahren ----------
+
+priv fn Game.update_hazards(mut g: Game, v: Values) {
+    let h = g.h
+    let k: u64 = 0
+    while k < g.orbs.len() {
+        let s = g.orbs[k]
+        if s.homing > 0.0 {
+            s.homing -= h
+            let sp = hypot(s.vx, s.vz)
+            let cur = s.vx.atan2(s.vz)
+            let na = cur + clamp(angle_diff(cur, (g.p.x - s.x).atan2(g.p.z - s.z)), - 2.3 * h, 2.3 * h)
+            s.vx = na.sin() * sp
+            s.vz = na.cos() * sp
+        }
+        s.x += s.vx * h
+        s.z += s.vz * h
+        s.life -= h
+        let gone = s.life <= 0.0
+        let rr = s.r + 0.45
+        let dx = s.x - g.p.x
+        let dz = s.z - g.p.z
+        if dx * dx + dz * dz < rr * rr && g.p.y < s.y + s.r && g.p.y + 1.7 > s.y - s.r {
+            g.hurt(v, s.dmg)
+            gone = true
+            if s.slow > 0.0 && g.p.dash_t <= 0.0 {
+                g.p.slow_t = g.p.slow_t.max(s.slow_t)
+                g.p.slow = s.slow
+            }
+        }
+        g.orbs[k] = s
+        if gone { remove(mut g.orbs, k) } else { k += 1 }
+    }
+    // Feuer und Gift: Schaden alle halbe Sekunde
+    g.fires = g.puddles(v, std.mem.take(mut g.fires), 0.0)
+    g.pools = g.puddles(v, std.mem.take(mut g.pools), 0.9)
+    if !g.blasts.is_empty() {
+        let bl = std.mem.take(mut g.blasts)
+        for b in bl { g.explode(v, b.x, b.z, b.r, b.dmg, NO_ARM, 6.0) }
+    }
+    k = 0
+    while k < g.waves.len() {
+        let w = g.waves[k]
+        w.r += 12.0 * h
+        if !w.hit && (hypot(g.p.x - w.x, g.p.z - w.z) - w.r).abs() < 0.9 && g.p.y < 0.9 {
+            w.hit = true
+            g.hurt(v, w.dmg)
+        }
+        g.waves[k] = w
+        if w.r >= 26.0 { remove(mut g.waves, k) } else { k += 1 }
+    }
+    k = 0
+    while k < g.rocks.len() {
+        g.rocks[k].t += h
+        let r = g.rocks[k]
+        if r.t >= 1.1 {
+            if hypot(g.p.x - r.x, g.p.z - r.z) < r.r + 0.4 && g.p.y < 2.0 { g.hurt(v, r.dmg) }
+            remove(mut g.rocks, k)
+        } else { k += 1 }
+    }
+}
+
+priv fn Game.puddles(mut g: Game, v: Values, move list: Vec<Hazard>, warn: f64) -> Vec<Hazard> {
+    let k: u64 = 0
+    while k < list.len() {
+        let f = list[k]
+        f.t += g.h
+        if f.t >= warn {
+            f.tick -= g.h
+            if f.tick <= 0.0 && g.p.y < 0.5 && hypot(g.p.x - f.x, g.p.z - f.z) < f.r {
+                f.tick = 0.5
+                g.hurt(v, f.dmg)
+            }
+        }
+        list[k] = f
+        if f.t >= f.life { remove(mut list, k) } else { k += 1 }
+    }
+    move list
+}
+
+// ---------- Beute, Truhen, Schreine ----------
+
+priv fn Game.update_drops(mut g: Game, v: Values) {
+    let r2 = g.s.pickup * g.s.pickup
+    let magnet = false
+    let k: u64 = 0
+    while k < g.drops.len() {
+        let o = g.drops[k]
+        let dx = g.p.x - o.x
+        let dz = g.p.z - o.z
+        let d2 = dx * dx + dz * dz
+        if d2 < r2 { o.pull = true }
+        o.life -= g.h
+        let got = false
+        if o.pull {
+            o.speed = (o.speed + g.h * 42.0).min(40.0)
+            let d = d2.sqrt().max(0.01)
+            let mv = d.min(o.speed * g.h)
+            o.x += dx / d * mv
+            o.z += dz / d * mv
+            got = d < 0.8
+        }
+        g.drops[k] = o
+        if got {
+            g.gold += o.gold
+            g.gain(v, o.xp)
+            if o.item == 1 { g.p.hp = (g.p.hp + g.s.max_hp * 0.3).min(g.s.max_hp) }
+            if o.item == 2 { magnet = true }
+        }
+        if got || o.life <= 0.0 { remove(mut g.drops, k) } else { k += 1 }
+    }
+    if magnet {
+        for o in mut g.drops {
+            if o.item == 0 { o.pull = true }
+        }
+    }
+}
+
+priv fn Game.gain(mut g: Game, v: Values, xp: f64) {
+    g.xp += xp * g.s.xp_gain
+    while g.xp >= v.xp[std.num.min(g.level, v.xp.len() - 1)] {
+        g.xp -= v.xp[std.num.min(g.level, v.xp.len() - 1)]
+        g.level += 1
+        g.pending += 1
+    }
+}
+
+/// Truhe oder Schrein erreicht? Gibt Quelle und Mindest-Seltenheit der Kartenwahl zurück.
+priv fn Game.update_world(mut g: Game, v: Values) -> Option<(Source, u64)> {
+    let price = g.price(v)
+    for k in 0..g.chests.len() {
+        let c = g.chests[k]
+        if hypot(g.p.x - c.x, g.p.z - c.z) >= 1.9 || g.p.y >= 1.5 { continue }
+        if !c.free && g.gold < price { continue }
+        if !c.free {
+            g.gold -= price
+            g.chests_bought += 1.0
+        }
+        remove(mut g.chests, k)
+        if !c.free { g.place_chest(v, 35.0) }
+        return .Some((.Chest, c.rarity))
+    }
+    for k in 0..g.shrines.len() {
+        let s = g.shrines[k]
+        if s.used { continue }
+        s.charge = if hypot(g.p.x - s.x, g.p.z - s.z) < 3.4 { s.charge + g.h / 3.0 } else { (s.charge - g.h / 2.0).max(0.0) }
+        s.used = s.charge >= 1.0
+        g.shrines[k] = s
+        if s.used { return .Some((.Shrine, 1)) }
+    }
+    .None
+}
+
+fn Game.place_chest(mut g: Game, v: Values, away: f64) {
+    let half = v.rules.map_half - 6.0
+    for n in 0..60u64 {
+        let x = g.rand(- half, half)
+        let z = g.rand(- half, half)
+        if hypot(x - g.p.x, z - g.p.z) <= away { continue }
+        if g.chests.any({ c => hypot(c.x - x, c.z - z) < 14.0 }) { continue }
+        g.chests.push(Chest { x, z, free: false, rarity: 1 })
+        return
+    }
+}
+
+// ---------- Nachschub ----------
+
+fn Game.pick_kind(mut g: Game, v: Values) -> u64 {
+    let row = std.num.min((g.t / 10.0).to_u64(), v.mix.len() - 1)
+    let sum = 0.0
+    for w in v.mix[row] { sum += w }
+    let r = g.rng.unit() * sum
+    for i in 0..v.mix[row].len() {
+        r -= v.mix[row][i]
+        if r <= 0.0 && v.mix[row][i] > 0.0 { return i }
+    }
+    0
+}
+
+priv fn Game.spot(mut g: Game, v: Values, lo: f64, hi: f64) -> (f64, f64) {
+    let half = v.rules.map_half
+    for n in 0..8u64 {
+        let a = g.rand(0.0, TAU)
+        let d = g.rand(lo, hi)
+        let x = clamp(g.p.x + a.sin() * d, - half, half)
+        let z = clamp(g.p.z + a.cos() * d, - half, half)
+        if hypot(x - g.p.x, z - g.p.z) > lo * 0.75 { return (x, z) }
+    }
+    (clamp(g.p.x + lo, - half, half), g.p.z)
+}
+
+priv fn Game.update_spawner(mut g: Game, v: Values) {
+    let r = v.rules
+    let t = g.t
+    let m = t / 60.0
+    let m15 = m.min(15.0)
+    g.alive = 0
+    g.elites = 0
+    for e in g.foes {
+        if !e.alive || e.boss { continue }
+        g.alive += 1
+        if e.elite { g.elites += 1 }
+    }
+    let max = r.max_enemies.to_u64()
+    let rate = curve(v.spawn, m15)
+    if t > r.round_seconds { rate = rate * (1.35 + (t - r.round_seconds) / 90.0) }
+    if !g.bosses.is_empty() && !g.final_out { rate = rate * 0.45 }
+    let full = g.alive.to_f64() / (curve(v.crowd, m15) * g.diff.crowd)
+    rate = rate * (if full < 1.0 { lerp(r.refill0, 1.0, full) } else { r.refill1.max(2.0 - full) })
+    g.spawn_acc += rate * g.diff.rate * g.h
+    g.shot_tok = (g.shot_tok + (r.shot0 + r.shot1 * m) * g.h).min(4.0 + m * 0.4)
+    let gap = lerp(r.elite_gap0, r.elite_gap1, (m / 15.0).min(1.0)) / g.diff.elite
+    let cap = 3 + (m / 3.0).to_u64()
+    while g.spawn_acc >= 1.0 {
+        g.spawn_acc -= 1.0
+        if g.alive >= max {
+            g.spawn_acc = g.spawn_acc.min(3.0)
+            break
+        }
+        let at = g.spot(v, 26.0, 36.0)
+        let kind = g.pick_kind(v)
+        let d = v.foes[kind].base
+        if d.swarm0 > 0.0 {
+            let n = g.rand(d.swarm0, d.swarm1 + 0.49).round().to_u64()
+            for q in 0..n {
+                let x = at.0 + g.rand(- 1.6, 1.6)
+                let z = at.1 + g.rand(- 1.6, 1.6)
+                let _ = g.spawn(v, kind, x, z, false, 1.0)
+                g.alive += 1
+            }
+            continue
+        }
+        let elite = d.no_elite == 0.0 && g.elites < cap && t >= g.next_elite
+        if elite {
+            g.next_elite = t + gap * g.rand(0.7, 1.3)
+            g.elites += 1
+        }
+        let _ = g.spawn(v, kind, at.0, at.1, elite, 1.0)
+        g.alive += 1
+    }
+    g.relocate_t -= g.h
+    if g.relocate_t <= 0.0 {
+        g.relocate_t = 0.5
+        for i in 0..g.foes.len() {
+            let e = g.foes[i]
+            if !e.alive || e.elite || e.boss || hypot(e.x - g.p.x, e.z - g.p.z) <= 48.0 { continue }
+            let at = g.spot(v, 26.0, 34.0)
+            g.foes[i].x = at.0
+            g.foes[i].z = at.1
+            g.foes[i].kx = 0.0
+            g.foes[i].kz = 0.0
+        }
+    }
+    if t >= g.next_horde && t < r.round_seconds {
+        g.next_horde += r.horde_every
+        let kind = g.pick_kind(v)
+        for n in 0..6u64 {
+            if v.foes[kind].base.no_horde > 0.0 { kind = g.pick_kind(v) }
+        }
+        if v.foes[kind].base.no_horde > 0.0 { kind = 1 }
+        let want = std.num.min(22 + (m * 3.6).to_u64(), 70)
+        let room = if max + 30 > g.alive + 20 { max + 30 - g.alive } else { 20 }
+        let n = std.num.min(want, room)
+        for q in 0..n {
+            let a = q.to_f64() / n.to_f64() * TAU
+            let x = clamp(g.p.x + a.sin() * 21.0, - r.map_half, r.map_half)
+            let z = clamp(g.p.z + a.cos() * 21.0, - r.map_half, r.map_half)
+            let _ = g.spawn(v, kind, x, z, false, 1.0)
+        }
+    }
+    if g.lab { return }
+    for i in 0..v.bosses.len() {
+        // Zwischenbosse haben einen Termin, der Endboss kommt am Rundenende
+        let due = if v.bosses[i].base.r#final > 0.0 { r.round_seconds } else { v.bosses[i].at }
+        if i == g.mini && due > 0.0 && t >= due {
+            g.mini += 1
+            if v.bosses[i].base.r#final > 0.0 { g.final_out = true }
+            g.spawn_boss(v, i)
+            break
+        }
+    }
+}
+
+// ---------- Ablauf ----------
+
+/// Leere Runde mit Helden, Truhen und Schreinen, aber noch ohne Waffe.
+pub fn Game.new(v: Values, hero: u64, diff: Difficulty, seed: u64, h: f64) -> Game {
+    let g = Game { rng: std.rand.seeded(seed), h, hero, diff, tomes: Vec.filled(v.tomes.len(), 0), head: Vec.filled(GRID * GRID, 0) }
+    g.s.max_hp = 0.0
+    g.p.hp = 0.0
+    g.recalc(v)
+    let half = v.rules.map_half - 6.0
+    let tries: u64 = 0
+    while g.shrines.len() < v.rules.shrines.to_u64() && tries < 600 {
+        tries += 1
+        let x = g.rand(- half, half)
+        let z = g.rand(- half, half)
+        if hypot(x, z) > 16.0 && !(g.shrines.any({ s => hypot(s.x - x, s.z - z) <= 30.0 })) { g.shrines.push(Shrine { x, z }) }
+    }
+    for n in 0..v.rules.chests.to_u64() { g.place_chest(v, 16.0) }
+    g
+}
+
+/// Ein Zeitschritt. Die Kartenwahl erledigt der Aufrufer, wenn etwas zurückkommt.
+pub fn Game.step(mut g: Game, v: Values) -> Option<(Source, u64)> {
+    g.t += g.h
+    g.steer(v)
+    g.move_hero(v)
+    g.update_foes(v)
+    g.update_bosses(v)
+    g.update_arms(v)
+    g.update_hazards(v)
+    g.update_drops(v)
+    let found = g.update_world(v)
+    g.update_spawner(v)
+    found
+}

@@ -1,0 +1,183 @@
+namespace balancing
+
+// Messreihen parallel rechnen und als Tabelle ausgeben.
+
+fn left(s: str, width: u64) -> str {
+    let out = ""
+    std.text.push_pad_end(mut out, s, width, std.text.Char(' '))
+    out
+}
+
+fn right(s: str, width: u64) -> str {
+    let out = ""
+    std.text.push_pad_start(mut out, s, width, std.text.Char(' '))
+    out
+}
+
+fn fixed(x: f64, digits: u64) -> str { std.text.fmt_f64_fixed(x, digits).replace(".", ",") }
+fn percent(x: f64) -> str { "${fixed(x * 100.0, 0)} %" }
+
+/// Mittlerer Wert der sortierten Liste.
+pub fn median(xs: Vec<f64>) -> f64 {
+    let s = xs.clone()
+    s.sort_by({ a, b => if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal } })
+    let n = s.len()
+    if n == 0 { 0.0 } else if n % 2 == 1 { s[n / 2] } else { (s[n / 2 - 1] + s[n / 2]) / 2.0 }
+}
+
+/// Alle Waffen in allen Lagen: `[waffe * 5 + lage]`.
+pub fn measure(v: Values, diff: Difficulty, ids: Vec<u64>, n: u64, seed: u64) -> Vec<Score> needs { std.tasks.Tasks } {
+    let jobs: Vec<(u64, u64, u64)> = []
+    for w in ids {
+        for s in 0..SCENES.len() {
+            for k in 0..n { jobs.push((w, s, seed + k)) }
+        }
+    }
+    let raw = std.tasks.par_map_dynamic(jobs, 1, { j => lab(v, j.0, diff, SCENES[j.1], j.2) })
+    let out: Vec<Score> = Vec.filled(v.weapons.len() * SCENES.len(), Score {})
+    for i in 0..jobs.len() {
+        let at = jobs[i].0 * SCENES.len() + jobs[i].1
+        out[at].dps += raw[i].dps / n.to_f64()
+        out[at].kills += raw[i].kills / n.to_f64()
+        out[at].hits += raw[i].hits / n.to_f64()
+    }
+    out
+}
+
+/// Hinweis bei Waffen, die in Blickrichtung fliegen: Der Bot läuft von den Gegnern weg und trifft damit kaum.
+const BLIND: str = "nicht wertbar: fliegt in Blickrichtung, der Bot zielt nicht"
+
+fn verdict(x: f64) -> str {
+    if x >= 2.0 { "viel zu stark" } else if x >= 1.4 { "stark" } else if x <= 0.5 { "viel zu schwach" } else if x <= 0.7 { "schwach" } else { "" }
+}
+
+pub fn weapons_report(v: Values, diff: Difficulty, heroes: Vec<u64>, n: u64, seed: u64) -> str needs { std.tasks.Tasks } {
+    let ids: Vec<u64> = []
+    for w in 0..v.weapons.len() { ids.push(w) }
+    let m = measure(v, diff, ids, n, seed)
+    let mid: Vec<f64> = []
+    for s in 0..SCENES.len() {
+        let xs: Vec<f64> = []
+        for w in ids { xs.push(m[w * SCENES.len() + s].dps) }
+        mid.push(median(xs))
+    }
+    let out = "Waffentest: Schaden je Sekunde, jede Waffe allein, $n Durchläufe je Lage\n${v.source}\n"
+    out.push("früh = Stufe 1, Minute 2 · mitte = Stufe 6, Minute 6 · spät = Stufe 12, Minute 12 · Meister ebenso · Boss = Endboss allein\n")
+    out.push("Schnitt: 1,0 ist die mittlere aller 25 Waffen, über alle fünf Lagen gemittelt. Treffer: so oft je Minute wird der Held erwischt.\n")
+    for h in heroes {
+        out.push("\n${left(v.heroes[h].name, 18)}    früh   mitte    spät  Meister    Boss | Schnitt  Treffer\n")
+        for w in ids {
+            if v.weapons[w].hero != h { continue }
+            out.push("  ${left(v.weapons[w].name, 16)}")
+            let log = 0.0
+            let hits = 0.0
+            for s in 0..SCENES.len() {
+                let x = m[w * SCENES.len() + s]
+                out.push(right(fixed(x.dps, 0), if s == 3 { 9 } else { 8 }))
+                log += (x.dps.max(0.01) / mid[s]).ln() / SCENES.len().to_f64()
+                hits += x.hits / SCENES.len().to_f64()
+            }
+            let x = log.exp()
+            out.push(" | ${right(fixed(x, 2), 7)}  ${right(fixed(hits, 0), 7)}  ${if v.weapons[w].base.facing > 0.0 { BLIND } else { verdict(x) }}\n")
+        }
+    }
+    out
+}
+
+/// Stellt die Messung aus dem echten Spiel neben die der Simulation.
+pub fn compare_report(v: Values, diff: Difficulty, text: str, n: u64, seed: u64) -> str needs { std.tasks.Tasks } fails { BadValue } {
+    let ids: Vec<u64> = []
+    for w in 0..v.weapons.len() { ids.push(w) }
+    let m = measure(v, diff, ids, n, seed)
+    let out = "Simulation gegen echtes Spiel, Schaden je Sekunde (Simulation / Spiel = Verhältnis)\n\n"
+    let sims: Vec<Vec<f64>> = [[], [], [], [], []]
+    let reals: Vec<Vec<f64>> = [[], [], [], [], []]
+    let ratios: Vec<f64> = []
+    for w in ids {
+        out.push(left(v.weapons[w].name, 17))
+        for s in 0..SCENES.len() {
+            let key = "${v.weapons[w].id} ${SCENES[s].id} "
+            let real = - 1.0
+            for l in text.lines() {
+                if l.starts_with(key) { real = number(std.text.split(l, " ")[2])? }
+            }
+            if real <= 0.0 { fail BadValue { what: "Messung fehlt: $key" } }
+            let sim = m[w * SCENES.len() + s].dps
+            sims[s].push(sim)
+            reals[s].push(real)
+            let q = sim / real
+            ratios.push(if q > 1.0 { q } else { 1.0 / q.max(0.001) })
+            out.push("${right(fixed(sim, 0), 6)}/${left(fixed(real, 0), 5)}=${left(fixed(q, 2), 5)}")
+        }
+        out.push("\n")
+    }
+    out.push("\nGleiche Rangfolge (1,0 = genau gleich):")
+    for s in 0..SCENES.len() { out.push("  ${SCENES[s].id} ${fixed(rank_match(sims[s], reals[s]), 2)}") }
+    out.push("\nTypische Abweichung: Faktor ${fixed(median(ratios), 2)}\n")
+    out
+}
+
+/// Rangkorrelation nach Spearman: 1 = gleiche Reihenfolge, 0 = kein Zusammenhang.
+pub fn rank_match(a: Vec<f64>, b: Vec<f64>) -> f64 {
+    let n = a.len().to_f64()
+    let sum: f64 = 0.0
+    for i in 0..a.len() {
+        let d: f64 = 0.0
+        for j in 0..a.len() {
+            if a[j] < a[i] { d += 1.0 }
+            if b[j] < b[i] { d -= 1.0 }
+        }
+        sum += d * d
+    }
+    1.0 - 6.0 * sum / (n * (n * n - 1.0))
+}
+
+pub fn rounds_report(v: Values, heroes: Vec<u64>, diff: Difficulty, level: str, n: u64, seed: u64, smart: bool) -> str needs { std.tasks.Tasks } {
+    let plans: Vec<Plan> = []
+    for hero in heroes {
+        for k in 0..n { plans.push(Plan { hero, diff, ban: k % 5, smart, seed: seed + k }) }
+    }
+    let res = std.tasks.par_map_dynamic(plans, 1, { p => play(v, p) })
+    let how = if smart { "überlegt" } else { "zufällig" }
+    let out = "Ganze Runden: $n je Held, Stufe $level, Karten $how gewählt, ohne Werkstatt\n${v.source}\n"
+    out.push("In jeder Runde fehlt eine der fünf Waffen des Helden. Wird es ohne sie leichter, ist sie schwach.\n")
+    out.push("Anteil: Schaden der Waffe an der Runde, wenn sie dabei war (vier gleich gute Waffen hätten je 25 %).\n")
+    for h in 0..heroes.len() {
+        let hero = heroes[h]
+        let mine = hero_weapons(v, hero)
+        let ts: Vec<f64> = []
+        let wins: f64 = 0.0
+        let boss: f64 = 0.0
+        let masters: f64 = 0.0
+        for k in 0..n {
+            let o = res[h * n + k]
+            ts.push(o.t / 60.0)
+            if o.won { wins += 1.0 }
+            if o.boss_left < 1.0 || o.won { boss += 1.0 }
+            masters += o.masters.to_f64() / n.to_f64()
+        }
+        out.push("\n${v.heroes[hero].name}: ${percent(wins / n.to_f64())} Siege, ${percent(boss / n.to_f64())} erreichen den Endboss, mittlere Runde ${fixed(median(ts), 1)} Minuten, ${fixed(masters, 1)} Meisterwaffen\n")
+        out.push("  ${left("Waffe", 18)} Anteil   Siege ohne sie   Minuten ohne sie\n")
+        for w in 0..mine.len() {
+            let share = 0.0
+            let with: f64 = 0.0
+            let gone: f64 = 0.0
+            let won: f64 = 0.0
+            let t: Vec<f64> = []
+            for k in 0..n {
+                let o = res[h * n + k]
+                if o.ban == w {
+                    gone += 1.0
+                    if o.won { won += 1.0 }
+                    t.push(o.t / 60.0)
+                } else if o.levels[w] > 0 {
+                    let sum = o.dmg[0] + o.dmg[1] + o.dmg[2] + o.dmg[3] + o.dmg[4]
+                    with += 1.0
+                    share += o.dmg[w] / sum.max(1.0)
+                }
+            }
+            out.push("  ${left(v.weapons[mine[w]].name, 18)}${right(percent(share / with.max(1.0)), 7)}${right(percent(won / gone.max(1.0)), 17)}${right(fixed(median(t), 1), 19)}${if v.weapons[mine[w]].base.facing > 0.0 { "  $BLIND" } else { "" }}\n")
+        }
+    }
+    out
+}

@@ -1,0 +1,124 @@
+namespace balancing
+
+// Die zwei Messungen: eine Waffe allein unter festen Bedingungen und ganze Runden.
+
+/// Eine Prüfsituation für den Waffentest.
+pub struct Scene {
+    pub id: str
+    pub level: u64
+    pub minute: f64
+    /// Faktor auf die Gegner-Lebenspunkte: im Test arbeitet nur eine statt vier Waffen.
+    pub hp: f64
+    pub master: bool = false
+    pub boss: bool = false
+}
+
+pub const SCENES: [Scene; 5] = [
+    Scene { id: "frueh", level: 1, minute: 2.0, hp: 1.0 },
+    Scene { id: "mitte", level: 6, minute: 6.0, hp: 0.3333333333333333 },
+    Scene { id: "spaet", level: 12, minute: 12.0, hp: 0.25 },
+    Scene { id: "meister", level: 12, minute: 12.0, hp: 0.25, master: true },
+    Scene { id: "boss", level: 12, minute: 15.0, hp: 1.0, boss: true },
+]
+
+const SECONDS: f64 = 60.0
+
+@derive(Copy)
+pub struct Score {
+    pub dps: f64 = 0.0
+    pub kills: f64 = 0.0
+    pub hits: f64 = 0.0
+}
+
+/// Waffentest: Der unsterbliche Held trägt nur diese Waffe; gemessen wird eine Minute nach dem Aufwärmen.
+pub fn lab(v: Values, weapon: u64, diff: Difficulty, scene: Scene, seed: u64) -> Score {
+    let d = diff
+    d.hp = scene.hp
+    if scene.boss {
+        d.rate = 0.0
+        d.boss_hp = 1000000.0
+    }
+    let g = Game.new(v, v.weapons[weapon].hero, d, seed, 1.0 / 60.0)
+    g.lab = true
+    g.add_arm(v, weapon)
+    while g.arms[0].level < scene.level {
+        let c = g.build_card(v, Card { kind: .WeaponUp, id: 0, weight: 1.0 }, 0)
+        g.apply(v, c)
+    }
+    g.arms[0].master = scene.master
+    g.refresh(v)
+    g.t = scene.minute * 60.0
+    g.next_horde = g.t + 30.0
+    g.next_elite = g.t
+    if scene.boss {
+        g.next_horde = 1000000000.0
+        g.spawn_boss(v, v.bosses.len() - 1)
+    }
+    let warm = g.t + (if scene.boss { 5.0 } else { 25.0 })
+    while g.t < warm { let _ = g.step(v) }
+    let dmg = g.arms[0].dmg
+    let kills = g.kills
+    let hits = g.hits
+    while g.t < warm + SECONDS { let _ = g.step(v) }
+    Score { dps: (g.arms[0].dmg - dmg) / SECONDS, kills: (g.kills - kills).to_f64(), hits: (g.hits - hits).to_f64() }
+}
+
+/// Was eine ganze Runde spielt.
+@derive(Copy)
+pub struct Plan {
+    pub hero: u64
+    pub diff: Difficulty
+    pub ban: u64
+    pub smart: bool
+    pub seed: u64
+}
+
+/// Ergebnis einer Runde; `dmg` und `levels` je Waffe des Helden (0 bis 4).
+@derive(Copy)
+pub struct Outcome {
+    pub ban: u64 = 0
+    pub won: bool = false
+    pub t: f64 = 0.0
+    pub kills: f64 = 0.0
+    pub level: f64 = 0.0
+    pub boss_left: f64 = 1.0
+    pub dmg: [f64; 5] = [0.0; 5]
+    pub levels: [u64; 5] = [0; 5]
+    pub masters: u64 = 0
+}
+
+/// Nummern der Waffen eines Helden, in der Reihenfolge des Spiels.
+pub fn hero_weapons(v: Values, hero: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..v.weapons.len() { if v.weapons[i].hero == hero { out.push(i) } }
+    out
+}
+
+/// Spielt eine Runde bis zum Sieg, zum Tod oder längstens bis Minute 20.
+pub fn play(v: Values, plan: Plan) -> Outcome {
+    let g = Game.new(v, plan.hero, plan.diff, plan.seed, 1.0 / 30.0)
+    let mine = hero_weapons(v, plan.hero)
+    let ban = mine[plan.ban]
+    g.add_arm(v, if plan.ban == 0 { mine[1] } else { mine[0] })
+    while !g.won && !g.lost && g.t < 1200.0 {
+        if g.step(v) is .Some(f) { g.choose(v, f.0, f.1, .Some(ban), plan.smart) }
+        while g.pending > 0 {
+            g.pending -= 1
+            g.choose(v, .Level, 0, .Some(ban), plan.smart)
+        }
+    }
+    let o = Outcome { ban: plan.ban, won: g.won, t: g.t, kills: g.kills.to_f64(), level: g.level.to_f64() }
+    for a in g.arms {
+        for k in 0..mine.len() {
+            if mine[k] == a.weapon {
+                o.dmg[k] = a.dmg
+                o.levels[k] = a.level
+            }
+        }
+        if a.master { o.masters += 1 }
+    }
+    if g.final_out {
+        for b in g.bosses { if v.bosses[b.kind].base.r#final > 0.0 { o.boss_left = g.foes[b.body].hp / g.foes[b.body].max_hp } }
+    }
+    o
+}

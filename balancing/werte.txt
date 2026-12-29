@@ -1,0 +1,193 @@
+# Aus spiel/web/js/data.js, Stand fc2ec70 erzeugt (werkzeug/werte-holen.mjs) – nicht von Hand ändern.
+regel ROUND_SECONDS=900 MAP_HALF=104 WATER_LEVEL=-3.3 WORLD_HALF=140 MAX_ENEMIES=340 BASE_REGEN=0.25 MAX_WEAPONS=4 WEAPON_MAX_LEVEL=12 REROLLS=3 HORDE_EVERY=90 CHESTS=16 SHRINES=8 CHEST_BASE_PRICE=15 CHEST_PRICE_STEP=8 CHEST_PRICE_CURVE=0.12 ELITE_FROM=120 LOOT_FIRST=105 HIT_PAUSE=0.8 FOOD.base=0.012 FOOD.hurt=0.15 FOOD.below=0.65 FOOD.pause=14 FOOD.pausePerMin=1.6 eliteGap0=42 eliteGap1=22 refill0=1.5 refill1=0.35 shot0=0.5 shot1=0.2 tomeMax=8
+termin slimeKing t=300
+termin golemLord t=600
+termin witch t=750
+seltenheit common mult=1 weight=62
+seltenheit uncommon mult=1.3 weight=24
+seltenheit rare mult=1.6 weight=10
+seltenheit epic mult=2 weight=3.4
+seltenheit legendary mult=2.6 weight=0.9
+ausbau damage base=0.2
+ausbau cooldown base=0.09
+ausbau area base=0.12
+ausbau speed base=0.14
+ausbau duration base=0.15
+ausbau knockback base=0.25
+ausbau amount int=1 minRarity=2
+ausbau pierce int=1 minRarity=1
+ausbau bounces int=1 minRarity=1
+held knight Bruno maxHp=135 speed=6.6 armor=0.08
+held archer Lyra maxHp=100 speed=7.2 crit=0.15 projSpeed=0.15
+held mage Zappo maxHp=90 speed=6.9 xpGain=0.2 area=0.1
+held ninja Kenji maxHp=90 speed=7.9 jumps=1 evasion=0.08
+held dwarf Grumbel maxHp=120 speed=6.3 area=0.15 regen=0.6
+waffe sword Schwert swing knight damage,damage,cooldown,area,amount,knockback might knall damage=18 cooldown=1 area=4 arc=2.5 knockback=9 amount=1 maxAmount=4
+waffe holyCircle Heiliger_Kreis aura knight damage,damage,cooldown,area regen glut damage=6 cooldown=0.5 area=3.2 slow=0.35
+waffe shieldThrow Schildwurf boomerang knight damage,damage,cooldown,amount,area,speed armor frost damage=20 cooldown=2 area=1.1 range=12 speed=17 amount=1 knockback=5 maxAmount=4
+waffe lance Lanzenstoß thrust knight damage,damage,cooldown,area,amount,knockback crit funken damage=26 cooldown=1.5 area=1 range=8 amount=1 knockback=7 maxAmount=4
+waffe hammers Himmelshämmer spiral knight damage,damage,cooldown,amount,area,duration size funken damage=16 cooldown=3.2 area=1 amount=3 duration=1 speed=4.2 range=11 knockback=5 maxAmount=7
+waffe longbow Langbogen projectile archer damage,damage,cooldown,amount,pierce,speed haste funken damage=14 cooldown=0.85 speed=32 pierce=2 amount=1 range=28 spread=0.1 knockback=2 maxAmount=6
+waffe arrowRain Pfeilregen rain archer damage,damage,cooldown,area,amount,duration size knall damage=10 cooldown=3 area=3.8 duration=1 amount=1 range=20 maxAmount=4
+waffe knives Wurfmesser projectile archer damage,damage,cooldown,amount,pierce,speed swift frost damage=8 cooldown=0.5 speed=28 pierce=1 amount=2 range=17 spread=0.2 knockback=1.5 maxAmount=7 facing=1
+waffe falcon Falke pet archer damage,damage,cooldown,amount,speed,area luck glut damage=17 cooldown=0.8 amount=1 speed=21 range=22 area=1 knockback=3 maxAmount=4
+waffe vines Dornenranken root archer damage,damage,cooldown,area,amount,duration regen frost damage=8 cooldown=4.2 area=3.4 duration=1 amount=1 range=17 maxAmount=4
+waffe lightning Blitzstab chain mage damage,damage,cooldown,bounces,amount haste funken damage=14 cooldown=1.25 bounces=3 range=15 amount=1 maxAmount=4
+waffe fireball Feuerball projectile mage damage,damage,cooldown,amount,area,speed might glut damage=18 cooldown=1.6 speed=16 pierce=0 explode=2.7 amount=1 range=24 knockback=4 maxAmount=5
+waffe meteor Meteor strike mage damage,damage,cooldown,amount,area size knall damage=42 cooldown=3.6 area=3.3 amount=1 range=22 knockback=8 maxAmount=5
+waffe vortex Schwarzes_Loch vortex mage damage,damage,cooldown,area,duration,amount magnet frost damage=9 cooldown=5.5 area=4.2 duration=1 amount=1 range=16 maxAmount=3
+waffe arcaneBeam Arkanstrahl beam mage damage,damage,cooldown,duration,amount,area wisdom glut damage=24 cooldown=3.6 area=1 range=11 duration=1 amount=1 maxAmount=3
+waffe shuriken Shuriken orbit ninja damage,damage,amount,area,speed swift funken damage=12 cooldown=0.4 area=3 speed=3.4 amount=2 knockback=2 maxAmount=7
+waffe kunai Kunai projectile ninja damage,damage,cooldown,amount,pierce,speed crit frost damage=9 cooldown=0.38 speed=36 pierce=0 amount=1 range=20 spread=0.08 knockback=1 maxAmount=6
+waffe dragonBlade Drachenklinge boomerang ninja damage,damage,cooldown,amount,area,speed might glut damage=15 cooldown=1.8 area=1.3 range=13 speed=20 amount=2 knockback=3 maxAmount=6
+waffe smokeBomb Rauchbombe smoke ninja damage,damage,cooldown,area,duration,amount evasion frost damage=7 cooldown=6 area=3.8 duration=1 amount=1 maxAmount=3
+waffe kusarigama Kettensichel whirl ninja damage,damage,cooldown,area,amount,knockback haste knall damage=21 cooldown=2.2 area=5.2 amount=1 knockback=7 maxAmount=3
+waffe bombs Bomben lob dwarf damage,damage,cooldown,amount,area might knall damage=24 cooldown=1.55 area=3.1 amount=1 range=14 knockback=7 maxAmount=5
+waffe quake Erdbeben nova dwarf damage,damage,cooldown,area,knockback vitality glut damage=17 cooldown=2.8 area=6.5 knockback=14
+waffe mines Minen mine dwarf damage,damage,cooldown,amount,area,duration greed knall damage=38 cooldown=2.2 area=3.5 amount=1 duration=14 knockback=9 maxAmount=5
+waffe turret Kanonenturm turret dwarf damage,damage,cooldown,duration,amount,area armor funken damage=13 cooldown=9 duration=1 amount=1 range=18 speed=22 area=1 knockback=3 maxAmount=3
+waffe pickaxe Spitzhacken toss dwarf damage,damage,cooldown,amount,pierce,area luck frost damage=22 cooldown=1.4 amount=1 area=1 pierce=3 range=11 knockback=5 maxAmount=6
+meister damage=1.5 cooldown=0.85 area=1.15 amount=1
+effekt glut burn=0.3 time=2 tick=1
+effekt frost slow=0.45 bossSlow=0.2 time=1.5
+effekt funken chance=0.3 range=6 n=2 dmg=0.5
+effekt knall r=2.2 dmg=0.6
+buch might damage base=0.08
+buch haste attackSpeed base=0.06
+buch size area base=0.1
+buch amount amount int=1 minRarity=3 max=2
+buch swift speed base=0.06
+buch vitality maxHp base=18
+buch regen regen base=0.5
+buch armor armor base=0.045
+buch evasion evasion base=0.04
+buch crit crit base=0.05 max=6
+buch luck luck base=0.07 max=5
+buch wisdom xpGain base=0.1 max=5
+buch magnet pickup base=0.22 max=5
+buch greed gold base=0.15 max=5
+buch feather jumps int=1 minRarity=3 max=2
+gegner slime hp=9 speed=2.8 dmg=6 xp=1 r=0.6 h=1 mass=1
+gegner skeleton hp=18 speed=3.3 dmg=8 xp=2 r=0.55 h=1.8 mass=1
+gegner wisp hp=5 speed=6 dmg=5 xp=1 r=0.4 h=0.6 fly=1.1 mass=0.4 noElite=1 swarm0=5 swarm1=7
+gegner bat hp=8 speed=4.9 dmg=5 xp=1 r=0.5 h=0.7 fly=1.4 mass=0.6
+gegner bomber hp=14 speed=3.9 dmg=6 xp=2 r=0.55 h=1.3 mass=0.9 noElite=1 fuse.range=2.3 fuse.time=0.85 fuse.r=3 fuse.dmg=22
+gegner spitter hp=24 speed=2.5 dmg=7 xp=3 r=0.65 h=1.5 mass=1.2 ranged.range=13 ranged.keep=8 ranged.cd=3.4 ranged.speed=10 ranged.dmg=9 ranged.color=16738992
+gegner bigSlime hp=50 speed=2.2 dmg=12 xp=4 r=1.05 h=1.8 mass=2.4 split.n=3
+gegner boar hp=42 speed=3 dmg=13 xp=4 r=0.8 h=1.3 mass=2.2 charge.min=4.5 charge.max=15 charge.windup=0.75 charge.speed=16 charge.time=0.85 charge.cd=4.5
+gegner golem hp=95 speed=2.2 dmg=16 xp=8 r=1.15 h=2.4 mass=4
+gegner frost hp=30 speed=2.6 dmg=7 xp=4 r=0.6 h=1.6 mass=1.1 ranged.range=15 ranged.keep=9 ranged.cd=3.4 ranged.speed=12 ranged.dmg=6 ranged.color=9430015 ranged.slow=0.35 ranged.slowT=2
+gegner shaman hp=55 speed=2.7 dmg=9 xp=6 r=0.6 h=1.6 mass=1.2 keep=10 noHorde=1 heal.r=8 heal.cd=3.2 heal.pct=0.25
+gegner ghost hp=34 speed=4.1 dmg=10 xp=4 r=0.6 h=1.6 fly=0.35 phase=1 mass=0.8
+gegner shieldBearer hp=100 speed=2.5 dmg=18 xp=9 r=0.85 h=2.2 mass=3.5 shield=0.65
+gegner darkKnight hp=150 speed=3.2 dmg=22 xp=12 r=0.8 h=2.2 mass=3
+gegner spider hp=16 speed=4.3 dmg=9 xp=2 r=0.6 h=0.9 mass=0.9 pounce.min=3.5 pounce.max=9 pounce.cd=4.4 pounce.time=0.55 pounce.height=2
+gegner kobold hp=22 speed=3.6 dmg=10 xp=3 r=0.5 h=1.3 mass=0.8 blink.cd=4.5 blink.min=8
+gegner hedgehog hp=40 speed=2.4 dmg=10 xp=4 r=0.75 h=1.1 mass=1.6 spikes.cd=3.8 spikes.n=10 spikes.speed=9 spikes.dmg=8 spikes.range=11
+gegner lavaSlime hp=45 speed=2.6 dmg=12 xp=4 r=0.8 h=1.3 mass=1.8 trail.every=0.5 trail.r=1.2 trail.life=3.2 trail.dmg=7
+gegner troll hp=160 speed=2 dmg=20 xp=12 r=1.1 h=2.9 mass=4.5 lob.range=18 lob.min=5 lob.cd=4.5 lob.dmg=16
+gegner mimic hp=90 speed=5 dmg=14 xp=10 r=0.8 h=1.3 mass=2.5 gold=25 noElite=1 noHorde=1 mimic.wake=7
+gegner treasure hp=105 speed=5.9 dmg=0 xp=14 r=0.6 h=1.8 mass=5 noElite=1 noHorde=1 loot.stay=22 loot.value=1.6 loot.shake=0.07 loot.every=0.17
+boss slimeKing slam,summon,slam - hp=4800 speed=3 dmg=18 r=2.3 h=3.6 xp=160 gold=100
+boss golemLord slam,charge,rocks,charge - hp=45000 speed=2.8 dmg=34 r=2.5 h=5.2 xp=400 gold=200
+boss witch spiral,homing,blink,puddles,summon,spiral,blink,homing skeleton,wisp,ghost hp=65000 speed=4.4 dmg=36 r=1.5 h=4.6 xp=600 gold=260 hover=1 keep=8
+boss finalBoss slam,charge,burst,rocks,summon,burst - hp=260000 speed=3.4 dmg=42 r=3 h=7 xp=0 gold=0 final=1
+stufe easy hp=0.75 grow=0 dmg=0.65 speed=1 rate=0.9 crowd=1 elite=1 bossHp=0.7 bossDmg=0.65 stars=0.7
+stufe normal hp=1 grow=0 dmg=1 speed=1 rate=1 crowd=1 elite=1 bossHp=1 bossDmg=1 stars=1
+stufe nightmare hp=2.1 grow=0.07 dmg=1.75 speed=1.1 rate=1.25 crowd=1.2 elite=1.3 bossHp=2 bossDmg=1.35 stars=2
+kurve hp 1.1 1.165804688 1.2389375 1.320476563 1.4115 1.513085938 1.6263125 1.752257813 1.892 2.046617188 2.2171875 2.404789063 2.6105 2.835398438 3.0805625 3.347070313 3.636 3.948429688 4.2854375 4.648101563 5.0375 5.454710938 5.9008125 6.376882813 6.884 7.423242188 7.9956875 8.602414063 9.2445 9.923023438 10.6390625 11.393695313 12.188 13.023054688 13.8999375 14.819726563 15.7835 16.792335937 17.8473125 18.949507813 20.1 21.299867188 22.5501875 23.852039063 25.2065 26.614648438 28.0775625 29.596320313 31.172 32.805679688 34.4984375 36.251351563 38.0655 39.941960938 41.8818125 43.886132813 45.956 48.092492188 50.2966875 52.569664062 54.9125 57.326273438 59.8120625 62.370945313 65.004 67.712304687 70.4969375 73.358976563 76.2995 79.319585938 82.4203125 85.602757812 88.868 92.217117188 95.6511875 99.171289063 102.7785 106.473898438 110.2585625 114.133570312 118.1 122.158929688 126.3114375 130.558601563 134.9015 139.341210938 143.8788125 148.515382813 153.252 158.089742188 163.0296875 168.072914063 173.2205 178.473523438 183.8330625 189.300195313 194.876 200.561554688 206.3579375 212.266226563 218.2875 224.422835938 230.6733125 237.040007813 243.524 250.126367188 256.8481875 263.690539062 270.6545 277.741148438 284.9515625 292.286820313 299.748 307.336179688 315.0524375 322.897851563 330.8735 338.980460938 347.2198125 355.592632813 364.1
+kurve dmg 0.78 0.80203125 0.825625 0.85078125 0.8775 0.90578125 0.935625 0.96703125 1 1.03453125 1.070625 1.10828125 1.1475 1.18828125 1.230625 1.27453125 1.32 1.36703125 1.415625 1.46578125 1.5175 1.57078125 1.625625 1.68203125 1.74 1.79953125 1.860625 1.92328125 1.9875 2.05328125 2.120625 2.18953125 2.26 2.33203125 2.405625 2.48078125 2.5575 2.63578125 2.715625 2.79703125 2.88 2.96453125 3.050625 3.13828125 3.2275 3.31828125 3.410625 3.50453125 3.6 3.69703125 3.795625 3.89578125 3.9975 4.10078125 4.205625 4.31203125 4.42 4.52953125 4.640625 4.75328125 4.8675 4.98328125 5.100625 5.21953125 5.34 5.46203125 5.585625 5.71078125 5.8375 5.96578125 6.095625 6.22703125 6.36 6.49453125 6.630625 6.76828125 6.9075 7.04828125 7.190625 7.33453125 7.48 7.62703125 7.775625 7.92578125 8.0775 8.23078125 8.385625 8.54203125 8.7 8.85953125 9.020625 9.18328125 9.3475 9.51328125 9.680625 9.84953125 10.02 10.19203125 10.365625 10.54078125 10.7175 10.89578125 11.075625 11.25703125 11.44 11.62453125 11.810625 11.99828125 12.1875 12.37828125 12.570625 12.76453125 12.96 13.15703125 13.355625 13.55578125 13.7575 13.96078125 14.165625 14.37203125 14.58
+kurve spawn 1.8 1.998 2.202 2.412 2.628 2.85 3.078 3.312 3.552 3.798 4.05 4.308 4.572 4.842 5.118 5.4 5.688 5.982 6.282 6.588 6.9 7.218 7.542 7.872 8.208 8.55 8.898 9.252 9.612 9.978 10.35 10.728 11.112 11.502 11.898 12.3 12.708 13.122 13.542 13.968 14.4 14.838 15.282 15.732 16.188 16.65 17.118 17.592 18.072 18.558 19.05 19.548 20.052 20.562 21.078 21.6 22.128 22.662 23.202 23.748 24.3 24.858 25.422 25.992 26.568 27.15 27.738 28.332 28.932 29.538 30.15 30.768 31.392 32.022 32.658 33.3 33.948 34.602 35.262 35.928 36.6 37.278 37.962 38.652 39.348 40.05 40.758 41.472 42.192 42.918 43.65 44.388 45.132 45.882 46.638 47.4 48.168 48.942 49.722 50.508 51.3 52.098 52.902 53.712 54.528 55.35 56.178 57.012 57.852 58.698 59.55 60.408 61.272 62.142 63.018 63.9 64.788 65.682 66.582 67.488 68.4
+kurve crowd 24 27.75 31.5 35.25 39 42.75 46.5 50.25 54 57.75 61.5 65.25 69 72.75 76.5 80.25 84 87.75 91.5 95.25 99 102.75 106.5 110.25 114 117.75 121.5 125.25 129 132.75 136.5 140.25 144 147.75 151.5 155.25 159 162.75 166.5 170.25 174 177.75 181.5 185.25 189 192.75 196.5 200.25 204 207.75 211.5 215.25 219 222.75 226.5 230.25 234 237.75 241.5 245.25 249 252.75 256.5 260.25 264 267.75 271.5 275.25 279 282.75 286.5 290.25 294 297.75 301.5 305.25 309 312.75 316.5 320.25 324 327.75 331.5 335.25 339 342.75 346.5 350.25 354 357.75 361.5 365.25 369 372.75 376.5 380.25 384 387.75 391.5 395.25 399 402.75 406.5 410.25 414 417.75 421.5 425.25 429 432.75 436.5 440.25 444 447.75 451.5 455.25 459 462.75 466.5 470.25 474
+kurve xp 6 11 17 25 34 43 54 66 79 93 109 125 143 163 183 205 229 254 280 308 338 368 401 435 471 509 548 589 632 676 723 771 821 873 927 983 1041 1101 1163 1227 1294 1362 1433 1506 1581 1658 1738 1820 1904 1991 2081 2172 2266 2363 2463 2564 2669 2776 2886 2998 3114 3231 3352 3476 3602 3732 3864 3999 4137 4278 4423 4570 4720 4874 5030 5190 5353 5519 5689 5861 6038 6217 6400 6586 6776 6969 7166 7366 7570 7777 7989 8203 8422 8644 8870 9099 9333 9570 9811 10056 10306 10558 10815 11076 11342 11611 11884 12161 12443 12729 13019 13313 13611 13914 14221 14533 14849 15169 15494 15824 16158 16496 16839 17187 17539 17896 18258 18624 18996 19372 19753 20138 20529 20924 21325 21730 22141 22556 22977 23403 23834 24269 24711 25157 25609 26066 26528 26995 27468 27947 28431 28920 29414 29915 30421 30932 31449 31971 32500 33034 33574 34119 34670 35227 35790 36359 36934 37515 38101 38694 39293 39897 40508 41125 41748 42377 43013 43655 44303 44957 45618 46284 46958 47638 48324 49017 49716 50422 51134 51853 52579 53311 54050 54795 55548 56307 57073 57846 58625 59412 60206 61006 61813 62628 63450 64278 65114 65957 66807 67664 68529 69400 70279 71166 72059 72960 73869 74785 75708 76639 77578 78523 79477 80438 81407 82384 83368 84360 85360 86367 87383 88406 89437 90476 91523 92578 93641 94712 95791 96878 97974 99077 100189 101309 102437 103573 104718 105871 107032 108202 109381 110567 111762 112966 114179 115399 116629 117867 119114 120369 121634 122906 124188 125479 126778 128087 129404 130730 132065 133409 134763 136125 137496 138877 140266 141665 143073 144490 145917 147352 148798 150252 151716 153189 154672 156164 157666 159177 160698 162228 163769 165318 166878 168447 170026 171614 173213 174821 176439 178067
+mischung 0 slime=10
+mischung 10 slime=9.761904762
+mischung 20 slime=9.523809524 skeleton=2.99689441
+mischung 30 slime=9.285714286 skeleton=2.99068323
+mischung 40 slime=9.047619048 skeleton=2.98447205
+mischung 50 slime=8.80952381 skeleton=2.97826087
+mischung 60 slime=8.571428571 skeleton=2.972049689
+mischung 70 slime=8.333333333 skeleton=2.965838509 wisp=0.8
+mischung 80 slime=8.095238095 skeleton=2.959627329 wisp=0.794666667
+mischung 90 slime=7.857142857 skeleton=2.953416149 wisp=0.789333333
+mischung 100 slime=7.619047619 skeleton=2.947204969 wisp=0.784
+mischung 110 slime=7.380952381 skeleton=2.940993789 wisp=0.778666667 bat=4
+mischung 120 slime=7.142857143 skeleton=2.934782609 wisp=0.773333333 bat=3.978873239
+mischung 130 slime=6.904761905 skeleton=2.928571429 wisp=0.768 bat=3.957746479
+mischung 140 slime=6.666666667 skeleton=2.922360248 wisp=0.762666667 bat=3.936619718 spider=1.4
+mischung 150 slime=6.428571429 skeleton=2.916149068 wisp=0.757333333 bat=3.915492958 spider=1.405882353
+mischung 160 slime=6.19047619 skeleton=2.909937888 wisp=0.752 bat=3.894366197 spider=1.411764706 mimic=0.2
+mischung 170 slime=5.952380952 skeleton=2.903726708 wisp=0.746666667 bat=3.873239437 spider=1.417647059 mimic=0.200757576
+mischung 180 slime=5.714285714 skeleton=2.897515528 wisp=0.741333333 bat=3.852112676 spider=1.423529412 bomber=1.8 mimic=0.201515152
+mischung 190 slime=5.476190476 skeleton=2.891304348 wisp=0.736 bat=3.830985915 spider=1.429411765 bomber=1.80625 mimic=0.202272727
+mischung 200 slime=5.238095238 skeleton=2.885093168 wisp=0.730666667 bat=3.809859155 spider=1.435294118 bomber=1.8125 mimic=0.203030303
+mischung 210 slime=5 skeleton=2.878881988 wisp=0.725333333 bat=3.788732394 spider=1.441176471 bomber=1.81875 mimic=0.203787879
+mischung 220 slime=4.761904762 skeleton=2.872670807 wisp=0.72 bat=3.767605634 spider=1.447058824 bomber=1.825 mimic=0.204545455 spitter=1.797520661
+mischung 230 slime=4.523809524 skeleton=2.866459627 wisp=0.714666667 bat=3.746478873 spider=1.452941176 bomber=1.83125 mimic=0.20530303 spitter=1.792561983
+mischung 240 slime=4.285714286 skeleton=2.860248447 wisp=0.709333333 bat=3.725352113 spider=1.458823529 bomber=1.8375 mimic=0.206060606 spitter=1.787603306
+mischung 250 slime=4.047619048 skeleton=2.854037267 wisp=0.704 bat=3.704225352 spider=1.464705882 bomber=1.84375 mimic=0.206818182 spitter=1.782644628 bigSlime=1.1
+mischung 260 slime=3.80952381 skeleton=2.847826087 wisp=0.698666667 bat=3.683098592 spider=1.470588235 bomber=1.85 mimic=0.207575758 spitter=1.77768595 bigSlime=1.101754386
+mischung 270 slime=3.571428571 skeleton=2.841614907 wisp=0.693333333 bat=3.661971831 spider=1.476470588 bomber=1.85625 mimic=0.208333333 spitter=1.772727273 bigSlime=1.103508772
+mischung 280 slime=3.333333333 skeleton=2.835403727 wisp=0.688 bat=3.64084507 spider=1.482352941 bomber=1.8625 mimic=0.209090909 spitter=1.767768595 bigSlime=1.105263158
+mischung 290 slime=3.095238095 skeleton=2.829192547 wisp=0.682666667 bat=3.61971831 spider=1.488235294 bomber=1.86875 mimic=0.209848485 spitter=1.762809917 bigSlime=1.107017544 kobold=1.5
+mischung 300 slime=2.857142857 skeleton=2.822981366 wisp=0.677333333 bat=3.598591549 spider=1.494117647 bomber=1.875 mimic=0.210606061 spitter=1.75785124 bigSlime=1.10877193 kobold=1.501886792
+mischung 310 slime=2.619047619 skeleton=2.816770186 wisp=0.672 bat=3.577464789 spider=1.5 bomber=1.88125 mimic=0.211363636 spitter=1.752892562 bigSlime=1.110526316 kobold=1.503773585
+mischung 320 slime=2.380952381 skeleton=2.810559006 wisp=0.666666667 bat=3.556338028 spider=1.505882353 bomber=1.8875 mimic=0.212121212 spitter=1.747933884 bigSlime=1.112280702 kobold=1.505660377
+mischung 330 slime=2.142857143 skeleton=2.804347826 wisp=0.661333333 bat=3.535211268 spider=1.511764706 bomber=1.89375 mimic=0.212878788 spitter=1.742975207 bigSlime=1.114035088 kobold=1.50754717
+mischung 340 slime=1.904761905 skeleton=2.798136646 wisp=0.656 bat=3.514084507 spider=1.517647059 bomber=1.9 mimic=0.213636364 spitter=1.738016529 bigSlime=1.115789474 kobold=1.509433962 boar=1.307216495
+mischung 350 slime=1.666666667 skeleton=2.791925466 wisp=0.650666667 bat=3.492957746 spider=1.523529412 bomber=1.90625 mimic=0.214393939 spitter=1.733057851 bigSlime=1.11754386 kobold=1.511320755 boar=1.321649485
+mischung 360 slime=1.428571429 skeleton=2.785714286 wisp=0.645333333 bat=3.471830986 spider=1.529411765 bomber=1.9125 mimic=0.215151515 spitter=1.728099174 bigSlime=1.119298246 kobold=1.513207547 boar=1.336082474
+mischung 370 slime=1.19047619 skeleton=2.779503106 wisp=0.64 bat=3.450704225 spider=1.535294118 bomber=1.91875 mimic=0.215909091 spitter=1.723140496 bigSlime=1.121052632 kobold=1.51509434 boar=1.350515464
+mischung 380 slime=0.952380952 skeleton=2.773291925 wisp=0.634666667 bat=3.429577465 spider=1.541176471 bomber=1.925 mimic=0.216666667 spitter=1.718181818 bigSlime=1.122807018 kobold=1.516981132 boar=1.364948454 hedgehog=1.2
+mischung 390 slime=0.714285714 skeleton=2.767080745 wisp=0.629333333 bat=3.408450704 spider=1.547058824 bomber=1.93125 mimic=0.217424242 spitter=1.71322314 bigSlime=1.124561404 kobold=1.518867925 boar=1.379381443 hedgehog=1.206818182
+mischung 400 slime=0.476190476 skeleton=2.760869565 wisp=0.624 bat=3.387323944 spider=1.552941176 bomber=1.9375 mimic=0.218181818 spitter=1.708264463 bigSlime=1.126315789 kobold=1.520754717 boar=1.393814433 hedgehog=1.213636364
+mischung 410 slime=0.238095238 skeleton=2.754658385 wisp=0.618666667 bat=3.366197183 spider=1.558823529 bomber=1.94375 mimic=0.218939394 spitter=1.703305785 bigSlime=1.128070175 kobold=1.522641509 boar=1.408247423 hedgehog=1.220454545
+mischung 420 skeleton=2.748447205 wisp=0.613333333 bat=3.345070423 spider=1.564705882 bomber=1.95 mimic=0.21969697 spitter=1.698347107 bigSlime=1.129824561 kobold=1.524528302 boar=1.422680412 hedgehog=1.227272727
+mischung 430 skeleton=2.742236025 wisp=0.608 bat=3.323943662 spider=1.570588235 bomber=1.95625 mimic=0.220454545 spitter=1.69338843 bigSlime=1.131578947 kobold=1.526415094 boar=1.437113402 hedgehog=1.234090909 golem=1.215189873
+mischung 440 skeleton=2.736024845 wisp=0.602666667 bat=3.302816901 spider=1.576470588 bomber=1.9625 mimic=0.221212121 spitter=1.688429752 bigSlime=1.133333333 kobold=1.528301887 boar=1.451546392 hedgehog=1.240909091 golem=1.24556962
+mischung 450 skeleton=2.729813665 wisp=0.597333333 bat=3.281690141 spider=1.582352941 bomber=1.96875 mimic=0.221969697 spitter=1.683471074 bigSlime=1.135087719 kobold=1.530188679 boar=1.465979381 hedgehog=1.247727273 golem=1.275949367
+mischung 460 skeleton=2.723602484 wisp=0.592 bat=3.26056338 spider=1.588235294 bomber=1.975 mimic=0.222727273 spitter=1.678512397 bigSlime=1.136842105 kobold=1.532075472 boar=1.480412371 hedgehog=1.254545455 golem=1.306329114
+mischung 470 skeleton=2.717391304 wisp=0.586666667 bat=3.23943662 spider=1.594117647 bomber=1.98125 mimic=0.223484848 spitter=1.673553719 bigSlime=1.138596491 kobold=1.533962264 boar=1.494845361 hedgehog=1.261363636 golem=1.336708861 frost=1.105633803
+mischung 480 skeleton=2.711180124 wisp=0.581333333 bat=3.218309859 spider=1.6 bomber=1.9875 mimic=0.224242424 spitter=1.668595041 bigSlime=1.140350877 kobold=1.535849057 boar=1.509278351 hedgehog=1.268181818 golem=1.367088608 frost=1.116901408
+mischung 490 skeleton=2.704968944 wisp=0.576 bat=3.197183099 spider=1.605882353 bomber=1.99375 mimic=0.225 spitter=1.663636364 bigSlime=1.142105263 kobold=1.537735849 boar=1.52371134 hedgehog=1.275 golem=1.397468354 frost=1.128169014
+mischung 500 skeleton=2.698757764 wisp=0.570666667 bat=3.176056338 spider=1.611764706 bomber=2 mimic=0.225757576 spitter=1.658677686 bigSlime=1.143859649 kobold=1.539622642 boar=1.53814433 hedgehog=1.281818182 golem=1.427848101 frost=1.13943662
+mischung 510 skeleton=2.692546584 wisp=0.565333333 bat=3.154929577 spider=1.617647059 bomber=2.00625 mimic=0.226515152 spitter=1.653719008 bigSlime=1.145614035 kobold=1.541509434 boar=1.55257732 hedgehog=1.288636364 golem=1.458227848 frost=1.150704225 lavaSlime=1.106349206
+mischung 520 skeleton=2.686335404 wisp=0.56 bat=3.133802817 spider=1.623529412 bomber=2.0125 mimic=0.227272727 spitter=1.648760331 bigSlime=1.147368421 kobold=1.543396226 boar=1.567010309 hedgehog=1.295454545 golem=1.488607595 frost=1.161971831 lavaSlime=1.119047619
+mischung 530 skeleton=2.680124224 wisp=0.554666667 bat=3.112676056 spider=1.629411765 bomber=2.01875 mimic=0.228030303 spitter=1.643801653 bigSlime=1.149122807 kobold=1.545283019 boar=1.581443299 hedgehog=1.302272727 golem=1.518987342 frost=1.173239437 lavaSlime=1.131746032
+mischung 540 skeleton=2.673913043 wisp=0.549333333 bat=3.091549296 spider=1.635294118 bomber=2.025 mimic=0.228787879 spitter=1.638842975 bigSlime=1.150877193 kobold=1.547169811 boar=1.595876289 hedgehog=1.309090909 golem=1.549367089 frost=1.184507042 lavaSlime=1.144444444
+mischung 550 skeleton=2.667701863 wisp=0.544 bat=3.070422535 spider=1.641176471 bomber=2.03125 mimic=0.229545455 spitter=1.633884298 bigSlime=1.152631579 kobold=1.549056604 boar=1.610309278 hedgehog=1.315909091 golem=1.579746835 frost=1.195774648 lavaSlime=1.157142857 shaman=0.605454545
+mischung 560 skeleton=2.661490683 wisp=0.538666667 bat=3.049295775 spider=1.647058824 bomber=2.0375 mimic=0.23030303 spitter=1.62892562 bigSlime=1.154385965 kobold=1.550943396 boar=1.624742268 hedgehog=1.322727273 golem=1.610126582 frost=1.207042254 lavaSlime=1.16984127 shaman=0.616363636
+mischung 570 skeleton=2.655279503 wisp=0.533333333 bat=3.028169014 spider=1.652941176 bomber=2.04375 mimic=0.231060606 spitter=1.623966942 bigSlime=1.156140351 kobold=1.552830189 boar=1.639175258 hedgehog=1.329545455 golem=1.640506329 frost=1.218309859 lavaSlime=1.182539683 shaman=0.627272727
+mischung 580 skeleton=2.649068323 wisp=0.528 bat=3.007042254 spider=1.658823529 bomber=2.05 mimic=0.231818182 spitter=1.619008264 bigSlime=1.157894737 kobold=1.554716981 boar=1.653608247 hedgehog=1.336363636 golem=1.670886076 frost=1.229577465 lavaSlime=1.195238095 shaman=0.638181818
+mischung 590 skeleton=2.642857143 wisp=0.522666667 bat=2.985915493 spider=1.664705882 bomber=2.05625 mimic=0.232575758 spitter=1.614049587 bigSlime=1.159649123 kobold=1.556603774 boar=1.668041237 hedgehog=1.343181818 golem=1.701265823 frost=1.24084507 lavaSlime=1.207936508 shaman=0.649090909 ghost=2.510638298
+mischung 600 skeleton=2.636645963 wisp=0.517333333 bat=2.964788732 spider=1.670588235 bomber=2.0625 mimic=0.233333333 spitter=1.609090909 bigSlime=1.161403509 kobold=1.558490566 boar=1.682474227 hedgehog=1.35 golem=1.73164557 frost=1.252112676 lavaSlime=1.220634921 shaman=0.66 ghost=2.531914894
+mischung 610 skeleton=2.630434783 wisp=0.512 bat=2.943661972 spider=1.676470588 bomber=2.06875 mimic=0.234090909 spitter=1.604132231 bigSlime=1.163157895 kobold=1.560377358 boar=1.696907216 hedgehog=1.356818182 golem=1.762025316 frost=1.263380282 lavaSlime=1.233333333 shaman=0.670909091 ghost=2.553191489
+mischung 620 skeleton=2.624223602 wisp=0.506666667 bat=2.922535211 spider=1.682352941 bomber=2.075 mimic=0.234848485 spitter=1.599173554 bigSlime=1.164912281 kobold=1.562264151 boar=1.711340206 hedgehog=1.363636364 golem=1.792405063 frost=1.274647887 lavaSlime=1.246031746 shaman=0.681818182 ghost=2.574468085
+mischung 630 skeleton=2.618012422 wisp=0.501333333 bat=2.901408451 spider=1.688235294 bomber=2.08125 mimic=0.235606061 spitter=1.594214876 bigSlime=1.166666667 kobold=1.564150943 boar=1.725773196 hedgehog=1.370454545 golem=1.82278481 frost=1.285915493 lavaSlime=1.258730159 shaman=0.692727273 ghost=2.595744681 troll=0.9
+mischung 640 skeleton=2.611801242 wisp=0.496 bat=2.88028169 spider=1.694117647 bomber=2.0875 mimic=0.236363636 spitter=1.589256198 bigSlime=1.168421053 kobold=1.566037736 boar=1.740206186 hedgehog=1.377272727 golem=1.853164557 frost=1.297183099 lavaSlime=1.271428571 shaman=0.703636364 ghost=2.617021277 troll=0.926315789
+mischung 650 skeleton=2.605590062 wisp=0.490666667 bat=2.85915493 spider=1.7 bomber=2.09375 mimic=0.237121212 spitter=1.584297521 bigSlime=1.170175439 kobold=1.567924528 boar=1.754639175 hedgehog=1.384090909 golem=1.883544304 frost=1.308450704 lavaSlime=1.284126984 shaman=0.714545455 ghost=2.638297872 troll=0.952631579
+mischung 660 skeleton=2.599378882 wisp=0.485333333 bat=2.838028169 spider=1.705882353 bomber=2.1 mimic=0.237878788 spitter=1.579338843 bigSlime=1.171929825 kobold=1.569811321 boar=1.769072165 hedgehog=1.390909091 golem=1.913924051 frost=1.31971831 lavaSlime=1.296825397 shaman=0.725454545 ghost=2.659574468 troll=0.978947368
+mischung 670 skeleton=2.593167702 wisp=0.48 bat=2.816901408 spider=1.711764706 bomber=2.10625 mimic=0.238636364 spitter=1.574380165 bigSlime=1.173684211 kobold=1.571698113 boar=1.783505155 hedgehog=1.397727273 golem=1.944303797 frost=1.330985915 lavaSlime=1.30952381 shaman=0.736363636 ghost=2.680851064 troll=1.005263158
+mischung 680 skeleton=2.586956522 wisp=0.474666667 bat=2.795774648 spider=1.717647059 bomber=2.1125 mimic=0.239393939 spitter=1.569421488 bigSlime=1.175438596 kobold=1.573584906 boar=1.797938144 hedgehog=1.404545455 golem=1.974683544 frost=1.342253521 lavaSlime=1.322222222 shaman=0.747272727 ghost=2.70212766 troll=1.031578947 shieldBearer=1.1
+mischung 690 skeleton=2.580745342 wisp=0.469333333 bat=2.774647887 spider=1.723529412 bomber=2.11875 mimic=0.240151515 spitter=1.56446281 bigSlime=1.177192982 kobold=1.575471698 boar=1.812371134 hedgehog=1.411363636 golem=2.005063291 frost=1.353521127 lavaSlime=1.334920635 shaman=0.758181818 ghost=2.723404255 troll=1.057894737 shieldBearer=1.15
+mischung 700 skeleton=2.574534161 wisp=0.464 bat=2.753521127 spider=1.729411765 bomber=2.125 mimic=0.240909091 spitter=1.559504132 bigSlime=1.178947368 kobold=1.577358491 boar=1.826804124 hedgehog=1.418181818 golem=2.035443038 frost=1.364788732 lavaSlime=1.347619048 shaman=0.769090909 ghost=2.744680851 troll=1.084210526 shieldBearer=1.2
+mischung 710 skeleton=2.568322981 wisp=0.458666667 bat=2.732394366 spider=1.735294118 bomber=2.13125 mimic=0.241666667 spitter=1.554545455 bigSlime=1.180701754 kobold=1.579245283 boar=1.841237113 hedgehog=1.425 golem=2.065822785 frost=1.376056338 lavaSlime=1.36031746 shaman=0.78 ghost=2.765957447 troll=1.110526316 shieldBearer=1.25
+mischung 720 skeleton=2.562111801 wisp=0.453333333 bat=2.711267606 spider=1.741176471 bomber=2.1375 mimic=0.242424242 spitter=1.549586777 bigSlime=1.18245614 kobold=1.581132075 boar=1.855670103 hedgehog=1.431818182 golem=2.096202532 frost=1.387323944 lavaSlime=1.373015873 shaman=0.790909091 ghost=2.787234043 troll=1.136842105 shieldBearer=1.3
+mischung 730 skeleton=2.555900621 wisp=0.448 bat=2.690140845 spider=1.747058824 bomber=2.14375 mimic=0.243181818 spitter=1.544628099 bigSlime=1.184210526 kobold=1.583018868 boar=1.870103093 hedgehog=1.438636364 golem=2.126582278 frost=1.398591549 lavaSlime=1.385714286 shaman=0.801818182 ghost=2.808510638 troll=1.163157895 shieldBearer=1.35
+mischung 740 skeleton=2.549689441 wisp=0.442666667 bat=2.669014085 spider=1.752941176 bomber=2.15 mimic=0.243939394 spitter=1.539669421 bigSlime=1.185964912 kobold=1.58490566 boar=1.884536082 hedgehog=1.445454545 golem=2.156962025 frost=1.409859155 lavaSlime=1.398412698 shaman=0.812727273 ghost=2.829787234 troll=1.189473684 shieldBearer=1.4 darkKnight=2.058823529
+mischung 750 skeleton=2.543478261 wisp=0.437333333 bat=2.647887324 spider=1.758823529 bomber=2.15625 mimic=0.24469697 spitter=1.534710744 bigSlime=1.187719298 kobold=1.586792453 boar=1.898969072 hedgehog=1.452272727 golem=2.187341772 frost=1.421126761 lavaSlime=1.411111111 shaman=0.823636364 ghost=2.85106383 troll=1.215789474 shieldBearer=1.45 darkKnight=2.176470588
+mischung 760 skeleton=2.537267081 wisp=0.432 bat=2.626760563 spider=1.764705882 bomber=2.1625 mimic=0.245454545 spitter=1.529752066 bigSlime=1.189473684 kobold=1.588679245 boar=1.913402062 hedgehog=1.459090909 golem=2.217721519 frost=1.432394366 lavaSlime=1.423809524 shaman=0.834545455 ghost=2.872340426 troll=1.242105263 shieldBearer=1.5 darkKnight=2.294117647
+mischung 770 skeleton=2.531055901 wisp=0.426666667 bat=2.605633803 spider=1.770588235 bomber=2.16875 mimic=0.246212121 spitter=1.524793388 bigSlime=1.19122807 kobold=1.590566038 boar=1.927835052 hedgehog=1.465909091 golem=2.248101266 frost=1.443661972 lavaSlime=1.436507937 shaman=0.845454545 ghost=2.893617021 troll=1.268421053 shieldBearer=1.55 darkKnight=2.411764706
+mischung 780 skeleton=2.52484472 wisp=0.421333333 bat=2.584507042 spider=1.776470588 bomber=2.175 mimic=0.246969697 spitter=1.519834711 bigSlime=1.192982456 kobold=1.59245283 boar=1.942268041 hedgehog=1.472727273 golem=2.278481013 frost=1.454929577 lavaSlime=1.449206349 shaman=0.856363636 ghost=2.914893617 troll=1.294736842 shieldBearer=1.6 darkKnight=2.529411765
+mischung 790 skeleton=2.51863354 wisp=0.416 bat=2.563380282 spider=1.782352941 bomber=2.18125 mimic=0.247727273 spitter=1.514876033 bigSlime=1.194736842 kobold=1.594339623 boar=1.956701031 hedgehog=1.479545455 golem=2.308860759 frost=1.466197183 lavaSlime=1.461904762 shaman=0.867272727 ghost=2.936170213 troll=1.321052632 shieldBearer=1.65 darkKnight=2.647058824
+mischung 800 skeleton=2.51242236 wisp=0.410666667 bat=2.542253521 spider=1.788235294 bomber=2.1875 mimic=0.248484848 spitter=1.509917355 bigSlime=1.196491228 kobold=1.596226415 boar=1.971134021 hedgehog=1.486363636 golem=2.339240506 frost=1.477464789 lavaSlime=1.474603175 shaman=0.878181818 ghost=2.957446809 troll=1.347368421 shieldBearer=1.7 darkKnight=2.764705882
+mischung 810 skeleton=2.50621118 wisp=0.405333333 bat=2.521126761 spider=1.794117647 bomber=2.19375 mimic=0.249242424 spitter=1.504958678 bigSlime=1.198245614 kobold=1.598113208 boar=1.98556701 hedgehog=1.493181818 golem=2.369620253 frost=1.488732394 lavaSlime=1.487301587 shaman=0.889090909 ghost=2.978723404 troll=1.373684211 shieldBearer=1.75 darkKnight=2.882352941
+mischung 820 skeleton=2.5 wisp=0.4 bat=2.5 spider=1.8 bomber=2.2 mimic=0.25 spitter=1.5 bigSlime=1.2 kobold=1.6 boar=2 hedgehog=1.5 golem=2.4 frost=1.5 lavaSlime=1.5 shaman=0.9 ghost=3 troll=1.4 shieldBearer=1.8 darkKnight=3
+mischung 830 skeleton=2.5 wisp=0.4 bat=2.5 spider=1.8 bomber=2.2 mimic=0.25 spitter=1.5 bigSlime=1.2 kobold=1.6 boar=2 hedgehog=1.5 golem=2.4 frost=1.5 lavaSlime=1.5 shaman=0.9 ghost=3 troll=1.4 shieldBearer=1.8 darkKnight=3
+mischung 840 skeleton=2.5 wisp=0.4 bat=2.5 spider=1.8 bomber=2.2 mimic=0.25 spitter=1.5 bigSlime=1.2 kobold=1.6 boar=2 hedgehog=1.5 golem=2.4 frost=1.5 lavaSlime=1.5 shaman=0.9 ghost=3 troll=1.4 shieldBearer=1.8 darkKnight=3
+mischung 850 skeleton=2.5 wisp=0.4 bat=2.5 spider=1.8 bomber=2.2 mimic=0.25 spitter=1.5 bigSlime=1.2 kobold=1.6 boar=2 hedgehog=1.5 golem=2.4 frost=1.5 lavaSlime=1.5 shaman=0.9 ghost=3 troll=1.4 shieldBearer=1.8 darkKnight=3
+mischung 860 skeleton=2.5 wisp=0.4 bat=2.5 spider=1.8 bomber=2.2 mimic=0.25 spitter=1.5 bigSlime=1.2 kobold=1.6 boar=2 hedgehog=1.5 golem=2.4 frost=1.5 lavaSlime=1.5 shaman=0.9 ghost=3 troll=1.4 shieldBearer=1.8 darkKnight=3
+mischung 870 skeleton=2.5 wisp=0.4 bat=2.5 spider=1.8 bomber=2.2 mimic=0.25 spitter=1.5 bigSlime=1.2 kobold=1.6 boar=2 hedgehog=1.5 golem=2.4 frost=1.5 lavaSlime=1.5 shaman=0.9 ghost=3 troll=1.4 shieldBearer=1.8 darkKnight=3
+mischung 880 skeleton=2.5 wisp=0.4 bat=2.5 spider=1.8 bomber=2.2 mimic=0.25 spitter=1.5 bigSlime=1.2 kobold=1.6 boar=2 hedgehog=1.5 golem=2.4 frost=1.5 lavaSlime=1.5 shaman=0.9 ghost=3 troll=1.4 shieldBearer=1.8 darkKnight=3
+mischung 890 skeleton=2.5 wisp=0.4 bat=2.5 spider=1.8 bomber=2.2 mimic=0.25 spitter=1.5 bigSlime=1.2 kobold=1.6 boar=2 hedgehog=1.5 golem=2.4 frost=1.5 lavaSlime=1.5 shaman=0.9 ghost=3 troll=1.4 shieldBearer=1.8 darkKnight=3
+mischung 900 skeleton=2.5 wisp=0.4 bat=2.5 spider=1.8 bomber=2.2 mimic=0.25 spitter=1.5 bigSlime=1.2 kobold=1.6 boar=2 hedgehog=1.5 golem=2.4 frost=1.5 lavaSlime=1.5 shaman=0.9 ghost=3 troll=1.4 shieldBearer=1.8 darkKnight=3

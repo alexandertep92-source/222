@@ -1,0 +1,795 @@
+namespace balancing
+
+// Die Balancing-Werte des Spiels, eingelesen aus werte.txt. Die Feldnamen folgen data.js.
+
+/// Allgemeine Regeln (`CONFIG`).
+@derive(Copy)
+pub struct Rules {
+    pub round_seconds: f64 = 0.0
+    pub map_half: f64 = 0.0
+    pub max_enemies: f64 = 0.0
+    pub base_regen: f64 = 0.0
+    pub max_weapons: f64 = 0.0
+    pub weapon_max_level: f64 = 0.0
+    pub horde_every: f64 = 0.0
+    pub chests: f64 = 0.0
+    pub shrines: f64 = 0.0
+    pub chest_base_price: f64 = 0.0
+    pub chest_price_step: f64 = 0.0
+    pub chest_price_curve: f64 = 0.0
+    pub elite_from: f64 = 0.0
+    pub hit_pause: f64 = 0.0
+    pub food_base: f64 = 0.0
+    pub food_hurt: f64 = 0.0
+    pub food_below: f64 = 0.0
+    pub food_pause: f64 = 0.0
+    pub food_pause_per_min: f64 = 0.0
+    pub elite_gap0: f64 = 0.0
+    pub elite_gap1: f64 = 0.0
+    pub refill0: f64 = 0.0
+    pub refill1: f64 = 0.0
+    pub shot0: f64 = 0.0
+    pub shot1: f64 = 0.0
+    pub tome_max: f64 = 0.0
+}
+
+/// Setzt den Wert `key`; `false`, wenn es ihn nicht gibt.
+pub fn Rules.set(mut x: Rules, key: str, v: f64) -> bool {
+    match key {
+        "ROUND_SECONDS" => x.round_seconds = v,
+        "MAP_HALF" => x.map_half = v,
+        "MAX_ENEMIES" => x.max_enemies = v,
+        "BASE_REGEN" => x.base_regen = v,
+        "MAX_WEAPONS" => x.max_weapons = v,
+        "WEAPON_MAX_LEVEL" => x.weapon_max_level = v,
+        "HORDE_EVERY" => x.horde_every = v,
+        "CHESTS" => x.chests = v,
+        "SHRINES" => x.shrines = v,
+        "CHEST_BASE_PRICE" => x.chest_base_price = v,
+        "CHEST_PRICE_STEP" => x.chest_price_step = v,
+        "CHEST_PRICE_CURVE" => x.chest_price_curve = v,
+        "ELITE_FROM" => x.elite_from = v,
+        "HIT_PAUSE" => x.hit_pause = v,
+        "FOOD.base" => x.food_base = v,
+        "FOOD.hurt" => x.food_hurt = v,
+        "FOOD.below" => x.food_below = v,
+        "FOOD.pause" => x.food_pause = v,
+        "FOOD.pausePerMin" => x.food_pause_per_min = v,
+        "eliteGap0" => x.elite_gap0 = v,
+        "eliteGap1" => x.elite_gap1 = v,
+        "refill0" => x.refill0 = v,
+        "refill1" => x.refill1 = v,
+        "shot0" => x.shot0 = v,
+        "shot1" => x.shot1 = v,
+        "tomeMax" => x.tome_max = v,
+        _ => return false,
+    }
+    true
+}
+
+/// Grundwerte einer Waffe (`WEAPONS`).
+@derive(Copy)
+pub struct WeaponStats {
+    pub damage: f64 = 0.0
+    pub cooldown: f64 = 0.0
+    pub area: f64 = 0.0
+    pub arc: f64 = 0.0
+    pub knockback: f64 = 0.0
+    pub range: f64 = 0.0
+    pub speed: f64 = 0.0
+    pub duration: f64 = 0.0
+    pub spread: f64 = 0.0
+    pub explode: f64 = 0.0
+    pub slow: f64 = 0.0
+    pub amount: f64 = 0.0
+    pub pierce: f64 = 0.0
+    pub bounces: f64 = 0.0
+    pub max_amount: f64 = 0.0
+    pub facing: f64 = 0.0
+}
+
+/// Setzt den Wert `key`; `false`, wenn es ihn nicht gibt.
+pub fn WeaponStats.set(mut x: WeaponStats, key: str, v: f64) -> bool {
+    match key {
+        "damage" => x.damage = v,
+        "cooldown" => x.cooldown = v,
+        "area" => x.area = v,
+        "arc" => x.arc = v,
+        "knockback" => x.knockback = v,
+        "range" => x.range = v,
+        "speed" => x.speed = v,
+        "duration" => x.duration = v,
+        "spread" => x.spread = v,
+        "explode" => x.explode = v,
+        "slow" => x.slow = v,
+        "amount" => x.amount = v,
+        "pierce" => x.pierce = v,
+        "bounces" => x.bounces = v,
+        "maxAmount" => x.max_amount = v,
+        "facing" => x.facing = v,
+        _ => return false,
+    }
+    true
+}
+
+/// Werte eines Helden (`CHARACTERS`).
+@derive(Copy)
+pub struct HeroStats {
+    pub max_hp: f64 = 0.0
+    pub speed: f64 = 0.0
+    pub armor: f64 = 0.0
+    pub crit: f64 = 0.0
+    pub proj_speed: f64 = 0.0
+    pub xp_gain: f64 = 0.0
+    pub area: f64 = 0.0
+    pub jumps: f64 = 0.0
+    pub evasion: f64 = 0.0
+    pub regen: f64 = 0.0
+}
+
+/// Setzt den Wert `key`; `false`, wenn es ihn nicht gibt.
+pub fn HeroStats.set(mut x: HeroStats, key: str, v: f64) -> bool {
+    match key {
+        "maxHp" => x.max_hp = v,
+        "speed" => x.speed = v,
+        "armor" => x.armor = v,
+        "crit" => x.crit = v,
+        "projSpeed" => x.proj_speed = v,
+        "xpGain" => x.xp_gain = v,
+        "area" => x.area = v,
+        "jumps" => x.jumps = v,
+        "evasion" => x.evasion = v,
+        "regen" => x.regen = v,
+        _ => return false,
+    }
+    true
+}
+
+/// Werte einer Gegnerart (`ENEMIES`); 0 heißt: Fähigkeit fehlt.
+@derive(Copy)
+pub struct FoeStats {
+    pub hp: f64 = 0.0
+    pub speed: f64 = 0.0
+    pub dmg: f64 = 0.0
+    pub xp: f64 = 0.0
+    pub r: f64 = 0.0
+    pub h: f64 = 0.0
+    pub mass: f64 = 0.0
+    pub fly: f64 = 0.0
+    pub phase: f64 = 0.0
+    pub no_elite: f64 = 0.0
+    pub no_horde: f64 = 0.0
+    pub gold: f64 = 0.0
+    pub keep: f64 = 0.0
+    pub shield: f64 = 0.0
+    pub swarm0: f64 = 0.0
+    pub swarm1: f64 = 0.0
+    pub fuse_range: f64 = 0.0
+    pub fuse_time: f64 = 0.0
+    pub fuse_r: f64 = 0.0
+    pub fuse_dmg: f64 = 0.0
+    pub ranged_range: f64 = 0.0
+    pub ranged_keep: f64 = 0.0
+    pub ranged_cd: f64 = 0.0
+    pub ranged_speed: f64 = 0.0
+    pub ranged_dmg: f64 = 0.0
+    pub ranged_slow: f64 = 0.0
+    pub ranged_slow_t: f64 = 0.0
+    pub split_n: f64 = 0.0
+    pub charge_min: f64 = 0.0
+    pub charge_max: f64 = 0.0
+    pub charge_windup: f64 = 0.0
+    pub charge_speed: f64 = 0.0
+    pub charge_time: f64 = 0.0
+    pub charge_cd: f64 = 0.0
+    pub heal_r: f64 = 0.0
+    pub heal_cd: f64 = 0.0
+    pub heal_pct: f64 = 0.0
+    pub pounce_min: f64 = 0.0
+    pub pounce_max: f64 = 0.0
+    pub pounce_cd: f64 = 0.0
+    pub pounce_time: f64 = 0.0
+    pub pounce_height: f64 = 0.0
+    pub blink_cd: f64 = 0.0
+    pub blink_min: f64 = 0.0
+    pub spikes_cd: f64 = 0.0
+    pub spikes_n: f64 = 0.0
+    pub spikes_speed: f64 = 0.0
+    pub spikes_dmg: f64 = 0.0
+    pub spikes_range: f64 = 0.0
+    pub trail_every: f64 = 0.0
+    pub trail_r: f64 = 0.0
+    pub trail_life: f64 = 0.0
+    pub trail_dmg: f64 = 0.0
+    pub lob_range: f64 = 0.0
+    pub lob_min: f64 = 0.0
+    pub lob_cd: f64 = 0.0
+    pub lob_dmg: f64 = 0.0
+    pub mimic_wake: f64 = 0.0
+}
+
+/// Setzt den Wert `key`; `false`, wenn es ihn nicht gibt.
+pub fn FoeStats.set(mut x: FoeStats, key: str, v: f64) -> bool {
+    match key {
+        "hp" => x.hp = v,
+        "speed" => x.speed = v,
+        "dmg" => x.dmg = v,
+        "xp" => x.xp = v,
+        "r" => x.r = v,
+        "h" => x.h = v,
+        "mass" => x.mass = v,
+        "fly" => x.fly = v,
+        "phase" => x.phase = v,
+        "noElite" => x.no_elite = v,
+        "noHorde" => x.no_horde = v,
+        "gold" => x.gold = v,
+        "keep" => x.keep = v,
+        "shield" => x.shield = v,
+        "swarm0" => x.swarm0 = v,
+        "swarm1" => x.swarm1 = v,
+        "fuse.range" => x.fuse_range = v,
+        "fuse.time" => x.fuse_time = v,
+        "fuse.r" => x.fuse_r = v,
+        "fuse.dmg" => x.fuse_dmg = v,
+        "ranged.range" => x.ranged_range = v,
+        "ranged.keep" => x.ranged_keep = v,
+        "ranged.cd" => x.ranged_cd = v,
+        "ranged.speed" => x.ranged_speed = v,
+        "ranged.dmg" => x.ranged_dmg = v,
+        "ranged.slow" => x.ranged_slow = v,
+        "ranged.slowT" => x.ranged_slow_t = v,
+        "split.n" => x.split_n = v,
+        "charge.min" => x.charge_min = v,
+        "charge.max" => x.charge_max = v,
+        "charge.windup" => x.charge_windup = v,
+        "charge.speed" => x.charge_speed = v,
+        "charge.time" => x.charge_time = v,
+        "charge.cd" => x.charge_cd = v,
+        "heal.r" => x.heal_r = v,
+        "heal.cd" => x.heal_cd = v,
+        "heal.pct" => x.heal_pct = v,
+        "pounce.min" => x.pounce_min = v,
+        "pounce.max" => x.pounce_max = v,
+        "pounce.cd" => x.pounce_cd = v,
+        "pounce.time" => x.pounce_time = v,
+        "pounce.height" => x.pounce_height = v,
+        "blink.cd" => x.blink_cd = v,
+        "blink.min" => x.blink_min = v,
+        "spikes.cd" => x.spikes_cd = v,
+        "spikes.n" => x.spikes_n = v,
+        "spikes.speed" => x.spikes_speed = v,
+        "spikes.dmg" => x.spikes_dmg = v,
+        "spikes.range" => x.spikes_range = v,
+        "trail.every" => x.trail_every = v,
+        "trail.r" => x.trail_r = v,
+        "trail.life" => x.trail_life = v,
+        "trail.dmg" => x.trail_dmg = v,
+        "lob.range" => x.lob_range = v,
+        "lob.min" => x.lob_min = v,
+        "lob.cd" => x.lob_cd = v,
+        "lob.dmg" => x.lob_dmg = v,
+        "mimic.wake" => x.mimic_wake = v,
+        _ => return false,
+    }
+    true
+}
+
+/// Werte eines Bosses (`BOSSES`).
+@derive(Copy)
+pub struct BossStats {
+    pub hp: f64 = 0.0
+    pub speed: f64 = 0.0
+    pub dmg: f64 = 0.0
+    pub r: f64 = 0.0
+    pub h: f64 = 0.0
+    pub xp: f64 = 0.0
+    pub gold: f64 = 0.0
+    pub hover: f64 = 0.0
+    pub keep: f64 = 0.0
+    pub final: f64 = 0.0
+}
+
+/// Setzt den Wert `key`; `false`, wenn es ihn nicht gibt.
+pub fn BossStats.set(mut x: BossStats, key: str, v: f64) -> bool {
+    match key {
+        "hp" => x.hp = v,
+        "speed" => x.speed = v,
+        "dmg" => x.dmg = v,
+        "r" => x.r = v,
+        "h" => x.h = v,
+        "xp" => x.xp = v,
+        "gold" => x.gold = v,
+        "hover" => x.hover = v,
+        "keep" => x.keep = v,
+        "final" => x.final = v,
+        _ => return false,
+    }
+    true
+}
+
+/// Faktoren einer Schwierigkeitsstufe (`DIFFICULTY`).
+@derive(Copy)
+pub struct Difficulty {
+    pub hp: f64 = 0.0
+    pub grow: f64 = 0.0
+    pub dmg: f64 = 0.0
+    pub speed: f64 = 0.0
+    pub rate: f64 = 0.0
+    pub crowd: f64 = 0.0
+    pub elite: f64 = 0.0
+    pub boss_hp: f64 = 0.0
+    pub boss_dmg: f64 = 0.0
+}
+
+/// Setzt den Wert `key`; `false`, wenn es ihn nicht gibt.
+pub fn Difficulty.set(mut x: Difficulty, key: str, v: f64) -> bool {
+    match key {
+        "hp" => x.hp = v,
+        "grow" => x.grow = v,
+        "dmg" => x.dmg = v,
+        "speed" => x.speed = v,
+        "rate" => x.rate = v,
+        "crowd" => x.crowd = v,
+        "elite" => x.elite = v,
+        "bossHp" => x.boss_hp = v,
+        "bossDmg" => x.boss_dmg = v,
+        _ => return false,
+    }
+    true
+}
+
+/// Waffenverhalten, wie `type` in data.js.
+@derive(Copy, Eq)
+pub enum Kind {
+    Swing
+    Aura
+    Boomerang
+    Thrust
+    Spiral
+    Projectile
+    Rain
+    Pet
+    Root
+    Chain
+    Strike
+    Vortex
+    Beam
+    Orbit
+    Smoke
+    Whirl
+    Lob
+    Nova
+    Mine
+    Turret
+    Toss
+}
+
+/// Spezialeffekt einer Meisterwaffe.
+@derive(Copy, Eq)
+pub enum Fx {
+    Glut
+    Frost
+    Funken
+    Knall
+}
+
+@derive(Copy, Eq)
+pub enum Attack {
+    Slam
+    Charge
+    Burst
+    Rocks
+    Summon
+    Spiral
+    Homing
+    Blink
+    Puddles
+}
+
+// Reihenfolge der Waffen-Verbesserungen in `Arm.mods`
+pub const UP_DAMAGE: u64 = 0
+pub const UP_COOLDOWN: u64 = 1
+pub const UP_AREA: u64 = 2
+pub const UP_SPEED: u64 = 3
+pub const UP_DURATION: u64 = 4
+pub const UP_KNOCKBACK: u64 = 5
+pub const UP_AMOUNT: u64 = 6
+pub const UP_PIERCE: u64 = 7
+pub const UP_BOUNCES: u64 = 8
+pub const UPS: [str; 9] = ["damage", "cooldown", "area", "speed", "duration", "knockback", "amount", "pierce", "bounces"]
+
+// Reihenfolge der Heldenwerte in `Game.mods` (Bücher und Schreine)
+pub const ST_DAMAGE: u64 = 0
+pub const ST_HASTE: u64 = 1
+pub const ST_AREA: u64 = 2
+pub const ST_AMOUNT: u64 = 3
+pub const ST_SPEED: u64 = 4
+pub const ST_HP: u64 = 5
+pub const ST_REGEN: u64 = 6
+pub const ST_ARMOR: u64 = 7
+pub const ST_EVASION: u64 = 8
+pub const ST_CRIT: u64 = 9
+pub const ST_LUCK: u64 = 10
+pub const ST_XP: u64 = 11
+pub const ST_PICKUP: u64 = 12
+pub const ST_GOLD: u64 = 13
+pub const ST_JUMPS: u64 = 14
+pub const STATS: [str; 15] = ["damage", "attackSpeed", "area", "amount", "speed", "maxHp", "regen", "armor", "evasion", "crit", "luck", "xpGain", "pickup", "gold", "jumps"]
+
+pub struct Weapon {
+    pub id: str
+    pub name: str
+    pub kind: Kind
+    pub hero: u64
+    pub ups: Vec<u64>
+    pub tome: u64
+    pub fx: Fx
+    pub base: WeaponStats
+}
+
+pub struct Hero {
+    pub id: str
+    pub name: str
+    pub base: HeroStats
+}
+
+pub struct Foe {
+    pub id: str
+    pub base: FoeStats
+}
+
+pub struct Boss {
+    pub id: str
+    pub attacks: Vec<Attack>
+    pub summon: Vec<u64>
+    pub base: BossStats
+    pub at: f64 = -1.0
+}
+
+pub struct Tome {
+    pub id: str
+    pub stat: u64
+    pub base: f64
+    pub whole: bool
+    pub min_rarity: u64
+    pub max: f64
+}
+
+/// Eine Verbesserung (`WEAPON_UPGRADES`).
+@derive(Copy)
+pub struct Upgrade {
+    pub base: f64 = 0.0
+    pub whole: bool = false
+    pub min_rarity: u64 = 0
+}
+
+/// Effektwerte der Meisterwaffen (`EVO_FX`, `EVO_STATS`).
+@derive(Copy)
+pub struct Master {
+    pub damage: f64 = 1.0
+    pub cooldown: f64 = 1.0
+    pub area: f64 = 1.0
+    pub amount: f64 = 0.0
+    pub burn: f64 = 0.0
+    pub burn_time: f64 = 0.0
+    pub burn_tick: f64 = 1.0
+    pub slow: f64 = 0.0
+    pub boss_slow: f64 = 0.0
+    pub slow_time: f64 = 0.0
+    pub spark_chance: f64 = 0.0
+    pub spark_range: f64 = 0.0
+    pub spark_n: f64 = 0.0
+    pub spark_dmg: f64 = 0.0
+    pub boom_r: f64 = 0.0
+    pub boom_dmg: f64 = 0.0
+}
+
+/// Baum, Fels oder Zaun. `h`: Höhe, ab der man darüber hinwegkommt.
+@derive(Copy)
+pub struct Obstacle { pub x: f64, pub z: f64, pub r: f64, pub h: f64 }
+
+pub struct Values {
+    pub source: str = ""
+    pub rules: Rules = Rules {}
+    pub rar_mult: Vec<f64> = []
+    pub rar_weight: Vec<f64> = []
+    pub ups: Vec<Upgrade> = []
+    pub heroes: Vec<Hero> = []
+    pub weapons: Vec<Weapon> = []
+    pub master: Master = Master {}
+    pub tomes: Vec<Tome> = []
+    pub foes: Vec<Foe> = []
+    pub bosses: Vec<Boss> = []
+    pub levels: Vec<str> = []
+    pub diffs: Vec<Difficulty> = []
+    pub hp: Vec<f64> = []
+    pub dmg: Vec<f64> = []
+    pub spawn: Vec<f64> = []
+    pub crowd: Vec<f64> = []
+    pub xp: Vec<f64> = []
+    pub mix: Vec<Vec<f64>> = []
+    pub obstacles: Vec<Obstacle> = []
+    /// Hindernisse je Rasterzelle (`cell`), damit nicht jeder Gegner alle prüfen muss.
+    pub near: Vec<Vec<u64>> = []
+}
+
+/// Fehler in werte.txt oder in einer `--setze`-Angabe.
+@derive(Show)
+pub struct BadValue { pub what: str }
+
+priv fn number(s: str) -> f64 fails { BadValue } {
+    std.num.parse_f64(s) catch { _ => fail BadValue { what: "keine Zahl: $s" } }
+}
+
+/// Wert einer Kurve bei `m` Minuten (Tabelle in Viertelminuten, dazwischen geradlinig).
+pub fn curve(c: Vec<f64>, m: f64) -> f64 {
+    let x = (m * 4.0).clamp(0.0, (c.len() - 1).to_f64())
+    let i = x.to_u64()
+    if i + 1 >= c.len() { return c[i] }
+    c[i] + (c[i + 1] - c[i]) * (x - i.to_f64())
+}
+
+priv fn index_of(names: [str], s: str) -> u64 fails { BadValue } {
+    for i in 0..names.len() {
+        if names[i] == s { return i }
+    }
+    fail BadValue { what: "unbekannt: $s" }
+}
+
+pub fn Values.foe(v: Values, id: str) -> u64 fails { BadValue } {
+    for i in 0..v.foes.len() {
+        if v.foes[i].id == id { return i }
+    }
+    fail BadValue { what: "Gegner unbekannt: $id" }
+}
+
+pub fn Values.hero(v: Values, id: str) -> u64 fails { BadValue } {
+    for i in 0..v.heroes.len() {
+        if v.heroes[i].id == id || v.heroes[i].name == id { return i }
+    }
+    fail BadValue { what: "Held unbekannt: $id" }
+}
+
+pub fn Values.level(v: Values, id: str) -> u64 fails { BadValue } {
+    for i in 0..v.levels.len() {
+        if v.levels[i] == id { return i }
+    }
+    fail BadValue { what: "Schwierigkeit unbekannt: $id" }
+}
+
+priv fn kind_of(s: str) -> Kind fails { BadValue } {
+    match s {
+        "swing" => .Swing,
+        "aura" => .Aura,
+        "boomerang" => .Boomerang,
+        "thrust" => .Thrust,
+        "spiral" => .Spiral,
+        "projectile" => .Projectile,
+        "rain" => .Rain,
+        "pet" => .Pet,
+        "root" => .Root,
+        "chain" => .Chain,
+        "strike" => .Strike,
+        "vortex" => .Vortex,
+        "beam" => .Beam,
+        "orbit" => .Orbit,
+        "smoke" => .Smoke,
+        "whirl" => .Whirl,
+        "lob" => .Lob,
+        "nova" => .Nova,
+        "mine" => .Mine,
+        "turret" => .Turret,
+        "toss" => .Toss,
+        _ => fail BadValue { what: "Waffenart unbekannt: $s" },
+    }
+}
+
+priv fn fx_of(s: str) -> Fx fails { BadValue } {
+    match s {
+        "glut" => .Glut,
+        "frost" => .Frost,
+        "funken" => .Funken,
+        "knall" => .Knall,
+        _ => fail BadValue { what: "Effekt unbekannt: $s" },
+    }
+}
+
+priv fn attack_of(s: str) -> Attack fails { BadValue } {
+    match s {
+        "slam" => .Slam,
+        "charge" => .Charge,
+        "burst" => .Burst,
+        "rocks" => .Rocks,
+        "summon" => .Summon,
+        "spiral" => .Spiral,
+        "homing" => .Homing,
+        "blink" => .Blink,
+        "puddles" => .Puddles,
+        _ => fail BadValue { what: "Angriff unbekannt: $s" },
+    }
+}
+
+/// Ein `schluessel=wert`-Paar.
+priv struct Pair { key: str, val: f64 }
+
+priv fn pairs(parts: Vec<str>, from: u64) -> Vec<Pair> fails { BadValue } {
+    let out: Vec<Pair> = []
+    for i in from..parts.len() {
+        let p = std.text.split(parts[i], "=")
+        if p.len() != 2 { fail BadValue { what: "Paar erwartet: ${parts[i]}" } }
+        out.push(Pair { key: p[0].clone(), val: number(p[1])? })
+    }
+    out
+}
+
+priv fn pick(ps: Vec<Pair>, key: str, other: f64) -> f64 {
+    for p in ps {
+        if p.key == key { return p.val }
+    }
+    other
+}
+
+priv fn Values.line(mut v: Values, p: Vec<str>) fails { BadValue } {
+    match p[0] {
+        "regel" => for q in pairs(p, 1)? { let _ = v.rules.set(q.key, q.val) },
+        "termin" => {
+            let ps = pairs(p, 2)?
+            v.bosses.push(Boss { id: p[1].clone(), attacks: [], summon: [], base: BossStats {}, at: pick(ps, "t", -1.0) })
+        },
+        "seltenheit" => {
+            let ps = pairs(p, 2)?
+            v.rar_mult.push(pick(ps, "mult", 1.0))
+            v.rar_weight.push(pick(ps, "weight", 0.0))
+        },
+        "ausbau" => {
+            let ps = pairs(p, 2)?
+            if index_of(UPS, p[1])? != v.ups.len() { fail BadValue { what: "Reihenfolge der Verbesserungen" } }
+            v.ups.push(Upgrade { base: pick(ps, "base", 0.0), whole: pick(ps, "int", 0.0) > 0.0, min_rarity: pick(ps, "minRarity", 0.0).to_u64() })
+        },
+        "held" => {
+            let h = HeroStats {}
+            for q in pairs(p, 3)? { let _ = h.set(q.key, q.val) }
+            v.heroes.push(Hero { id: p[1].clone(), name: p[2].clone(), base: h })
+        },
+        "waffe" => {
+            // Standardwerte wie in computeWeaponStats
+            let w = WeaponStats { amount: 1.0, area: 1.0, duration: 1.0, knockback: 2.0, range: 15.0, spread: 0.12 }
+            for q in pairs(p, 8)? { let _ = w.set(q.key, q.val) }
+            let ups: Vec<u64> = []
+            for u in std.text.split(p[5], ",") { ups.push(index_of(UPS, u)?) }
+            // Buchnamen stehen erst weiter unten in der Datei: bis dahin den Platz merken
+            v.weapons.push(Weapon { id: p[1].clone(), name: p[2].replace("_", " "), kind: kind_of(p[3])?, hero: v.hero(p[4])?, ups: move ups, tome: tome_slot(p[6])?, fx: fx_of(p[7])?, base: w })
+        },
+        "meister" => {
+            let ps = pairs(p, 1)?
+            v.master.damage = pick(ps, "damage", 1.0)
+            v.master.cooldown = pick(ps, "cooldown", 1.0)
+            v.master.area = pick(ps, "area", 1.0)
+            v.master.amount = pick(ps, "amount", 0.0)
+        },
+        "effekt" => {
+            let ps = pairs(p, 2)?
+            match fx_of(p[1])? {
+                .Glut => {
+                    v.master.burn = pick(ps, "burn", 0.0)
+                    v.master.burn_time = pick(ps, "time", 0.0)
+                    v.master.burn_tick = pick(ps, "tick", 1.0)
+                },
+                .Frost => {
+                    v.master.slow = pick(ps, "slow", 0.0)
+                    v.master.boss_slow = pick(ps, "bossSlow", 0.0)
+                    v.master.slow_time = pick(ps, "time", 0.0)
+                },
+                .Funken => {
+                    v.master.spark_chance = pick(ps, "chance", 0.0)
+                    v.master.spark_range = pick(ps, "range", 0.0)
+                    v.master.spark_n = pick(ps, "n", 0.0)
+                    v.master.spark_dmg = pick(ps, "dmg", 0.0)
+                },
+                .Knall => {
+                    v.master.boom_r = pick(ps, "r", 0.0)
+                    v.master.boom_dmg = pick(ps, "dmg", 0.0)
+                },
+            }
+        },
+        "buch" => {
+            let ps = pairs(p, 3)?
+            if tome_slot(p[1])? != v.tomes.len() { fail BadValue { what: "Reihenfolge der Bücher" } }
+            v.tomes.push(Tome { id: p[1].clone(), stat: index_of(STATS, p[2])?, base: pick(ps, "base", 1.0), whole: pick(ps, "int", 0.0) > 0.0, min_rarity: pick(ps, "minRarity", 0.0).to_u64(), max: pick(ps, "max", v.rules.tome_max) })
+        },
+        "gegner" => {
+            let f = FoeStats {}
+            for q in pairs(p, 2)? { let _ = f.set(q.key, q.val) }
+            v.foes.push(Foe { id: p[1].clone(), base: f })
+        },
+        "boss" => {
+            let at: u64 = v.bosses.len()
+            for i in 0..v.bosses.len() {
+                if v.bosses[i].id == p[1] { at = i }
+            }
+            if at == v.bosses.len() { v.bosses.push(Boss { id: p[1].clone(), attacks: [], summon: [], base: BossStats {} }) }
+            for a in std.text.split(p[2], ",") { v.bosses[at].attacks.push(attack_of(a)?) }
+            if p[3] != "-" {
+                for s in std.text.split(p[3], ",") {
+                    let k = v.foe(s)?
+                    v.bosses[at].summon.push(k)
+                }
+            }
+            for q in pairs(p, 4)? { let _ = v.bosses[at].base.set(q.key, q.val) }
+        },
+        "stufe" => {
+            let d = Difficulty {}
+            for q in pairs(p, 2)? { let _ = d.set(q.key, q.val) }
+            v.levels.push(p[1].clone())
+            v.diffs.push(d)
+        },
+        "kurve" => {
+            let c: Vec<f64> = []
+            for i in 2..p.len() { c.push(number(p[i])?) }
+            match p[1] {
+                "hp" => v.hp = move c,
+                "dmg" => v.dmg = move c,
+                "spawn" => v.spawn = move c,
+                "crowd" => v.crowd = move c,
+                "xp" => v.xp = move c,
+                _ => fail BadValue { what: "Kurve unbekannt: ${p[1]}" },
+            }
+        },
+        "mischung" => {
+            let row: Vec<f64> = Vec.filled(v.foes.len(), 0.0)
+            for q in pairs(p, 2)? { row[v.foe(q.key)?] = q.val }
+            v.mix.push(move row)
+        },
+        "hindernis" => {
+            if p.len() != 5 { fail BadValue { what: "Hindernis braucht x z Radius Höhe" } }
+            v.block(Obstacle { x: number(p[1])?, z: number(p[2])?, r: number(p[3])?, h: number(p[4])? })
+        },
+        _ => fail BadValue { what: "Zeile unbekannt: ${p[0]}" },
+    }
+}
+
+/// Stellt ein Hindernis auf und trägt es in alle Zellen ein, von denen aus man es berühren kann.
+pub fn Values.block(mut v: Values, o: Obstacle) {
+    if v.near.is_empty() { v.near = Vec.filled(GRID * GRID, []) }
+    let id = v.obstacles.len()
+    v.obstacles.push(o)
+    let reach = o.r + 1.5
+    for z in cell(o.z - reach)..(cell(o.z + reach) + 1) {
+        for x in cell(o.x - reach)..(cell(o.x + reach) + 1) { v.near[z * GRID + x].push(id) }
+    }
+}
+
+const TOME_IDS: [str; 15] = ["might", "haste", "size", "amount", "swift", "vitality", "regen", "armor", "evasion", "crit", "luck", "wisdom", "magnet", "greed", "feather"]
+priv fn tome_slot(id: str) -> u64 fails { BadValue } { index_of(TOME_IDS, id)? }
+
+/// Liest den Inhalt von werte.txt.
+pub fn Values.parse(text: str) -> Values fails { BadValue } {
+    let v = Values {}
+    for l in text.lines() {
+        if l.starts_with("#") {
+            if v.source.is_empty() { v.source = l.replace("# ", "") }
+            continue
+        }
+        if l.is_empty() { continue }
+        v.line(std.text.split(l, " "))?
+    }
+    if v.weapons.is_empty() || v.mix.is_empty() { fail BadValue { what: "werte.txt ist unvollständig" } }
+    v
+}
+
+/// Ändert einen Wert zum Ausprobieren: `sword.damage=22` (Waffe, Held oder Gegner).
+pub fn Values.override(mut v: Values, spec: str) fails { BadValue } {
+    let p = std.text.split_once(spec, "=") catch { _ => fail BadValue { what: "erwartet NAME.WERT=ZAHL: $spec" } }
+    let q = std.text.split_once(p.before, ".") catch { _ => fail BadValue { what: "erwartet NAME.WERT=ZAHL: $spec" } }
+    let n = number(p.after)?
+    for w in mut v.weapons {
+        if w.id == q.before && w.base.set(q.after, n) { return }
+    }
+    for h in mut v.heroes {
+        if h.id == q.before && h.base.set(q.after, n) { return }
+    }
+    for f in mut v.foes {
+        if f.id == q.before && f.base.set(q.after, n) { return }
+    }
+    fail BadValue { what: "Wert unbekannt: $spec" }
+}

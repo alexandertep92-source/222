@@ -1,0 +1,6 @@
+/// Balancing-Simulator für Arschhero.
+Package {
+    name: "balancing"
+    version: "0.1.0"
+    entry: "balancing.main"
+}

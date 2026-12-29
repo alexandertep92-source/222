@@ -1,0 +1,901 @@
+namespace balancing
+
+// Alle Waffenarten, Treffer und Meistereffekte, nachgebaut nach weapons.js.
+
+const EVO_MAX_PER_STEP: u64 = 6
+
+/// Ausgerechnete Werte einer Waffe (`computeWeaponStats`).
+@derive(Copy)
+pub struct ArmStats {
+    pub damage: f64 = 0.0
+    pub cooldown: f64 = 1.0
+    pub area: f64 = 1.0
+    pub explode: f64 = 0.0
+    pub amount: u64 = 1
+    pub pierce: u64 = 0
+    pub bounces: u64 = 0
+    pub speed: f64 = 0.0
+    pub duration: f64 = 1.0
+    pub knockback: f64 = 2.0
+    pub range: f64 = 15.0
+}
+
+/// Eine getragene Waffe.
+@derive(Copy)
+pub struct Arm {
+    pub weapon: u64
+    pub slot: u64
+    pub level: u64 = 1
+    pub master: bool = false
+    pub mods: [f64; 9] = [0.0; 9]
+    pub st: ArmStats = ArmStats {}
+    pub timer: f64 = 0.4
+    pub dmg: f64 = 0.0
+    pub kills: u64 = 0
+    pub angle: f64 = 0.0
+    pub active: f64 = 0.0
+    pub rays: u64 = 0
+    pub len: f64 = 0.0
+    pub width: f64 = 0.0
+    pub pets: u64 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Mode {
+    Straight
+    Spiral
+    Pet
+    Whirl
+    Turret
+    Toss
+    Boomerang
+    Lob
+    Meteor
+    Mine
+}
+
+/// Ein fliegendes oder stehendes Geschoss. Bedeutung von `a` und `t` je nach Art.
+pub struct Shot {
+    pub mode: Mode
+    pub arm: u64
+    pub x: f64
+    pub z: f64
+    pub y: f64 = 1.0
+    pub vx: f64 = 0.0
+    pub vz: f64 = 0.0
+    pub vy: f64 = 0.0
+    pub tx: f64 = 0.0
+    pub tz: f64 = 0.0
+    pub t: f64 = 0.0
+    pub span: f64 = 1.0
+    pub life: f64 = 99.0
+    pub dmg: f64 = 0.0
+    pub r: f64 = 0.4
+    pub knock: f64 = 0.0
+    pub speed: f64 = 0.0
+    pub range: f64 = 0.0
+    pub a: f64 = 0.0
+    pub a0: f64 = 0.0
+    pub pierce: u64 = 0
+    pub explode: f64 = 0.0
+    pub out: bool = true
+    pub state: u64 = 0
+    pub idx: u64 = 0
+    pub target: Option<u64> = .None
+    pub target_uid: u64 = 0
+    pub done: bool = false
+    pub hit: Vec<u64> = []
+}
+
+@derive(Copy, Eq)
+pub enum ZoneKind {
+    Rain
+    Root
+    Vortex
+    Smoke
+}
+
+@derive(Copy)
+pub struct Zone {
+    pub kind: ZoneKind
+    pub arm: u64
+    pub x: f64
+    pub z: f64
+    pub r: f64
+    pub dmg: f64
+    pub t: f64
+    pub interval: f64
+    pub ticks: u64 = 0
+    pub age: f64 = 0.0
+    pub life: f64 = 0.0
+}
+
+/// Fügt dem Helden Waffe Nummer `weapon` hinzu.
+pub fn Game.add_arm(mut g: Game, v: Values, weapon: u64) {
+    g.arms.push(Arm { weapon, slot: g.arms.len() })
+    g.refresh(v)
+}
+
+/// Größte Anzahl, bis zu der „+1 Anzahl“ angeboten wird; 0 heißt: nie.
+pub fn Arm.max_amount(a: Arm, v: Values) -> f64 {
+    let m = v.weapons[a.weapon].base.max_amount
+    if a.master && m > 0.0 { m + v.master.amount } else { m }
+}
+
+pub fn Arm.base_amount(a: Arm, v: Values) -> f64 {
+    v.weapons[a.weapon].base.amount + (if a.master { v.master.amount } else { 0.0 })
+}
+
+/// Rechnet die Waffenwerte neu aus, nötig nach jeder Karte.
+pub fn Game.refresh(mut g: Game, v: Values) {
+    let s = g.s
+    for a in mut g.arms {
+        let d = v.weapons[a.weapon].base
+        let kind = v.weapons[a.weapon].kind
+        let m = if a.master { v.master } else { Master {} }
+        a.st = ArmStats {
+            damage: d.damage * m.damage * (1.0 + a.mods[UP_DAMAGE]) * s.damage,
+            cooldown: d.cooldown * m.cooldown / ((1.0 + a.mods[UP_COOLDOWN]) * s.haste),
+            area: d.area * m.area * (1.0 + a.mods[UP_AREA]) * s.area,
+            explode: d.explode * m.area * (1.0 + a.mods[UP_AREA]) * s.area,
+            amount: (d.amount + m.amount + a.mods[UP_AMOUNT] + s.amount).to_u64(),
+            pierce: (d.pierce + a.mods[UP_PIERCE]).to_u64(),
+            bounces: (d.bounces + a.mods[UP_BOUNCES]).to_u64(),
+            speed: d.speed * (1.0 + a.mods[UP_SPEED]) * (if kind == Kind.Orbit { 1.0 } else { s.proj_speed }),
+            duration: d.duration * (1.0 + a.mods[UP_DURATION]),
+            knockback: d.knockback * (1.0 + a.mods[UP_KNOCKBACK]),
+            range: d.range,
+        }
+    }
+}
+
+// ---------- Treffer ----------
+
+/// Schaden an einem Gegner (`damageEnemy`). Gezählt wird nur, was wirklich Lebenspunkte kostet.
+pub fn Game.damage(mut g: Game, v: Values, i: u64, amount: f64, arm: u64, dx: f64, dz: f64, knock: f64) {
+    if !g.foes[i].alive { return }
+    let dmg = amount * g.rand(0.9, 1.1)
+    let k = knock
+    if g.rng.unit() < g.s.crit { dmg = dmg * 2.0 }
+    let boss = g.foes[i].boss
+    if g.foes[i].shield > 0.0 && g.foes[i].ay <= 0.0 && g.foes[i].conf_t <= 0.0 && (dx != 0.0 || dz != 0.0) {
+        let (fx, fz) = g.foes[i].rot.sin_cos()
+        if dx * fx + dz * fz < - 0.3 {
+            dmg = dmg * (1.0 - g.foes[i].shield)
+            k = k * 0.35
+        }
+    }
+    let dealt = dmg.min(g.foes[i].hp.max(0.0))
+    g.foes[i].hp -= dmg
+    if arm != NO_ARM { g.arms[arm].dmg += dealt }
+    if k > 0.0 && !boss {
+        k = k / g.foes[i].mass
+        g.foes[i].kx += dx * k
+        g.foes[i].kz += dz * k
+        if k >= 6.5 && g.foes[i].fly == 0.0 && g.foes[i].ay <= 0.0 {
+            g.foes[i].avy = (3.5 + k * 0.5).min(11.0)
+            g.foes[i].ay = 0.001
+        }
+    }
+    let master = arm != NO_ARM && g.arms[arm].master
+    if master && !g.busy { g.master_hit(v, i, amount, arm) }
+    if g.foes[i].hp <= 0.0 && g.foes[i].alive {
+        let x = g.foes[i].x
+        let z = g.foes[i].z
+        g.slay(v, i)
+        if arm != NO_ARM { g.arms[arm].kills += 1 }
+        if master && !boss && !g.busy && v.weapons[g.arms[arm].weapon].fx == Fx.Knall && g.evo_n < EVO_MAX_PER_STEP {
+            g.evo_n += 1
+            g.busy = true
+            g.explode(v, x, z, v.master.boom_r, g.arms[arm].st.damage * v.master.boom_dmg, arm, 5.0)
+            g.busy = false
+        }
+    }
+}
+
+priv fn Game.master_hit(mut g: Game, v: Values, i: u64, amount: f64, arm: u64) {
+    let m = v.master
+    match v.weapons[g.arms[arm].weapon].fx {
+        .Glut => {
+            if g.foes[i].hp <= 0.0 { return }
+            let dps = amount * m.burn
+            if g.foes[i].burn_t <= 0.0 {
+                g.foes[i].burn_dps = dps
+                g.foes[i].burn_tick = m.burn_tick
+            }
+            g.foes[i].burn_dps = g.foes[i].burn_dps.max(dps)
+            g.foes[i].burn_t = m.burn_time
+            g.foes[i].burn_arm = arm
+        },
+        .Frost => {
+            if g.foes[i].hp <= 0.0 { return }
+            let amt = if g.foes[i].boss { m.boss_slow } else { m.slow }
+            g.foes[i].slow = if g.foes[i].slow_t > 0.0 { g.foes[i].slow.max(amt) } else { amt }
+            g.foes[i].slow_t = g.foes[i].slow_t.max(m.slow_time)
+        },
+        .Funken => {
+            if g.evo_n >= EVO_MAX_PER_STEP || g.rng.unit() >= m.spark_chance { return }
+            g.evo_n += 1
+            let x = g.foes[i].x
+            let z = g.foes[i].z
+            let q: Vec<u64> = []
+            g.query(x, z, m.spark_range, mut q)
+            let left = m.spark_n.to_u64()
+            g.busy = true
+            for o in q {
+                if left == 0 { break }
+                if o == i { continue }
+                left -= 1
+                let (dx, dz) = toward(x, z, g.foes[o].x, g.foes[o].z)
+                g.damage(v, o, amount * m.spark_dmg, arm, dx, dz, 0.5)
+            }
+            g.busy = false
+        },
+        .Knall => {},
+    }
+}
+
+/// Einheitsvektor von a nach b (0, wenn beide aufeinanderliegen).
+fn toward(ax: f64, az: f64, bx: f64, bz: f64) -> (f64, f64) {
+    let dx = bx - ax
+    let dz = bz - az
+    let d = hypot(dx, dz)
+    if d == 0.0 { (0.0, 0.0) } else { (dx / d, dz / d) }
+}
+
+/// Trifft alle im Kreis; gestoßen wird weg von der Mitte. `knock` 0: ohne Richtung (Flächenschaden von oben).
+pub fn Game.explode(mut g: Game, v: Values, x: f64, z: f64, r: f64, dmg: f64, arm: u64, knock: f64) {
+    let q = std.mem.take(mut g.scratch)
+    g.query(x, z, r, mut q)
+    for i in q {
+        let (dx, dz): (f64, f64) = if knock > 0.0 { toward(x, z, g.foes[i].x, g.foes[i].z) } else { (0.0, 0.0) }
+        g.damage(v, i, dmg, arm, dx, dz, knock)
+    }
+    g.scratch = move q
+}
+
+/// Trifft alle auf einer Linie (Lanze, Strahl). `again` > 0: denselben Gegner erst nach so vielen Sekunden wieder.
+priv fn Game.line(mut g: Game, v: Values, a: f64, len: f64, wd: f64, dmg: f64, arm: u64, knock: f64, again: f64) {
+    let (dx, dz) = a.sin_cos()
+    let x = g.p.x
+    let z = g.p.z
+    let q = std.mem.take(mut g.scratch)
+    g.query(x + dx * len / 2.0, z + dz * len / 2.0, len / 2.0 + wd, mut q)
+    for i in q {
+        let ex = g.foes[i].x - x
+        let ez = g.foes[i].z - z
+        let t = ex * dx + ez * dz
+        let r = g.foes[i].r
+        if t < - r || t > len + r || (ex * dz - ez * dx).abs() > wd + r { continue }
+        if again > 0.0 && !g.may_hit(i, arm, again) { continue }
+        g.damage(v, i, dmg, arm, dx, dz, knock)
+    }
+    g.scratch = move q
+}
+
+/// Trefferpause je Waffe und Gegner.
+priv fn Game.may_hit(mut g: Game, i: u64, arm: u64, pause: f64) -> bool {
+    if g.foes[i].hit_t[arm] > g.t { return false }
+    g.foes[i].hit_t[arm] = g.t + pause
+    true
+}
+
+/// Ziele mit möglichst vielen Gegnern drumherum.
+priv fn Game.densest(mut g: Game, range: f64, area: f64, n: u64) -> Vec<(f64, f64)> {
+    let cands: Vec<(u64, f64, f64)> = []
+    let q = std.mem.take(mut g.scratch)
+    for k in 0..10u64 {
+        let e = g.random_foe(g.p.x, g.p.z, range, false)
+        if e is .Some(i) {
+            g.query(g.foes[i].x, g.foes[i].z, area, mut q)
+            cands.push((q.len(), g.foes[i].x, g.foes[i].z))
+        } else { break }
+    }
+    g.scratch = move q
+    let out: Vec<(f64, f64)> = []
+    for k in 0..n {
+        let best: Option<u64> = .None
+        let most: u64 = 0
+        for i in 0..cands.len() {
+            if cands[i].0 > most {
+                most = cands[i].0
+                best = .Some(i)
+            }
+        }
+        if best is .Some(i) {
+            out.push((cands[i].1, cands[i].2))
+            // wie im Spiel: gibt es weniger Ziele als Schüsse, wird das letzte wiederholt
+            if cands.len() > 1 { remove(mut cands, i) }
+        }
+    }
+    out
+}
+
+// ---------- Auslösen ----------
+
+pub fn Game.update_arms(mut g: Game, v: Values) {
+    g.evo_n = 0
+    g.update_burns(v)
+    for k in 0..g.arms.len() { g.fire(v, k) }
+    g.update_shots(v)
+    g.update_zones(v)
+}
+
+priv fn Game.update_burns(mut g: Game, v: Values) {
+    g.busy = true
+    for i in 0..g.foes.len() {
+        if g.foes[i].burn_t <= 0.0 || !g.foes[i].alive { continue }
+        g.foes[i].burn_t -= g.h
+        g.foes[i].burn_tick -= g.h
+        if g.foes[i].burn_tick <= 0.000001 {
+            g.foes[i].burn_tick += v.master.burn_tick
+            g.damage(v, i, g.foes[i].burn_dps * v.master.burn_tick, g.foes[i].burn_arm, 0.0, 0.0, 0.0)
+        }
+    }
+    g.busy = false
+}
+
+/// Ein Zeitschritt für Waffe `k`: feuert, wenn die Abklingzeit um ist und ein Ziel da ist.
+priv fn Game.fire(mut g: Game, v: Values, k: u64) {
+    let a = g.arms[k]
+    let st = a.st
+    let w = v.weapons[a.weapon].base
+    let kind = v.weapons[a.weapon].kind
+    let p = g.p
+    if kind == Kind.Orbit {
+        g.arms[k].angle += st.speed * g.s.haste * g.h
+        let size = 0.7 + 0.25 * (st.area / 3.0)
+        for n in 0..st.amount {
+            let q = g.arms[k].angle + n.to_f64() / st.amount.to_f64() * TAU
+            g.touch(v, p.x + q.sin() * st.area, p.z + q.cos() * st.area, 0.55 * size, st.damage, k, st.knockback, st.cooldown, true)
+        }
+        return
+    }
+    if kind == Kind.Pet {
+        while g.arms[k].pets < st.amount {
+            let n = g.arms[k].pets
+            g.arms[k].pets += 1
+            g.shots.push(Shot { mode: .Pet, arm: k, x: p.x, z: p.z, y: 3.0, a: n.to_f64() * 2.1, t: 0.4 + n.to_f64() * 0.25, idx: n })
+        }
+        return
+    }
+    if kind == Kind.Beam && a.active > 0.0 {
+        g.arms[k].active -= g.h
+        g.arms[k].angle += TAU / 1.5 * g.h
+        for n in 0..a.rays { g.line(v, g.arms[k].angle + n.to_f64() / a.rays.to_f64() * TAU, a.len, a.width, st.damage, k, 1.5, 0.2) }
+        return
+    }
+    g.arms[k].timer -= g.h
+    if g.arms[k].timer > 0.0 { return }
+    // Reichweite, in der ein Ziel stehen muss, und Wartezeit, wenn keins da ist
+    let (reach, wait): (f64, f64) = match kind {
+        .Chain => (st.range, 0.1),
+        .Strike => (st.range, 0.2),
+        .Nova => (st.area + 1.0, 0.15),
+        .Whirl => (st.area + 1.0, 0.15),
+        .Thrust => (st.range * (0.7 + 0.3 * st.area) + 0.5, 0.1),
+        .Spiral => (st.range + 2.0, 0.2),
+        .Beam => (st.range * (0.8 + 0.2 * st.area), 0.15),
+        .Smoke => (st.area + 4.0, 0.2),
+        .Turret => (st.range, 0.3),
+        .Toss => (st.range, 0.15),
+        .Swing => (st.area * 1.7, 0.0),
+        .Boomerang => (st.range * 1.2, 0.0),
+        .Projectile => (st.range, if w.facing > 0.0 { 0.0 } else { 0.1 }),
+        .Lob => (st.range, 0.0),
+        _ => (0.0, 0.0),
+    }
+    let bossy = match kind {
+        .Chain => true,
+        .Thrust => true,
+        .Beam => true,
+        .Boomerang => true,
+        .Projectile => true,
+        _ => false,
+    }
+    let near: Option<u64> = if reach > 0.0 { g.nearest(p.x, p.z, reach, bossy) } else { .None }
+    if near is .None && wait > 0.0 {
+        g.arms[k].timer = wait
+        return
+    }
+    g.arms[k].timer = st.cooldown
+    let base = if near is .Some(i) { (g.foes[i].x - p.x).atan2(g.foes[i].z - p.z) } else { p.facing }
+    let hx = p.x + p.facing.sin() * 0.4
+    let hz = p.z + p.facing.cos() * 0.4
+    match kind {
+        .Swing => {
+            g.swing(v, k, base)
+            if near is .Some(i) { g.p.facing = base }
+        },
+        .Aura => {
+            let q = std.mem.take(mut g.scratch)
+            g.query(p.x, p.z, st.area, mut q)
+            for i in q {
+                let (dx, dz) = toward(p.x, p.z, g.foes[i].x, g.foes[i].z)
+                g.damage(v, i, st.damage, k, dx, dz, 1.2)
+                g.foes[i].slow_t = 0.6
+                g.foes[i].slow = if g.foes[i].boss { w.slow / 2.0 } else { w.slow }
+            }
+            g.scratch = move q
+        },
+        .Boomerang => for n in 0..st.amount {
+            let fan = if st.amount > 1 { (n.to_f64() - (st.amount.to_f64() - 1.0) / 2.0) * (TAU / st.amount.to_f64().max(5.0)) } else { 0.0 }
+            let q = base + fan
+            g.shots.push(Shot { mode: .Boomerang, arm: k, x: hx, z: hz, vx: q.sin() * st.speed, vz: q.cos() * st.speed, speed: st.speed, range: st.range, life: 6.0, dmg: st.damage, r: 0.6 * st.area, knock: st.knockback })
+        },
+        .Projectile => {
+            if w.facing > 0.0 { base = p.facing }
+            for n in 0..st.amount {
+                let q = base + (n.to_f64() - (st.amount.to_f64() - 1.0) / 2.0) * w.spread + g.rand(- 0.03, 0.03)
+                g.shots.push(Shot { mode: .Straight, arm: k, x: hx, z: hz, vx: q.sin() * st.speed, vz: q.cos() * st.speed, life: st.range / st.speed, dmg: st.damage, r: if w.explode > 0.0 { 0.6 } else { 0.4 }, pierce: st.pierce, explode: st.explode, knock: st.knockback })
+            }
+        },
+        .Rain => {
+            let ts = g.densest(st.range, st.area, st.amount)
+            if ts.is_empty() { g.arms[k].timer = 0.2 }
+            for c in ts { g.zones.push(Zone { kind: .Rain, arm: k, x: c.0, z: c.1, r: st.area, dmg: st.damage, t: 0.35, interval: 0.25, ticks: (4.0 * st.duration).round().to_u64() }) }
+        },
+        .Root => {
+            let ts = g.densest(st.range, st.area, st.amount)
+            if ts.is_empty() { g.arms[k].timer = 0.2 }
+            let ticks = (5.0 * st.duration).round()
+            for c in ts { g.zones.push(Zone { kind: .Root, arm: k, x: c.0, z: c.1, r: st.area, dmg: st.damage, t: 0.12, interval: 0.4, ticks: ticks.to_u64(), life: 0.32 + ticks * 0.4 }) }
+        },
+        .Vortex => {
+            let ts = g.densest(st.range, st.area, st.amount)
+            if ts.is_empty() { g.arms[k].timer = 0.2 }
+            for c in ts { g.zones.push(Zone { kind: .Vortex, arm: k, x: c.0, z: c.1, r: st.area, dmg: st.damage, t: 0.3, interval: 0.3, life: 2.6 * st.duration }) }
+        },
+        .Smoke => for n in 0..st.amount {
+            let q = g.rand(0.0, TAU)
+            let d = if n == 0 { 0.0 } else { g.rand(3.0, 5.0) }
+            g.zones.push(Zone { kind: .Smoke, arm: k, x: p.x + q.sin() * d, z: p.z + q.cos() * d, r: st.area, dmg: st.damage, t: 0.0, interval: 0.5, life: 3.6 * st.duration })
+        },
+        .Chain => for n in 0..st.amount {
+            let cur = if n == 0 { near } else { g.random_foe(p.x, p.z, st.range, true) }
+            let px = hx
+            let pz = hz
+            let seen: Vec<u64> = []
+            for b in 0..(st.bounces + 1) {
+                if cur is .Some(i) {
+                    seen.push(i)
+                    let x = g.foes[i].x
+                    let z = g.foes[i].z
+                    let (dx, dz) = toward(px, pz, x, z)
+                    g.damage(v, i, st.damage, k, dx, dz, 1.5)
+                    px = x
+                    pz = z
+                    cur = g.nearest_except(x, z, 7.5, seen)
+                } else { break }
+            }
+        },
+        .Strike => for n in 0..st.amount {
+            if g.random_foe(p.x, p.z, st.range, true) is .Some(i) {
+                g.shots.push(Shot { mode: .Meteor, arm: k, x: g.foes[i].x, z: g.foes[i].z, tx: g.foes[i].x, tz: g.foes[i].z, span: 0.6 + n.to_f64() * 0.08, dmg: st.damage, r: st.area, knock: st.knockback })
+            }
+        },
+        .Lob => for n in 0..st.amount {
+            let e = if n == 0 { near } else { g.random_foe(p.x, p.z, st.range, false) }
+            let tx = 0.0
+            let tz = 0.0
+            if e is .Some(i) {
+                tx = g.foes[i].x + g.rand(- 0.8, 0.8)
+                tz = g.foes[i].z + g.rand(- 0.8, 0.8)
+            } else {
+                let q = p.facing + g.rand(- 0.8, 0.8)
+                let d = g.rand(3.0, 7.0)
+                tx = p.x + q.sin() * d
+                tz = p.z + q.cos() * d
+            }
+            g.shots.push(Shot { mode: .Lob, arm: k, x: p.x, z: p.z, tx, tz, t: - 0.12 * n.to_f64(), span: 0.65, dmg: st.damage, r: st.area, knock: st.knockback })
+        },
+        .Nova => g.explode(v, p.x, p.z, st.area, st.damage, k, st.knockback),
+        .Mine => {
+            for n in 0..st.amount {
+                let q = g.rand(0.0, TAU)
+                let d = if n == 0 { 0.3 } else { g.rand(1.5, 3.5) }
+                g.shots.push(Shot { mode: .Mine, arm: k, x: p.x + q.sin() * d, z: p.z + q.cos() * d, t: 0.6, life: 10.0 * st.duration, dmg: st.damage, r: st.area, knock: st.knockback })
+            }
+            g.keep_newest(.Mine, 10 + st.amount * 3)
+        },
+        .Thrust => {
+            let offs: [f64; 5] = [0.0, 0.5, - 0.5, 1.0, - 1.0]
+            for n in 0..std.num.min(st.amount, 5) { g.line(v, base + offs[n], st.range * (0.7 + 0.3 * st.area), 0.6 * st.area, st.damage, k, st.knockback, 0.0) }
+            g.p.facing = base
+        },
+        .Spiral => {
+            let a0 = g.rand(0.0, TAU)
+            for n in 0..st.amount {
+                let q = a0 + n.to_f64() / st.amount.to_f64() * TAU
+                g.shots.push(Shot { mode: .Spiral, arm: k, x: p.x + q.sin(), z: p.z + q.cos(), a: q, speed: st.speed, span: 1.7 * st.duration, range: w.range * (0.75 + 0.25 * st.area), dmg: st.damage, r: 0.85 * st.area, knock: st.knockback })
+            }
+        },
+        .Beam => {
+            g.arms[k].active = 1.5 * st.duration
+            g.arms[k].angle = base - 0.35
+            g.arms[k].rays = st.amount
+            g.arms[k].len = reach
+            g.arms[k].width = 0.45 * st.area
+        },
+        .Whirl => for n in 0..st.amount {
+            let q = p.facing + n.to_f64() / st.amount.to_f64() * TAU
+            g.shots.push(Shot { mode: .Whirl, arm: k, x: p.x, z: p.z, a0: q, a: q, span: 0.55, dmg: st.damage, r: st.area, knock: st.knockback })
+        },
+        .Turret => {
+            for n in 0..st.amount {
+                let side = if n % 2 == 1 { - 1.0 } else { 1.0 }
+                let q = p.facing + side * (TAU / 4.0 + g.rand(- 0.4, 0.4)) + (if n > 1 { TAU / 4.0 } else { 0.0 })
+                g.shots.push(Shot { mode: .Turret, arm: k, x: p.x + q.sin() * 2.0, z: p.z + q.cos() * 2.0, a: p.facing, life: 8.0 * st.duration, t: 0.4 + n.to_f64() * 0.15, dmg: st.damage, range: st.range, speed: st.speed, r: st.area, knock: st.knockback })
+            }
+            g.keep_newest(.Turret, st.amount + 1)
+        },
+        .Toss => for n in 0..st.amount {
+            let span = 0.95
+            let e = if n == 0 { near } else { g.random_foe(p.x, p.z, st.range, false) }
+            let tx = 0.0
+            let tz = 0.0
+            if e is .Some(i) {
+                tx = g.foes[i].x + g.foes[i].vx * span * 0.5
+                tz = g.foes[i].z + g.foes[i].vz * span * 0.5
+            } else {
+                let q = p.facing + g.rand(- 1.0, 1.0)
+                let d = g.rand(4.0, 8.0)
+                tx = p.x + q.sin() * d
+                tz = p.z + q.cos() * d
+            }
+            let y = p.y + 1.1
+            g.shots.push(Shot { mode: .Toss, arm: k, x: hx, z: hz, y, vx: (tx - hx) / span, vz: (tz - hz) / span, vy: (0.6 - y) / span + 13.0 * span, dmg: st.damage, r: 0.8 * st.area, pierce: st.pierce, knock: st.knockback })
+        },
+        .Orbit => {},
+        .Pet => {},
+    }
+}
+
+priv fn Game.swing(mut g: Game, v: Values, k: u64, base: f64) {
+    let st = g.arms[k].st
+    let offs: [f64; 6] = [0.0, TAU / 2.0, TAU / 4.0, - TAU / 4.0, TAU / 8.0, - TAU / 8.0]
+    let half = v.weapons[g.arms[k].weapon].base.arc / 2.0 + 0.15
+    let p = g.p
+    let q = std.mem.take(mut g.scratch)
+    for n in 0..std.num.min(st.amount, 6) {
+        g.query(p.x, p.z, st.area, mut q)
+        for i in q {
+            let ex = g.foes[i].x - p.x
+            let ez = g.foes[i].z - p.z
+            let ea = ex.atan2(ez)
+            let close = hypot(ex, ez) < g.foes[i].r + 0.8
+            if close || angle_diff(base + offs[n], ea).abs() <= half { g.damage(v, i, st.damage, k, ea.sin(), ea.cos(), st.knockback) }
+        }
+    }
+    g.scratch = move q
+}
+
+/// Lässt von den stehenden Geschossen einer Art nur die `max` jüngsten übrig.
+priv fn Game.keep_newest(mut g: Game, mode: Mode, max: u64) {
+    let n: u64 = 0
+    for s in g.shots { if s.mode == mode && !s.done { n += 1 } }
+    for s in mut g.shots {
+        if n <= max { break }
+        if s.mode == mode && !s.done {
+            s.life = 0.0
+            n -= 1
+        }
+    }
+}
+
+/// Dauerberührung mit Trefferpause (Shuriken, Hämmer, Bumerang). `from_hero`: Stoß weg vom Helden statt vom Geschoss.
+priv fn Game.touch(mut g: Game, v: Values, x: f64, z: f64, r: f64, dmg: f64, arm: u64, knock: f64, pause: f64, from_hero: bool) {
+    let q = std.mem.take(mut g.scratch)
+    g.query(x, z, r, mut q)
+    for i in q {
+        if !g.may_hit(i, arm, pause) { continue }
+        let (dx, dz) = if from_hero { toward(g.p.x, g.p.z, g.foes[i].x, g.foes[i].z) } else { toward(x, z, g.foes[i].x, g.foes[i].z) }
+        g.damage(v, i, dmg, arm, dx, dz, knock)
+    }
+    g.scratch = move q
+}
+
+// ---------- Geschosse ----------
+
+/// Treffer eines Geschosses, das jeden Gegner nur einmal trifft und `pierce` weitere durchschlägt.
+priv fn Game.pierce(mut g: Game, v: Values, mut s: Shot) {
+    let q = std.mem.take(mut g.scratch)
+    g.query(s.x, s.z, s.r, mut q)
+    let (dx, dz) = toward(0.0, 0.0, s.vx, s.vz)
+    for i in q {
+        let uid = g.foes[i].uid
+        if s.done || s.hit.contains(uid) { continue }
+        s.hit.push(uid)
+        if s.explode > 0.0 {
+            g.explode(v, s.x, s.z, s.explode, s.dmg, s.arm, s.knock)
+            s.done = true
+            break
+        }
+        g.damage(v, i, s.dmg, s.arm, dx, dz, s.knock)
+        if s.pierce == 0 { s.done = true } else { s.pierce -= 1 }
+    }
+    g.scratch = move q
+}
+
+priv fn Game.update_shots(mut g: Game, v: Values) {
+    let h = g.h
+    let list = std.mem.take(mut g.shots)
+    let k: u64 = 0
+    while k < list.len() {
+        g.fly(v, mut list[k], h)
+        k += 1
+    }
+    list.retain({ s => !s.done })
+    // Türme haben inzwischen Kugeln abgefeuert
+    let fresh = std.mem.take(mut g.shots)
+    for s in move fresh { list.push(move s) }
+    g.shots = move list
+}
+
+priv fn Game.fly(mut g: Game, v: Values, mut s: Shot, h: f64) {
+    let p = g.p
+    match s.mode {
+        .Straight => {
+            // schnelle Geschosse in Teilschritten, damit sie nicht durch Gegner hindurchspringen
+            let sub = (hypot(s.vx, s.vz) * h / 0.6).ceil().max(1.0)
+            for n in 0..sub.to_u64() {
+                if s.done { break }
+                s.x += s.vx * h / sub
+                s.z += s.vz * h / sub
+                s.life -= h / sub
+                g.pierce(v, mut s)
+                if !s.done && s.life <= 0.0 {
+                    if s.explode > 0.0 { g.explode(v, s.x, s.z, s.explode, s.dmg, s.arm, s.knock) }
+                    s.done = true
+                }
+                // Bäume fangen Geschosse ab, nur der Feuerball fliegt hindurch
+                if v.weapons[g.arms[s.arm].weapon].base.explode == 0.0 && v.push_out(s.x, s.z, 0.1, 1.0).2 { s.done = true }
+            }
+        },
+        .Spiral => {
+            s.t += h
+            let q = s.t / s.span
+            if q >= 1.0 {
+                s.done = true
+                return
+            }
+            s.a += s.speed * h
+            let r = lerp(1.0, s.range, q)
+            s.x = p.x + s.a.sin() * r
+            s.z = p.z + s.a.cos() * r
+            g.touch(v, s.x, s.z, s.r, s.dmg, s.arm, s.knock, 0.35, true)
+        },
+        .Pet => g.fly_pet(v, mut s, h),
+        .Whirl => {
+            s.t += h
+            let q = (s.t / s.span).min(1.0)
+            let from = s.a
+            s.a = s.a0 + (1.0 - (1.0 - q) * (1.0 - q)) * TAU
+            let sweep = angle_diff(from, s.a)
+            let list = std.mem.take(mut g.scratch)
+            g.query(p.x, p.z, s.r * (0.35 + q * 4.0).min(1.0), mut list)
+            for i in list {
+                let uid = g.foes[i].uid
+                if s.hit.contains(uid) { continue }
+                let ea = (g.foes[i].x - p.x).atan2(g.foes[i].z - p.z)
+                let da = angle_diff(from, ea)
+                if da < - 0.25 || da > sweep + 0.25 { continue }
+                s.hit.push(uid)
+                g.damage(v, i, s.dmg, s.arm, ea.sin(), ea.cos(), s.knock)
+            }
+            g.scratch = move list
+            s.done = q >= 1.0
+        },
+        .Turret => {
+            s.life -= h
+            s.range = s.range
+            s.vy += h
+            s.span -= h
+            let lost = if s.target is .Some(i) { !g.foes[i].alive || g.foes[i].uid != s.target_uid || hypot(g.foes[i].x - s.x, g.foes[i].z - s.z) > s.range + g.foes[i].r } else { false }
+            if s.span <= 0.0 || lost || s.vy <= h {
+                s.span = 0.2
+                s.target = g.nearest(s.x, s.z, s.range, true)
+                if s.target is .Some(i) { s.target_uid = g.foes[i].uid }
+            }
+            s.t -= h
+            if s.target is .Some(i) {
+                s.a += angle_diff(s.a, (g.foes[i].x - s.x).atan2(g.foes[i].z - s.z)) * (h * 12.0).min(1.0)
+                if s.t <= 0.0 && s.vy >= 0.25 {
+                    s.t = 0.55 / g.s.haste
+                    let (dx, dz) = s.a.sin_cos()
+                    g.shots.push(Shot { mode: .Straight, arm: s.arm, x: s.x + dx, z: s.z + dz, vx: dx * s.speed, vz: dz * s.speed, life: s.range / s.speed, dmg: s.dmg, r: 0.45, explode: 1.5 * s.r, knock: s.knock })
+                }
+            }
+            s.done = s.life <= 0.0
+        },
+        .Toss => {
+            s.vy -= 26.0 * h
+            s.x += s.vx * h
+            s.z += s.vz * h
+            s.y += s.vy * h
+            if s.y < 2.4 { g.pierce(v, mut s) }
+            if s.vy < 0.0 && s.y < 0.15 { s.done = true }
+        },
+        .Boomerang => {
+            let step = s.speed * h
+            if s.out {
+                s.x += s.vx * h
+                s.z += s.vz * h
+                s.t += step
+                if s.t >= s.range { s.out = false }
+            } else {
+                let d = hypot(p.x - s.x, p.z - s.z)
+                let (dx, dz) = toward(s.x, s.z, p.x, p.z)
+                s.speed += h * 12.0
+                s.x += dx * s.speed * h
+                s.z += dz * s.speed * h
+                if d < 1.0 || d < step { s.done = true }
+            }
+            s.life -= h
+            if s.life <= 0.0 { s.done = true }
+            g.touch(v, s.x, s.z, s.r, s.dmg, s.arm, s.knock, 0.3, false)
+        },
+        .Lob => {
+            s.t += h
+            s.done = s.t >= s.span
+            if s.done { g.explode(v, s.tx, s.tz, s.r, s.dmg, s.arm, s.knock) }
+        },
+        .Meteor => {
+            s.t += h
+            s.done = s.t >= s.span
+            if s.done { g.explode(v, s.tx, s.tz, s.r, s.dmg, s.arm, s.knock) }
+        },
+        .Mine => {
+            s.t -= h
+            s.life -= h
+            s.done = s.life <= 0.0
+            if s.t <= 0.0 && !s.done {
+                let q = std.mem.take(mut g.scratch)
+                g.query(s.x, s.z, 1.2, mut q)
+                s.done = !q.is_empty()
+                g.scratch = move q
+            }
+            if s.done { g.explode(v, s.x, s.z, s.r, s.dmg, s.arm, s.knock) }
+        },
+    }
+}
+
+/// Falke: kreist, stößt auf einen Gegner herab, fliegt zurück und wartet die Abklingzeit ab.
+priv fn Game.fly_pet(mut g: Game, v: Values, mut s: Shot, h: f64) {
+    let p = g.p
+    let st = g.arms[s.arm].st
+    if hypot(s.x - p.x, s.z - p.z) > 45.0 {
+        s.x = p.x
+        s.z = p.z
+        s.y = 4.0
+        s.state = 0
+    }
+    if s.state == 0 {
+        s.a += h * 1.7
+        let q = (h * 6.0).min(1.0)
+        s.x += (p.x + s.a.sin() * 1.9 - s.x) * q
+        s.z += (p.z + s.a.cos() * 1.9 - s.z) * q
+        s.y += (p.y + 3.2 - s.y) * q
+        s.t -= h
+        if s.t > 0.0 { return }
+        s.target = if s.idx == 0 { g.nearest(p.x, p.z, st.range, true) } else { g.random_foe(p.x, p.z, st.range, true) }
+        s.t = 0.2
+        if s.target is .Some(i) {
+            s.target_uid = g.foes[i].uid
+            s.state = 1
+        }
+        return
+    }
+    if s.state == 1 {
+        let ok = if s.target is .Some(i) { g.foes[i].alive && g.foes[i].uid == s.target_uid } else { false }
+        if !ok { s.target = g.nearest(s.x, s.z, 8.0, false) }
+        if s.target is .Some(i) {
+            s.target_uid = g.foes[i].uid
+            let dx = g.foes[i].x - s.x
+            let dy = g.foes[i].y + g.foes[i].h * 0.55 - s.y
+            let dz = g.foes[i].z - s.z
+            let d = (dx * dx + dy * dy + dz * dz).sqrt().max(0.001)
+            let m = st.speed * h
+            if d < m + g.foes[i].r * 0.5 + 0.3 {
+                g.explode_from(v, g.foes[i].x, g.foes[i].z, s.x, s.z, 1.3 * st.area, st.damage, s.arm, st.knockback)
+                s.state = 2
+            } else {
+                s.x += dx / d * m
+                s.y += dy / d * m
+                s.z += dz / d * m
+            }
+        } else { s.state = 2 }
+        return
+    }
+    let dx = p.x - s.x
+    let dy = p.y + 3.2 - s.y
+    let dz = p.z - s.z
+    let d = (dx * dx + dy * dy + dz * dz).sqrt().max(0.001)
+    let m = st.speed * 0.9 * h
+    if d < 2.2 || d < m {
+        s.state = 0
+        s.t = st.cooldown
+        s.a = (s.x - p.x).atan2(s.z - p.z)
+    } else {
+        s.x += dx / d * m
+        s.y += dy / d * m
+        s.z += dz / d * m
+    }
+}
+
+/// Wie `explode`, aber gestoßen wird weg von (fx, fz).
+priv fn Game.explode_from(mut g: Game, v: Values, x: f64, z: f64, fx: f64, fz: f64, r: f64, dmg: f64, arm: u64, knock: f64) {
+    let q = std.mem.take(mut g.scratch)
+    g.query(x, z, r, mut q)
+    for i in q {
+        let (dx, dz) = toward(fx, fz, g.foes[i].x, g.foes[i].z)
+        g.damage(v, i, dmg, arm, dx, dz, knock)
+    }
+    g.scratch = move q
+}
+
+// ---------- Flächen ----------
+
+priv fn Game.update_zones(mut g: Game, v: Values) {
+    let list = std.mem.take(mut g.zones)
+    let k: u64 = 0
+    while k < list.len() {
+        let z = list[k]
+        let gone = g.update_zone(v, mut z)
+        list[k] = z
+        if gone { remove(mut list, k) } else { k += 1 }
+    }
+    g.zones = move list
+}
+
+priv fn Game.update_zone(mut g: Game, v: Values, mut z: Zone) -> bool {
+    let h = g.h
+    z.age += h
+    z.t -= h
+    let tick = z.t <= 0.0
+    if tick { z.t = z.interval }
+    if z.kind == ZoneKind.Vortex {
+        let r = z.r * 1.4
+        let q = std.mem.take(mut g.scratch)
+        g.query(z.x, z.z, r, mut q)
+        for i in q {
+            if g.foes[i].boss { continue }
+            let d = hypot(z.x - g.foes[i].x, z.z - g.foes[i].z)
+            if d < 0.35 { continue }
+            let (dx, dz) = toward(g.foes[i].x, g.foes[i].z, z.x, z.z)
+            let pull = ((2.2 + 6.0 * (1.0 - d / r)) / g.foes[i].mass.sqrt() * h).min(d - 0.3)
+            g.foes[i].x += dx * pull
+            g.foes[i].z += dz * pull
+        }
+        g.scratch = move q
+    }
+    if tick && (z.kind != ZoneKind.Root || z.ticks > 0) {
+        if z.ticks > 0 { z.ticks -= 1 }
+        g.explode(v, z.x, z.z, z.r, z.dmg, z.arm, 0.0)
+        if z.kind == ZoneKind.Root || z.kind == ZoneKind.Smoke {
+            let q = std.mem.take(mut g.scratch)
+            g.query(z.x, z.z, z.r, mut q)
+            for i in q {
+                if g.foes[i].boss {
+                    g.foes[i].slow_t = 0.6
+                    g.foes[i].slow = if z.kind == ZoneKind.Root { 0.25 } else { 0.3 }
+                } else if z.kind == ZoneKind.Root {
+                    g.foes[i].root_t = g.foes[i].root_t.max(z.interval + 0.15)
+                } else {
+                    if g.foes[i].conf_t <= 0.0 { g.foes[i].conf_a = g.rand(0.0, TAU) }
+                    g.foes[i].conf_t = g.foes[i].conf_t.max(1.3)
+                }
+            }
+            g.scratch = move q
+        }
+    }
+    match z.kind {
+        .Rain => tick && z.ticks == 0,
+        .Vortex => {
+            if z.age < z.life { return false }
+            g.explode(v, z.x, z.z, z.r * 0.85, z.dmg * 3.0, z.arm, 9.0)
+            true
+        },
+        _ => z.age >= z.life,
+    }
+}

@@ -1,0 +1,39 @@
+Waffentest: Schaden je Sekunde, jede Waffe allein, 16 Durchläufe je Lage
+Aus spiel/web/js/data.js, Stand fc2ec70 erzeugt (werkzeug/werte-holen.mjs) – nicht von Hand ändern.
+früh = Stufe 1, Minute 2 · mitte = Stufe 6, Minute 6 · spät = Stufe 12, Minute 12 · Meister ebenso · Boss = Endboss allein
+Schnitt: 1,0 ist die mittlere aller 25 Waffen, über alle fünf Lagen gemittelt. Treffer: so oft je Minute wird der Held erwischt.
+
+Bruno                 früh   mitte    spät  Meister    Boss | Schnitt  Treffer
+  Schwert               26     135     736     1382      40 |    0,61       16  schwach
+  Heiliger Kreis        14      72     213      448      24 |    0,27       14  viel zu schwach
+  Schildwurf            78     223     925     2029      53 |    1,00       17  
+  Lanzenstoß            51     133     514     1690      92 |    0,79       16  
+  Himmelshämmer        100     314    1090     2944      50 |    1,24       17  
+
+Lyra                  früh   mitte    spät  Meister    Boss | Schnitt  Treffer
+  Langbogen             36     125     452     1318     133 |    0,73       16  
+  Pfeilregen           109     383    4715     9237     115 |    2,60       26  viel zu stark
+  Wurfmesser             6      34     119      212       0 |    0,07       20  nicht wertbar: fliegt in Blickrichtung, der Bot zielt nicht
+  Falke                 37     134     762     1842     129 |    0,88       17  
+  Dornenranken         105     325    3275     6892      79 |    2,04       23  viel zu stark
+
+Zappo                 früh   mitte    spät  Meister    Boss | Schnitt  Treffer
+  Blitzstab             35     152     501     1392      80 |    0,70       19  
+  Feuerball             41     129     580     1582      86 |    0,75       15  
+  Meteor                77     309    2633     6747      89 |    1,85       27  stark
+  Schwarzes Loch       123     453    6005     8697      78 |    2,65       27  viel zu stark
+  Arkanstrahl          104     382    1691     3971      61 |    1,56       18  stark
+
+Kenji                 früh   mitte    spät  Meister    Boss | Schnitt  Treffer
+  Shuriken              14      82     200      426      40 |    0,29       12  viel zu schwach
+  Kunai                 19      95     381      839     165 |    0,56       12  schwach
+  Drachenklinge         96     233     894     2066      45 |    1,01       13  
+  Rauchbombe            66     202    1276     3374      39 |    1,05       15  
+  Kettensichel          42     140     957     2186      47 |    0,80       13  
+
+Grumbel               früh   mitte    spät  Meister    Boss | Schnitt  Treffer
+  Bomben               100     401    3247     7965     119 |    2,34       25  viel zu stark
+  Erdbeben              68     232     778     2220      14 |    0,74       17  
+  Minen                 84     352    1952     5769     104 |    1,82       21  stark
+  Kanonenturm           61     197     996     2946     110 |    1,17       27  
+  Spitzhacken           27     132     542     1176     113 |    0,68       18  schwach

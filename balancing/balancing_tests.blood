@@ -1,0 +1,154 @@
+namespace balancing
+
+fn load() -> Values needs { std.sys.Fs } fails { BadValue, std.sys.IoError, std.Malformed } {
+    Values.parse("${std.sys.Fs.read_text("werte.txt")?}\n${std.sys.Fs.read_text("gelaende.txt")?}")?
+}
+
+fn Values.weapon(v: Values, id: str) -> u64 fails { BadValue } {
+    for i in 0..v.weapons.len() {
+        if v.weapons[i].id == id { return i }
+    }
+    fail BadValue { what: "Waffe unbekannt: $id" }
+}
+
+/// Labor-Spiel mit einer Waffe und einem Gegner mit 10 Lebenspunkten direkt vor dem Helden.
+fn duel(v: Values, id: str) -> Game fails { BadValue } {
+    let w = v.weapon(id)?
+    let g = Game.new(v, v.weapons[w].hero, v.diffs[1], 7, 1.0 / 60.0)
+    g.lab = true
+    g.add_arm(v, w)
+    let i = g.spawn(v, 0, 2.0, 0.0, false, 1.0)
+    g.foes[i].hp = 10.0
+    g
+}
+
+test "werte.txt ist vollständig" {
+    provide { std.sys.Host } {
+        let v = load()?
+        assert v.weapons.len() == 25
+        assert v.heroes.len() == 5
+        assert v.tomes.len() == 15
+        assert v.mix.len() == 91
+        assert v.foes[0].id == "slime"
+        for h in 0..5u64 { assert hero_weapons(v, h).len() == 5 }
+        assert v.bosses[v.bosses.len() - 1].base.r#final == 1.0
+        assert v.obstacles.len() > 100
+    }
+}
+
+test "Kurven werden zwischen den Stützstellen geradlinig gelesen" {
+    let c: Vec<f64> = [10.0, 20.0, 40.0]
+    assert curve(c, 0.0) == 10.0
+    assert curve(c, 0.125) == 15.0
+    assert curve(c, 0.5) == 40.0
+    assert curve(c, 99.0) == 40.0
+}
+
+test "Waffenwerte wie im Spiel, normal und als Meisterwaffe" {
+    provide { std.sys.Host } {
+        let v = load()?
+        let g = duel(v, "sword")?
+        assert g.arms[0].st.damage == 18.0
+        assert g.arms[0].st.amount == 1
+        g.arms[0].mods[UP_DAMAGE] = 0.5
+        g.arms[0].master = true
+        g.refresh(v)
+        assert (g.arms[0].st.damage - 18.0 * 1.5 * 1.5).abs() < 0.000001
+        assert g.arms[0].st.amount == 2
+        assert (g.arms[0].st.cooldown - 0.85).abs() < 0.000001
+    }
+}
+
+test "Überschuss an Schaden zählt nicht mit" {
+    provide { std.sys.Host } {
+        let v = load()?
+        let g = duel(v, "sword")?
+        g.damage(v, 0, 500.0, 0, 1.0, 0.0, 0.0)
+        assert g.arms[0].dmg == 10.0
+        assert g.kills == 1
+        assert !g.foes[0].alive
+        g.damage(v, 0, 500.0, 0, 1.0, 0.0, 0.0)
+        assert g.arms[0].dmg == 10.0
+    }
+}
+
+test "Schildträger blocken nur von vorn" {
+    provide { std.sys.Host } {
+        let v = load()?
+        let g = duel(v, "sword")?
+        g.s.crit = 0.0
+        g.foes[0].hp = 1000.0
+        g.foes[0].shield = 0.65
+        g.foes[0].rot = 0.0
+        g.damage(v, 0, 100.0, 0, 0.0, - 1.0, 0.0)
+        assert g.arms[0].dmg < 39.0
+        g.damage(v, 0, 100.0, 0, 0.0, 1.0, 0.0)
+        assert g.arms[0].dmg > 120.0
+    }
+}
+
+test "jede Waffe macht Schaden" {
+    provide { std.sys.Host } {
+        let v = load()?
+        for w in 0..v.weapons.len() {
+            let s = lab(v, w, v.diffs[1], SCENES[1], 3)
+            assert s.dps > 0.0
+        }
+    }
+}
+
+test "gleiche Startzahl, gleiches Ergebnis" {
+    provide { std.sys.Host } {
+        let v = load()?
+        let p = Plan { hero: 3, diff: v.diffs[1], ban: 1, smart: true, seed: 5 }
+        let a = play(v, p)
+        let b = play(v, p)
+        assert a.t == b.t
+        assert a.kills == b.kills
+        assert a.levels[1] == 0
+        assert a.dmg[1] == 0.0
+    }
+}
+
+test "geänderte Werte wirken, unbekannte werden abgelehnt" {
+    provide { std.sys.Host } {
+        let v = load()?
+        let w = v.weapon("sword")?
+        let before = lab(v, w, v.diffs[1], SCENES[4], 3).dps
+        v.override("sword.damage=54")?
+        assert v.weapons[w].base.damage == 54.0
+        assert lab(v, w, v.diffs[1], SCENES[4], 3).dps > before * 2.0
+        assert (try v.override("sword.quatsch=1")).ok() is .None
+        assert (try v.override("sword.damage")).ok() is .None
+    }
+}
+
+test "Karten überschreiten nie die Höchstzahl" {
+    provide { std.sys.Host } {
+        let v = load()?
+        let g = duel(v, "knives")?
+        for n in 0..400u64 {
+            let c = g.build_card(v, Card { kind: .WeaponUp, id: 0, weight: 1.0 }, 4)
+            g.apply(v, c)
+        }
+        assert g.arms[0].st.amount == 7
+    }
+}
+
+test "Hindernisse schieben hinaus, wer hoch genug springt kommt drüber" {
+    let v = Values {}
+    v.block(Obstacle { x: 10.0, z: 0.0, r: 1.0, h: 1.0 })
+    let (x, z, hit) = v.push_out(10.5, 0.0, 0.5, 0.0)
+    assert hit
+    assert (x - 11.5).abs() < 0.000001
+    assert z == 0.0
+    assert !v.push_out(10.5, 0.0, 0.5, 2.0).2
+    assert !v.push_out(30.0, 0.0, 0.5, 0.0).2
+}
+
+test "Mittelwert und Rangfolge" {
+    assert median([3.0, 1.0, 2.0]) == 2.0
+    assert median([4.0, 1.0, 2.0, 3.0]) == 2.5
+    assert rank_match([1.0, 2.0, 3.0], [10.0, 20.0, 30.0]) == 1.0
+    assert rank_match([1.0, 2.0, 3.0], [30.0, 20.0, 10.0]) == - 1.0
+}

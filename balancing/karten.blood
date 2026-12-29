@@ -1,0 +1,206 @@
+namespace balancing
+
+// Kartenwahl bei Stufenaufstieg, Truhe und Schrein, nachgebaut nach game.js.
+
+@derive(Copy, Eq)
+pub enum Source {
+    Level
+    Chest
+    Shrine
+}
+
+@derive(Copy, Eq)
+pub enum CardKind {
+    NewWeapon
+    WeaponUp
+    Evolve
+    Tome
+    Blessing
+}
+
+/// `id`: Waffe, Waffenplatz oder Buch, je nach Art. `stat`: Verbesserung oder Heldenwert.
+@derive(Copy)
+pub struct Card {
+    pub kind: CardKind
+    pub id: u64
+    pub weight: f64
+    pub stat: u64 = 0
+    pub value: f64 = 0.0
+    pub rarity: u64 = 0
+}
+
+priv fn Game.roll_rarity(mut g: Game, v: Values, min: u64) -> u64 {
+    let n = v.rar_weight.len()
+    let luck = 1.0 + g.s.luck.min(1.2)
+    let sum = 0.0
+    let f = 1.0
+    let w: Vec<f64> = []
+    for i in 0..n {
+        w.push(if i < min { 0.0 } else { v.rar_weight[i] * f })
+        sum += w[i]
+        f = f * luck
+    }
+    let r = g.rng.unit() * sum
+    for i in min..n {
+        r -= w[i]
+        if r <= 0.0 { return i }
+    }
+    min
+}
+
+/// Füllt Seltenheit und Wert einer Karte aus (`buildCard`).
+pub fn Game.build_card(mut g: Game, v: Values, card: Card, min: u64) -> Card {
+    let c = card
+    let ri = g.roll_rarity(v, min)
+    match c.kind {
+        .NewWeapon => {},
+        .Evolve => ri = v.rar_mult.len() - 1,
+        .WeaponUp => {
+            let a = g.arms[c.id]
+            let have = a.base_amount(v) + a.mods[UP_AMOUNT]
+            let opts: Vec<u64> = []
+            for u in v.weapons[a.weapon].ups {
+                if u != UP_AMOUNT || have < a.max_amount(v) { opts.push(u) }
+            }
+            c.stat = opts[g.rng.below(opts.len())]
+            let u = v.ups[c.stat]
+            if u.whole {
+                ri = std.num.max(ri, u.min_rarity)
+                c.value = if c.stat == UP_AMOUNT { if ri >= 4 { 2.0f64.min(a.max_amount(v) - have) } else { 1.0 } } else if ri >= 3 { 2.0 } else { 1.0 }
+            } else { c.value = u.base * v.rar_mult[ri] }
+        },
+        _ => {
+            let whole = v.tomes[c.id].whole
+            if whole { ri = std.num.max(ri, v.tomes[c.id].min_rarity) }
+            c.stat = v.tomes[c.id].stat
+            c.value = if whole { 1.0 } else { v.tomes[c.id].base * v.rar_mult[ri] }
+        },
+    }
+    c.rarity = ri
+    c
+}
+
+/// Darf Waffe `k` zur Meisterwaffe werden?
+pub fn Game.can_evolve(g: Game, v: Values, k: u64) -> bool {
+    let a = g.arms[k]
+    !a.master && a.level.to_f64() >= v.rules.weapon_max_level && g.tomes[v.weapons[a.weapon].tome] > 0
+}
+
+/// Drei Karten zur Auswahl. `ban`: Waffe, die in dieser Runde nie angeboten wird.
+pub fn Game.make_cards(mut g: Game, v: Values, source: Source, min: u64, ban: Option<u64>) -> Vec<Card> {
+    let cands: Vec<Card> = []
+    let chest = source == Source.Chest
+    if source != Source.Shrine {
+        for k in 0..g.arms.len() {
+            if g.can_evolve(v, k) { cands.push(Card { kind: .Evolve, id: k, weight: if chest { 50.0 } else { 3.0 } }) }
+            if g.arms[k].level.to_f64() < v.rules.weapon_max_level { cands.push(Card { kind: .WeaponUp, id: k, weight: 1.6 }) }
+        }
+        if g.arms.len().to_f64() < v.rules.max_weapons {
+            for i in 0..v.weapons.len() {
+                let banned = if ban is .Some(b) { b == i } else { false }
+                if v.weapons[i].hero != g.hero || banned || g.arms.any({ a => a.weapon == i }) { continue }
+                cands.push(Card { kind: .NewWeapon, id: i, weight: if chest { 1.5 } else { 2.6 } })
+            }
+        }
+    }
+    for i in 0..v.tomes.len() {
+        if source == Source.Shrine {
+            if !v.tomes[i].whole { cands.push(Card { kind: .Blessing, id: i, weight: 1.0 }) }
+        } else if g.tomes[i].to_f64() < v.tomes[i].max { cands.push(Card { kind: .Tome, id: i, weight: if v.tomes[i].whole { 0.22 } else { 0.55 } }) }
+    }
+    let out: Vec<Card> = []
+    while out.len() < 3 && !cands.is_empty() {
+        let sum = 0.0
+        for c in cands { sum += c.weight }
+        let r = g.rng.unit() * sum
+        let at: u64 = 0
+        for i in 0..cands.len() {
+            r -= cands[i].weight
+            at = i
+            if r <= 0.0 { break }
+        }
+        let c = cands[at]
+        remove(mut cands, at)
+        out.push(g.build_card(v, c, min))
+    }
+    out
+}
+
+pub fn Game.apply(mut g: Game, v: Values, c: Card) {
+    match c.kind {
+        .NewWeapon => g.arms.push(Arm { weapon: c.id, slot: g.arms.len() }),
+        .Evolve => g.arms[c.id].master = true,
+        .WeaponUp => {
+            g.arms[c.id].mods[c.stat] += c.value
+            g.arms[c.id].level += 1
+        },
+        .Tome => {
+            g.tomes[c.id] += 1
+            g.mods[c.stat] += c.value
+            g.recalc(v)
+        },
+        .Blessing => {
+            g.mods[c.stat] += c.value
+            g.recalc(v)
+        },
+    }
+    g.refresh(v)
+}
+
+/// Wie nützlich eine überlegt spielende Person die Karte findet.
+priv fn Game.rate(g: Game, v: Values, c: Card) -> f64 {
+    let mult = v.rar_mult[c.rarity]
+    match c.kind {
+        .Evolve => 100.0,
+        .NewWeapon => 5.0,
+        .WeaponUp => {
+            // lieber eine Waffe zu Ende ausbauen als alle ein bisschen
+            let focus = 1.0 + g.arms[c.id].level.to_f64() / v.rules.weapon_max_level
+            let worth = if c.stat == UP_AMOUNT { 4.0 * c.value } else if c.stat == UP_PIERCE || c.stat == UP_BOUNCES { 1.5 * c.value } else if c.stat == UP_DAMAGE { 2.2 * mult } else if c.stat == UP_COOLDOWN || c.stat == UP_AREA { 1.6 * mult } else { 0.7 * mult }
+            worth * focus
+        },
+        _ => {
+            for a in g.arms {
+                // Schlüssel zur Meisterwaffe
+                if c.kind == CardKind.Tome && !a.master && a.level >= 6 && g.tomes[c.id] == 0 && v.weapons[a.weapon].tome == c.id { return 6.0 }
+            }
+            let hurt = g.p.hp < g.s.max_hp * 0.5
+            let worth = if c.stat == ST_AMOUNT { 6.0 } else if c.stat == ST_DAMAGE || c.stat == ST_HASTE { 2.6 } else if c.stat == ST_AREA || c.stat == ST_CRIT { 2.0 } else if c.stat == ST_HP || c.stat == ST_ARMOR || c.stat == ST_REGEN || c.stat == ST_EVASION { if hurt { 3.0 } else { 1.8 } } else if c.stat == ST_XP { if g.t < 300.0 { 2.0 } else { 0.8 } } else { 0.8 }
+            if c.stat == ST_AMOUNT { worth } else { worth * mult }
+        },
+    }
+}
+
+/// Zieht drei Karten und nimmt eine davon: zufällig oder die nützlichste.
+pub fn Game.choose(mut g: Game, v: Values, source: Source, min: u64, ban: Option<u64>, smart: bool) {
+    let cards = g.make_cards(v, source, min, ban)
+    if source == Source.Level {
+        // kleine Druckwelle beim Aufstieg
+        for i in 0..g.foes.len() {
+            if !g.foes[i].alive || g.foes[i].boss { continue }
+            let d = hypot(g.foes[i].x - g.p.x, g.foes[i].z - g.p.z).max(0.01)
+            if d > 5.0 + g.foes[i].r { continue }
+            g.foes[i].kx += (g.foes[i].x - g.p.x) / d * 14.0 / g.foes[i].mass
+            g.foes[i].kz += (g.foes[i].z - g.p.z) / d * 14.0 / g.foes[i].mass
+        }
+    }
+    if cards.is_empty() {
+        // alles ausgebaut: Festmahl
+        g.p.hp = (g.p.hp + g.s.max_hp * 0.5).min(g.s.max_hp)
+        return
+    }
+    let at: u64 = 0
+    if smart {
+        let best = - 1.0
+        for i in 0..cards.len() {
+            let r = g.rate(v, cards[i])
+            if r > best {
+                best = r
+                at = i
+            }
+        }
+    } else { at = g.rng.below(cards.len()) }
+    // Meisterwaffen nimmt jeder
+    for i in 0..cards.len() { if cards[i].kind == CardKind.Evolve { at = i } }
+    g.apply(v, cards[at])
+}
