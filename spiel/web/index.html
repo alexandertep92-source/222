@@ -143,7 +143,7 @@
   <div id="modal-resume" class="modal" hidden>
     <div class="panel">
       <h2>Weiterspielen?</h2>
-      <p class="muted">Deine letzte Runde wurde unterbrochen.</p>
+      <p id="resume-text" class="muted">Deine letzte Runde wurde unterbrochen.</p>
       <div id="resume-body"></div>
       <div class="panel-foot">
         <button id="btn-continue" class="btn">Weiterspielen</button>
@@ -168,6 +168,10 @@
           <button data-q="low">Niedrig</button><button data-q="mid">Mittel</button><button data-q="high">Hoch</button>
         </div>
       </div>
+      <div id="q-restart" class="q-restart" role="status" hidden>
+        <p id="q-restart-text"></p>
+        <button id="btn-restart" class="btn small">Jetzt neu starten</button>
+      </div>
       <label class="setting"><span>Retro-Pixel-Look</span><input id="set-retro" type="checkbox" class="toggle"></label>
       <div class="setting vol"><label for="set-music">Musik</label><input id="vol-music" type="range" min="0" max="100" step="5" aria-label="Lautstärke der Musik"><b id="vol-music-val">80&nbsp;%</b><input id="set-music" type="checkbox" class="toggle"></div>
       <div class="setting vol"><label for="set-sfx">Geräusche</label><input id="vol-sfx" type="range" min="0" max="100" step="5" aria-label="Lautstärke der Geräusche"><b id="vol-sfx-val">80&nbsp;%</b><input id="set-sfx" type="checkbox" class="toggle"></div>
@@ -178,7 +182,6 @@
       <label class="setting"><span>Linkshänder <small class="muted small">· laufen rechts, Knöpfe links</small></span><input id="set-lefty" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Kamera folgt automatisch</span><input id="set-autoCam" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Kamera-Empfindlichkeit <b id="sens-val">100&nbsp;%</b></span><input id="set-sens" type="range" min="0.4" max="2.2" step="0.1"></label>
-      <p class="muted small">Schatten, Gras und Leuchteffekte ändern sich erst nach einem Neustart des Spiels.</p>
       <div class="panel-foot"><button class="btn" data-close="settings">Fertig</button></div>
     </div>
   </div>

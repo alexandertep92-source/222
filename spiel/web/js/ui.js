@@ -21,6 +21,7 @@ const UI = {
     this.coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     document.body.classList.toggle('coarse', this.coarse);
     this.selected = Settings.char;
+    this.startQuality = Settings.quality;
     const h = this.hud;
     h.root = $('#hud');
     h.xpFill = $('#xp-fill'); h.lvl = $('#lvl');
@@ -54,7 +55,12 @@ const UI = {
       this.tryFullscreen();
       withMap(s.map, () => startRun(s.char, s.daily, s));
     });
-    click('#btn-discard', () => { RunSave.clear(); this.closeModal('resume'); this.showScreen('select'); });
+    click('#btn-discard', () => {
+      this.closeModal('resume');
+      if (this.resumeLater) return; // „Später“: Der Stand bleibt liegen, „Spielen“ fragt noch einmal
+      RunSave.clear(); this.showScreen('select');
+    });
+    click('#btn-restart', () => this.restart());
     click('#btn-settings', () => this.openModal('settings'));
     click('#btn-help', () => this.openModal('help'));
     click('#btn-shop', () => this.openModal('shop'));
@@ -156,8 +162,15 @@ const UI = {
     if (el.classList.contains(cls)) { el.classList.remove(cls); el.classList.add(alt); }
     else { el.classList.remove(alt); el.classList.add(cls); }
   },
-  // Ladebildschirm ist weg: Auftritte des Titelbilds starten
-  enter() { document.getElementById('app').classList.remove('booting'); },
+  // Ladebildschirm ist weg: Auftritte des Titelbilds starten. Nach „Jetzt neu starten“ geht es gleich mit der
+  // gesicherten Runde weiter.
+  enter() {
+    document.getElementById('app').classList.remove('booting');
+    if (this.entered) return; // wird zur Sicherheit zweimal gerufen (index.html und startLoop)
+    this.entered = true;
+    const s = RunSave.load();
+    if (s && s.neustart) this.askResume(true);
+  },
 
   showScreen(name) {
     document.querySelectorAll('.screen').forEach((s) => { s.hidden = s.id !== `scr-${name}`; });
@@ -201,10 +214,13 @@ const UI = {
   },
 
   // ---------- Unterbrochene Runde (save.js) ----------
-  // Liegt eine vor, fragen, ob es weitergehen soll
-  askResume() {
+  // Liegt eine vor, fragen, ob es weitergehen soll. neustart: gleich nach „Jetzt neu starten“
+  askResume(neustart) {
     const s = RunSave.load();
     if (!s) return false;
+    this.resumeLater = !!neustart;
+    $('#resume-text').textContent = neustart ? `Die Grafik steht jetzt auf „${this.qualityName()}“. Deine Runde wartet auf dich.` : 'Deine letzte Runde wurde unterbrochen.';
+    $('#btn-discard').textContent = neustart ? 'Später' : 'Neue Runde';
     const c = CHARACTERS.find((x) => x.id === s.char);
     $('#resume-body').innerHTML = `<div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">${s.daily ? 'Tagesaufgabe' : esc(MAPS[s.map].name)}${s.lvl === 'normal' ? '' : ` · ${esc(DIFFICULTY[s.lvl].name)}`}</span>`
       + `<b>${esc(c.title)} ${esc(c.name)}</b><small>${fmtTime(s.g.time)} überlebt · Stufe ${s.g.level} · ${fmtNum(s.g.kills)} besiegt</small></div></div>`
@@ -427,6 +443,33 @@ const UI = {
     const sens = $('#set-sens');
     sens.addEventListener('input', () => { Settings.sensitivity = parseFloat(sens.value); saveSettings(); $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)}\u00a0%`; });
   },
+  // Schatten, Gras, Oberflächen und Leuchten entstehen beim Start. Weicht die Stufe davon ab, steht unter
+  // „Grafik“ der Knopf „Jetzt neu starten“ (alles andere in den Einstellungen wirkt sofort).
+  startQuality: '',
+  qualityName() { return $(`#set-quality [data-q="${Settings.quality}"]`).textContent; },
+  syncRestart() {
+    const box = $('#q-restart'), on = Settings.quality !== this.startQuality;
+    box.hidden = !on;
+    if (on) $('#q-restart-text').innerHTML = `<b>„${this.qualityName()}“ gilt nach einem Neustart.</b>${G ? 'Deine Runde wird gesichert und geht danach weiter.' : 'Das dauert nur ein paar Sekunden.'}`;
+  },
+  restart() {
+    saveSettings();
+    if (G) {
+      RunSave.neustart = true; // gilt auch für das Sichern beim Verlassen der Seite
+      RunSave.save();
+      const s = RunSave.load();
+      if (!s || !s.neustart) { // Gerät voll oder Speicher gesperrt: lieber nicht neu starten als die Runde verlieren
+        RunSave.neustart = false;
+        $('#q-restart-text').innerHTML = '<b>Deine Runde lässt sich gerade nicht sichern.</b>Spiel sie erst zu Ende und starte dann neu.';
+        return;
+      }
+    }
+    // Den Ladebildschirm gleich zeigen, dann neu laden: So blitzt nichts auf
+    const l = $('#loading');
+    l.classList.remove('done'); l.hidden = false;
+    $('#ld-fill').style.transform = 'scaleX(0)'; $('#ld-text').textContent = 'Starte neu …';
+    setTimeout(() => location.reload(), 300);
+  },
   // Alte Spielstände kennen nur Ein und Aus: dann stehen die Regler auf 80 % (so ist das Spiel abgemischt)
   syncVolume(key) {
     const v = Settings[key] ? Math.round((typeof Settings[key + 'Vol'] === 'number' ? Settings[key + 'Vol'] : 0.8) * 100) : 0;
@@ -438,6 +481,7 @@ const UI = {
   syncSettings() {
     $('#set-quality').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.q === Settings.quality));
     $('#q-auto').hidden = !!Settings.qualityPicked;
+    this.syncRestart();
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.l === (Settings.landscape || 'auto')));
     for (const key of ['vibrate', 'numbers', 'autoCam']) $(`#set-${key}`).checked = !!Settings[key];
     this.syncVolume('music'); this.syncVolume('sfx');

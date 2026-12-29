@@ -2,10 +2,12 @@
 // Arschhero – Runde sichern und fortsetzen.
 // Geht die App mitten in einer Runde zu (Anruf, leerer Akku, Android braucht Speicher), fragt das Titelbild
 // beim nächsten Start „Weiterspielen?“. Gesichert wird beim Verlassen der App, bei jeder Pause und sonst alle
-// 15 Sekunden. Gegner stehen nicht im Spielstand: Der Nachschub füllt das Feld in ein paar Sekunden neu.
+// 15 Sekunden. Gewöhnliche Gegner stehen nicht im Spielstand: Der Nachschub füllt das Feld in ein paar
+// Sekunden neu. Kristalle, Essen, Magnete und Elite-Gegner (samt ihrer Truhe) bleiben, Münzen zählen als Gold.
 const RUN_KEY = 'rumms.run.v1';
 const RunSave = {
   EVERY: 15, t: 0,
+  neustart: false, // „Jetzt neu starten“ in den Einstellungen: nach dem Laden gleich weiterfragen, auch bei ganz kurzen Runden
   // Diese Felder von G werden unverändert übernommen
   FIELDS: ['time', 'level', 'xp', 'xpNeed', 'pendingLevels', 'rerolls', 'paidRerolls', 'gold', 'goldEarned', 'kills', 'totalDamage', 'damageTaken',
     'hurtBy', 'seen', 'killsBy', 'bossIds', 'revives', 'chestsOpened', 'bossesKilled', 'bestCombo', 'miniIdx', 'finalSpawned', 'nextHorde',
@@ -22,6 +24,14 @@ const RunSave = {
     // offene Kartenwahl aus Truhe oder Schrein (beim Stufenaufstieg zählt pendingLevels)
     const o = G.choice && G.choice.source !== 'level' ? G.choice : G.owed;
     if (o) s.owed = { source: o.source, minRarity: o.minRarity };
+    // Kristalle flach als x, z, Wert
+    const r = (v) => Math.round(v * 100) / 100;
+    s.gems = [];
+    for (const q of Pickups.gems) s.gems.push(r(q.x), r(q.z), r(q.v));
+    s.coins = r(Pickups.coins.reduce((n, q) => n + q.v, 0));
+    s.items = Pickups.items.map((q) => [q.kind, r(q.x), r(q.z), Math.ceil(q.life)]);
+    s.elites = G.enemies.filter((e) => e.alive && e.elite).map((e) => [e.type, r(e.x), r(e.z), r(e.hp / e.maxHp)]);
+    if (this.neustart) s.neustart = true;
     Store.set(RUN_KEY, s);
     this.t = 0;
   },
@@ -29,7 +39,7 @@ const RunSave = {
   // Gültiger Spielstand oder null
   load() {
     const s = Store.get(RUN_KEY, {});
-    const ok = s.v === 1 && s.g && s.p && s.g.time > 20 && CHARACTERS.some((c) => c.id === s.char) && MAPS[s.map] && DIFFICULTY[s.lvl]
+    const ok = s.v === 1 && s.g && s.p && (s.g.time > 20 || s.neustart) && CHARACTERS.some((c) => c.id === s.char) && MAPS[s.map] && DIFFICULTY[s.lvl]
       && Array.isArray(s.weapons) && s.weapons.length > 0 && s.weapons.every((w) => WEAPONS[w.id]) && s.p.hp > 0;
     return ok ? s : null;
   },
@@ -62,6 +72,15 @@ const RunSave = {
       spawnBoss(b.id);
       const n = G.bosses[G.bosses.length - 1];
       n.hp = Math.max(1, n.maxHp * b.hp);
+    }
+    const gems = s.gems || [];
+    for (let i = 0; i + 2 < gems.length; i += 3) dropXp(gems[i], gems[i + 1], gems[i + 2]);
+    G.gold += s.coins || 0; G.goldEarned += s.coins || 0;
+    for (const [kind, x, z, life] of s.items || []) { dropItem(x, z, kind); Pickups.items[Pickups.items.length - 1].life = life; }
+    for (const [type, x, z, k] of s.elites || []) {
+      if (!ENEMIES[type]) continue;
+      const e = Enemies.spawn(type, x, z, { elite: true });
+      e.hp = Math.max(1, e.maxHp * k);
     }
     if (s.owed) G.owed = { source: s.owed.source, minRarity: s.owed.minRarity, t: 1.2 };
     this.t = 0;
