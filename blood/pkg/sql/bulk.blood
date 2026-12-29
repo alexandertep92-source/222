@@ -1,0 +1,525 @@
+/// Bulk query and write helpers: `column`, `each`, `load_many`, and `insert_many`.
+namespace sql;
+
+/// Safe per-statement lexer token budget for SQLite `IN (...)` queries (below `bsqlite`'s 32,768 `MAX_SQL_TOKENS`).
+priv const SQLITE_IN_MAX_TOKENS: u64 = 32_000u64
+
+/// Upper bound on SQLite `IN (...)` IDs per `load_many` query, keeping headroom below `MAX_SQL_TOKENS`.
+priv const SQLITE_IN_MAX_IDS: u64 = 14_000u64
+
+/// Fixed non-column, non-ID token overhead in `SELECT ... FROM t WHERE fk IN (...)` (6 exact + 2 headroom).
+priv const SQLITE_IN_FIXED_TOKENS: u64 = 8u64
+
+/// Control signal returned by `sql.each` to continue iterating or stop immediately.
+@derive(Copy, Eq, Show)
+pub enum Step {
+    Continue,
+    Stop,
+}
+
+/// Safe per-statement `IN (...)` ID count for `dialect` and `ncols` projected columns.
+/// On SQLite, `SELECT c1, ..., cC FROM t WHERE fk IN (?, ..., ?)` emits `2 * C + 2 * N + 6` tokens,
+/// so `N` is bounded by `SQLITE_IN_MAX_TOKENS` and `SQLITE_IN_MAX_IDS` (minimum 1) as well as
+/// `dialect.caps().max_bind_params`.
+priv fn bulk_in_max_binds(dialect: Dialect, ncols: u64) -> u64 {
+    let bind_cap: u64 = dialect.caps().max_bind_params
+    let cap: u64 = match dialect {
+        Dialect.Sqlite => {
+            let max_cols_with_room: u64 = (SQLITE_IN_MAX_TOKENS - SQLITE_IN_FIXED_TOKENS) / 2u64
+            let budget: u64 = if ncols >= max_cols_with_room {
+                1u64
+            } else {
+                (SQLITE_IN_MAX_TOKENS - (2u64 * ncols + SQLITE_IN_FIXED_TOKENS)) / 2u64
+            }
+            if budget < SQLITE_IN_MAX_IDS { budget } else { SQLITE_IN_MAX_IDS }
+        },
+        Dialect.Postgres | Dialect.Mysql | Dialect.Duckdb => bind_cap,
+    }
+    if cap < bind_cap { cap } else { bind_cap }
+}
+
+priv fn bulk_cols_bytes(cols: [str]) -> u64 {
+    let total: u64 = 0u64
+    for i in 0u64..cols.len() { total += cols[i].len() + 4u64 }
+    total
+}
+
+priv fn bulk_validate_cols(cols: [str]) fails { Error } {
+    if cols.len() == 0u64 { fail Error.Usage }
+    for i in 0u64..cols.len() {
+        validate_ident(cols[i])?
+    }
+}
+
+priv fn bulk_format_select_in_prefix(dialect: Dialect, table: str, fk_col: str, cols: [str]) -> str {
+    let buf: str = str_reserve_heap(25u64 + table.len() + fk_col.len() + bulk_cols_bytes(cols))
+    std.text.push(mut buf, "SELECT ")
+    for i in 0u64..cols.len() {
+        if i > 0u64 { std.text.push(mut buf, ", ") }
+        push_ident_raw(dialect, mut buf, cols[i])
+    }
+    std.text.push(mut buf, " FROM ")
+    push_ident_raw(dialect, mut buf, table)
+    std.text.push(mut buf, " WHERE ")
+    push_ident_raw(dialect, mut buf, fk_col)
+    std.text.push_byte(mut buf, 32u8)
+    buf
+}
+
+priv fn bulk_dedup_ids<K: ToVal + std.Eq + std.Hash + std.Clone>(ids: [K]) -> Vec<Val> fails { Error } {
+    let n: u64 = ids.len()
+    let seen: Set<K> = Set.with_capacity<K>(n)
+    let out: Vec<Val> = Vec.with_capacity<Val>(n)
+    for i in 0u64..n {
+        if !seen.contains(ids[i]) {
+            let v: Val = ToVal.to_val(ids[i])?
+            let _ = seen.insert(ids[i].clone())
+            out.push(move v)
+        }
+    }
+    out
+}
+
+priv fn bulk_dedup_ids_with_key<K: ToVal + std.Eq + std.SipHash + std.Clone>(
+    ids: [K],
+    key: std.crypto.SipKey,
+) -> Vec<Val> fails { Error } {
+    let n: u64 = ids.len()
+    let seen: std.SecureMap<K, ()> = std.SecureMap.with_key_and_capacity<K, ()>(key, n)
+    let out: Vec<Val> = Vec.with_capacity<Val>(n)
+    for i in 0u64..n {
+        if !seen.contains(ids[i]) {
+            let v: Val = ToVal.to_val(ids[i])?
+            seen.insert(ids[i].clone(), ())
+            out.push(move v)
+        }
+    }
+    out
+}
+
+/// Append `row` to `out[key]` in O(1) via swap-remove and re-insert (`std.SecureMap` has no
+/// generic `push_entry` or `index_of`). Avoids map-level allocation and cloning when appending to an existing bucket; `cur.push` may still reallocate the bucket `Vec` on growth.
+@inline
+priv fn secure_map_push_entry<K: std.Eq + std.SipHash, T>(
+    mut out: std.SecureMap<K, Vec<T>>,
+    move key: K,
+    move row: T,
+) {
+    let cur: Vec<T> = match std.SecureMap.remove<K, Vec<T>>(mut out, key) {
+        Option.Some(value) => value,
+        Option.None => Vec.new<T>(),
+    }
+    cur.push(move row)
+    std.SecureMap.insert<K, Vec<T>>(mut out, move key, move cur)
+}
+
+priv fn validate_load_cols<T: Row>(
+    table: str,
+    fk_col: str,
+    max_binds: Option<u64>,
+) -> Vec<str> fails { Error } {
+    if max_binds is .Some(0) { fail .Usage }
+    validate_ident(table)?
+    validate_ident(fk_col)?
+    let cols = T.columns()
+    bulk_validate_cols(cols.view_of())?
+    cols
+}
+
+priv struct LoadPlan {
+    priv cols: Vec<str>,
+    priv dialect: Dialect,
+    priv limit: u64,
+    priv prefix: str,
+    priv stmt: str,
+    priv stmt_count: u64,
+    priv start: u64,
+}
+
+priv fn start_load_plan(
+    table: str,
+    fk_col: str,
+    move cols: Vec<str>,
+    max_binds: Option<u64>,
+) -> LoadPlan needs { Db } {
+    let dialect = Db.dialect()
+    let cap = bulk_in_max_binds(dialect, cols.len())
+    let limit = if max_binds is .Some(mb) { std.num.min(cap, mb) } else { cap }
+    let prefix = bulk_format_select_in_prefix(dialect, table, fk_col, cols.view_of())
+    LoadPlan { cols, dialect, limit, prefix, stmt: "", stmt_count: 0, start: 0 }
+}
+
+/// Execute the next non-empty `IN (...)` chunk and resolve its column map, rebuilding `plan.stmt`
+/// only when the chunk length changes and skipping 0-row chunks without calling `resolve_columns`.
+priv fn next_load_chunk(
+    mut plan: LoadPlan,
+    vals: [Val],
+) -> Option<(Rows, Vec<u32>)> needs { Db } fails { Error } {
+    while plan.start < vals.len() {
+        let count = std.num.min(vals.len() - plan.start, plan.limit)
+        if count == 0 { fail .Usage }
+        if count != plan.stmt_count {
+            plan.stmt = build_bulk_in_sql(plan.dialect, plan.prefix, count)?
+            plan.stmt_count = count
+        }
+        let chunk = vals[plan.start..plan.start + count]
+        let rows = db_run_rows(.Auto, .Query, plan.stmt, chunk, 0)?
+        plan.start += count
+        if rows.items.len() > 0 {
+            let map = resolve_columns(plan.cols.view_of(), rows.columns.view_of())?
+            return .Some((move rows, move map))
+        }
+    }
+    .None
+}
+
+priv fn bulk_format_insert_prefix(dialect: Dialect, table: str, cols: [str]) -> str {
+    let buf: str = str_reserve_heap(25u64 + table.len() + bulk_cols_bytes(cols))
+    std.text.push(mut buf, "INSERT INTO ")
+    push_ident_raw(dialect, mut buf, table)
+    std.text.push(mut buf, " (")
+    for i in 0u64..cols.len() {
+        if i > 0u64 { std.text.push(mut buf, ", ") }
+        push_ident_raw(dialect, mut buf, cols[i])
+    }
+    std.text.push(mut buf, ") VALUES ")
+    buf
+}
+
+priv struct InsertPlan {
+    priv dialect: Dialect,
+    priv ncols: u64,
+    priv prefix: str,
+    priv stmt: str,
+    priv stmt_count: u64,
+    priv params: Vec<Val>,
+    priv total: i64,
+}
+
+/// Opens a `TxMode.Immediate` transaction when `row_count > rows_per_chunk` (no fallible call runs
+/// before return); the caller must immediately attach a `defer` rollback guard for the `TxScope`.
+priv fn begin_insert_plan(
+    table: str,
+    cols: [str],
+    row_count: u64,
+    max_binds: Option<u64>,
+) -> Option<(InsertPlan, u64, TxScope)> needs { Db } fails { Error } {
+    if max_binds is .Some(0) { fail .Usage }
+    validate_ident(table)?
+    bulk_validate_cols(cols)?
+    let ncols = cols.len()
+    if max_binds is .Some(mb) && ncols > mb { fail .Usage }
+    if row_count == 0 { return .None }
+    let dialect = Db.dialect()
+    let cap = dialect.caps().max_bind_params
+    let limit = if max_binds is .Some(mb) { std.num.min(cap, mb) } else { cap }
+    if ncols > limit { fail .Usage }
+    let rows_per_chunk = limit / ncols
+    let first_count = std.num.min(row_count, rows_per_chunk)
+    let prefix = bulk_format_insert_prefix(dialect, table, cols)
+    let scope: TxScope = if row_count > rows_per_chunk { .In(Db.begin(.Immediate)?) } else { .Auto }
+    let params = Vec.with_capacity<Val>(first_count * ncols)
+    let plan = InsertPlan { dialect, ncols, prefix, stmt: "", stmt_count: 0, params, total: 0 }
+    .Some((move plan, rows_per_chunk, scope))
+}
+
+@inline
+priv fn bulk_move_row_vals(mut plan: InsertPlan, mut row_vals: Vec<Val>) fails { Error } {
+    if row_vals.len() != plan.ncols { fail .Usage }
+    for j in 0u64..plan.ncols {
+        plan.params.push(std.mem.replace<Val>(mut row_vals[j], .Null))
+    }
+}
+
+priv fn flush_insert_chunk(
+    mut plan: InsertPlan,
+    scope: TxScope,
+    count: u64,
+) -> i64 needs { Db } fails { Error } {
+    if count != plan.stmt_count {
+        plan.stmt = build_bulk_values_sql(plan.dialect, plan.prefix, count, plan.ncols)
+        plan.stmt_count = count
+    }
+    let changed = db_run_exec(scope, plan.stmt, plan.params.view_of(), 0)?
+    plan.params.clear()
+    if changed > 0 && plan.total > std.i64.MAX - changed { fail .Internal }
+    if changed < 0 && plan.total < std.i64.MIN - changed { fail .Internal }
+    plan.total += changed
+    plan.total
+}
+
+/// Build `q` for `Db.dialect()`, execute it, and decode every single-column row into `Vec<T>`.
+/// Returns an empty `Vec` on 0 rows and fails immediately without calling `Db` if `q` holds a
+/// deferred error. Accepts empty `Rows.columns` metadata (matching `Query.scalar`) and fails with
+/// `Error.Decode` if `Rows.columns.len() > 1`, any row does not have exactly 1 cell, or any
+/// cell fails `FromVal`.
+pub fn column<T: FromVal>(q: Query) -> Vec<T> needs { Db } fails { Error } {
+    let rows: Rows = query_run_rows(TxScope.Auto, BatchKind.Query, q)?
+    let n: u64 = rows.items.len()
+    let out: Vec<T> = Vec.with_capacity<T>(n)
+    if n == 0u64 { return out }
+    if rows.columns.len() > 1u64 { fail Error.Decode }
+    for i in 0u64..n {
+        if rows.items[i].vals.len() != 1u64 { fail Error.Decode }
+        out.push(FromVal.from_val(rows.items[i].vals[0u64])?)
+    }
+    out
+}
+
+/// Build `q` for `Db.dialect()`, execute it, resolve `T.columns()` once, and pass each decoded
+/// row by `move` to `f` in order until the rows end or `f` returns `Step.Stop`.
+/// Fails immediately without calling `Db` if `q` holds a deferred error. Rows past a `Step.Stop`
+/// or callback error are never decoded. Because `each` expands its closure inline, call it from a
+/// `needs { sql.Db }` helper function when nested directly inside an enclosing `sql.tx` +
+/// `sql.InTx` closure.
+@inline
+pub fn each<T: Row + std.Storable>(
+    q: Query,
+    f: |move T| -> Step from { f } fails E,
+) needs { Db } fails { Error, E } {
+    let rows: Rows = query_run_rows(TxScope.Auto, BatchKind.Query, q)?
+    let n: u64 = rows.items.len()
+    if n == 0u64 { return }
+    let cols: Vec<str> = Row.columns<T>()
+    let map: Vec<u32> = resolve_columns(cols.view_of(), rows.columns.view_of())?
+    let map_view: [u32] = map.view_of()
+    for i in 0u64..n {
+        let row: T = Row.from_indexed<T>(rows.items[i], map_view)?
+        if f(move row)? is Step.Stop {
+            return
+        }
+    }
+}
+
+/// Load rows of `T` from `table` whose `fk_col` matches any ID in `ids`, grouped by `key_of`
+/// in query row order per key (missing keys are omitted).
+///
+/// Deduplicates `ids` and groups results into unkeyed `Set`/`Map` (for trusted keys only). Call
+/// `load_many_with_key` with a secret `std.crypto.SipKey` from `std.crypto.SipKey.random()` when
+/// `ids` or `key_of` outputs come from untrusted input.
+///
+/// Validates `table`, `fk_col`, and `T.columns()` via `validate_ident` even when `ids` is empty
+/// (rejecting empty `T.columns()` or invalid identifiers with `Error.Usage`), and quotes
+/// identifiers for `Db.dialect()`. When `ids` is empty, returns an empty `Map` with 0 `Db` calls.
+/// Deduplicates `ids` in first-seen order before encoding using Blood `Eq`/`Hash` equality (not
+/// collation-aware SQL equality). Splits the `IN (...)` list to `dialect.caps().max_bind_params`
+/// (32,767 on PostgreSQL; 65,535 on MySQL and DuckDB), and on SQLite additionally caps each query to stay
+/// within 32,000 lexer tokens (accounting for `T.columns().len()`, minimum 1) and at most 14,000
+/// IDs (below `bsqlite`'s 32,768 `MAX_SQL_TOKENS`). Inlines the loop directly rather than
+/// forwarding `key_of` to `load_many_chunked`, matching `sql.tx`; call from a `needs { sql.Db }`
+/// helper when nested inside `sql.tx` + `sql.InTx`.
+@inline
+pub fn load_many<T: Row, K: ToVal + std.Eq + std.Hash + std.Clone>(
+    table: str,
+    fk_col: str,
+    ids: [K],
+    key_of: |T| -> K from { key_of } fails E,
+) -> Map<K, Vec<T>> needs { Db } fails { Error, E } {
+    let cols = validate_load_cols<T>(table, fk_col, .None)?
+    if ids.len() == 0 { return Map.new<K, Vec<T>>() }
+    let unique_vals = bulk_dedup_ids<K>(ids)?
+    let plan = start_load_plan(table, fk_col, move cols, .None)
+    let vals_view = unique_vals.view_of()
+    let out = Map.with_capacity<K, Vec<T>>(vals_view.len())
+    while next_load_chunk(mut plan, vals_view)? is .Some((rows, map)) {
+        let map_view = map.view_of()
+        for i in 0u64..rows.items.len() {
+            let row: T = T.from_indexed(rows.items[i], map_view)?
+            let key: K = key_of(row)?
+            out.push_entry<K, T>(move key, move row)
+        }
+    }
+    out
+}
+
+/// Like `load_many`, capping each `IN (...)` query to at most `max_binds` parameters (clamped to
+/// the safe per-statement `IN (...)` limit: on SQLite, within the 32,000-token budget accounting
+/// for `T.columns().len()` and at most 14,000 IDs; on PostgreSQL, MySQL, and DuckDB,
+/// `dialect.caps().max_bind_params` — 32,767 on PostgreSQL, 65,535 on MySQL and DuckDB).
+/// Fails with `Error.Usage` if `max_binds == 0`, even when `ids` is empty.
+///
+/// Deduplicates `ids` and groups results into unkeyed `Set`/`Map` (for trusted keys only). Call
+/// `load_many_chunked_with_key` with a secret `std.crypto.SipKey` from
+/// `std.crypto.SipKey.random()` when `ids` or `key_of` outputs come from untrusted input.
+@inline
+pub fn load_many_chunked<T: Row, K: ToVal + std.Eq + std.Hash + std.Clone>(
+    table: str,
+    fk_col: str,
+    ids: [K],
+    max_binds: u64,
+    key_of: |T| -> K from { key_of } fails E,
+) -> Map<K, Vec<T>> needs { Db } fails { Error, E } {
+    let cols = validate_load_cols<T>(table, fk_col, .Some(max_binds))?
+    if ids.len() == 0 { return Map.new<K, Vec<T>>() }
+    let unique_vals = bulk_dedup_ids<K>(ids)?
+    let plan = start_load_plan(table, fk_col, move cols, .Some(max_binds))
+    let vals_view = unique_vals.view_of()
+    let out = Map.with_capacity<K, Vec<T>>(vals_view.len())
+    while next_load_chunk(mut plan, vals_view)? is .Some((rows, map)) {
+        let map_view = map.view_of()
+        for i in 0u64..rows.items.len() {
+            let row: T = T.from_indexed(rows.items[i], map_view)?
+            let key: K = key_of(row)?
+            out.push_entry<K, T>(move key, move row)
+        }
+    }
+    out
+}
+
+/// Like `load_many`, deduplicating `ids` and grouping rows into a `std.SecureMap` keyed by `key`
+/// using `std.SipHash` instead of unkeyed `Set`/`Map`.
+///
+/// Keeps `sql` free of `std.sys.Random`; pass a secret `std.crypto.SipKey` from
+/// `std.crypto.SipKey.random()` when `ids` or `key_of` outputs come from untrusted input, or a
+/// fixed key for deterministic tests. Validates `table`, `fk_col`, and `T.columns()` even when
+/// `ids` is empty, returns an empty `std.SecureMap` seeded with `key` with 0 `Db` calls when
+/// `ids` is empty, and preserves query row order per key (missing keys are omitted). Inlines the
+/// loop directly rather than forwarding `key_of` to `load_many_chunked_with_key`, matching
+/// `load_many` and `sql.tx`; call from a `needs { sql.Db }` helper when nested inside `sql.tx` +
+/// `sql.InTx`.
+@inline
+pub fn load_many_with_key<T: Row, K: ToVal + std.Eq + std.SipHash + std.Clone>(
+    table: str,
+    fk_col: str,
+    ids: [K],
+    key: std.crypto.SipKey,
+    key_of: |T| -> K from { key_of } fails E,
+) -> std.SecureMap<K, Vec<T>> needs { Db } fails { Error, E } {
+    let cols = validate_load_cols<T>(table, fk_col, .None)?
+    if ids.len() == 0 { return std.SecureMap.with_key<K, Vec<T>>(key) }
+    let unique_vals = bulk_dedup_ids_with_key<K>(ids, key)?
+    let plan = start_load_plan(table, fk_col, move cols, .None)
+    let vals_view = unique_vals.view_of()
+    let out = std.SecureMap.with_key_and_capacity<K, Vec<T>>(key, vals_view.len())
+    while next_load_chunk(mut plan, vals_view)? is .Some((rows, map)) {
+        let map_view = map.view_of()
+        for i in 0u64..rows.items.len() {
+            let row: T = T.from_indexed(rows.items[i], map_view)?
+            let row_key: K = key_of(row)?
+            secure_map_push_entry<K, T>(mut out, move row_key, move row)
+        }
+    }
+    out
+}
+
+/// Like `load_many_chunked`, deduplicating `ids` and grouping rows into a `std.SecureMap` keyed by
+/// `key` using `std.SipHash` instead of unkeyed `Set`/`Map`.
+///
+/// Keeps `sql` free of `std.sys.Random`; pass a secret `std.crypto.SipKey` from
+/// `std.crypto.SipKey.random()` when `ids` or `key_of` outputs come from untrusted input, or a
+/// fixed key for deterministic tests. Fails with `Error.Usage` if `max_binds == 0`, even when
+/// `ids` is empty, and returns an empty `std.SecureMap` seeded with `key` with 0 `Db` calls when
+/// `ids` is empty.
+@inline
+pub fn load_many_chunked_with_key<T: Row, K: ToVal + std.Eq + std.SipHash + std.Clone>(
+    table: str,
+    fk_col: str,
+    ids: [K],
+    max_binds: u64,
+    key: std.crypto.SipKey,
+    key_of: |T| -> K from { key_of } fails E,
+) -> std.SecureMap<K, Vec<T>> needs { Db } fails { Error, E } {
+    let cols = validate_load_cols<T>(table, fk_col, .Some(max_binds))?
+    if ids.len() == 0 { return std.SecureMap.with_key<K, Vec<T>>(key) }
+    let unique_vals = bulk_dedup_ids_with_key<K>(ids, key)?
+    let plan = start_load_plan(table, fk_col, move cols, .Some(max_binds))
+    let vals_view = unique_vals.view_of()
+    let out = std.SecureMap.with_key_and_capacity<K, Vec<T>>(key, vals_view.len())
+    while next_load_chunk(mut plan, vals_view)? is .Some((rows, map)) {
+        let map_view = map.view_of()
+        for i in 0u64..rows.items.len() {
+            let row: T = T.from_indexed(rows.items[i], map_view)?
+            let row_key: K = key_of(row)?
+            secure_map_push_entry<K, T>(mut out, move row_key, move row)
+        }
+    }
+    out
+}
+
+/// Insert `rows` into `table` across `cols` using batched multi-row `INSERT INTO ... VALUES`
+/// statements (quoting identifiers for `Db.dialect()`) and return the total affected row count.
+///
+/// Validates `table` and every column in `cols` (rejecting empty `cols` or invalid identifiers
+/// with `Error.Usage`) even when `rows` is empty. Returns `0` with 0 `Db` calls when `rows`
+/// is empty. Reuses one row `Vec<Val>` across rows, plus the chunk `params` buffer and full-chunk
+/// `INSERT` SQL across chunks; fails with `Error.Usage` if `encode` pushes
+/// a number of values different from `cols.len()` or if `cols.len()` exceeds
+/// `dialect.caps().max_bind_params` (32,766 on SQLite; 32,767 on PostgreSQL; 65,535 on MySQL and DuckDB).
+/// A single-chunk insert executes one `Db.run`;
+/// a multi-chunk insert runs inside a single `TxMode.Immediate` transaction (or nested savepoint
+/// under `sql.InTx`) and rolls back on any chunk, encode, or commit error while preserving the
+/// primary error. Inlines the loop directly rather than forwarding `encode` to
+/// `insert_many_chunked`, matching `sql.tx`; call from a `needs { sql.Db }` helper when nested
+/// inside `sql.tx` + `sql.InTx`.
+@inline
+pub fn insert_many<R>(
+    table: str,
+    cols: [str],
+    rows: [R],
+    encode: |R, mut Vec<Val>| -> () from { encode } fails E,
+) -> i64 needs { Db } fails { Error, E } {
+    let n = rows.len()
+    let .Some((plan, rows_per_chunk, scope)) =
+        begin_insert_plan(table, cols, n, .None)? else { return 0 }
+    let pending = scope
+    defer {
+        if pending is .In(tx_id) { let _ = (try Db.rollback(tx_id)).ok() }
+    }
+    let row_vals = Vec.with_capacity<Val>(cols.len())
+    let total: i64 = 0
+    let start: u64 = 0
+    while start < n {
+        let count = std.num.min(n - start, rows_per_chunk)
+        for i in 0u64..count {
+            row_vals.clear()
+            encode(rows[start + i], mut row_vals)?
+            bulk_move_row_vals(mut plan, mut row_vals)?
+        }
+        total = flush_insert_chunk(mut plan, scope, count)?
+        start += count
+    }
+    if scope is .In(tx_id) {
+        Db.commit(tx_id)?
+        pending = .Auto
+    }
+    total
+}
+
+/// Like `insert_many`, capping each `INSERT` statement to at most `max_binds` parameters (clamped
+/// to `dialect.caps().max_bind_params`: 32,766 on SQLite; 32,767 on PostgreSQL; 65,535 on MySQL and DuckDB).
+/// Fails with `Error.Usage` if `max_binds == 0` or `cols.len() > max_binds`, even when `rows`
+/// is empty.
+@inline
+pub fn insert_many_chunked<R>(
+    table: str,
+    cols: [str],
+    rows: [R],
+    max_binds: u64,
+    encode: |R, mut Vec<Val>| -> () from { encode } fails E,
+) -> i64 needs { Db } fails { Error, E } {
+    let n = rows.len()
+    let .Some((plan, rows_per_chunk, scope)) =
+        begin_insert_plan(table, cols, n, .Some(max_binds))? else { return 0 }
+    let pending = scope
+    defer {
+        if pending is .In(tx_id) { let _ = (try Db.rollback(tx_id)).ok() }
+    }
+    let row_vals = Vec.with_capacity<Val>(cols.len())
+    let total: i64 = 0
+    let start: u64 = 0
+    while start < n {
+        let count = std.num.min(n - start, rows_per_chunk)
+        for i in 0u64..count {
+            row_vals.clear()
+            encode(rows[start + i], mut row_vals)?
+            bulk_move_row_vals(mut plan, mut row_vals)?
+        }
+        total = flush_insert_chunk(mut plan, scope, count)?
+        start += count
+    }
+    if scope is .In(tx_id) {
+        Db.commit(tx_id)?
+        pending = .Auto
+    }
+    total
+}

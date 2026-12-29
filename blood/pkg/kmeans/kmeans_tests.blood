@@ -1,0 +1,600 @@
+namespace kmeans
+
+priv const LIMIT: u64 = 4_294_967_296
+priv const MAX: u64 = std.u64.MAX
+priv const INF: f64 = std.f64.INFINITY
+
+priv fn expect_error<T>(r: Result<T, Error>, want: Error) needs { std.test.Asserts } {
+    let .Err(e) = r else {
+        std.test.fail_msg("expected error $want, got Ok")
+        return
+    }
+    assert e == want
+}
+
+test "defaults select seeded Lloyd with a strict improvement threshold" {
+    let o = Options { k: 1 }
+    assert o.algorithm == .Lloyd
+    assert o.init == .PlusPlus
+    assert o.metric == .Euclidean
+    assert o.max_iter == 100
+    assert o.stop == .NoImprovement { threshold: 0.0005 }
+    assert o.seed == 0
+    assert o.threads == 0
+    assert Metric.Histogram {} == .Histogram { pad_to: 1 }
+    let state = StopState {}
+    assert state.prev == INF
+    assert state.misses == 0
+}
+
+test "row shape requires a nonempty rectangle" {
+    assert check_rows(12, 3)? == Shape { n: 4, d: 3, k: 0 }
+    for (len, dims) in [(0u64, 0u64), (0, 1), (4, 0), (4, 3)] {
+        expect_error(try check_rows(len, dims), .Shape { len, dims })
+    }
+}
+
+priv fn valid_input(n: u64, o: Options) needs { std.test.Asserts } fails { Error } {
+    assert check_input(n, 1, o)? == Shape { n, d: 1, k: o.k }
+}
+
+test "row indices and cluster counts have distinct upper bounds" {
+    let o = Options { k: 1, max_iter: 0 }
+    expect_error(try check_input(3, 2, o), .Shape { len: 3, dims: 2 })
+    valid_input(1, o)?
+    for k in [0u64, 4] {
+        expect_error(try check_input(3, 1, Options { k }), .BadK { k, rows: 3 })
+    }
+    o.k = 3
+    valid_input(3, o)?
+    for batch in [0u64, 4] {
+        o.algorithm = .MiniBatch { batch }
+        expect_error(try check_input(3, 1, o), .BadBatch { batch, rows: 3 })
+    }
+    for batch in [1u64, 3] {
+        o.algorithm = .MiniBatch { batch }
+        valid_input(3, o)?
+    }
+    o.k = LIMIT - 1
+    valid_input(LIMIT - 1, o)?
+    valid_input(LIMIT, o)?
+    expect_error(try check_input(LIMIT + 1, 1, o), .BadOption)
+    o.k = LIMIT
+    expect_error(try check_input(LIMIT, 1, o), .BadK { k: LIMIT, rows: LIMIT })
+    o.algorithm = .Lloyd
+    o.k = LIMIT - 1
+    o.max_iter = MAX - 1
+    valid_input(MAX, o)?
+    expect_error(try check_input(3, 1, Options { k: 1, max_iter: MAX }), .BadOption)
+}
+
+test "histogram stride and patience include their positive endpoints" {
+    let o = Options { k: 1 }
+    for pad_to in [1u64, 64] {
+        o.metric = .Histogram { pad_to }
+        valid_input(1, o)?
+    }
+    for pad_to in [0u64, 65, MAX] {
+        o.metric = .Histogram { pad_to }
+        expect_error(try check_input(1, 1, o), .BadOption)
+    }
+    o.metric = .Euclidean
+    for threshold in [-0.0f64, -1e-12, std.f64.NAN, INF, -INF] {
+        for rule in [Stop.NoImprovement { threshold },
+                     .NoImprovementFor { x: 1, threshold, abort_on_negative: false }] {
+            o.stop = rule
+            if threshold == 0.0 { valid_input(1, o)? }
+            else { expect_error(try check_input(1, 1, o), .BadOption) }
+        }
+    }
+    o.stop = .NoImprovementFor { x: 0, threshold: 0.0, abort_on_negative: true }
+    expect_error(try check_input(1, 1, o), .BadOption)
+}
+
+test "histogram padding rounds up without overflowing the width" {
+    assert hist_pad(.Euclidean, 3) == 0
+    for d in [0u64, 3, 8, MAX] {
+        assert hist_pad(.Histogram { pad_to: 0 }, d) == 0
+        assert hist_pad(.Histogram {}, d) == 0
+    }
+    let eight = Metric.Histogram { pad_to: 8 }
+    assert hist_pad(eight, 0) == 0
+    assert hist_pad(eight, 3) == 5
+    assert hist_pad(eight, 8) == 0
+    assert hist_pad(.Histogram { pad_to: 64 }, MAX) == 1
+    let rng = std.rand.seeded(413)
+    for pad_to in 0..67 {
+        let d = 1 + rng.below(12)
+        let pad = hist_pad(.Histogram { pad_to }, d)
+        if pad_to == 0 { assert pad == 0 }
+        else {
+            assert pad < pad_to
+            assert (d + pad) % pad_to == 0
+        }
+    }
+}
+
+priv fn input_spec(len: u64, d: u64, o: Options) -> Result<Shape, Error> {
+    let n = if d == 0 { 0 } else { len / d }
+    if n == 0 || n * d != len { return .Err(.Shape { len, dims: d }) }
+    let batch = match o.algorithm { .Lloyd => n, .MiniBatch { batch } => batch }
+    if o.max_iter == MAX { return .Err(.BadOption) }
+    if o.algorithm != .Lloyd && n - 1 > std.u32.MAX.to_u64() { return .Err(.BadOption) }
+    if o.k < 1 || o.k > std.num.min(n, LIMIT - 1) { return .Err(.BadK { k: o.k, rows: n }) }
+    if batch < 1 || batch > n { return .Err(.BadBatch { batch, rows: n }) }
+    let stride = match o.metric { .Euclidean => 1, .Histogram { pad_to } => pad_to }
+    let (wait, delta): (u64, f64) = match o.stop {
+        .Never => (1, 0.0),
+        .NoImprovement { threshold } => (1, threshold),
+        .NoImprovementFor { x, threshold, .. } => (x, threshold),
+    }
+    if stride >= 1 && stride <= 64 && wait > 0 && delta >= 0.0 && delta < INF {
+        .Ok(Shape { n, d, k: o.k })
+    } else { .Err(.BadOption) }
+}
+
+test "validation reports the first failing constraint at extreme sizes" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let lengths = [0u64, 1, 6, LIMIT - 1, LIMIT, LIMIT + 1, LIMIT * 2, MAX]
+    let strides = [0u64, 1, 8, 64, 65, MAX]
+    let deltas = [0.0f64, -0.0, -1e-12, INF, -INF, std.f64.NAN, 0.01]
+    for _ in 0..128 {
+        let len = lengths[rng.below(8)]
+        let d = rng.below(4)
+        let n = len / std.num.max(d, 1)
+        let above = if n == MAX { n } else { n + 1 }
+        let edges: [u64; 6] = [0, 1, n, above, LIMIT - 1, LIMIT]
+        let batch = edges[rng.below(6)]
+        let o = Options { k: edges[rng.below(6)] }
+        if rng.below(2) == 0 { o.algorithm = .MiniBatch { batch } }
+        if rng.below(2) == 0 { o.metric = .Histogram { pad_to: strides[rng.below(6)] } }
+        let caps = [0u64, 1, MAX - 1, MAX]
+        o.max_iter = caps[rng.below(4)]
+        let threshold = deltas[rng.below(7)]
+        let rules = [Stop.Never, .NoImprovement { threshold },
+                     .NoImprovementFor { x: rng.below(3), threshold, abort_on_negative: true }]
+        o.stop = rules[rng.below(3)]
+        if n > 0 && n * d == len {
+            assert check_rows(len, d)? == Shape { n, d, k: 0 }
+        } else { expect_error(try check_rows(len, d), .Shape { len, dims: d }) }
+        assert (try check_input(len, d, o)) == input_spec(len, d, o)
+    }
+}
+
+test "finite scans check the last address before reading any values" {
+    check_finite_f64([], MAX)?
+    check_finite_f32([], MAX)?
+    for base in [MAX, MAX - 1] {
+        check_finite_f64([1.0], base)?
+        check_finite_f32([1.0], base)?
+    }
+    check_finite_f64([0.0, 1.0], MAX - 1)?
+    check_finite_f32([0.0, 1.0], MAX - 1)?
+    let last = Error.NonFinite { index: MAX }
+    expect_error(try check_finite_f64([std.f64.NAN], MAX), last)
+    expect_error(try check_finite_f32([std.f32.NAN], MAX), last)
+    expect_error(try check_finite_f64([0.0, INF], MAX - 1), last)
+    expect_error(try check_finite_f32([0.0, std.f32.INFINITY], MAX - 1), last)
+    expect_error(try check_finite_f64([0.0, 1.0], MAX), .BadOption)
+    expect_error(try check_finite_f32([0.0, 1.0], MAX), .BadOption)
+    expect_error(try check_finite_f64([INF, 1.0], MAX), .BadOption)
+    expect_error(try check_finite_f32([std.f32.NAN, 1.0], MAX), .BadOption)
+}
+
+test "finite scans locate the first bad lane or tail value" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    let x: Vec<f64> = Vec.filled(9, 3.0)
+    let y: Vec<f32> = Vec.filled(17, 3.0)
+    for fault in [INF, -INF, std.f64.NAN] {
+        for i in 0..17 {
+            let base = rng.below(MAX - 16)
+            let want = Error.NonFinite { index: base + i }
+            y[i] = fault.to_f32()
+            expect_error(try check_finite_f32(y, base), want)
+            y[i] = 3.0
+            if i < 9 {
+                x[i] = fault
+                expect_error(try check_finite_f64(x, base), want)
+                x[i] = 3.0
+            }
+        }
+        let a = rng.below(8)
+        let b = rng.below(16)
+        x[a] = fault
+        x[8] = INF
+        y[b] = fault.to_f32()
+        y[16] = std.f32.NAN
+        expect_error(try check_finite_f64(x, 7), .NonFinite { index: 7 + a })
+        expect_error(try check_finite_f32(y, 9), .NonFinite { index: 9 + b })
+        x[a] = 3.0
+        x[8] = 3.0
+        y[b] = 3.0
+        y[16] = 3.0
+    }
+}
+
+test "fit entry points reject malformed data and invalid options" {
+    provide { std.tasks.PoolTasks } {
+        let x = [0.0f64, 1.0]
+        let y = narrow(x)
+        let order = [0u32, 1]
+        let o = Options { k: 1, algorithm: .MiniBatch { batch: 1 } }
+        let bad = o
+        bad.max_iter = MAX
+        let metric = o
+        metric.metric = .Histogram { pad_to: 0 }
+        let stop = o
+        stop.stop = .NoImprovement { threshold: -1.0 }
+        let cases = [
+            (o, 3u64, Error.Shape { len: 2, dims: 3 }),
+            (Options { k: 0 }, 1, .BadK { k: 0, rows: 2 }),
+            (Options { k: 1, algorithm: .MiniBatch { batch: 3 } }, 1,
+                .BadBatch { batch: 3, rows: 2 }),
+            (bad, 1, .BadOption), (metric, 1, .BadOption), (stop, 1, .BadOption),
+        ]
+        for (options, d, want) in cases {
+            expect_error(try fit(x, d, options), want)
+            expect_error(try fit_f32(y, d, options), want)
+            expect_error(try fit_from(x, d, [], options), want)
+            expect_error(try fit_from_f32(y, d, [], options), want)
+            expect_error(try fit_replay(x, d, [], order, [0], options), want)
+            expect_error(try fit_replay_f32(y, d, [], order, [0], options), want)
+        }
+        let fault = Error.NonFinite { index: 1 }
+        let z: [f64; 2] = [0.0, std.f64.NAN]
+        expect_error(try fit(z, 1, o), fault)
+        expect_error(try fit_f32(narrow(z), 1, o), fault)
+        expect_error(try fit_from(z, 1, [], o), fault)
+        expect_error(try fit_from_f32(narrow(z), 1, [], o), fault)
+        expect_error(try fit_replay(z, 1, [], order, [0], o), fault)
+        expect_error(try fit_replay_f32(narrow(z), 1, [], order, [0], o), fault)
+        expect_error(try fit_replay(x, 1, [], [0, 0], [0], o), .BadOption)
+        expect_error(try fit_replay_f32(y, 1, [], [0, 0], [0], o), .BadOption)
+        expect_error(try fit_replay(x, 1, [], order, [MAX], o), .BadOption)
+        expect_error(try fit_replay_f32(y, 1, [], order, [MAX], o), .BadOption)
+        o.init = .Given
+        expect_error(try fit(x, 1, o), .BadCentroids { len: 0, want: 1 })
+        expect_error(try fit_f32(y, 1, o), .BadCentroids { len: 0, want: 1 })
+        for len in 0..3 {
+            let rows = [INF, 0.0]
+            let c = rows[0..len]
+            let want = Error.BadCentroids { len, want: 1 }
+            expect_error(try fit_from(x, 1, c, o), want)
+            expect_error(try fit_from_f32(y, 1, narrow(c), o), want)
+            expect_error(try fit_replay(x, 1, c, order, [0], o), want)
+            expect_error(try fit_replay_f32(y, 1, narrow(c), order, [0], o), want)
+        }
+    }
+}
+
+test "prediction validates model layout, query values and distance range" {
+    provide { std.tasks.PoolTasks } {
+        let m = fit([0.0], 1, Options { k: 1 })?
+        let overflow = Error.Overflow { iteration: 0 }
+        expect_error(try predict(m, [1e300]), overflow)
+        expect_error(try predict_f32(m, [1e20]), overflow)
+        for v in [std.f64.NAN, -INF] {
+            expect_error(try predict(m, [0.0, v]), .NonFinite { index: 1 })
+            expect_error(try predict_f32(m, [0.0, v.to_f32()]), .NonFinite { index: 1 })
+        }
+        for k in [0u64, 2, LIMIT] {
+            m.k = k
+            expect_error(try predict(m, [0.0]), .BadOption)
+            expect_error(try predict_f32(m, [0.0]), .BadOption)
+        }
+        m.k = 1
+        for pad_to in [0u64, 65] {
+            m.metric = .Histogram { pad_to }
+            expect_error(try predict(m, [0.0]), .BadOption)
+            expect_error(try predict_f32(m, [0.0]), .BadOption)
+        }
+        m.metric = .Euclidean
+        m.centroids[0] = 1e300
+        expect_error(try predict_f32(m, [0.0]), overflow)
+        for v in [std.f64.NAN, INF] {
+            m.centroids[0] = v
+            expect_error(try predict(m, [0.0]), .NonFinite { index: 0 })
+            expect_error(try predict_f32(m, [0.0]), .NonFinite { index: 0 })
+        }
+        let pair = fit([0.0, 0.0], 2, Options { k: 1 })?
+        for len in [0u64, 3] {
+            let x: Vec<f64> = Vec.filled(len, 0.0)
+            let want = Error.Shape { len, dims: 2 }
+            expect_error(try predict(pair, x), want)
+            expect_error(try predict_f32(pair, narrow(x)), want)
+        }
+        pair.centroids.push(0.0)
+        expect_error(try predict(pair, [0.0, 0.0]), .BadOption)
+        expect_error(try predict_f32(pair, [0.0, 0.0]), .BadOption)
+        pair.centroids = [0.0, 0.0]
+        pair.metric = .Histogram {}
+        expect_error(try predict(pair, [9.5e307, 9.5e307]), overflow)
+        expect_error(try predict_f32(pair, [2e38, 2e38]), overflow)
+    }
+}
+
+test "Lloyd detects infinite distances before empty clusters can absorb them" {
+    provide { std.tasks.PoolTasks } {
+        let o = Options { k: 1, init: .Given, max_iter: 1 }
+        let want = Error.Overflow { iteration: 1 }
+        expect_error(try fit_from([1e300], 1, [0.0], o), want)
+        o.k = 3
+        let centers = [0.0f64, 10.0, 20.0]
+        expect_error(try fit_from([0.0, 1.0, 2.0, 1e200], 1, centers, o), want)
+        let y = [0.0f32, 1.0, 2.0, 1e20]
+        expect_error(try fit_from_f32(y, 1, narrow(centers), o), want)
+    }
+}
+
+test "histogram sample and initial prefix overflow occurs at iteration zero" {
+    provide { std.tasks.PoolTasks } {
+        let want = Error.Overflow { iteration: 0 }
+        let x = [0.0f64, 0.0, 9.5e307, 9.5e307]
+        let y = [0.0f32, 0.0, 2e38, 2e38]
+        let zeros = [0.0f64, 0.0, 0.0, 0.0]
+        let samples = Options { k: 2, init: .Given, metric: .Histogram {}, max_iter: 1 }
+        expect_error(try fit_from(x, 2, zeros, samples), want)
+        expect_error(try fit_from_f32(y, 2, narrow(zeros), samples), want)
+        expect_error(try fit_f32(y[2..], 2, Options { k: 1, metric: .Histogram {} }), want)
+
+        // Center zero wins every row, but packing must still reject center one.
+        let centers = Options { k: 2, init: .Given, metric: .Histogram {}, max_iter: 0 }
+        expect_error(try fit_from(zeros, 2, x, centers), want)
+        expect_error(try fit_from_f32(narrow(zeros), 2, y, centers), want)
+        let replay = centers
+        replay.algorithm = .MiniBatch { batch: 1 }
+        expect_error(try fit_replay_f32(y, 2, narrow(zeros), [0, 1], [0], replay), want)
+        expect_error(try fit_replay_f32(narrow(zeros), 2, y, [0, 1], [0], replay), want)
+        expect_error(try fit_replay(x, 2, zeros, [0, 1], [0], replay), want)
+        expect_error(try fit_replay(zeros, 2, x, [0, 1], [0], replay), want)
+    }
+}
+
+test "rounded histogram means can overflow only at final mini-batch packing" {
+    provide { std.tasks.PoolTasks } {
+        // Both row prefixes fit. The two independently rounded midpoints sum to infinity.
+        let a = [std.f64.from_bits(0x7fdf_ffff_ffff_fff6), std.f64.from_bits(0x7fe0_0000_0000_0004),
+                 std.f64.from_bits(0x7fdf_ffff_ffff_fff8), std.f64.from_bits(0x7fe0_0000_0000_0003)]
+        let b = [std.f32.from_bits(0x7eff_fff6), std.f32.from_bits(0x7f00_0004),
+                 std.f32.from_bits(0x7eff_fff8), std.f32.from_bits(0x7f00_0003)]
+        let o = replay_options(1, 2)
+        o.metric = .Histogram {}
+        let want = Error.Overflow { iteration: 1 }
+        expect_error(try fit_replay(a, 2, a[0..2], [0, 1], [0], o), want)
+        expect_error(try fit_replay_f32(b, 2, b[0..2], [0, 1], [0], o), want)
+    }
+}
+
+priv fn same_bits(got: [f64], want: [f64]) needs { std.test.Asserts } {
+    assert got.len() == want.len()
+    for i in 0..want.len() { assert got[i].to_bits() == want[i].to_bits() }
+}
+
+priv fn same_model(a: Model, b: Model) needs { std.test.Asserts } {
+    assert a.k == b.k
+    assert a.dims == b.dims
+    assert a.precision == b.precision
+    assert a.metric == b.metric
+    assert a.stopped == b.stopped
+    assert a.iterations == b.iterations
+    assert a.labels == b.labels
+    assert a.counts == b.counts
+    same_bits(a.centroids, b.centroids)
+    same_bits(a.distances, b.distances)
+    same_bits(a.history, b.history)
+    assert a.inertia.to_bits() == b.inertia.to_bits()
+}
+
+priv fn narrow(xs: [f64]) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity(xs.len())
+    for v in xs { out.push(v.to_f32()) }
+    out
+}
+
+priv struct Pair { priv full: Model, priv single: Model }
+
+priv fn fit_pair(
+    x: [f64], d: u64, start: [f64], o: Options,
+) -> Pair needs { std.tasks.Tasks } fails { Error } {
+    let full = fit_from(x, d, start, o)?
+    let single = fit_from_f32(narrow(x), d, narrow(start), o)?
+    Pair { full, single }
+}
+
+priv fn exact_fit(
+    move pair: Pair, centers: [f64], labels: [u32],
+    counts: [u64], ds: [f64], history: [f64], inertia: f64,
+) needs { std.test.Asserts } {
+    let a = pair.full
+    let b = pair.single
+    assert a.precision == .F64
+    assert b.precision == .F32
+    assert a.k == counts.len()
+    assert a.dims == centers.len() / counts.len()
+    same_bits(a.centroids, centers)
+    assert a.labels.view_of() == labels
+    assert a.counts.view_of() == counts
+    same_bits(a.distances, ds)
+    same_bits(a.history, history)
+    assert a.iterations == history.len()
+    assert a.inertia == inertia
+    a.precision = .F32
+    same_model(a, b)
+}
+
+test "Lloyd reports pre-update history and final distances for three pairs" {
+    provide { std.tasks.PoolTasks } {
+        let x = [0.0f64, 0.0, 2.0, 0.0, 10.0, 8.0, 10.0, 12.0, 20.0, 0.0, 20.0, 2.0]
+        let o = Options { k: 3, init: .Given, max_iter: 2, stop: .Never }
+        let start = [0.0f64, 0.0, 10.0, 8.0, 20.0, 0.0]
+        let pair = fit_pair(x, 2, start, o)?
+        assert pair.full.stopped == .MaxIter
+        exact_fit(move pair,
+            [1.0, 0.0, 10.0, 10.0, 20.0, 1.0], [0, 0, 1, 1, 2, 2], [2, 2, 2],
+            [1.0, 1.0, 4.0, 4.0, 1.0, 1.0], [24.0, 12.0], 12.0)
+        let longer = Options { k: 3, init: .Given, max_iter: 10 }
+        let m = fit_from(x, 2, start, longer)?
+        assert m.stopped == .Converged
+        assert m.iterations < longer.max_iter
+        let options = Options { k: 3, seed: 72 }
+        same_model(fit(x, 2, options)?, fit(x, 2, options)?)
+        let y = narrow(x)
+        same_model(fit_f32(y, 2, options)?, fit_f32(y, 2, options)?)
+    }
+}
+
+test "Lloyd recovers distant empty centers and handles one or n clusters" {
+    provide { std.tasks.PoolTasks } {
+        let x = [0.0f64, 2.0, 10.0]
+        let o = Options { k: 2, init: .Given, max_iter: 1 }
+        exact_fit(fit_pair(x, 1, [0.0, 100.0], o)?, [1.0, 10.0], [0, 0, 1], [2, 1],
+            [1.0, 1.0, 0.0], [4.0], 2.0)
+        o.k = 1
+        exact_fit(fit_pair(x, 1, [0.0], o)?, [4.0], [0, 0, 0], [3],
+            [16.0, 4.0, 36.0], [104.0], 56.0)
+        o.k = 3
+        exact_fit(fit_pair(x, 1, x, o)?, x, [0, 1, 2], [1, 1, 1], [0.0, 0.0, 0.0], [0.0], 0.0)
+    }
+}
+
+test "zero iterations keep centers and prediction breaks midpoint ties by index" {
+    provide { std.tasks.PoolTasks } {
+        let o = Options { k: 2, init: .Given, max_iter: 0 }
+        let x = [2.0f64, 3.0, 9.0]
+        let start = [8.0f64, 2.0]
+        exact_fit(fit_pair(x, 1, start, o)?, start, [1, 1, 0], [1, 2], [0.0, 1.0, 1.0], [], 2.0)
+        let m = fit_from(x, 1, start, o)?
+        assert m.stopped == .MaxIter
+        let a = predict(m, [5.0])?
+        let b = predict_f32(m, [5.0])?
+        assert a.labels[0] == 0
+        assert b.labels[0] == 0
+        assert a.distances[0] == 9.0
+        assert b.distances[0] == 9.0
+    }
+}
+
+test "histogram padding repeats the last cumulative difference" {
+    provide { std.tasks.PoolTasks } {
+        for (pad_to, dist) in [(1u64, 10.0f64), (8, 40.0)] {
+            let o = Options { k: 1, init: .Given, max_iter: 0, metric: .Histogram { pad_to } }
+            let origin = [0.0f64, 0.0, 0.0]
+            exact_fit(fit_pair([1.0, 2.0, 3.0], 3, origin, o)?, origin, [0], [1], [dist], [], dist)
+        }
+    }
+}
+
+priv fn distinct_rows(x: [f64], m: Model) needs { std.test.Asserts } {
+    assert m.centroids.len() == 12
+    let seen: Set<u64> = []
+    for c in 0..4 {
+        let row = m.centroids.view_of()[3 * c..3 * c + 3]
+        let i = reference_hit(row, x, .Euclidean).label.to_u64()
+        same_bits(row, x[3 * i..3 * i + 3])
+        assert !seen.contains(i)
+        seen.insert(i)
+    }
+}
+
+test "sample and plus-plus starts copy distinct complete rows in both precisions" {
+    let x: Vec<f64> = []
+    for i in 0..8 {
+        for j in 1..4 { x.push((10 * i + j).to_f64()) }
+    }
+    provide { std.tasks.PoolTasks } {
+        for init in [Init.RandomSample, .PlusPlus] {
+            let o = Options { k: 4, max_iter: 0, init }
+            distinct_rows(x, fit(x, 3, o)?)
+            distinct_rows(x, fit_f32(narrow(x), 3, o)?)
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn input_budget() -> Shape fails { Error } {
+    check_input(12, 4, Options { k: 2 })?
+}
+
+@budget(max_heap_allocs: 0)
+priv fn finite64_budget(x: [f64]) fails { Error } { check_finite_f64(x, 11)? }
+
+@budget(max_heap_allocs: 0)
+priv fn finite32_budget(x: [f32]) fails { Error } { check_finite_f32(x, 11)? }
+
+test "shape and finite checks need no heap allocations" {
+    assert input_budget()? == Shape { n: 3, d: 4, k: 2 }
+    let x = [1.0f64, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
+    finite64_budget(x)?
+    finite32_budget(narrow(x))?
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sq32_budget(x: [f32], y: [f32]) -> f32 requires x.len() == y.len() {
+    sq_f32(x, y)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn sq64_budget(x: [f64], y: [f64]) -> f64 requires x.len() == y.len() {
+    sq_f64(x, y)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn norm_budget(x: [f32], d: u64) -> f64 { max_row_sq_f32(x, d) }
+
+test "squared distance and row bounds include tails without allocating" {
+    let x = [1.0f64, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]
+    let y: Vec<f64> = Vec.filled(9, 1.0)
+    let small = narrow(x)
+    assert sq64_budget(x, y).to_bits() == 204.0f64.to_bits()
+    assert sq32_budget(small, narrow(y)).to_bits() == 204.0f32.to_bits()
+    assert norm_budget(small, 9).to_bits() == (285.0f64 * 1.005).to_bits()
+    assert norm_budget(small, 3).to_bits() == (194.0f64 * 1.005).to_bits()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn nearest32_budget(x: [f32], c: Cent32) -> (u32, f32) { nearest_f32(x, c) }
+
+@budget(max_heap_allocs: 0)
+priv fn nearest64_budget(x: [f64], c: Cent64) -> (u32, f64) { nearest_f64(x, c) }
+
+@budget(max_heap_allocs: 0)
+priv fn interior_budget(x: [f32], c: Cent32) -> (u32, f32) { reassign(x, c, 1) }
+
+test "wide scans and an interior hit need no heap allocations" {
+    let rows: Vec<f64> = Vec.filled(72, 0.0)
+    rows[71] = 8.0
+    let x: Vec<f64> = Vec.filled(36, 0.0)
+    x[35] = 7.0
+    let y = narrow(x)
+    let a = cent32_from(rows, 2, 36, .Euclidean, 1)?
+    let b = cent64_from(rows, 2, 36, .Euclidean, 1)?
+    let (i, d) = nearest32_budget(y, a)
+    let (j, e) = nearest64_budget(x, b)
+    assert i == 1
+    assert j == 1
+    assert d.to_bits() == 1.0f32.to_bits()
+    assert e.to_bits() == 1.0f64.to_bits()
+    a.radii = interiors(a, 1.0, 4)
+    assert a.radii.len() == 2
+    assert a.radii[1] > d
+    let (id, dist) = interior_budget(y, a)
+    assert id == 1
+    assert dist.to_bits() == d.to_bits()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn update_budget(mut sum: RunningSum, mut b: Blocks, hits: [Hit]) -> f64 {
+    running_sum_apply(mut sum, mut b, 1, hits, 4)
+}
+
+test "a mixed window edits labels and distances without allocating" {
+    let b = distances([1.0, 4.0, 3.0, 2.0])
+    let s = RunningSum { total: 10.0 }
+    let hits = [Hit { label: 1, dist: 2.0 }, Hit { label: 2, dist: 6.0 }]
+    assert update_budget(mut s, mut b, hits) == 11.0
+    assert s.total == 11.0
+    assert s.dropped == 2.0
+    assert s.edits == 2
+    assert blocks_labels(b) == [0, 1, 2, 0]
+    same_bits(blocks_dists(b), [1.0, 2.0, 6.0, 2.0])
+}

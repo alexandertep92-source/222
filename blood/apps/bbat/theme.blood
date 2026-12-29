@@ -1,0 +1,442 @@
+namespace bbat
+
+// Built-in color themes, and the SGR escapes that paint them.
+//
+// Every palette is indexed by `token_kind_idx` (`types.blood`), so the twenty-one `tokens`
+// entries below always read in this order:
+//
+//   0  Plain          5  Function      10 Operator      15 Variable      20 Link
+//   1  Comment        6  StringLit     11 Punctuation   16 DiffAdd
+//   2  Keyword        7  Escape        12 Attribute     17 DiffDel
+//   3  Control        8  Number        13 Tag           18 DiffHunk
+//   4  TypeName       9  Constant      14 Property      19 Heading
+//
+// Emission is zero-allocation: an escape is written straight into the caller's `Bytes` with
+// `push_bytes`/`push_byte`/`push_u64`, never through a temporary `str`.
+
+/// The twelve built-in themes. `bat`'s default is `MonokaiExtended`.
+@derive(Copy, Eq)
+pub enum Theme {
+    MonokaiExtended,
+    OneHalfDark,
+    OneHalfLight,
+    GitHub,
+    Nord,
+    Dracula,
+    SolarizedDark,
+    SolarizedLight,
+    GruvboxDark,
+    TokyoNight,
+    Ansi,
+    Leet,
+}
+
+/// One built-in theme's whole identity: its typed tag, its display name and its `bat`-style
+/// aliases. [[THEMES]] is the only theme table, so a name and an alias are each spelled once and
+/// `--list-themes` reads the same order the lookup does.
+pub struct ThemeSpec {
+    theme: Theme,
+    name: str,
+    aliases: str = "",
+}
+
+pub const THEMES: [ThemeSpec; 12] = [
+    ThemeSpec { theme: .MonokaiExtended, name: "Monokai Extended", aliases: "default,dark,monokai,monokai-extended,monokaiextended" },
+    ThemeSpec { theme: .OneHalfDark, name: "OneHalfDark", aliases: "onehalf-dark,one-half-dark,one half dark" },
+    ThemeSpec { theme: .OneHalfLight, name: "OneHalfLight", aliases: "onehalf-light,one-half-light,one half light" },
+    ThemeSpec { theme: .GitHub, name: "GitHub", aliases: "light,github-light,github light" },
+    ThemeSpec { theme: .Nord, name: "Nord", aliases: "nord-dark" },
+    ThemeSpec { theme: .Dracula, name: "Dracula", aliases: "dracula-dark" },
+    ThemeSpec { theme: .SolarizedDark, name: "Solarized (dark)", aliases: "solarized-dark,solarized dark,solarizeddark,solarized" },
+    ThemeSpec { theme: .SolarizedLight, name: "Solarized (light)", aliases: "solarized-light,solarized light,solarizedlight" },
+    ThemeSpec { theme: .GruvboxDark, name: "Gruvbox Dark", aliases: "gruvbox-dark,gruvboxdark,gruvbox" },
+    ThemeSpec { theme: .TokyoNight, name: "TokyoNight", aliases: "tokyo-night,tokyo night" },
+    ThemeSpec { theme: .Ansi, name: "ansi", aliases: "ansi16,ansi-16" },
+    ThemeSpec { theme: .Leet, name: "1337", aliases: "leet" },
+]
+
+priv struct PaletteRow {
+    priv colors: [u64; 25],
+    priv ansi_only: bool = false,
+}
+
+// Packed `ThemeColor` table, one `0xRRGGBB_AA_FF` word per slot (`r`, `g`, `b`, `ansi256`,
+// `flags`: 01 bold, 02 italic, 04 underline, 08 ansi-only, matching `COLOR_*` in `types.blood`).
+// Slots 0..20 are `tokens` (order above); 21 gutter, 22 header_label, 23 highlight_bg, 24 git_mod.
+priv const PALETTES: [PaletteRow; 12] = [
+    PaletteRow { colors: [ // 0: Monokai Extended (default)
+        0xF8F8F2_FF_00, 0x75715E_F2_02, 0xF92672_C5_00, 0xF92672_C5_01, 0x66D9EF_51_02,
+        0xA6E22E_94_00, 0xE6DB74_BA_00, 0xAE81FF_8D_00, 0xAE81FF_8D_00, 0xAE81FF_8D_00,
+        0xF92672_C5_00, 0xF8F8F2_FF_00, 0xA6E22E_94_00, 0xF92672_C5_00, 0x66D9EF_51_00,
+        0xFD971F_D0_02, 0xA6E22E_94_00, 0xF92672_C5_00, 0x75715E_F2_00, 0xA6E22E_94_01,
+        0x66D9EF_51_04, 0x949494_F6_00, 0x949494_F6_01, 0x303030_EC_00, 0xE6DB74_BA_00,
+    ] },
+    PaletteRow { colors: [ // 1: OneHalfDark
+        0xDCDFE4_FD_00, 0x5C6370_F1_02, 0xC678DD_AA_00, 0xC678DD_AA_01, 0xE5C07B_B4_00,
+        0x61AFEF_4B_00, 0x98C379_72_00, 0x56B6C2_50_00, 0xD19A66_AD_00, 0xD19A66_AD_00,
+        0x56B6C2_50_00, 0xABB2BF_91_00, 0xD19A66_AD_00, 0xE06C75_A8_00, 0xE06C75_A8_00,
+        0xE06C75_A8_02, 0x98C379_72_00, 0xE06C75_A8_00, 0x5C6370_F1_00, 0xE5C07B_B4_01,
+        0x61AFEF_4B_04, 0x5C6370_F1_00, 0x5C6370_F1_01, 0x2C313C_EC_00, 0xE5C07B_B4_00,
+    ] },
+    PaletteRow { colors: [ // 2: OneHalfLight
+        0x383A42_EE_00, 0xA0A1A7_F7_02, 0xA626A4_7F_00, 0xA626A4_7F_01, 0xC18401_88_00,
+        0x4078F2_45_00, 0x50A14F_47_00, 0x0184BC_1F_00, 0x986801_5E_00, 0x986801_5E_00,
+        0x0184BC_1F_00, 0x383A42_EE_00, 0x986801_5E_00, 0xE45649_A7_00, 0xE45649_A7_00,
+        0xE45649_A7_02, 0x50A14F_47_00, 0xE45649_A7_00, 0xA0A1A7_F7_00, 0xC18401_88_01,
+        0x4078F2_45_04, 0xA0A1A7_F7_00, 0xA0A1A7_F7_01, 0xE5E5E6_FE_00, 0xC18401_88_00,
+    ] },
+    PaletteRow { colors: [ // 3: GitHub
+        0x24292E_EE_00, 0x6A737D_F4_02, 0xD73A49_A7_00, 0xD73A49_A7_01, 0x6F42C1_61_00,
+        0x6F42C1_61_00, 0x032F62_18_00, 0x005CC5_1A_00, 0x005CC5_1A_00, 0x005CC5_1A_00,
+        0xD73A49_A7_00, 0x24292E_EE_00, 0x6F42C1_61_00, 0x22863A_23_00, 0x005CC5_1A_00,
+        0xE36209_A6_02, 0x22863A_23_00, 0xB31D28_7C_00, 0x6A737D_F4_00, 0x005CC5_1A_01,
+        0x0366D6_20_04, 0x6A737D_F4_00, 0x6A737D_F4_01, 0xFFFBCC_E6_00, 0xE36209_A6_00,
+    ] },
+    PaletteRow { colors: [ // 4: Nord (distinct header_label)
+        0xD8DEE9_FD_00, 0x616E88_F2_02, 0x81A1C1_6E_00, 0x81A1C1_6E_01, 0x8FBCBB_6D_00,
+        0x88C0D0_74_00, 0xA3BE8C_90_00, 0xEBCB8B_BA_00, 0xB48EAD_8B_00, 0xB48EAD_8B_00,
+        0x81A1C1_6E_00, 0xECEFF4_FF_00, 0x8FBCBB_6D_00, 0x81A1C1_6E_00, 0x88C0D0_74_00,
+        0xD8DEE9_FD_02, 0xA3BE8C_90_00, 0xBF616A_A7_00, 0x616E88_F2_00, 0x88C0D0_74_01,
+        0x88C0D0_74_04, 0x4C566A_F0_00, 0x616E88_F2_01, 0x3B4252_ED_00, 0xEBCB8B_DE_00,
+    ] },
+    PaletteRow { colors: [ // 5: Dracula
+        0xF8F8F2_FF_00, 0x6272A4_3D_02, 0xFF79C6_D4_00, 0xFF79C6_D4_01, 0x8BE9FD_75_02,
+        0x50FA7B_54_00, 0xF1FA8C_E4_00, 0xFF79C6_D4_00, 0xBD93F9_8D_00, 0xBD93F9_8D_00,
+        0xFF79C6_D4_00, 0xF8F8F2_FF_00, 0x50FA7B_54_00, 0xFF79C6_D4_00, 0x8BE9FD_75_00,
+        0xFFB86C_D7_02, 0x50FA7B_54_00, 0xFF5555_CB_00, 0x6272A4_3D_00, 0xBD93F9_8D_01,
+        0x8BE9FD_75_04, 0x6272A4_3D_00, 0x6272A4_3D_01, 0x44475A_EE_00, 0xF1FA8C_E4_00,
+    ] },
+    PaletteRow { colors: [ // 6: Solarized (dark)
+        0x839496_F6_00, 0x586E75_F0_02, 0x859900_64_00, 0x859900_64_01, 0xB58900_88_00,
+        0x268BD2_20_00, 0x2AA198_25_00, 0xCB4B16_A6_00, 0xD33682_A9_00, 0xCB4B16_A6_00,
+        0x859900_64_00, 0x93A1A1_F7_00, 0xB58900_88_00, 0x268BD2_20_00, 0x268BD2_20_00,
+        0xB58900_88_02, 0x859900_64_00, 0xDC322F_A0_00, 0x586E75_F0_00, 0x268BD2_20_01,
+        0x2AA198_25_04, 0x586E75_F0_00, 0x586E75_F0_01, 0x073642_EC_00, 0xB58900_88_00,
+    ] },
+    PaletteRow { colors: [ // 7: Solarized (light)
+        0x657B83_F3_00, 0x93A1A1_F7_02, 0x859900_64_00, 0x859900_64_01, 0xB58900_88_00,
+        0x268BD2_20_00, 0x2AA198_25_00, 0xCB4B16_A6_00, 0xD33682_A9_00, 0xCB4B16_A6_00,
+        0x859900_64_00, 0x586E75_F0_00, 0xB58900_88_00, 0x268BD2_20_00, 0x268BD2_20_00,
+        0xB58900_88_02, 0x859900_64_00, 0xDC322F_A0_00, 0x93A1A1_F7_00, 0x268BD2_20_01,
+        0x2AA198_25_04, 0x93A1A1_F7_00, 0x93A1A1_F7_01, 0xEEE8D5_FE_00, 0xB58900_88_00,
+    ] },
+    PaletteRow { colors: [ // 8: Gruvbox Dark
+        0xEBDBB2_DF_00, 0x928374_F5_02, 0xFB4934_CB_00, 0xFB4934_CB_01, 0xFABD2F_D6_00,
+        0xB8BB26_8E_00, 0xB8BB26_8E_00, 0xFE8019_D0_00, 0xD3869B_AF_00, 0xD3869B_AF_00,
+        0xFE8019_D0_00, 0xEBDBB2_DF_00, 0xFABD2F_D6_00, 0x8EC07C_6C_00, 0x83A598_6D_00,
+        0x83A598_6D_02, 0xB8BB26_8E_00, 0xFB4934_CB_00, 0x928374_F5_00, 0xFABD2F_D6_01,
+        0x83A598_6D_04, 0x928374_F5_00, 0x928374_F5_01, 0x3C3836_ED_00, 0xFABD2F_D6_00,
+    ] },
+    PaletteRow { colors: [ // 9: TokyoNight
+        0xA9B1D6_92_00, 0x565F89_3C_02, 0xBB9AF7_8D_00, 0xBB9AF7_8D_01, 0x2AC3DE_2C_00,
+        0x7AA2F7_6F_00, 0x9ECE6A_95_00, 0x89DDFF_75_00, 0xFF9E64_D7_00, 0xFF9E64_D7_00,
+        0x89DDFF_75_00, 0xA9B1D6_92_00, 0xBB9AF7_8D_00, 0xF7768E_CC_00, 0x7AA2F7_6F_00,
+        0xC0CAF5_BD_02, 0x9ECE6A_95_00, 0xF7768E_CC_00, 0x565F89_3C_00, 0x7AA2F7_6F_01,
+        0x73DACA_4F_04, 0x565F89_3C_00, 0x565F89_3C_01, 0x292E42_ED_00, 0xFF9E64_D7_00,
+    ] },
+    PaletteRow { ansi_only: true, colors: [ // 10: ansi (16-color SGR; -H underlines)
+        0x000000_25_08, 0x000000_5A_0A, 0x000000_5E_08, 0x000000_5E_09, 0x000000_60_08,
+        0x000000_5C_08, 0x000000_21_08, 0x000000_5F_08, 0x000000_5F_08, 0x000000_5F_08,
+        0x000000_25_08, 0x000000_25_08, 0x000000_60_08, 0x000000_5E_08, 0x000000_60_08,
+        0x000000_5D_0A, 0x000000_20_08, 0x000000_1F_08, 0x000000_5A_08, 0x000000_61_09,
+        0x000000_60_0C, 0x000000_5A_08, 0x000000_5A_09, 0x000000_00_04, 0x000000_21_08,
+    ] },
+    PaletteRow { colors: [ // 11: 1337
+        0x00FF00_2E_00, 0x00CC00_28_02, 0x00FF00_2E_01, 0x00FF00_2E_01, 0x00FFCC_33_00,
+        0x00FF99_30_00, 0x00FF00_2E_00, 0x00FFCC_33_00, 0x00FFCC_33_00, 0x00FF99_30_00,
+        0x00FF00_2E_00, 0x00FF00_2E_00, 0x00FF99_30_00, 0x00FF00_2E_01, 0x00FFCC_33_00,
+        0x00FF00_2E_00, 0x00FF00_2E_00, 0xFF0000_C4_00, 0x00CC00_28_00, 0x00FF00_2E_01,
+        0x00FFCC_33_04, 0x00CC00_28_00, 0x00CC00_28_01, 0x003300_16_00, 0x00FFCC_33_00,
+    ] },
+]
+
+@inline
+priv fn decode_color(packed: u64) -> ThemeColor {
+    ThemeColor {
+        r: ((packed >> 32) & 0xFF).to_u8(),
+        g: ((packed >> 24) & 0xFF).to_u8(),
+        b: ((packed >> 16) & 0xFF).to_u8(),
+        ansi256: ((packed >> 8) & 0xFF).to_u8(),
+        flags: (packed & 0xFF).to_u8(),
+    }
+}
+
+priv fn decode_palette(row: PaletteRow) -> ThemePalette {
+    let tokens: [ThemeColor; 21] = [decode_color(0); 21]
+    for i in 0..tokens.len() { tokens[i] = decode_color(row.colors[i]) }
+    let gutter = decode_color(row.colors[21])
+    ThemePalette {
+        tokens,
+        gutter,
+        line_number: gutter,
+        header_label: decode_color(row.colors[22]),
+        header_value: tokens[0],
+        highlight_bg: decode_color(row.colors[23]),
+        git_add: tokens[16],
+        git_mod: decode_color(row.colors[24]),
+        git_del: tokens[17],
+        ansi_only: row.ansi_only,
+    }
+}
+
+/// The palette for `theme`, the one dispatch point: [[THEMES]] names and aliases a theme, this
+/// match paints it. Exhaustive, so a new theme cannot silently fall back to another palette.
+pub fn theme_palette(theme: Theme) -> ThemePalette {
+    let idx: u64 = match theme {
+        .MonokaiExtended => 0,
+        .OneHalfDark => 1,
+        .OneHalfLight => 2,
+        .GitHub => 3,
+        .Nord => 4,
+        .Dracula => 5,
+        .SolarizedDark => 6,
+        .SolarizedLight => 7,
+        .GruvboxDark => 8,
+        .TokyoNight => 9,
+        .Ansi => 10,
+        .Leet => 11,
+    }
+    decode_palette(PALETTES[idx])
+}
+
+/// The built-in theme `key` names, by display name or `bat`-style alias. `.None` when nothing
+/// matches.
+pub fn theme_id(key: str) -> Option<Theme> {
+    for spec in THEMES {
+        if key.eq_ignore_ascii_case(spec.name) || list_has_ci(spec.aliases, key) {
+            return .Some(spec.theme)
+        }
+    }
+    .None
+}
+
+/// The palette for `--theme NAME` (`None` for the default), failing on an unknown name.
+pub fn resolve_theme(name: Option<str>) -> ThemePalette fails { Fault } {
+    let .Some(raw) = name else { return theme_palette(.MonokaiExtended) }
+    let key: view str = raw.trim_view()
+    match theme_id(key) {
+        .Some(theme) => theme_palette(theme),
+        .None => fail Fault.UnknownTheme { name: raw.clone() },
+    }
+}
+
+/// The twelve built-in theme names, one per line, ready for `--list-themes`.
+pub fn format_theme_list() -> str {
+    let out: str = ""
+    let first: bool = true
+    for spec in THEMES {
+        if !first { out.push_byte('\n') }
+        out.push(spec.name)
+        first = false
+    }
+    out
+}
+
+/// `ESC[0m`: reset every attribute and color.
+pub fn push_sgr_reset(mut out: std.bytes.Bytes) {
+    out.push_bytes(b"\x1b[0m")
+}
+
+/// Reference RGB values in terminal index order (normal, then bright).
+priv const ANSI16_RGB: [[u8; 3]; 16] = [
+    [0, 0, 0], [128, 0, 0], [0, 128, 0], [128, 128, 0],
+    [0, 0, 128], [128, 0, 128], [0, 128, 128], [192, 192, 192],
+    [128, 128, 128], [255, 0, 0], [0, 255, 0], [255, 255, 0],
+    [0, 0, 255], [255, 0, 255], [0, 255, 255], [255, 255, 255],
+]
+
+/// Only the ANSI theme stores SGR codes. An RGB theme's fallback is a palette
+/// index, even when it happens to be a valid SGR number.
+priv fn ansi16_fg(c: ThemeColor) -> u64 {
+    let code = c.ansi256.to_u64()
+    if (c.flags & COLOR_ANSI_ONLY) != 0 && ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) {
+        return code
+    }
+    let best: u64 = 0
+    let distance = std.i32.MAX
+    for i in 0..ANSI16_RGB.len() {
+        let ref_rgb = ANSI16_RGB[i]
+        let dr = c.r.to_i32() - ref_rgb[0].to_i32()
+        let dg = c.g.to_i32() - ref_rgb[1].to_i32()
+        let db = c.b.to_i32() - ref_rgb[2].to_i32()
+        let d = dr * dr + dg * dg + db * db
+        if d < distance {
+            best = i
+            distance = d
+        }
+    }
+    if best < 8 { 30 + best } else { 90 + (best - 8) }
+}
+
+@derive(Copy, Eq)
+priv enum SgrPlane { Foreground, Background }
+
+/// Background SGR codes in both 16-color banks are ten above their foreground.
+priv fn push_color_params(mut out: std.bytes.Bytes, c: ThemeColor, depth: std.sys.ColorDepth, plane: SgrPlane) {
+    if depth is .Mono { return }
+    if (c.flags & COLOR_ANSI_ONLY) != 0 || depth is .C16 {
+        let fg = ansi16_fg(c)
+        out.push_u64(if plane == .Background { fg + 10 } else { fg })
+        return
+    }
+    if plane == .Background { out.push_bytes(b"48;") } else { out.push_bytes(b"38;") }
+    match depth {
+        .Truecolor => {
+            out.push_bytes(b"2;")
+            out.push_u64(c.r.to_u64())
+            out.push_byte(';')
+            out.push_u64(c.g.to_u64())
+            out.push_byte(';')
+            out.push_u64(c.b.to_u64())
+        },
+        .C256 => {
+            out.push_bytes(b"5;")
+            out.push_u64(c.ansi256.to_u64())
+        },
+        .Mono | .C16 => (),
+    }
+}
+
+/// One escape that selects foreground color `c`, with its bold/italic/underline bits.
+/// Emits nothing for `std.sys.ColorDepth.Mono`.
+pub fn push_sgr_color(mut out: std.bytes.Bytes, c: ThemeColor, depth: std.sys.ColorDepth) {
+    if depth is .Mono { return }
+    out.push_bytes(b"\x1b[")
+    let sep: bool = false
+    if (c.flags & COLOR_BOLD) != 0 {
+        out.push_bytes(b"1")
+        sep = true
+    }
+    if (c.flags & COLOR_ITALIC) != 0 {
+        if sep { out.push_byte(';') }
+        out.push_bytes(b"3")
+        sep = true
+    }
+    if (c.flags & COLOR_UNDERLINE) != 0 {
+        if sep { out.push_byte(';') }
+        out.push_bytes(b"4")
+        sep = true
+    }
+    if sep { out.push_byte(';') }
+    push_color_params(mut out, c, depth, .Foreground)
+    out.push_byte('m')
+}
+
+/// One escape that selects background color `c`: `ESC[4m` when the color is underline-based
+/// (the `ansi` theme's highlight), else `48;…`.
+pub fn push_sgr_bg(mut out: std.bytes.Bytes, c: ThemeColor, depth: std.sys.ColorDepth) {
+    if depth is .Mono { return }
+    if (c.flags & COLOR_UNDERLINE) != 0 {
+        out.push_bytes(b"\x1b[4m")
+        return
+    }
+    out.push_bytes(b"\x1b[")
+    push_color_params(mut out, c, depth, .Background)
+    out.push_byte('m')
+}
+
+/// One escape for token color `c` as plain foreground text. It starts at `0` so a bold or italic
+/// token never bleeds into the plain token after it.
+pub fn push_sgr_token(mut out: std.bytes.Bytes, c: ThemeColor, depth: std.sys.ColorDepth) {
+    if depth is .Mono { return }
+    out.push_bytes(b"\x1b[0;")
+    if (c.flags & COLOR_BOLD) != 0 { out.push_bytes(b"1;") }
+    if (c.flags & COLOR_ITALIC) != 0 { out.push_bytes(b"3;") }
+    if (c.flags & COLOR_UNDERLINE) != 0 { out.push_bytes(b"4;") }
+    push_color_params(mut out, c, depth, .Foreground)
+    out.push_byte('m')
+}
+
+/// One escape for token color `c` on a highlighted line: the highlight background and the token
+/// foreground in a single sequence, or underline plus foreground for the `ansi` theme.
+priv fn push_sgr_token_hl(mut out: std.bytes.Bytes, palette: ThemePalette, c: ThemeColor, depth: std.sys.ColorDepth) {
+    if depth is .Mono { return }
+    out.push_bytes(b"\x1b[0;")
+    if palette.ansi_only || (palette.highlight_bg.flags & COLOR_UNDERLINE) != 0 {
+        out.push_bytes(b"4")
+    } else {
+        push_color_params(mut out, palette.highlight_bg, depth, .Background)
+    }
+    if (c.flags & COLOR_BOLD) != 0 { out.push_bytes(b";1") }
+    if (c.flags & COLOR_ITALIC) != 0 { out.push_bytes(b";3") }
+    if (c.flags & COLOR_UNDERLINE) != 0 { out.push_bytes(b";4") }
+    out.push_bytes(b";")
+    push_color_params(mut out, c, depth, .Foreground)
+    out.push_byte('m')
+}
+
+/// Bake every SGR escape this palette paints at this depth into one `ThemeSgr`, once per file, so
+/// painting a token is one offset read and one `push_bytes` instead of three `push_u64` calls.
+/// `color_id` coalesces kinds that share a `ThemeColor` (`Plain` and `Punctuation` in most
+/// themes) onto the smallest such kind, so their escapes are interchangeable.
+pub fn bake_theme_sgr(palette: ThemePalette, depth: std.sys.ColorDepth) -> ThemeSgr {
+    let sgr = ThemeSgr {}
+    let tmp: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64)
+    let hl_pos: u64 = 0
+    for i in 0..TOKEN_KIND_COUNT {
+        let color: ThemeColor = palette.tokens[i]
+        tmp.clear()
+        push_sgr_token(mut tmp, color, depth)
+        let n: u64 = tmp.len()
+        let slot: u64 = i << 5
+        if n <= 32 {
+            sgr.off[i] = slot.to_u16()
+            sgr.len[i] = n.to_u8()
+            for k in 0..n { sgr.bytes[slot + k] = tmp.byte(k) }
+        }
+        tmp.clear()
+        push_sgr_token_hl(mut tmp, palette, color, depth)
+        let hn = tmp.len()
+        if hn <= sgr.hl_bytes.len() - hl_pos && hn <= std.u8.MAX.to_u64() {
+            sgr.hl_off[i] = hl_pos.to_u16()
+            sgr.hl_len[i] = hn.to_u8()
+            for k in 0..hn { sgr.hl_bytes[hl_pos + k] = tmp.byte(k) }
+            hl_pos += hn
+        }
+        let first: u8 = i.to_u8()
+        let j: u64 = 0
+        while j < i {
+            if palette.tokens[j] == color {
+                first = j.to_u8()
+                break
+            }
+            j += 1
+        }
+        sgr.color_id[i] = first
+        let ul: bool = (color.flags & COLOR_UNDERLINE) != 0
+        sgr.has_underline[i] = ul
+        if ul { sgr.underline_mask = sgr.underline_mask | (1u32 << i.to_u32()) }
+    }
+    tmp.clear()
+    push_sgr_color(mut tmp, palette.line_number, depth)
+    if tmp.len() <= 32 {
+        sgr.ln_len = tmp.len().to_u8()
+        for k in 0..tmp.len() { sgr.ln_bytes[k] = tmp.byte(k) }
+    }
+    tmp.clear()
+    push_sgr_color(mut tmp, palette.gutter, depth)
+    if tmp.len() <= 32 {
+        sgr.gut_len = tmp.len().to_u8()
+        for k in 0..tmp.len() { sgr.gut_bytes[k] = tmp.byte(k) }
+    }
+    sgr
+}
+
+/// Write the token's pre-baked foreground escape.
+@inline
+pub fn push_baked_token(mut out: std.bytes.Bytes, sgr: ThemeSgr, kind: TokenKind) {
+    let idx: u64 = token_kind_idx(kind)
+    let start: u64 = sgr.off[idx].to_u64()
+    let n: u64 = sgr.len[idx].to_u64()
+    out.push_bytes(sgr.bytes[start..start + n])
+}
+
+/// Write token `kind`'s pre-baked highlighted-line escape: highlight background and foreground
+/// in the one sequence `push_sgr_token_hl` composes.
+@inline
+pub fn push_baked_token_hl(mut out: std.bytes.Bytes, sgr: ThemeSgr, kind: TokenKind) {
+    let idx: u64 = token_kind_idx(kind)
+    let start: u64 = sgr.hl_off[idx].to_u64()
+    let n: u64 = sgr.hl_len[idx].to_u64()
+    out.push_bytes(sgr.hl_bytes[start..start + n])
+}

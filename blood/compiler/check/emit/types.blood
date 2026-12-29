@@ -1,0 +1,343 @@
+namespace blood.check;
+
+/// Whether `a` and `b` of one table are one type as written (`blood.ViewRule.Exact`).
+/// Delegates to `ty_same_exact` in non-strict mode (using `infer_same_nominal`), allocating no
+/// visited-pair set during the first `TY_SAME_INLINE_STEPS` expansions.
+priv fn emit_same_ty(types: blood.Types, env: blood.Sigs, a: blood.TyId, b: blood.TyId) -> bool {
+    ty_same_exact(env, types, a, b, false) is TySameRes.Same
+}
+
+pub fn CfgBuilder.project(mut b: CfgBuilder, place: blood.cfg.PlaceId, move step: blood.cfg.Step, ty: blood.TyId) -> blood.cfg.PlaceId {
+    let base = place
+    if b.g.types.nodes[blood.Ordinal.index(b.g.place_view(base).ty)] is blood.TyNode.View { elem } {
+        base = b.step(base, blood.cfg.Step.Deref, elem)
+    }
+    b.step(base, step, ty)
+}
+pub fn emit_written(access: blood.Binder, copy: bool) -> blood.cfg.Use {
+    if copy { blood.cfg.Use.Copy } else { match access { blood.Binder.View => blood.cfg.Use.Value, blood.Binder.Mut => blood.cfg.Use.Mut, blood.Binder.Move => blood.cfg.Use.Move } }
+}
+pub fn CfgBuilder.pure(mut b: CfgBuilder, ty: blood.TyId, move scalar: blood.cfg.Scalar, move args: Vec<blood.cfg.Arg>) -> blood.cfg.TempId fails { blood.Unsupported } {
+    let operand = if args.len() == 0 { ty } else { match args[0] {
+        blood.cfg.Arg.Temp { temp } => b.g.temp_ty(temp)
+        blood.cfg.Arg.Site { site } => b.g.place_view(b.uses[blood.Ordinal.index(site)].place).ty
+    } }
+    let traps = blood.cfg.pure_traps(b.g.types, b.g.header.overflow, scalar, operand, ty)
+    let dst = b.temp(ty)
+    let _ = b.emit(blood.cfg.Op.Pure { dst, scalar, args, traps })?
+    dst
+}
+/// An intrinsic of `row` at `type_args` (size_of, align_of and the atomics read theirs). A buf_get
+/// of a place also names its element as a place, so ownership can take that one element.
+pub fn CfgBuilder.intrinsic(
+    mut b: CfgBuilder, ty: blood.TyId, row: blood.intrinsics.IntrinsicId,
+    move args: Vec<blood.cfg.Arg>, move type_args: Vec<blood.TyId>,
+    closure: Option<blood.ClosureId> = .None,
+) -> blood.cfg.TempId fails { blood.Unsupported } {
+    let dst = b.temp(ty)
+    let sites = [site for arg in args if arg is blood.cfg.Arg.Site { site }]
+    if row is blood.intrinsics.IntrinsicId.BufGet && args.len() == 2 && args[0] is blood.cfg.Arg.Site { site } && args[1] is blood.cfg.Arg.Temp { temp: at } {
+        let _ = b.project(b.uses[blood.Ordinal.index(site)].place, blood.cfg.Step.Element { at }, ty)
+    }
+    let _ = b.activate(blood.cfg.Op.Intrinsic { dst, row, args, type_args, closure }, sites)?
+    dst
+}
+/// Spill a non-place temp into a frame view local and lend a tracked `Arg.Site` view of it.
+pub fn CfgBuilder.spill_lend(mut b: CfgBuilder, temp: blood.cfg.TempId, got: blood.TyId, want: blood.TyId) -> blood.cfg.TempId fails { blood.Unsupported } {
+    let local = b.add_local(blood.cfg.CfgLocal { ty: got, binder: blood.Binder.View })
+    let dst = b.local(local)?
+    let _ = b.emit(blood.cfg.Op.Fill { dst, src: temp })?
+    let held = b.local(local)?
+    let site = b.next_use(held, blood.cfg.Use.View)
+    b.intrinsic(want, blood.intrinsics.IntrinsicId.Lend, [blood.cfg.Arg.Site { site }], [])?
+}
+/// How many leading `view` layers separate `got` from `want` (`>= 1`), or `None` when `got` is
+/// not a view, either chain is cyclic or out of bounds, `got` is not strictly deeper than `want`,
+/// or their peeled bases differ under `emit_same_ty`. Reuses `ty_peel_views` so peeling matches
+/// `ty_same` (`ViewRule.Collapse`) and `view_of`.
+priv fn emit_peel_views_to(types: blood.Types, env: blood.Sigs, got: blood.TyId, want: blood.TyId) -> Option<u64> {
+    let gi = blood.Ordinal.index(got)
+    if gi >= types.nodes.len() || !(types.nodes[gi] is .View { .. }) { return .None }
+    try {
+        match (ty_peel_views(types, got, .Whole)?, ty_peel_views(types, want, .Whole)?) {
+            (.Some((pg, dg)), .Some((pw, dw))) if dg > dw && emit_same_ty(types, env, pg, pw) => .Some(dg - dw)
+            _ => .None
+        }
+    } catch {
+        blood.Unsupported { .. } => .None
+    }
+}
+
+/// Whether the subject's own rigid parameter `index` carries a marker bound implying `std.Copy`.
+priv fn unview_param_copy(sigs: blood.Sigs, own: Option<blood.Sig>, index: u32) -> bool {
+    let Option.Some(sig) = own else { return false }
+    if index.to_u64() >= sig.generics.len() { return false }
+    for b in sig.generics[index.to_u64()].bounds {
+        if b.args.len() != 0 || b.target.forwarded { continue }
+        let m_opt: Option<blood.MarkerTrait> = if b.target.slots.len() == 0 {
+            blood.marker_trait_sig(sig)
+        } else if blood.row_at(sigs, b.target) is Option.Some(r) {
+            blood.marker_trait_sig(sigs.sig_view(r.to_u64()))
+        } else { Option.None }
+        if m_opt is Option.Some(m) && m.implies(blood.MarkerTrait.Copy) { break true }
+    } else { false }
+}
+
+/// Build `TypeGrants` for `unview_allowed`: `std.Copy` implies `std.Clone`, and
+/// `TypeQuery.copy_facts` gates `implicit_copy` on `copyable` (`TypeQ.Copy` reads `clone_params`).
+priv fn unview_grants(sigs: blood.Sigs, own: Option<blood.Sig>) -> blood.own.TypeGrants {
+    let n = match own { .Some(sig) => sig.generics.len(), .None => 0 }
+    if n == 0 {
+        return blood.own.TypeGrants { def_hash: blood.zero_hash(), copy_params: [], clone_params: [], linear_params: [] }
+    }
+    let copy_params: Vec<bool> = [unview_param_copy(sigs, own, k.to_u32()) for k in 0..n]
+    let clone_params: Vec<bool> = [copy_params[k] for k in 0..n]
+    blood.own.TypeGrants { def_hash: blood.zero_hash(), copy_params, clone_params, linear_params: [] }
+}
+
+/// Whether a `view ... want` value may implicitly collapse to `want` without `.to_owned()`:
+/// free and safe only for `str` (a `cap == 0` slice), another `view` (copying a borrow), and
+/// bitwise `copy` (`Bits`) types. Single source of truth shared by `view_unview_allowed`
+/// (`stage/body.blood`) and `CfgBuilder.coerce_temp` (`emit/types.blood`). Detaches `want` into a
+/// fresh `TypeQuery` per non-leaf call so `TypeMemo` sizes its body table by the reachable subtree
+/// (not the whole arena) and `ty_cut_back` cannot leave stale `TyId` entries; empty self-slot
+/// nominals fail closed to `false` because `TypeTable.Body` has no `own` row.
+priv fn unview_allowed(types: blood.Types, sigs: blood.Sigs, own: Option<blood.Sig>, want: blood.TyId) -> bool {
+    let i = blood.Ordinal.index(want)
+    if i >= types.nodes.len() { return false }
+    match types.nodes[i] {
+        .Str | .View | .Int | .Float | .Bool | .Unit | .Never | .Fn | .Slice => return true
+        .Buf | .Mut | .Closure | .Infer => return false
+        .Param { index } => return unview_param_copy(sigs, own, index)
+        .Array | .Simd | .Tuple | .Named | .Variant => ()
+    }
+    let grants = unview_grants(sigs, own)
+    let one = blood.detach_ty(types, want)
+    let q = blood.own.TypeQuery.new()
+    match blood.own.TypeQuery.copy_facts(mut q, grants, one.types, sigs, one.root) {
+        .Some(f) => f.implicit_copy
+        .None => false
+    }
+}
+
+/// Read `temp` through its `depth` `view` layers as a `want`; the caller has checked the unview is allowed.
+priv fn emit_peel_view_temp(mut b: CfgBuilder, temp: blood.cfg.TempId, depth: u64, want: blood.TyId) -> blood.cfg.TempId fails { blood.Unsupported } {
+    let want_at = blood.Ordinal.index(want)
+    if want_at >= b.g.types.nodes.len() { fail emit_malformed() }
+    let is_str = b.g.types.nodes[want_at] is blood.TyNode.Str
+    let cur = temp
+    for step in 0..depth {
+        let cur_ty = b.g.temp_ty(cur)
+        let cur_at = blood.Ordinal.index(cur_ty)
+        if cur_at >= b.g.types.nodes.len() { fail emit_malformed() }
+        let blood.TyNode.View { elem } = b.g.types.nodes[cur_at] else { fail emit_malformed() }
+        let target = if step + 1 == depth { want } else { elem }
+        if step + 1 == depth && is_str {
+            cur = b.intrinsic(target, blood.intrinsics.IntrinsicId.StrFromUtf8Unchecked, [blood.cfg.Arg.Temp { temp: cur }], [])?
+        } else {
+            let base = b.root(blood.cfg.Root.Temp { temp: cur }, cur_ty)
+            let place = b.step(base, blood.cfg.Step.Deref, target)
+            cur = b.read(place, blood.cfg.Use.Copy)?
+        }
+    }
+    cur
+}
+
+pub fn CfgBuilder.coerce_temp(mut b: CfgBuilder, env: blood.Sigs, temp: blood.cfg.TempId, want: blood.TyId) -> blood.cfg.TempId fails { blood.Unsupported } {
+    let got = b.g.temp_ty(temp)
+    if emit_same_ty(b.g.types, env, got, want) || b.g.types.nodes[blood.Ordinal.index(got)] is blood.TyNode.Never { return temp }
+    if emit_peel_views_to(b.g.types, env, got, want) is Option.Some(depth) {
+        if !unview_allowed(b.g.types, env, b.own, want) { fail emit_malformed() }
+        return emit_peel_view_temp(mut b, temp, depth, want)?
+    }
+    emit_lend_temp(mut b, env, temp, got, want)?
+}
+
+/// After exact reads and dereferences, a view can only come from lending its element once.
+priv fn emit_lend_temp(mut b: CfgBuilder, env: blood.Sigs, temp: blood.cfg.TempId, got: blood.TyId, want: blood.TyId) -> blood.cfg.TempId fails { blood.Unsupported } {
+    let i = blood.Ordinal.index(want)
+    if i >= b.g.types.nodes.len() { fail emit_malformed() }
+    let blood.TyNode.View { elem } = b.g.types.nodes[i] else { return temp }
+    if ty_is_never(b.g.types, got) { return temp }
+    if !emit_same_ty(b.g.types, env, got, elem) { fail emit_malformed() }
+    b.spill_lend(temp, got, want)?
+}
+pub fn CfgBuilder.materialize(mut b: CfgBuilder, env: blood.Sigs, value: ExprVal, want: blood.TyId) -> blood.cfg.TempId fails { blood.Unsupported } {
+    match value {
+        ExprVal.Temp { temp } => b.coerce_temp(env, temp, want)?
+        ExprVal.Dead => fail emit_malformed()
+    }
+}
+pub fn CfgBuilder.reserve(mut b: CfgBuilder, place: blood.cfg.PlaceId, how: blood.cfg.Use, eager: bool) -> blood.cfg.Arg fails { blood.Unsupported } {
+    let site = b.next_use(place, how)
+    if eager {
+        let ty = b.g.place_view(place).ty
+        let dst = b.temp(ty)
+        let _ = b.emit(blood.cfg.Op.Read { dst, site })?
+    }
+    blood.cfg.Arg.Site { site }
+}
+/// Acquisition remains on the Read; only sites not yet acquired are attached to activation.
+pub fn CfgBuilder.activate(mut b: CfgBuilder, move op: blood.cfg.Op, sites: Vec<blood.cfg.UseId>) -> blood.cfg.OpId fails { blood.Unsupported } {
+    let id = b.emit(move op)?
+    for site in sites {
+        let ui = blood.Ordinal.index(site)
+        let acquired = blood.Ordinal.index(b.uses[ui].op) < blood.Ordinal.index(id) &&
+            b.g.op_view(b.uses[ui].op) is blood.cfg.Op.Read { site: read_site } && read_site == site
+        if !acquired { b.uses[ui].op = id }
+    }
+    id
+}
+pub fn CfgBuilder.reservation_exit(mut b: CfgBuilder, bb: blood.cfg.BlockId, site: blood.cfg.UseId) fails { blood.Unsupported } {
+    if !(b.blocks[blood.Ordinal.index(bb)].term is blood.cfg.Term.Goto) { fail emit_malformed() }
+    let ty = b.g.place_view(b.uses[blood.Ordinal.index(site)].place).ty
+    let dst = b.temp(ty)
+    let _ = b.op_before_restore(bb, b.span, blood.cfg.Op.Read { dst, site })?
+}
+
+priv fn emit_ty_at(map: Vec<blood.TyId>, t: blood.TyId) -> blood.TyId { if blood.Ordinal.index(t) < map.len() { map[blood.Ordinal.index(t)] } else { t } }
+/// A type node with every type it names moved through `map`.
+priv fn emit_retype_node(map: Vec<blood.TyId>, move node: blood.TyNode) -> blood.TyNode {
+    match move node {
+        blood.TyNode.Named { slot, args } => {
+            for arg in mut args { arg = emit_ty_at(map, arg) }
+            blood.TyNode.Named { slot, args }
+        }
+        blood.TyNode.Slice { elem } => blood.TyNode.Slice { elem: emit_ty_at(map, elem) }
+        blood.TyNode.Array { len, elem } => blood.TyNode.Array { len, elem: emit_ty_at(map, elem) }
+        blood.TyNode.Tuple { items } => {
+            for item in mut items { item = emit_ty_at(map, item) }
+            blood.TyNode.Tuple { items }
+        }
+        blood.TyNode.Simd { lane, width } => blood.TyNode.Simd { lane: emit_ty_at(map, lane), width }
+        blood.TyNode.Buf { elem } => blood.TyNode.Buf { elem: emit_ty_at(map, elem) }
+        blood.TyNode.Fn { params, ret } => {
+            for param in mut params { param.ty = emit_ty_at(map, param.ty) }
+            blood.TyNode.Fn { params, ret: emit_ty_at(map, ret) }
+        }
+        blood.TyNode.Closure { params, ret, forwards_fails } => {
+            for param in mut params { param.ty = emit_ty_at(map, param.ty) }
+            blood.TyNode.Closure { params, ret: emit_ty_at(map, ret), forwards_fails }
+        }
+        blood.TyNode.View { elem } => blood.TyNode.View { elem: emit_ty_at(map, elem) }
+        blood.TyNode.Mut { elem } => blood.TyNode.Mut { elem: emit_ty_at(map, elem) }
+        other => other
+    }
+}
+priv fn emit_node_has_open(node: blood.TyNode, limit: u64, is_open: Vec<bool>) -> bool {
+    if node is blood.TyNode.Infer { return true }
+    let cj: u64 = 0
+    while blood.ty_child_at(node, cj) is .Some(c) {
+        let k = blood.Ordinal.index(c)
+        if k < limit && is_open[k] { return true }
+        cj += 1
+    }
+    false
+}
+/// `g`'s table without its open types (`open`, then any node over one): each closed type keeps
+/// its order, a settled variable reads as its answer (`answer`, by old id), and an open type
+/// nothing settled is dropped (a reference to it no longer validates). Closure bodies share the
+/// table they were finished with, so each takes the same one.
+priv fn emit_drop_open(mut g: blood.cfg.Cfg, open: Vec<bool>, answer: Vec<Option<blood.TyId>>) {
+    let old_nodes = std.mem.take(mut g.types.nodes)
+    let n = old_nodes.len()
+    let lost: blood.TyId = blood.Ordinal.of(std.u32.MAX.to_u64())
+    let map: Vec<blood.TyId> = Vec.with_capacity(n)
+    let is_open: Vec<bool> = Vec.with_capacity(n)
+    let kept = blood.Types { nodes: Vec.with_capacity(n) }
+    for i in 0..n {
+        let o = if i < open.len() { open[i] } else { emit_node_has_open(old_nodes[i], i, is_open) }
+        is_open.push(o)
+        if o { map.push(lost) } else {
+            map.push(blood.Ordinal.of(kept.nodes.len()))
+            let node = std.mem.replace<blood.TyNode>(mut old_nodes[i], blood.TyNode.Unit)
+            kept.nodes.push(emit_retype_node(map, move node))
+        }
+    }
+    for i in 0..answer.len() {
+        if i < n && answer[i] is Option.Some(a) && blood.Ordinal.index(a) < n && !is_open[blood.Ordinal.index(a)] { map[i] = map[blood.Ordinal.index(a)] }
+    }
+    emit_retype_graph_in(mut g, map)
+    emit_set_types(mut g, move kept)
+}
+
+priv fn emit_set_types(mut g: blood.cfg.Cfg, move types: blood.Types) {
+    if g.closures.rows.len() != 0 {
+        let crows = blood.Column.take_rows(mut g.closures)
+        for crow in mut crows { emit_set_types(mut crow.body, types.clone()) }
+        g.closures = blood.Column.from_rows(move crows)
+    }
+    g.types = move types
+}
+
+/// Moves the types `g` names through `map`: its return, the type arguments its evidence was
+/// chosen at, temps, locals, places, ops, and closure bodies. Type table nodes are retyped by
+/// `emit_drop_open` through `emit_retype_node`, not here.
+priv fn emit_retype_graph_in(mut g: blood.cfg.Cfg, map: Vec<blood.TyId>) {
+    let any_changed = for i in 0..map.len() { if blood.Ordinal.index(map[i]) != i { break true } } else { false }
+    if !any_changed { return }
+    g.header.ret = emit_ty_at(map, g.header.ret)
+    if g.header.fork_role.payload_ty() is .Some(p) {
+        g.header.fork_role = g.header.fork_role.with_payload(emit_ty_at(map, p))
+    }
+    for i in 0..g.evidence.len() {
+        if g.evidence[i] is blood.Evidence.Impl { args, .. } && args.len() != 0 {
+            let prev = std.mem.replace<blood.Evidence>(mut g.evidence[i], blood.Evidence.Bound { param: 0, bound: 0 })
+            g.evidence[i] = match move prev {
+                blood.Evidence.Impl { slot, args: eargs, inner } => {
+                    for earg in mut eargs { earg = emit_ty_at(map, earg) }
+                    blood.Evidence.Impl { slot, args: eargs, inner }
+                }
+                other => other
+            }
+        }
+    }
+    if g.temps.rows.len() != 0 {
+        let trows = blood.Column.take_rows(mut g.temps)
+        for trow in mut trows { trow = emit_ty_at(map, trow) }
+        g.temps = blood.Column.from_rows(move trows)
+    }
+    if g.locals.rows.len() != 0 {
+        let lrows = blood.Column.take_rows(mut g.locals)
+        for lrow in mut lrows { lrow.ty = emit_ty_at(map, lrow.ty) }
+        g.locals = blood.Column.from_rows(move lrows)
+    }
+    if g.places.rows.len() != 0 {
+        let prows = blood.Column.take_rows(mut g.places)
+        for prow in mut prows { prow.ty = emit_ty_at(map, prow.ty) }
+        g.places = blood.Column.from_rows(move prows)
+    }
+    if g.ops.rows.len() != 0 {
+        let orows = blood.Column.take_rows(mut g.ops)
+        for i in 0..orows.len() {
+            let needs_op = match orows[i] {
+                blood.cfg.Op.Call { type_args, .. } => type_args.len() != 0
+                blood.cfg.Op.Intrinsic { type_args, .. } => type_args.len() != 0
+                _ => false
+            }
+            if needs_op {
+                let prev = std.mem.replace<blood.cfg.Op>(mut orows[i], blood.cfg.Op.Enter { arena: blood.Ordinal.of(0) })
+                orows[i] = match move prev {
+                    blood.cfg.Op.Call { dst, callee, args, type_args, evidence, conventions } => {
+                        for type_arg in mut type_args { type_arg = emit_ty_at(map, type_arg) }
+                        blood.cfg.Op.Call { dst, callee, args, type_args, evidence, conventions }
+                    }
+                    blood.cfg.Op.Intrinsic { dst, row, args, type_args, closure } => {
+                        for type_arg in mut type_args { type_arg = emit_ty_at(map, type_arg) }
+                        blood.cfg.Op.Intrinsic { dst, row, args, type_args, closure }
+                    }
+                    other => other
+                }
+            }
+        }
+        g.ops = blood.Column.from_rows(move orows)
+    }
+    if g.closures.rows.len() != 0 {
+        let crows = blood.Column.take_rows(mut g.closures)
+        for crow in mut crows {
+            crow.ret = emit_ty_at(map, crow.ret)
+            emit_retype_graph_in(mut crow.body, map)
+        }
+        g.closures = blood.Column.from_rows(move crows)
+    }
+}

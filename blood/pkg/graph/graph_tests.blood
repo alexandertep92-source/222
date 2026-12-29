@@ -1,0 +1,435 @@
+namespace graph
+
+priv fn n(i: u64) -> NodeId { NodeId.from_u32(i.to_u32()) }
+priv fn e(i: u64) -> EdgeId { EdgeId.from_u32(i.to_u32()) }
+
+priv fn directed<W: Clone>(count: u64, edges: [(u64, u64, W)]) -> DiGraph<u64, W> fails { Error } {
+    let g = DiGraph.with_capacity<u64, W>(count, edges.len())
+    for i in 0..count { let _ = g.add_node(i)? }
+    for (u, v, w) in edges { let _ = g.add_edge(n(u), n(v), w.clone())? }
+    g
+}
+
+priv fn undirected<W: Clone>(count: u64, edges: [(u64, u64, W)])
+    -> UnGraph<u64, W> fails { Error } {
+    let g = UnGraph.with_capacity<u64, W>(count, edges.len())
+    for i in 0..count { let _ = g.add_node(i)? }
+    for (u, v, w) in edges { let _ = g.add_edge(n(u), n(v), w.clone())? }
+    g
+}
+
+priv fn invalid_node(i: u64, size: u64) -> Error {
+    .InvalidNode { node: n(i), node_count: size }
+}
+
+priv fn invalid_edge(i: u64, size: u64) -> Error {
+    .InvalidEdge { edge: e(i), edge_count: size }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn check_ids(limit: u64) needs { std.test.Asserts } fails { Error } {
+    assert NodeId.new(limit - 1)?.index() == 4_294_967_294
+    assert EdgeId.new(limit - 1)?.index() == 4_294_967_294
+    for i in [limit, std.u64.MAX] {
+        assert (try NodeId.new(i)) is .Err(.CapacityExceeded)
+        assert (try EdgeId.new(i)) is .Err(.CapacityExceeded)
+    }
+}
+
+test "Dense IDs reserve the last u32 value" {
+    assert MAX_NODES == 4_294_967_295
+    assert MAX_DIRECTED_EDGES == 4_294_967_295
+    assert MAX_UNDIRECTED_EDGES == 2_147_483_647
+    assert U64_INF == std.u64.MAX
+    check_ids(MAX_NODES)?
+}
+
+@budget(max_heap_allocs: 0)
+priv fn endpoints(pair: Option<(NodeId, NodeId)>, u: u64, v: u64) needs { std.test.Asserts } {
+    assert pair is .Some((a, b)) && a == n(u)
+    assert pair is .Some((a, b)) && b == n(v)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn directed_degrees(g: DiGraph<u64, u64>) needs { std.test.Asserts } fails { Error } {
+    assert !g.is_empty()
+    assert g.node_count() == 3
+    assert g.edge_count() == 4
+    assert g.out_degree(n(0))? == 3
+    assert g.in_degree(n(0))? == 0
+    assert g.in_degree(n(1))? == 2
+    assert g.out_degree(n(1))? == 0
+    assert g.out_degree(n(2))? == 1
+    assert g.in_degree(n(2))? == 2
+}
+
+@budget(max_heap_allocs: 0)
+priv fn directed_lookup(g: DiGraph<u64, u64>) needs { std.test.Asserts } {
+    assert g.contains_edge(n(0), n(1))
+    assert !g.contains_edge(n(1), n(0))
+    assert g.find_edge(n(0), n(2)) is .Some(id) && id == e(2)
+    assert g.find_edge(n(2), n(2)) is .Some(id) && id == e(3)
+    assert g.find_edge(n(0), n(3)) is .None
+    assert g.find_edge(n(3), n(1)) is .None
+    endpoints(g.edge_endpoints(e(0)), 0, 1)
+    endpoints(g.edge_endpoints(e(1)), 0, 1)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn outgoing_visits(g: DiGraph<u64, u64>) needs { std.test.Asserts } fails { Error } {
+    let sum: u64 = 0
+    let count: u64 = 0
+    g.for_each_neighbor(n(0), { v =>
+        count += 1
+        sum += v.index()
+    })?
+    assert count == 3
+    count = 0
+    assert sum == 4
+    let mask: u64 = 0
+    g.for_each_out_edge(n(0), { id, v =>
+        count += 1
+        mask = mask | 1 << (id.index() * 3 + v.index())
+    })?
+    assert count == 3
+    assert mask == ((1 << 1) | (1 << 4) | (1 << 8))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn incoming_visits(g: DiGraph<u64, u64>) needs { std.test.Asserts } fails { Error } {
+    let mask: u64 = 0
+    let count: u64 = 0
+    g.for_each_in_edge(n(2), { id, v =>
+        count += 1
+        mask = mask | 1 << (id.index() * 3 + v.index())
+    })?
+    assert count == 2
+    assert mask == ((1 << 6) | (1 << 11))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn directed_weights(mut g: DiGraph<u64, u64>) needs { std.test.Asserts } fails { Error } {
+    assert g.set_node_weight(n(1), 33)? == 1
+    assert g.node_weight(n(1)) is .Some(33)
+    assert g.set_edge_weight(e(1), 42)? == 11
+    assert g.edge_weight(e(1)) is .Some(42)
+    assert g.edge_weight(e(0)) is .Some(10)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn directed_bounds(mut g: DiGraph<u64, u64>) needs { std.test.Asserts } {
+    let bad = invalid_node(3, 3)
+    let v = n(3)
+    assert (try g.neighbors(v)) is .Err(err) && err == bad
+    assert (try g.in_neighbors(v)) is .Err(err) && err == bad
+    assert (try g.edges_from(v)) is .Err(err) && err == bad
+    assert (try g.edges_to(v)) is .Err(err) && err == bad
+    assert (try g.for_each_neighbor(v, { _v => assert false })) is .Err(err) && err == bad
+    assert (try g.for_each_out_edge(v, { _e, _v => assert false })) is .Err(err) && err == bad
+    assert (try g.for_each_in_edge(v, { _e, _v => assert false })) is .Err(err) && err == bad
+    assert (try g.out_degree(n(3))) is .Err(err) && err == bad
+    assert (try g.in_degree(n(3))) is .Err(err) && err == bad
+    assert (try g.add_edge(n(3), n(0), 6)) is .Err(err) && err == bad
+    assert (try g.add_edge(n(0), n(3), 6)) is .Err(err) && err == bad
+    assert (try g.set_node_weight(n(3), 0)) is .Err(err) && err == bad
+    assert (try g.remove_node(n(3))) is .Err(err) && err == bad
+    assert (try g.remove_edge(e(4))) is .Err(err) && err == invalid_edge(4, 4)
+    assert (try g.set_edge_weight(e(4), 0)) is .Err(err) && err == invalid_edge(4, 4)
+    assert g.node_weight(n(3)) is .None
+    assert g.edge_weight(e(4)) is .None
+    assert g.edge_endpoints(e(4)) is .None
+}
+
+@budget(max_heap_allocs: 0)
+priv fn fill_directed(mut g: DiGraph<u64, u64>) needs { std.test.Asserts } fails { Error } {
+    for i in 0..3 { assert g.add_node(i)? == n(i) }
+    assert g.add_edge(n(0), n(1), 10)? == e(0)
+    assert g.add_edge(n(0), n(1), 11)? == e(1)
+    assert g.add_edge(n(0), n(2), 12)? == e(2)
+    assert g.add_edge(n(2), n(2), 13)? == e(3)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn reset_directed(mut g: DiGraph<u64, u64>) needs { std.test.Asserts } {
+    g.clear()
+    assert g.is_empty()
+    assert g.node_count() == 0
+    assert g.edge_count() == 0
+    assert g.node_weight(n(0)) is .None
+    assert g.edge_endpoints(e(0)) is .None
+}
+
+test "Directed rows distinguish parallel edges, loops and invalid IDs" {
+    let g = DiGraph.with_capacity<u64, u64>(3, 4)
+    assert g.is_empty()
+    for _ in 0..2 {
+        fill_directed(mut g)?
+        directed_weights(mut g)?
+        directed_bounds(mut g)
+        directed_degrees(g)?
+        directed_lookup(g)
+        outgoing_visits(g)?
+        incoming_visits(g)?
+        let out = g.edges_from(n(0))?
+        assert out.len() == 3
+        for id in [e(0), e(1), e(2)] { assert out.any({ edge => edge.id == id }) }
+        let row = g.neighbors(n(0))?
+        assert row.len() == 3
+        for i in 0..3 {
+            assert out[i].from == n(0)
+            assert out[i].to == row[i]
+            endpoints(g.edge_endpoints(out[i].id), 0, row[i].index())
+        }
+        let incoming = g.edges_to(n(2))?
+        let sources = g.in_neighbors(n(2))?
+        assert incoming.len() == 2
+        for id in [e(2), e(3)] { assert incoming.any({ edge => edge.id == id }) }
+        assert sources.len() == 2
+        for i in 0..2 {
+            assert incoming[i].to == n(2)
+            assert incoming[i].from == sources[i]
+            endpoints(g.edge_endpoints(incoming[i].id), sources[i].index(), 2)
+        }
+        transpose(mut g)
+        assert g.in_degree(n(0))? == 3
+        transpose(mut g)
+        directed_degrees(g)?
+        reset_directed(mut g)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn transpose(mut g: DiGraph<u64, u64>) { g.reverse() }
+
+@budget(max_heap_allocs: 0)
+priv fn check_orientation(g: DiGraph<u64, u64>, source: u64, sink: u64)
+    needs { std.test.Asserts } fails { Error } {
+    assert g.out_degree(n(source))? == 2
+    assert g.in_degree(n(sink))? == 3
+    endpoints(g.edge_endpoints(e(2)), source, sink)
+    endpoints(g.edge_endpoints(e(3)), 2, 2)
+    assert g.edge_weight(e(0)) is .Some(2)
+    assert g.edge_weight(e(2)) is .Some(7)
+    assert g.edge_weight(e(3)) is .Some(9)
+}
+
+test "Reversal transposes degrees and endpoints while retaining edge IDs" {
+    let g = directed<u64>(3, [(0, 1, 2), (1, 2, 4), (0, 2, 7), (2, 2, 9)])?
+    check_orientation(g, 0, 2)?
+    transpose(mut g)
+    endpoints(g.edge_endpoints(e(0)), 1, 0)
+    endpoints(g.edge_endpoints(e(1)), 2, 1)
+    assert g.out_degree(n(2))? == 3
+    assert g.in_degree(n(0))? == 2
+    endpoints(g.edge_endpoints(e(2)), 2, 0)
+    endpoints(g.edge_endpoints(e(3)), 2, 2)
+    assert g.edge_weight(e(2)) is .Some(7)
+    transpose(mut g)
+    check_orientation(g, 0, 2)?
+    endpoints(g.edge_endpoints(e(0)), 0, 1)
+    endpoints(g.edge_endpoints(e(1)), 1, 2)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn remove_middle_edge(mut g: DiGraph<u64, u64>) needs { std.test.Asserts } fails { Error } {
+    assert g.remove_edge(e(1))? == 22
+    assert g.edge_count() == 3
+    assert !g.contains_edge(n(1), n(2))
+    assert g.out_degree(n(1))? == 0
+    assert g.in_degree(n(2))? == 0
+    assert g.find_edge(n(3), n(1)) is .Some(id) && id == e(1)
+    endpoints(g.edge_endpoints(e(1)), 3, 1)
+    assert g.edge_weight(e(1)) is .Some(44)
+    assert g.edge_endpoints(e(3)) is .None
+}
+
+test "Removing a directed edge relinks its replacement" {
+    let g = directed<u64>(4, [(0, 1, 11), (1, 2, 22), (2, 3, 33), (3, 1, 44)])?
+    remove_middle_edge(mut g)?
+    assert g.in_degree(n(1))? == 2
+    assert g.remove_edge(e(1))? == 44
+    assert !g.contains_edge(n(3), n(1))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn remove_middle_node(mut g: DiGraph<u64, u64>) needs { std.test.Asserts } fails { Error } {
+    assert g.remove_node(n(1))? == 1
+    assert g.node_count() == 3
+    assert g.edge_count() == 2
+    assert g.node_weight(n(1)) is .Some(3)
+    assert g.node_weight(n(3)) is .None
+    assert g.contains_edge(n(1), n(1))
+    assert g.contains_edge(n(1), n(0))
+    assert g.out_degree(n(1))? == 2
+    assert g.in_degree(n(1))? == 1
+}
+
+test "Removing a directed node moves the tail and its loop" {
+    let g = directed<u64>(4, [(0, 1, 2), (1, 2, 4), (1, 1, 6), (3, 3, 8), (3, 0, 9)])?
+    remove_middle_node(mut g)?
+    for _ in 0..3 { let _ = g.remove_node(n(0))? }
+    assert g.is_empty()
+    assert g.edge_count() == 0
+}
+
+@budget(max_heap_allocs: 0)
+priv fn fill_undirected(mut g: UnGraph<u64, u64>) needs { std.test.Asserts } fails { Error } {
+    for i in 0..4 { assert g.add_node(i)? == n(i) }
+    assert g.add_edge(n(0), n(1), 7)? == e(0)
+    assert g.add_edge(n(1), n(2), 8)? == e(1)
+    assert g.add_edge(n(2), n(3), 9)? == e(2)
+    assert g.add_edge(n(1), n(0), 10)? == e(3)
+    assert g.add_edge(n(3), n(3), 11)? == e(4)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn undirected_lookup(g: UnGraph<u64, u64>) needs { std.test.Asserts } fails { Error } {
+    assert !g.is_empty()
+    assert g.degree(n(1))? == 3
+    assert g.degree(n(0))? == 2
+    // A loop occupies one row entry in both representations.
+    assert g.degree(n(3))? == 2
+    assert g.contains_edge(n(1), n(0))
+    assert g.find_edge(n(2), n(1)) is .Some(id) && id == e(1)
+    endpoints(g.edge_endpoints(e(2)), 2, 3)
+    assert g.node_weight(n(3)) is .Some(3)
+    assert g.edge_weight(e(2)) is .Some(9)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn undirected_visits(g: UnGraph<u64, u64>) needs { std.test.Asserts } fails { Error } {
+    let mask: u64 = 0
+    let count: u64 = 0
+    g.for_each_edge(n(1), { id, v =>
+        count += 1
+        mask = mask | 1 << (id.index() * 4 + v.index())
+    })?
+    assert count == 3
+    assert mask == ((1 << 0) | (1 << 6) | (1 << 12))
+    count = 0
+    let total: u64 = 0
+    g.for_each_neighbor(n(3), { v =>
+        count += 1
+        total += v.index()
+    })?
+    assert count == 2
+    assert total == 5
+}
+
+@budget(max_heap_allocs: 0)
+priv fn undirected_bounds(mut g: UnGraph<u64, u64>) needs { std.test.Asserts } {
+    let bad = invalid_node(4, 4)
+    let v = n(4)
+    assert g.find_edge(n(1), v) is .None
+    assert (try g.neighbors(v)) is .Err(err) && err == bad
+    assert (try g.edges_of(v)) is .Err(err) && err == bad
+    assert (try g.for_each_neighbor(v, { _v => assert false })) is .Err(err) && err == bad
+    assert (try g.for_each_edge(v, { _e, _v => assert false })) is .Err(err) && err == bad
+    assert (try g.degree(n(4))) is .Err(err) && err == bad
+    assert (try g.add_edge(n(4), n(0), 1)) is .Err(err) && err == bad
+    assert (try g.add_edge(n(1), n(4), 1)) is .Err(err) && err == bad
+    assert (try g.set_node_weight(n(4), 1)) is .Err(err) && err == bad
+    assert (try g.remove_node(n(4))) is .Err(err) && err == bad
+    assert (try g.remove_edge(e(5))) is .Err(err) && err == invalid_edge(5, 5)
+    assert (try g.set_edge_weight(e(5), 2)) is .Err(err) && err == invalid_edge(5, 5)
+    assert g.node_weight(n(4)) is .None
+    assert g.edge_weight(e(5)) is .None
+    assert g.edge_endpoints(e(5)) is .None
+    assert g.find_edge(n(4), n(1)) is .None
+}
+
+test "Undirected rows orient incident edges from the queried node" {
+    let g = UnGraph.with_capacity<u64, u64>(4, 5)
+    assert g.is_empty()
+    fill_undirected(mut g)?
+    undirected_lookup(g)?
+    undirected_visits(g)?
+    undirected_bounds(mut g)
+    let edges = g.edges_of(n(1))?
+    let neighbors = g.neighbors(n(1))?
+    assert edges.len() == 3
+    for id in [e(0), e(1), e(3)] { assert edges.any({ edge => edge.id == id }) }
+    assert neighbors.len() == 3
+    for i in 0..3 {
+        assert edges[i].from == n(1)
+        assert edges[i].to == neighbors[i]
+        assert edges[i].to == if edges[i].id == e(1) { n(2) } else { n(0) }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn remove_parallel(mut g: UnGraph<u64, u64>) needs { std.test.Asserts } fails { Error } {
+    assert g.set_edge_weight(e(0), 17)? == 7
+    assert g.remove_edge(e(0))? == 17
+    assert g.edge_count() == 4
+    assert g.find_edge(n(0), n(1)) is .Some(id) && id == e(3)
+    endpoints(g.edge_endpoints(e(0)), 3, 3)
+    assert g.edge_weight(e(0)) is .Some(11)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn move_loop(mut g: UnGraph<u64, u64>) needs { std.test.Asserts } fails { Error } {
+    assert g.set_node_weight(n(1), 31)? == 1
+    assert g.remove_node(n(1))? == 31
+    assert g.node_count() == 3
+    assert g.edge_count() == 2
+    assert g.node_weight(n(1)) is .Some(3)
+    assert g.contains_edge(n(1), n(1))
+    assert g.contains_edge(n(1), n(2))
+    assert g.degree(n(0))? == 0
+    g.clear()
+    assert g.is_empty()
+    assert g.node_count() == 0
+    assert g.edge_count() == 0
+    assert g.node_weight(n(0)) is .None
+    assert g.edge_endpoints(e(0)) is .None
+}
+
+test "Undirected swap removal preserves a parallel edge and moves a loop" {
+    let g = UnGraph.with_capacity<u64, u64>(4, 5)
+    assert g.is_empty()
+    for _ in 0..2 {
+        fill_undirected(mut g)?
+        remove_parallel(mut g)?
+        move_loop(mut g)?
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn directed_hub(g: DiGraph<u64, u64>) needs { std.test.Asserts } fails { Error } {
+    assert g.out_degree(n(0))? == 4999
+    assert g.in_degree(n(0))? == 1
+    assert g.find_edge(n(0), n(4999)) is .Some(id) && id == e(4998)
+    assert g.find_edge(n(4999), n(0)) is .Some(id) && id == e(4999)
+    assert g.contains_edge(n(0), n(1))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn undirected_hub(g: UnGraph<u64, u64>) needs { std.test.Asserts } fails { Error } {
+    assert g.degree(n(0))? == 4999
+    assert g.degree(n(4999))? == 1
+    assert g.find_edge(n(0), n(4999)) is .Some(id) && id == e(4998)
+    assert g.find_edge(n(4999), n(0)) is .Some(id) && id == e(4998)
+    assert g.contains_edge(n(1), n(0))
+}
+
+test "Hub lookups and long chain reversals use no heap storage" {
+    let d = directed<u64>(5000, [])?
+    let u = undirected<u64>(5000, [])?
+    for i in 1..5000 {
+        let _ = d.add_edge(n(0), n(i), i)?
+        let _ = u.add_edge(n(0), n(i), i)?
+    }
+    let _ = d.add_edge(n(4999), n(0), 1)?
+    directed_hub(d)?
+    undirected_hub(u)?
+    let chain = directed<u64>(10_000, [])?
+    for i in 1..10_000 { let _ = chain.add_edge(n(i - 1), n(i), 1)? }
+    let shortcut = chain.add_edge(n(0), n(9999), 7)?
+    for (a, b) in [(n(0), n(9999)), (n(9999), n(0))] {
+        endpoints(chain.edge_endpoints(shortcut), a.index(), b.index())
+        assert chain.bidirectional_dijkstra_cost_u64(a, b)? is .Some(7)
+        transpose(mut chain)
+    }
+    endpoints(chain.edge_endpoints(shortcut), 0, 9999)
+}

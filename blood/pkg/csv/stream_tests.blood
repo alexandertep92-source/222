@@ -1,0 +1,796 @@
+namespace csv
+
+@derive(Copy)
+priv enum Chunks { Every(u64), Split(u64), Random(u64) }
+
+priv fn chunk_ends(n: u64, chunks: Chunks) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    let at: u64 = 0
+    match chunks {
+        .Split(k) => { ends.push(k); ends.push(n) },
+        .Every(size) => {
+            while at < n {
+                at = std.num.min(n, at + size)
+                ends.push(at)
+            }
+        },
+        .Random(seed) => {
+            let rng = std.rand.seeded(seed)
+            while at < n {
+                at = std.num.min(n, at + rng.below(37) + 1)
+                ends.push(at)
+            }
+        },
+    }
+    move ends
+}
+
+priv fn same_stream(got: Log, want: Log) needs { std.test.Asserts } {
+    assert !got.bad_width
+    assert got.in_row == 0
+    assert !want.bad_width
+    assert want.in_row == 0
+    assert got.cells == want.cells
+    assert got.options == want.options
+    assert got.rows.len() == want.rows.len()
+    assert got.spans.len() == want.spans.len()
+    for i in 0..got.rows.len() {
+        assert got.rows[i].line == want.rows[i].line
+        assert got.rows[i].fields == want.rows[i].fields
+    }
+    for i in 0..got.spans.len() {
+        let a = got.spans[i]
+        let b = want.spans[i]
+        assert a.quoting == b.quoting
+        assert a.end - a.start == b.end - b.start
+    }
+}
+
+priv fn drain_pulls(mut r: StreamReader, mut log: Log, mut spans: Vec<FieldSpan>)
+    needs { std.test.Asserts } fails { Error } {
+    loop {
+        let step = r.next_row(mut spans)?
+        if step is .Row(row) {
+            assert row.fields == spans.len()
+            assert row.line == r.line()
+            log_spans(mut log, r.buffer(), r.opts, row, spans)
+        } else {
+            assert spans.len() == 0
+            assert step == (if r.is_finished() { StreamStep.Eof } else { StreamStep.NeedMore })
+            break
+        }
+    }
+}
+
+priv fn drain_scans(mut r: StreamReader, mut log: Log) needs { std.test.Asserts } fails { Error } {
+    loop {
+        let step = r.scan_row(mut log)?
+        if step is .Row(row) {
+            assert log.rows[log.rows.len() - 1] == row
+        } else {
+            assert step == (if r.is_finished() { StreamStep.Eof } else { StreamStep.NeedMore })
+            break
+        }
+    }
+}
+
+priv fn stream_match(data: [u8], o: Options, chunks: Chunks)
+    needs { std.test.Asserts } fails { Error } {
+    let ends = chunk_ends(data.len(), chunks)
+    for decode in [false, true] {
+        let want = Log { decode }
+        let stats = scan_all(data, o, mut want)?
+        let a = StreamReader.new(o)
+        let b = StreamReader.new(o)
+        let c = StreamReader.new(o)
+        let d = StreamReader.new(o)
+        let pull = Log { decode }
+        let scan = Log { decode }
+        let push = Log { decode }
+        let spans: Vec<FieldSpan> = []
+        let start: u64 = 0
+        let rows: u64 = 0
+        let fields: u64 = 0
+        let counted: u64 = 0
+        for end in ends {
+            let part = data[start..end]
+            a.feed(part)
+            b.feed(part)
+            drain_pulls(mut a, mut pull, mut spans)?
+            drain_scans(mut b, mut scan)?
+            let res = c.feed_sink(part, mut push)?
+            rows += res.rows
+            fields += res.fields
+            counted += d.feed_count(part)?
+            assert rows == push.rows.len()
+            assert fields == push.cells.len()
+            assert res.line == c.line()
+            assert counted == rows
+            assert a.consumed_bytes() == c.consumed_bytes()
+            assert b.consumed_bytes() == c.consumed_bytes()
+            assert d.buffered_bytes() == c.buffered_bytes()
+            assert c.consumed_bytes() + c.buffered_bytes() == end
+            start = end
+        }
+        a.finish()
+        b.finish()
+        drain_pulls(mut a, mut pull, mut spans)?
+        drain_scans(mut b, mut scan)?
+        let last = c.finish_sink(mut push)?
+        counted += d.finish_count()?
+        assert counted == stats.rows
+        assert rows + last.rows == stats.rows
+        assert fields + last.fields == stats.fields
+        assert last.line == stats.line
+        assert d.line() == stats.line
+        assert a.line() == stats.line
+        assert b.line() == stats.line
+        assert c.line() == stats.line
+        assert a.consumed_bytes() == data.len()
+        assert b.consumed_bytes() == data.len()
+        assert c.consumed_bytes() == data.len()
+        assert d.consumed_bytes() == data.len()
+        if decode {
+            for sp in want.spans {
+                if sp.quoting is .Escaped && sp.end - sp.start > SCRATCH_INIT {
+                    assert c.ubuf.overflow.cap() >= sp.end - sp.start
+                }
+            }
+        }
+        assert a.buffered_bytes() == 0
+        assert b.buffered_bytes() == 0
+        assert c.buffered_bytes() == 0
+        assert d.buffered_bytes() == 0
+        assert c.is_finished()
+        assert d.is_finished()
+        assert a.next_row(mut spans)? is .Eof
+        assert c.finish_sink(mut push)? == ScanStats { rows: 0, fields: 0, line: stats.line }
+        same_stream(pull, want)
+        same_stream(scan, want)
+        same_stream(push, want)
+    }
+}
+
+priv fn dialect_bytes(data: [u8], o: Options) -> Vec<u8> {
+    let out = data.to_vec()
+    for b in mut out {
+        if b == ',' { b = o.delimiter } else if b == '"' { b = o.quote }
+    }
+    move out
+}
+
+test "Streaming callbacks and pulls preserve raw and decoded bytes in four dialects" {
+    for o in [RFC, STRICT, TSV, SEMI] {
+        let data = dialect_bytes(b"x,\"a\r\nb\"\"c,d\ne\rf\"\r\nz,w\r\xff,\x80\0\nlast", o)
+        for size in [1u64, 2, 3, 7, 16, 31, 64, 1024] { stream_match(data, o, .Every(size))? }
+    }
+    let loose = b"a\"b,c\"d\"e\r\n\"f\"g,h\n\"i\"\"j\"k,l"
+    let wide = std.text.repeat("x,", 79).concat("y\n")
+    let long = std.text.repeat("a\"\"b", 1100)
+    let big = std.bytes.of_str("$wide\"$long\"\n")
+    for size in [1u64, 64, 8192] {
+        stream_match(loose, RFC, .Every(size))?
+        stream_match(b",,\n\"\"\n", Options { max_field_bytes: 0 }, .Every(size))?
+        stream_match(loose, Options { max_field_bytes: std.u64.MAX }, .Every(size))?
+        stream_match(b"\n\r\n", Options { max_fields_per_row: 0 }, .Every(size))?
+        stream_match(big, RFC, .Every(size))?
+    }
+    stream_match(std.bytes.of_str("é,東京\n\"🪶\",µ\n"), RFC, .Every(1))?
+    for o in [Options { delimiter: '\n' }, Options { quote: '\n' }] {
+        for cut in 0..5 { stream_match(b"a\r\nb", o, .Split(cut))? }
+    }
+}
+
+test "Seeded multiblock records agree across random and fixed feeds" (seed: u64) {
+    let r = std.rand.seeded(seed)
+    for o in [RFC, STRICT, TSV, SEMI] {
+        for trial in 0..8 {
+            let data: Vec<u8> = []
+            for i in 0..1 + r.below(28) {
+                for j in 0..r.below(7) {
+                    if j > 0 { data.push(',') }
+                    let v = std.bytes.of_str("v$i.$j")
+                    let cells: [[u8]; 5] = [b"abc", b"\"a,b\"\"c\r\nd\"", b"\"\"", b"\xff\0", v]
+                    data.push_bytes(cells[r.below(5)])
+                }
+                let ends: [[u8]; 3] = [b"\r", b"\n", b"\r\n"]
+                data.push_bytes(ends[r.below(3)])
+            }
+            if trial % 2 == 0 { data.push_bytes(b"last") }
+            let bytes = dialect_bytes(data, o)
+            stream_match(bytes, o, .Random(r.below(65536)))?
+            stream_match(bytes, o, .Every(23))?
+            stream_match(bytes, o, .Every(64))?
+            stream_match(bytes, o, .Every(std.num.max(1, bytes.len())))?
+        }
+    }
+}
+
+test "Every two-part split commits complete rows once and finish is idempotent" {
+    let input = b"\na,b\r\n\"a\"\"x\r\ny\",c\rz\n\nend"
+    for cut in 0..input.len() + 1 { stream_match(input, STRICT, .Split(cut))? }
+    stream_match(b"", RFC, .Split(0))?
+}
+
+@derive(Copy)
+priv enum ReadMode { Pull, Scan, Push, Count }
+
+priv fn stream_fault(data: [u8], o: Options, chunks: Chunks, mode: ReadMode)
+    fails { Error } {
+    let r = StreamReader.new(o)
+    let spans: Vec<FieldSpan> = []
+    let noop = NoopSink {}
+    let at: u64 = 0
+    let ends = chunk_ends(data.len(), chunks)
+    for i in 0..ends.len() + 1 {
+        let eof = i == ends.len()
+        let end = if eof { at } else { ends[i] }
+        let part = data[at..end]
+        match mode {
+            .Pull => {
+                if eof { r.finish() } else { r.feed(part) }
+                while r.next_row(mut spans)? is .Row(row) {
+                    if row.next == r.buffer().len() { break }
+                }
+            },
+            .Scan => {
+                if eof { r.finish() } else { r.feed(part) }
+                while r.scan_row(mut noop)? is .Row(row) {
+                    if row.next == r.buffer().len() { break }
+                }
+            },
+            .Push => {
+                let _stats = if eof { r.finish_sink(mut noop)? } else {
+                    r.feed_sink(part, mut noop)?
+                }
+            },
+            .Count => {
+                let _rows = if eof { r.finish_count()? } else { r.feed_count(part)? }
+            },
+        }
+        at = end
+    }
+}
+
+priv fn split_errors(data: [u8], o: Options, want: Error) needs { std.test.Asserts } {
+    let noop = NoopSink {}
+    assert (try scan_all(data, o, mut noop)) is .Err(e) && e == want
+    for mode in [ReadMode.Pull, .Scan, .Push, .Count] {
+        for size in [1u64, 2, 3, 7, 64] {
+            assert (try stream_fault(data, o, .Every(size), mode)) is .Err(e) && e == want
+        }
+        for cut in 0..data.len() + 1 {
+            assert (try stream_fault(data, o, .Split(cut), mode)) is .Err(e) && e == want
+        }
+    }
+}
+
+test "All stream modes retain global error coordinates at every split" {
+    split_errors(b"a,b\r\nc,\"open", STRICT, .UnclosedQuote { line: 2, offset: 8 })
+    split_errors(b"x\nab\"cd\n", STRICT, .BareQuote { line: 2, offset: 5 })
+    split_errors(b"x\n\"a\r\nb\"z", STRICT, .TrailingAfterQuote { line: 3, offset: 9 })
+    split_errors(b"a;b\r\n'a''b'z", SEMI, .TrailingAfterQuote { line: 2, offset: 12 })
+    split_errors(b"x\r\np,abcd\n", Options { max_field_bytes: 3 },
+        .FieldTooLarge { line: 2, offset: 6 })
+    split_errors(b"x,y\n1,2,3\n", Options { max_fields_per_row: 2 },
+        .TooManyFields { line: 2, offset: 9 })
+    let cap = Options { strict_quotes: true, max_field_bytes: 4 }
+    split_errors(b"ab\"defgh\r\n", cap, .BareQuote { line: 1, offset: 3 })
+    split_errors(b"abcd\"fgh\r\n", cap, .FieldTooLarge { line: 1, offset: 1 })
+    split_errors(b"ok\n\"a\nb", RFC, .UnclosedQuote { line: 2, offset: 4 })
+    let five = Options { max_field_bytes: 5 }
+    let large = Error.FieldTooLarge { line: 2, offset: 4 }
+    split_errors(b"ok\n\"1234\"x\n", five, large)
+    split_errors(b"ok\n\"123456\n", five, large)
+    let r = StreamReader.new(five)
+    let skip = NoopSink {}
+    assert r.feed_sink(b"ok\n\"12345", mut skip)?.rows == 1
+    assert (try r.feed_sink(b"6", mut skip)) is .Err(e) && e == large
+    let data = b"ok\r\n'abcd''"
+    let semi = Options { delimiter: ';', quote: '\'', max_field_bytes: 4 }
+    for cut in 5..data.len() {
+        let reader = StreamReader.new(semi)
+        assert reader.feed_sink(data[0..cut], mut skip)?.rows == 1
+        let fault = try reader.feed_sink(data[cut..data.len()], mut skip)
+        assert fault is .Err(Error.FieldTooLarge { line: 2, offset: 5 })
+    }
+}
+
+test "Split probes resume quoted fields and reset on a repeated error" {
+    let input = b"a,\"b\nc\"\"d\"\n"
+    for cut in [5u64, 7] {
+        let r = StreamReader.new(STRICT)
+        let sink = Log { decode: true }
+        assert r.feed_sink(input[0..cut], mut sink)?.rows == 0
+        assert r.buffered_bytes() == cut
+        assert r.feed_sink(input[cut..input.len()], mut sink)?.rows == 1
+        assert sink.cells[1].view_of().eq(b"b\nc\"d")
+        stream_match(input, STRICT, .Split(cut))?
+    }
+    let r = StreamReader.new(STRICT)
+    let spans: Vec<FieldSpan> = []
+    r.feed(b"ok,\"a")
+    assert r.next_row(mut spans)? is .NeedMore
+    assert r.probe_active
+    r.feed(b"\"x\n")
+    let want = Error.TrailingAfterQuote { line: 1, offset: 7 }
+    for i in 0..2 {
+        assert (try r.next_row(mut spans)) is .Err(e) && e == want
+        assert !r.probe_active
+        assert spans.len() == 0
+    }
+    let pushed = try stream_fault(b"ok,\"a\"x\n", STRICT, .Split(5), .Push)
+    assert pushed is .Err(e) && e == want
+    let reader = StreamReader.new(STRICT)
+    let log = Log {}
+    assert reader.feed_sink(b"\"a", mut log)?.rows == 0
+    let err = Error.TrailingAfterQuote { line: 1, offset: 4 }
+    assert (try reader.feed_sink(b"\"x", mut log)) is .Err(e) && e == err
+    assert !reader.probe_active
+    assert (try reader.next_row(mut spans)) is .Err(e) && e == err
+}
+
+test "Drains, pulls and push calls share one row position" {
+    let r = StreamReader.new(RFC)
+    let sink = Log {}
+    r.feed(b"a,b\nc\r\n\"d\n")
+    assert r.drain_sink(mut sink)? == ScanStats { rows: 2, fields: 3, line: 3 }
+    assert r.buffered_bytes() == 3
+    let spans: Vec<FieldSpan> = []
+    assert r.next_row(mut spans)? is .NeedMore
+    r.feed(b"e\",\"f\"\"g\"\nh,")
+    let step = r.next_row(mut spans)?
+    assert step is .Row(row) && row.line == 5
+    assert spans[0].quoting is .Quoted
+    assert spans[1].quoting is .Escaped
+    assert spans[0].slice(r.buffer()).eq(b"d\ne")
+    assert spans[1].slice(r.buffer()).eq(b"f\"\"g")
+    if step is .Row(row) { log_spans(mut sink, r.buffer(), RFC, row, spans) }
+    assert r.drain_sink(mut sink)? == ScanStats { rows: 0, fields: 0, line: 5 }
+    assert r.buffered_bytes() == 2
+    let head = r.feed_sink(b"i\nlast", mut sink)?
+    assert head == ScanStats { rows: 1, fields: 2, line: 6 }
+    assert r.finish_sink(mut sink)? == ScanStats { rows: 1, fields: 1, line: 6 }
+    let want = Log {}
+    let stats = scan_all(b"a,b\nc\r\n\"d\ne\",\"f\"\"g\"\nh,i\nlast", RFC, mut want)?
+    assert stats.rows == 5
+    assert stats.fields == 8
+    same_stream(sink, want)
+}
+
+test "Owned pulls survive NeedMore and compaction of a held record" {
+    for n in [3u64, 4200] {
+        let first = std.text.repeat("a", n)
+        let data = std.bytes.of_str("$first;'b''c'\nnext;")
+        let r = StreamReader.new(SEMI)
+        let rec = OwnedRecord.new()
+        r.feed(data)
+        assert r.next_record(mut rec)? is .Row(row) && row.fields == 2
+        assert r.next_record(mut rec)? is .NeedMore
+        assert rec.field(0).eq(std.bytes.of_str(first))
+        assert rec.field(1).eq(b"b'c")
+        r.feed(b"'last'")
+        if n > 4096 { assert r.buffer().len() == 11 }
+        assert r.next_record(mut rec)? is .NeedMore
+        assert rec.field(0).eq(std.bytes.of_str(first))
+        assert rec.field(1).eq(b"b'c")
+        r.finish()
+        assert r.next_record(mut rec)? is .Row(row) && row.line == 2
+        assert rec.field(0).eq(b"next")
+        assert rec.field(1).eq(b"last")
+        assert r.next_record(mut rec)? is .Eof
+    }
+}
+
+test "Fragmented comments discard bytes immediately except for a trailing CR" {
+    let r = StreamReader.new(STRICT)
+    r.feed(b"#")
+    let fragment = std.bytes.of_str(std.text.repeat("\"", 8192))
+    for i in 0..32 {
+        assert !r.skip_comments('#')
+        assert r.buffered_bytes() == 0
+        r.feed(fragment)
+    }
+    assert !r.skip_comments('#')
+    assert r.buffered_bytes() == 0
+    r.feed(b"\r")
+    assert !r.skip_comments('#')
+    assert r.buffered_bytes() == 1
+    r.feed(b"\n\"#a\n#b\",c\n#last")
+    assert r.skip_comments('#')
+    assert r.line() == 2
+    let rec = OwnedRecord.new()
+    assert r.next_record(mut rec)? is .Row(row) && row.line == 4
+    assert rec.field(0).eq(b"#a\n#b")
+    assert !r.skip_comments('#')
+    r.finish()
+    assert r.skip_comments('#')
+    assert r.buffered_bytes() == 0
+    assert r.line() == 4
+    assert r.next_record(mut rec)? is .Eof
+}
+
+test "Comments skip physical lines at every cut and between counted rows" {
+    let o = Options { delimiter: ';', strict_quotes: true }
+    let data = b"#\"unclosed\r\n#second\r\"a\n#b\";c\n#ignored\nlast;#value\n"
+    for cut in 0..data.len() + 1 {
+        let r = StreamReader.new(o)
+        let log = Log {}
+        let at: u64 = 0
+        for end in [cut, data.len()] {
+            r.feed(data[at..end])
+            while r.skip_comments('#') {
+                if r.scan_row(mut log)? is .NeedMore { break }
+            }
+            at = end
+        }
+        r.finish()
+        assert r.skip_comments('#')
+        assert r.scan_row(mut log)? is .Eof
+        assert log.rows.len() == 2
+        assert log.rows[0].line == 5
+        assert log.rows[1].line == 7
+        assert log.cells[0].view_of().eq(b"a\n#b")
+        assert log.cells[1].view_of().eq(b"c")
+        assert log.cells[2].view_of().eq(b"last")
+        assert log.cells[3].view_of().eq(b"#value")
+        assert r.consumed_bytes() == data.len()
+    }
+    let r = StreamReader.new(o)
+    let rows: u64 = 0
+    for i in 0..data.len() {
+        r.feed(data[i..i + 1])
+        if r.skip_comments('#') { rows += r.feed_count(b"")? }
+    }
+    rows += r.finish_count()?
+    assert rows == 2
+    assert r.line() == 7
+    assert r.consumed_bytes() == data.len()
+    let split = StreamReader.new(STRICT)
+    split.feed(b"#first\r")
+    assert !split.skip_comments('#')
+    split.feed(b"\n#second\na")
+    assert split.skip_comments('#')
+    assert split.line() == 3
+    assert split.feed_count(b",b")? == 0
+    assert split.feed_count(b",c\n")? == 1
+    assert split.finish_count()? == 0
+    assert split.line() == 4
+}
+
+priv fn boundary_corpus() -> Vec<u8> {
+    let data: Vec<u8> = []
+    for n in 58..71 {
+        let pad = std.text.repeat("x", n)
+        data.push_bytes(std.bytes.of_str("$pad,\"a\"\"b\r\nc\rd\ne\"\r\n"))
+    }
+    let big = std.text.repeat("y", 300)
+    let half = std.text.repeat("q", 150)
+    data.push_bytes(std.bytes.of_str("$big,\"$half\"\"$half\"\r"))
+    data.push_bytes(std.bytes.of_str(std.text.repeat("\"q\"\"r\",\"q,r\",z,z,z,", 18)))
+    data[data.len() - 1] = '\n'
+    data.push_bytes(std.bytes.of_str(std.text.repeat("z,", 89).concat("x\n")))
+    move data
+}
+
+test "Block seams preserve multiline, large escaped and wide streamed rows" {
+    let data = boundary_corpus()
+    let sink = Log { decode: true }
+    let stats = scan_all(data, RFC, mut sink)?
+    assert stats.rows == 16
+    assert stats.fields == 208
+    assert sink.cells[26].len() == 300
+    assert sink.cells[27].len() == 301
+    assert count_rows(data, RFC)? == stats.rows
+    for size in [1u64, 3, 7, 16, 31, 64, 65, 127, 128, 1024] {
+        stream_match(data, RFC, .Every(size))?
+    }
+    for size in 1..15 { count_chunks(data, RFC, size, stats)? }
+}
+
+@budget(max_steps: 250_000_000)
+priv fn bytewise_rows() needs { std.test.Asserts } fails { Error } {
+    let line = std.text.repeat("a", 96).concat("\n")
+    let quoted = std.text.repeat(line, 42).concat(std.text.repeat("a", 22))
+    let plain = std.text.repeat("x", 4096)
+    assert quoted.len() == 4096
+    let data = std.bytes.of_str("\"$quoted\"\n$plain\n")
+    stream_match(data, STRICT, .Every(1))?
+}
+
+@budget(max_steps: 300_000_000)
+priv fn compaction_run() needs { std.test.Asserts } fails { Error } {
+    assert STREAM_COMPACT_MIN == 4096
+    let pad = std.text.repeat("p", 28)
+    let data: Vec<u8> = []
+    for i in 0..1600 {
+        let end = if i % 2 == 0 { "\n" } else { "\r\n" }
+        let cell = if i % 2 == 0 { "\"a\"\"b\"" } else { "\"x\"\"y\"" }
+        data.push_bytes(std.bytes.of_str("$i,$pad,$cell$end"))
+    }
+    let r = StreamReader.new(STRICT)
+    let spans: Vec<FieldSpan> = []
+    let at: u64 = 0
+    let seen: u64 = 0
+    let below_min = false
+    let below_half = false
+    let compacted = false
+    loop {
+        if at < data.len() {
+            let end = if at == 0 { 8192 } else { std.num.min(at + 47, data.len()) }
+            let old = r.buffer().len()
+            let unread = r.buffered_bytes()
+            let consumed = old - unread
+            r.feed(data.view_range(at, end))
+            if unread > 0 && consumed > 0 {
+                if consumed >= 4096 && consumed >= unread {
+                    assert r.buffer().len() == unread + end - at
+                    compacted = true
+                } else {
+                    assert r.buffer().len() == old + end - at
+                    if consumed < 4096 && consumed >= unread { below_min = true }
+                    if consumed >= 4096 && consumed < unread { below_half = true }
+                }
+            }
+            at = end
+        } else { r.finish() }
+        let before = seen
+        for i in 0..4 {
+            let step = r.next_row(mut spans)?
+            if step is .Row(row) {
+                assert row.line == seen + 2
+                assert row.fields == 3
+                assert spans[0].slice(r.buffer()).eq(std.bytes.of_str("$seen"))
+                assert spans[1].slice(r.buffer()).eq(std.bytes.of_str(pad))
+                let want = if seen % 2 == 0 { b"a\"\"b" } else { b"x\"\"y" }
+                assert spans[2].slice(r.buffer()).eq(want)
+                assert spans[2].quoting is .Escaped
+                seen += 1
+            } else { break }
+        }
+        if r.is_finished() {
+            if r.buffered_bytes() == 0 { break }
+            assert seen > before
+        }
+    }
+    assert below_min
+    assert below_half
+    assert compacted
+    assert seen == 1600
+    assert r.consumed_bytes() == data.len()
+    assert r.next_row(mut spans)? is .Eof
+    let small = StreamReader.new(STRICT)
+    small.feed(b"x,y\n")
+    assert small.next_row(mut spans)? is .Row(row) && row.fields == 2
+    assert small.buffer().len() == 4
+    assert small.buffered_bytes() == 0
+    small.feed(b"")
+    assert small.buffer().len() == 0
+    assert small.consumed_bytes() == 4
+    let mixed = StreamReader.new(STRICT)
+    mixed.feed(data.view_range(0, 8192))
+    assert mixed.next_row(mut spans)? is .Row(row) && row.fields == 3
+    mixed.feed(data.view_range(8192, 8200))
+    assert mixed.buffer().len() > mixed.buffered_bytes()
+    mixed.feed(data.view_range(8200, data.len()))
+    let skip = NoopSink {}
+    let body = mixed.drain_sink(mut skip)?
+    let tail = mixed.finish_sink(mut skip)?
+    assert 1 + body.rows + tail.rows == 1600
+    assert mixed.consumed_bytes() == data.len()
+}
+
+test "Bytewise multiline and plain pulls stay linear at four KiB" { bytewise_rows()? }
+test "Interleaved small feeds compact only after consuming half and four KiB" { compaction_run()? }
+
+test "Incomplete quoted rows emit no callbacks before the terminator" {
+    let a = StreamReader.new(RFC)
+    let b = StreamReader.new(RFC)
+    let scan = Log {}
+    let push = Log {}
+    let prefix = b"first,\"ab"
+    a.feed(prefix)
+    assert a.scan_row(mut scan)? is .NeedMore
+    assert a.buffered_bytes() == prefix.len()
+    assert scan.cells.len() == 0
+    assert scan.rows.len() == 0
+    sink_chunk(mut b, mut push, prefix, ScanStats { rows: 0, fields: 0, line: 1 }, prefix.len())?
+    a.feed(b"cd\"\n")
+    assert a.scan_row(mut scan)? is .Row(row) && row.fields == 2
+    sink_chunk(mut b, mut push, b"cd\"\n", ScanStats { rows: 1, fields: 2, line: 2 }, 0)?
+    same_log(scan, push)
+    assert scan.cells[0].view_of().eq(b"first")
+    assert scan.cells[1].view_of().eq(b"abcd")
+    assert a.scan_row(mut scan)? is .NeedMore
+    assert scan.rows.len() == 1
+}
+
+test "Decoded pulls defer scratch until a complete escaped row" {
+    assert SCRATCH_INIT == 4160
+    let r = StreamReader.new(STRICT)
+    let log = Log { decode: true }
+    assert r.scan_row(mut log)? is .NeedMore
+    assert r.ubuf.scratch.cap() == 0
+    r.feed(b"plain,row\nx,\"a\"\"")
+    assert r.scan_row(mut log)? is .Row(row) && row.fields == 2
+    assert r.ubuf.scratch.cap() == 0
+    assert r.scan_row(mut log)? is .NeedMore
+    assert r.ubuf.scratch.cap() == 0
+    r.feed(b"b\"\n")
+    assert r.scan_row(mut log)? is .Row(row) && row.fields == 2
+    assert r.ubuf.scratch.len() == 4160
+    assert r.ubuf.overflow.cap() == 0
+    escaped_cell(log, 3, .Decode)
+    let bad = StreamReader.new(STRICT)
+    bad.feed(b"x,y\"\n")
+    assert (try bad.scan_row(mut log)) is .Err(Error.BareQuote { line: 1, offset: 4 })
+    assert log.cells.len() == 4
+    assert bad.ubuf.scratch.cap() == 0
+    assert bad.ubuf.overflow.cap() == 0
+    let empty = StreamReader.new(STRICT)
+    empty.finish()
+    assert empty.scan_row(mut log)? is .Eof
+    assert empty.ubuf.scratch.cap() == 0
+    let plain = StreamReader.new(STRICT)
+    plain.feed(b"a,b")
+    plain.finish()
+    assert plain.scan_row(mut log)? is .Row(row) && row.fields == 2
+    assert plain.ubuf.scratch.cap() == 0
+    assert plain.ubuf.overflow.cap() == 0
+    let carry = StreamReader.new(STRICT)
+    carry.feed(b"a,\"b")
+    assert carry.feed_sink(b"c", mut log)?.rows == 0
+    assert carry.ubuf.scratch.cap() == 0
+    let stats = carry.feed_sink(b"\"\"d\"\n", mut log)?
+    assert stats == ScanStats { rows: 1, fields: 2, line: 2 }
+    assert log.cells[log.cells.len() - 1].view_of().eq(b"bc\"d")
+    assert carry.ubuf.scratch.len() == 4160
+}
+
+priv fn callback_lines(log: Log, o: Options, lines: [u64]) needs { std.test.Asserts } {
+    assert log.rows.len() == lines.len()
+    for i in 0..lines.len() { assert log.rows[i].line == lines[i] }
+    assert log.options.len() == log.cells.len()
+    assert !log.bad_width
+    assert log.in_row == 0
+    for got in log.options { assert got == o }
+}
+
+test "Callbacks receive caller options while stream lines stay absolute" {
+    let data = b"a,b\nc,d\r\n\"e\nf\",g\nh,i\n"
+    for track in [true, false] {
+        let o = Options { track_lines: track, strict_quotes: true }
+        let lines: [u64; 4] = [2, 3, 5, 6]
+        let expected: [u64; 4] = if track { lines } else { [0; 4] }
+        let log = Log {}
+        let stats = scan_all(data, o, mut log)?
+        assert stats.line == expected[3]
+        assert log.options.len() == 8
+        callback_lines(log, o, expected)
+        let cur = Cursor.new(0, 1)
+        let walked = Log {}
+        while cur.scan_row(data, o, mut walked)? is .Some(row) { assert cur.line == row.line }
+        same_log(log, walked)
+        callback_lines(walked, o, expected)
+        let r = StreamReader.new(o)
+        let push = Log {}
+        assert r.feed_sink(data[0..data.len() - 1], mut push)?.line == 5
+        assert r.finish_sink(mut push)?.line == 5
+        assert r.line() == 5
+        assert push.options.len() == 8
+        callback_lines(push, o, [2, 3, 5, 5])
+        let scan = Log {}
+        let pull = StreamReader.new(o)
+        pull.feed(data)
+        drain_scans(mut pull, mut scan)?
+        assert pull.line() == 6
+        assert scan.options.len() == 8
+        callback_lines(scan, o, lines)
+        let partial = Log {}
+        let err = try scan_all(b"a,\"open", o, mut partial)
+        assert err is .Err(Error.UnclosedQuote { line: 1, offset: 3 })
+        assert partial.cells.len() == 1
+        assert partial.cells[0].view_of().eq(b"a")
+        assert partial.options[0] == o
+        assert partial.rows.len() == 0
+        let pending = StreamReader.new(o)
+        let failed = Log {}
+        assert pending.feed_sink(b"a,\"open", mut failed)?.fields == 0
+        let eof = try pending.finish_sink(mut failed)
+        assert eof is .Err(Error.UnclosedQuote { line: 1, offset: 3 })
+        assert failed.cells == partial.cells
+        assert failed.options == partial.options
+        assert failed.rows.len() == 0
+        let plain = std.bytes.of_str(std.text.repeat("abcdefghij,klmnopqrstu\n", 20))
+        let all = Log {}
+        assert scan_all(plain, o, mut all)?.rows == 20
+        let c = Cursor.new(0, 1)
+        let via = Log {}
+        while c.scan_row(plain, o, mut via)? is .Some(row) { assert c.line == row.line }
+        same_log(all, via)
+        assert via.options.len() == 40
+        for got in via.options { assert got == o }
+        for i in 0..20 { assert via.rows[i].line == (if track { i + 2 } else { 0 }) }
+        let direct = StreamReader.new(o)
+        let sent = Log {}
+        sink_chunk(mut direct, mut sent, plain, ScanStats { rows: 20, fields: 40, line: 21 }, 0)?
+        for i in 0..20 { assert sent.rows[i].line == i + 2 }
+        assert sent.options == via.options
+        assert direct.feed_sink(b"bad,\"unclosed", mut sent)?.fields == 0
+        assert sent.cells.len() == 40
+        let end = try direct.finish_sink(mut sent)
+        assert end is .Err(e) && e == Error.UnclosedQuote { line: 21, offset: plain.len() + 5 }
+        assert sent.cells.len() == 41
+        assert sent.cells[40].view_of().eq(b"bad")
+        assert sent.options[40] == o
+        assert sent.rows.len() == 20
+        let rows = StreamReader.new(o)
+        let spans: Vec<FieldSpan> = []
+        rows.feed(b"a,b\n\"m\nn\",c\nok,\"q\"bad\n")
+        rows.finish()
+        assert rows.next_row(mut spans)? == .Row { row: Row { next: 4, fields: 2, line: 2 } }
+        assert rows.next_row(mut spans)? == .Row { row: Row { next: 12, fields: 2, line: 4 } }
+        let failure = try rows.next_row(mut spans)
+        assert failure is .Err(Error.TrailingAfterQuote { line: 4, offset: 19 })
+        assert spans.len() == 0
+        let carry = StreamReader.new(o)
+        let log2 = Log {}
+        assert carry.feed_sink(b"a,b", mut log2)?.rows == 0
+        assert carry.feed_sink(b",c\n", mut log2)?.line == 2
+        let bare = try carry.feed_sink(b"ok,ab\"cd\n", mut log2)
+        assert bare is .Err(Error.BareQuote { line: 2, offset: 12 })
+        assert log2.cells.len() == 3
+        callback_lines(log2, o, [2])
+        let pad = std.text.repeat("p", 150)
+        let reader = StreamReader.new(o)
+        reader.feed(std.bytes.of_str("$pad,z\n\"a\nb\",c\nok,\"x\"tail\n"))
+        reader.finish()
+        let logged = Log {}
+        assert reader.scan_row(mut logged)? is .Row(row) && row.line == 2
+        assert reader.scan_row(mut logged)? is .Row(row) && row.line == 4
+        let bad = try reader.scan_row(mut logged)
+        assert bad is .Err(Error.TrailingAfterQuote { line: 4, offset: 168 })
+        assert logged.cells.len() == 4
+        callback_lines(logged, o, [2, 4])
+    }
+}
+
+priv fn pending_cycle() -> u64 {
+    let p = stream_state_new()
+    for i in 0..64 {
+        stream_state_push(mut p, FieldSpan { start: 3 * i, end: 3 * i + 2, quoting: .Plain })
+    }
+    if p.spilled || !p.all_plain || p.len != 64 { return 1 }
+    let last = FieldSpan { start: 193, end: 200, quoting: .Quoted }
+    stream_state_push(mut p, last)
+    if !p.spilled || p.all_plain || Pending.len(p) != 65 { return 2 }
+    if Pending.span(p, 64) != last { return 3 }
+    for i in 0..64 {
+        let want = FieldSpan { start: 3 * i, end: 3 * i + 2, quoting: .Plain }
+        if Pending.span(p, i) != want { return 4 + i }
+    }
+    stream_state_clear(mut p)
+    if p.spilled || !p.all_plain || Pending.len(p) != 0 || p.spill.len() != 0 { return 68 }
+    for i in 0..64 {
+        stream_state_push(mut p, FieldSpan { start: 10 + i, end: 11 + i, quoting: .Plain })
+    }
+    if p.spilled || !p.all_plain || Pending.len(p) != 64 { return 69 }
+    for i in 0..64 {
+        let want = FieldSpan { start: 10 + i, end: 11 + i, quoting: .Plain }
+        if Pending.span(p, i) != want { return 70 + i }
+    }
+    let extra = FieldSpan { start: 74, end: 75, quoting: .Plain }
+    stream_state_push(mut p, extra)
+    if !p.spilled || !p.all_plain || p.spill.len() != 65 || Pending.len(p) != 65 { return 134 }
+    let first = FieldSpan { start: 10, end: 11, quoting: .Plain }
+    if Pending.span(p, 0) != first { return 135 }
+    if Pending.span(p, 64) != extra { return 136 }
+    0
+}
+
+priv const PENDING_RESULT: u64 = pending_cycle()
+
+test "Pending spans spill on field 65 and reset inline at compile time and runtime" {
+    assert PENDING_RESULT == 0
+    assert pending_cycle() == 0
+}

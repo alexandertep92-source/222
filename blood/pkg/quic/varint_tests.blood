@@ -1,0 +1,470 @@
+/// RFC 9000 §16 variable-length integer, §17 packet header, `StreamId`, and `ConnectionId` tests.
+namespace quic
+
+test "RFC 9000 s.16 varint examples and boundary round-trips" {
+    // Official RFC 9000 §A.1 test vectors
+    let cases: Vec<(u64, Vec<u8>)> = [
+        (37u64, [0x25u8]),
+        (15_293u64, [0x7bu8, 0xbdu8]),
+        (494_878_333u64, [0x9du8, 0x7fu8, 0x3eu8, 0x7du8]),
+        (151_288_809_941_952_652u64, [0xc2u8, 0x19u8, 0x7cu8, 0x5eu8, 0xffu8, 0x14u8, 0xe8u8, 0x8cu8]),
+    ]
+    for (val, want) in cases {
+        let out = std.bytes.Bytes.new()
+        let n = encode_varint(val, mut out)?
+        assert n == want.len()
+        assert varint_len(val)? == want.len()
+        assert out.view_of().eq(want.slice(0, want.len()))
+        let dec = decode_varint(out.view_of(), 0)?
+        assert dec.value == val && dec.len == want.len()
+    }
+
+    // Boundary values at every width transition
+    let bounds: Vec<(u64, u64)> = [
+        (0u64, 1u64),
+        (63u64, 1u64),
+        (64u64, 2u64),
+        (16_383u64, 2u64),
+        (16_384u64, 4u64),
+        (1_073_741_823u64, 4u64),
+        (1_073_741_824u64, 8u64),
+        (MAX_VARINT, 8u64),
+    ]
+    for (v, want_len) in bounds {
+        let buf = std.bytes.Bytes.new()
+        let n = encode_varint(v, mut buf)?
+        assert n == want_len
+        let d = decode_varint(buf.view_of(), 0)?
+        assert d.value == v && d.len == want_len
+    }
+
+    // Non-minimal 2-byte encoding of 37 (`0x40 0x25`) per RFC 9000 §A.1
+    let non_min = [0x40u8, 0x25u8]
+    let d_nm = decode_varint(non_min, 0)?
+    assert d_nm.value == 37u64 && d_nm.len == 2u64
+
+    // Overflow (> 2^62 - 1) and truncation rejections
+    let over = MAX_VARINT + 1u64
+    let tmp = std.bytes.Bytes.new()
+    assert (try varint_len(over)) is .Err(Error.InvalidArgument { .. })
+    assert (try encode_varint(over, mut tmp)) is .Err(Error.InvalidArgument { .. })
+    assert (try decode_varint(b"", 0)) is .Err(Error.BufferTooSmall { .. })
+    let trunc2 = [0x40u8]
+    assert (try decode_varint(trunc2, 0)) is .Err(Error.BufferTooSmall { .. })
+    let trunc4 = [0x80u8, 0x01u8, 0x02u8]
+    assert (try decode_varint(trunc4, 0)) is .Err(Error.BufferTooSmall { .. })
+    let trunc8 = [0xc0u8, 0x01u8, 0x02u8, 0x03u8, 0x04u8, 0x05u8, 0x06u8]
+    assert (try decode_varint(trunc8, 0)) is .Err(Error.BufferTooSmall { .. })
+}
+
+test "StreamId bit layout matches RFC 9000 s.2.1 and HTTP/3 stream roles" {
+    let c_bidi = StreamId.from_raw(0u64)?
+    assert c_bidi.is_client_initiated() && c_bidi.is_bidirectional()
+    assert c_bidi.initiator() == .Client && c_bidi.direction() == .Bidi
+    assert c_bidi.is_writable_by(.Client) && c_bidi.is_writable_by(.Server)
+    assert c_bidi.is_readable_by(.Client) && c_bidi.is_readable_by(.Server)
+
+    let s_bidi = StreamId.from_raw(1u64)?
+    assert s_bidi.is_server_initiated() && s_bidi.is_bidirectional()
+
+    let c_uni = StreamId.from_raw(2u64)?
+    assert c_uni.is_client_initiated() && c_uni.is_unidirectional()
+    assert c_uni.is_writable_by(.Client) && !c_uni.is_writable_by(.Server)
+    assert !c_uni.is_readable_by(.Client) && c_uni.is_readable_by(.Server)
+
+    let s_uni = StreamId.from_raw(3u64)?
+    assert s_uni.is_server_initiated() && s_uni.is_unidirectional()
+    assert s_uni.is_writable_by(.Server) && !s_uni.is_writable_by(.Client)
+    assert s_uni.is_readable_by(.Client) && !s_uni.is_readable_by(.Server)
+
+    assert (try StreamId.from_raw(MAX_VARINT + 1u64)) is .Err(Error.InvalidArgument { .. })
+}
+
+test "ConnectionId validation and packet header parsing cover long, short, and malformed headers" {
+    let cid = ConnectionId.from_bytes(b"\x01\x02\x03\x04\x05\x06\x07\x08")?
+    assert cid.len() == 8u64 && !cid.is_empty()
+    assert cid.byte(0) == .Some(1u8) && cid.byte(7) == .Some(8u8) && cid.byte(8) is .None
+
+    let too_long = std.bytes.Bytes.zeroed(21)
+    assert (try ConnectionId.from_bytes(too_long.view_of())) is .Err(Error.InvalidArgument { .. })
+
+    // Valid QUIC v1 Initial header with 4-byte DCID, 3-byte SCID, 2-byte token
+    let init = std.bytes.Bytes.new()
+    init.push_byte(0xc0u8) // long header (0x80) | fixed bit (0x40) | Initial (0x00)
+    init.push_bytes(b"\x00\x00\x00\x01") // VERSION_1
+    init.push_byte(4u8)
+    init.push_bytes(b"\xaa\xbb\xcc\xdd")
+    init.push_byte(3u8)
+    init.push_bytes(b"\x11\x22\x33")
+    init.push_byte(2u8) // token len varint = 2
+    init.push_bytes(b"\xfe\xed")
+    let h = parse_packet_header(init.view_of(), 16)?
+    assert h.kind == .Initial && h.version == VERSION_1
+    assert h.dcid.to_bytes().view_of().eq(b"\xaa\xbb\xcc\xdd")
+    assert h.scid.to_bytes().view_of().eq(b"\x11\x22\x33")
+    assert h.token_len == 2u64
+
+    // Short 1-RTT header
+    let sh = std.bytes.Bytes.new()
+    sh.push_byte(0x40u8)
+    sh.push_bytes(b"\x01\x02\x03\x04\x05\x06\x07\x08")
+    sh.push_bytes(b"\x99\x88")
+    let hs = parse_packet_header(sh.view_of(), 8)?
+    assert hs.kind == .Short && hs.dcid.to_bytes().view_of().eq(b"\x01\x02\x03\x04\x05\x06\x07\x08")
+
+    // RFC 9287 greased fixed bit == 0 on long header is accepted and surfaced in `fixed_bit`
+    let greased = std.bytes.Bytes.new()
+    greased.push_byte(0xa0u8) // long header (0x80) | fixed_bit=0 | Handshake (0x20)
+    greased.push_bytes(b"\x00\x00\x00\x01")
+    greased.push_byte(0u8)
+    greased.push_byte(0u8)
+    let hg = parse_packet_header(greased.view_of(), 8)?
+    assert hg.kind == .Handshake && !hg.fixed_bit
+
+    // QUIC v1 long header with DCID > 20 bytes rejected
+    let bad_cid = std.bytes.Bytes.new()
+    bad_cid.push_byte(0xc0u8)
+    bad_cid.push_bytes(b"\x00\x00\x00\x01")
+    bad_cid.push_byte(21u8)
+    assert (try parse_packet_header(bad_cid.view_of(), 8)) is .Err(Error.ProtocolError { .. })
+
+    // Version Negotiation packet (version == 0)
+    let vn = std.bytes.Bytes.new()
+    vn.push_byte(0x80u8)
+    vn.push_bytes(b"\x00\x00\x00\x00")
+    vn.push_byte(2u8)
+    vn.push_bytes(b"\x0a\x0b")
+    vn.push_byte(2u8)
+    vn.push_bytes(b"\x0c\x0d")
+    vn.push_bytes(b"\x00\x00\x00\x01")
+    let hvn = parse_packet_header(vn.view_of(), 8)?
+    assert hvn.kind == .VersionNegotiation && hvn.version == 0u32
+}
+
+/// Encodes `value` into `out` using an explicit RFC 9000 s.16 width index (`0..=3`, for 1/2/4/8 B),
+/// allowing non-minimal encodings when `value` fits in fewer bytes.
+priv fn push_varint_width(value: u64, width_idx: u64, mut out: std.bytes.Bytes) {
+    let len = 1u64 << width_idx
+    let shift = (len - 1) * 8
+    out.push_byte(((width_idx << 6) | (value >> shift)).to_u8())
+    for i in 1..len {
+        let s = (len - 1 - i) * 8
+        out.push_byte(((value >> s) & 0xff).to_u8())
+    }
+}
+
+/// Draws a valid 62-bit varint within the given RFC 9000 s.16 width index (`0..=3`), biasing edges.
+priv fn draw_varint_for_width(width_idx: u64) -> u64 needs { std.Gen } {
+    let (lo, hi) = match width_idx {
+        0 => (0u64, 63u64),
+        1 => (64u64, 16_383u64),
+        2 => (16_384u64, 1_073_741_823u64),
+        _ => (1_073_741_824u64, MAX_VARINT),
+    }
+    match std.Gen.below(4) {
+        0 => lo,
+        1 => hi,
+        _ => std.Gen.range(lo, hi),
+    }
+}
+
+/// Appends a long-header prefix (`first`, big-endian `version`, `dcid`, and `scid`) to `out`.
+priv fn push_long_header(first: u8, version: u32, dcid: [u8], scid: [u8], mut out: std.bytes.Bytes) {
+    out.push_byte(first)
+    out.push_u32_be(version)
+    out.push_byte(dcid.len().to_u8())
+    out.push_bytes(dcid)
+    out.push_byte(scid.len().to_u8())
+    out.push_bytes(scid)
+}
+
+prop "varint round-trips canonically across all widths, offsets, and truncations" {
+    let width_idx = std.Gen.below(4)
+    let want_len = 1u64 << width_idx
+    let value = draw_varint_for_width(width_idx)
+    let prefix = std.Gen.bytes(12)
+    let suffix = std.Gen.bytes(12)
+
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(prefix.view_of())
+    let written = encode_varint(value, mut out)?
+    assert written == want_len
+    assert varint_len(value)? == want_len
+    assert out.len() == prefix.len() + want_len
+    let enc_view = out.view_of()
+    assert enc_view[0..prefix.len()].eq(prefix.view_of())
+    assert (enc_view[prefix.len()] >> 6u8).to_u64() == width_idx
+
+    for cut in 0..want_len {
+        let want_needed = if cut == 0 { 1u64 } else { want_len }
+        let res = try decode_varint(enc_view[0..prefix.len() + cut], prefix.len())
+        assert res is .Err(Error.BufferTooSmall { needed }) && needed == want_needed
+    }
+
+    out.push_bytes(suffix.view_of())
+    let dec = decode_varint(out.view_of(), prefix.len())?
+    assert dec == VarintDecoded { value, len: want_len }
+}
+
+prop "varint rejects values above MAX_VARINT without mutating output" {
+    let value = match std.Gen.below(5) {
+        0 => MAX_VARINT + 1,
+        1 => 1u64 << 63,
+        2 => std.u64.MAX - 1,
+        3 => std.u64.MAX,
+        _ => std.Gen.range(MAX_VARINT + 1, std.u64.MAX),
+    }
+    let prefix = std.Gen.bytes(12)
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(prefix.view_of())
+    assert (try varint_len(value)) is .Err(Error.InvalidArgument { .. })
+    assert (try encode_varint(value, mut out)) is .Err(Error.InvalidArgument { .. })
+    assert out.view_of().eq(prefix.view_of())
+}
+
+prop "varint accepts non-minimal encodings and re-encodes to minimal width" {
+    let min_idx = std.Gen.below(3)
+    let wire_idx = std.Gen.range(min_idx + 1, 3)
+    let wire_len = 1u64 << wire_idx
+    let value = draw_varint_for_width(min_idx)
+    let prefix = std.Gen.bytes(8)
+    let suffix = std.Gen.bytes(8)
+
+    let wire = std.bytes.Bytes.new()
+    wire.push_bytes(prefix.view_of())
+    push_varint_width(value, wire_idx, mut wire)
+    for cut in 1..wire_len {
+        let res = try decode_varint(wire.view_of()[0..prefix.len() + cut], prefix.len())
+        assert res is .Err(Error.BufferTooSmall { needed }) && needed == wire_len
+    }
+    wire.push_bytes(suffix.view_of())
+
+    let dec = decode_varint(wire.view_of(), prefix.len())?
+    assert dec == VarintDecoded { value, len: wire_len }
+    let canon = std.bytes.Bytes.new()
+    let canon_len = encode_varint(dec.value, mut canon)?
+    assert canon_len == (1u64 << min_idx) && canon_len < wire_len
+    assert decode_varint(canon.view_of(), 0)? == VarintDecoded { value, len: canon_len }
+}
+
+prop "varint decode handles arbitrary bytes and extreme offsets safely" {
+    let palette: [u8; 8] = [0x00, 0x3f, 0x40, 0x7f, 0x80, 0xbf, 0xc0, 0xff]
+    let src = std.gen.bytes_biased(24, palette, 50)
+    let offset = match std.Gen.below(8) {
+        0 | 1 => 0u64,
+        2 | 3 => std.Gen.below(src.len() + 1),
+        4 => src.len() + std.Gen.below(3),
+        5 => std.u64.MAX - std.Gen.below(9),
+        6 => std.u64.MAX,
+        _ => std.Gen.any<u64>(),
+    }
+    let res = try decode_varint(src.view_of(), offset)
+    if offset >= src.len() {
+        assert res is .Err(Error.BufferTooSmall { needed }) && needed == 1
+        return
+    }
+    let width_idx = (src[offset] >> 6u8).to_u64()
+    let want_len = 1u64 << width_idx
+    if src.len() - offset < want_len {
+        assert res is .Err(Error.BufferTooSmall { needed }) && needed == want_len
+        return
+    }
+    let .Ok(dec) = res else {
+        assert false
+        return
+    }
+    assert dec.len == want_len && dec.value <= MAX_VARINT
+    let raw = std.bytes.Bytes.new()
+    push_varint_width(dec.value, width_idx, mut raw)
+    assert raw.view_of().eq(src.view_of()[offset..offset + want_len])
+    let canon = std.bytes.Bytes.new()
+    let canon_len = encode_varint(dec.value, mut canon)?
+    assert canon_len <= want_len && varint_len(dec.value)? == canon_len
+    assert decode_varint(canon.view_of(), 0)? == VarintDecoded { value: dec.value, len: canon_len }
+}
+
+prop "parse_packet_header round-trips short headers and rejects every truncation" {
+    let first = std.Gen.any<u8>() & 0x7fu8
+    let dcid = std.Gen.bytes(MAX_CID_LEN)
+    let tail = std.Gen.bytes(24)
+
+    let pkt: Vec<u8> = Vec.with_capacity(1 + dcid.len() + tail.len())
+    pkt.push(first)
+    pkt.push_bytes(dcid.view_of())
+    pkt.push_bytes(tail.view_of())
+
+    let hdr = parse_packet_header(pkt.view_of(), dcid.len())?
+    assert hdr.kind == .Short && hdr.version == 0u32
+    assert hdr.fixed_bit == ((first & 0x40u8) != 0u8)
+    assert hdr.dcid.to_bytes().view_of().eq(dcid.view_of())
+    assert hdr.scid.is_empty() && hdr.token_offset == 0 && hdr.token_len == 0
+
+    for cut in 0..(1 + dcid.len()) {
+        assert (try parse_packet_header(pkt.view_of()[0..cut], dcid.len())) is .Err(Error.BufferTooSmall { .. })
+    }
+}
+
+prop "parse_packet_header round-trips QUIC v1 long headers and rejects oversized CIDs" {
+    let raw_type = std.Gen.below(4).to_u8()
+    let fixed = std.Gen.bool()
+    let low_bits = std.Gen.below(16).to_u8()
+    let first = 0x80u8 | (if fixed { 0x40u8 } else { 0u8 }) | (raw_type << 4u8) | low_bits
+    let dcid = std.Gen.bytes(MAX_CID_LEN)
+    let scid = std.Gen.bytes(MAX_CID_LEN)
+    let local_dcid_len = std.Gen.range(0, MAX_CID_LEN)
+    let tail = std.Gen.bytes(16)
+
+    let pkt = std.bytes.Bytes.new()
+    push_long_header(first, VERSION_1, dcid.view_of(), scid.view_of(), mut pkt)
+
+    let want_kind: PacketKind = match raw_type {
+        0u8 => .Initial,
+        1u8 => .ZeroRtt,
+        2u8 => .Handshake,
+        _ => .Retry,
+    }
+    let want_tok_off = 0u64
+    let token: Vec<u8> = []
+    if want_kind is .Initial {
+        token = std.Gen.bytes(72)
+        if std.Gen.below(3) == 0 {
+            let target = 64 + std.Gen.below(9)
+            while token.len() < target { token.push(std.Gen.any<u8>()) }
+        }
+        let min_idx = if token.len() < 64 { 0u64 } else { 1u64 }
+        push_varint_width(token.len(), std.Gen.range(min_idx, 3), mut pkt)
+        want_tok_off = pkt.len()
+        pkt.push_bytes(token.view_of())
+    }
+    let hdr_end = pkt.len()
+    pkt.push_bytes(tail.view_of())
+
+    let hdr = parse_packet_header(pkt.view_of(), local_dcid_len)?
+    assert hdr.kind == want_kind && hdr.version == VERSION_1 && hdr.fixed_bit == fixed
+    assert hdr.dcid.to_bytes().view_of().eq(dcid.view_of())
+    assert hdr.scid.to_bytes().view_of().eq(scid.view_of())
+    assert hdr.token_offset == want_tok_off && hdr.token_len == token.len()
+    if want_kind is .Initial {
+        assert pkt.view_of()[hdr.token_offset..hdr.token_offset + hdr.token_len].eq(token.view_of())
+    }
+
+    for cut in 0..hdr_end {
+        assert (try parse_packet_header(pkt.view_of()[0..cut], local_dcid_len)) is .Err(Error.BufferTooSmall { .. })
+    }
+
+    let bad_len = std.Gen.range(MAX_CID_LEN + 1, 255)
+    let bad_dcid = std.bytes.Bytes.new()
+    bad_dcid.push_byte(first)
+    bad_dcid.push_u32_be(VERSION_1)
+    bad_dcid.push_byte(bad_len.to_u8())
+    if std.Gen.bool() {
+        bad_dcid.resize(bad_dcid.len() + bad_len + 1, 0u8)
+    }
+    assert (try parse_packet_header(bad_dcid.view_of(), local_dcid_len)) is .Err(Error.ProtocolError { .. })
+
+    let bad_scid = std.bytes.Bytes.new()
+    bad_scid.push_byte(first)
+    bad_scid.push_u32_be(VERSION_1)
+    bad_scid.push_byte(dcid.len().to_u8())
+    bad_scid.push_bytes(dcid.view_of())
+    bad_scid.push_byte(bad_len.to_u8())
+    if std.Gen.bool() {
+        bad_scid.resize(bad_scid.len() + bad_len, 0u8)
+    }
+    assert (try parse_packet_header(bad_scid.view_of(), local_dcid_len)) is .Err(Error.ProtocolError { .. })
+}
+
+prop "parse_packet_header rejects huge QUIC v1 Initial token lengths without overflow" {
+    let dcid = std.Gen.bytes(MAX_CID_LEN)
+    let scid = std.Gen.bytes(MAX_CID_LEN)
+    let declared = match std.Gen.below(5) {
+        0 => MAX_VARINT,
+        1 => MAX_VARINT - 1,
+        2 => 1u64 << 61,
+        3 => 1u64 << 30,
+        _ => std.Gen.range(100, MAX_VARINT),
+    }
+    let pkt = std.bytes.Bytes.new()
+    push_long_header(0xc0u8 | std.Gen.below(16).to_u8(), VERSION_1, dcid.view_of(), scid.view_of(), mut pkt)
+    let _ = encode_varint(declared, mut pkt)?
+    let tok_pos = pkt.len()
+    let partial = std.Gen.bytes(16)
+    pkt.push_bytes(partial.view_of())
+
+    let res = try parse_packet_header(pkt.view_of(), std.Gen.range(0, MAX_CID_LEN))
+    assert res is .Err(Error.BufferTooSmall { needed }) && needed == tok_pos + declared
+}
+
+prop "parse_packet_header round-trips Version Negotiation headers" {
+    let first = 0x80u8 | std.Gen.any<u8>()
+    let dcid = std.Gen.bytes(MAX_CID_LEN)
+    let scid = std.Gen.bytes(MAX_CID_LEN)
+    let pkt = std.bytes.Bytes.new()
+    push_long_header(first, 0u32, dcid.view_of(), scid.view_of(), mut pkt)
+    let hdr_end = pkt.len()
+    for _ in 0..std.Gen.range(1, 4) {
+        pkt.push_u32_be(std.Gen.any<u32>())
+    }
+
+    let local_dcid_len = std.Gen.range(0, MAX_CID_LEN)
+    let hdr = parse_packet_header(pkt.view_of(), local_dcid_len)?
+    assert hdr.kind == .VersionNegotiation && hdr.version == 0u32
+    assert hdr.fixed_bit == ((first & 0x40u8) != 0u8)
+    assert hdr.dcid.to_bytes().view_of().eq(dcid.view_of())
+    assert hdr.scid.to_bytes().view_of().eq(scid.view_of())
+    assert hdr.token_offset == 0 && hdr.token_len == 0
+
+    for cut in 0..hdr_end {
+        assert (try parse_packet_header(pkt.view_of()[0..cut], local_dcid_len)) is .Err(Error.BufferTooSmall { .. })
+    }
+}
+
+prop "parse_packet_header holds bounds invariants on arbitrary byte slices" {
+    let palette: [u8; 12] = [0x00, 0x01, 0x08, 0x14, 0x15, 0x40, 0x7f, 0x80, 0xc0, 0xd0, 0xf0, 0xff]
+    let pkt = if std.Gen.bool() {
+        std.gen.bytes_biased(96, palette, 50)
+    } else {
+        let ver = match std.Gen.below(4) {
+            0 => 0u32,
+            1 => VERSION_1,
+            2 => VERSION_2,
+            _ => std.Gen.any<u32>(),
+        }
+        let body = std.gen.bytes_biased(64, palette, 60)
+        let buf: Vec<u8> = Vec.with_capacity(5 + body.len())
+        buf.push(0x80u8 | std.Gen.any<u8>())
+        buf.push_u32_be(ver)
+        buf.push_bytes(body.view_of())
+        buf
+    }
+    let local_dcid_len = match std.Gen.below(10) {
+        0 => MAX_CID_LEN + 1,
+        1 => std.Gen.range(MAX_CID_LEN + 1, std.u64.MAX),
+        2 => std.u64.MAX,
+        _ => std.Gen.range(0, MAX_CID_LEN),
+    }
+    let res = try parse_packet_header(pkt.view_of(), local_dcid_len)
+    if local_dcid_len > MAX_CID_LEN {
+        assert res is .Err(Error.InvalidArgument { .. })
+        return
+    }
+    match res {
+        .Ok(h) => {
+            assert pkt.len() >= 1 && h.fixed_bit == ((pkt[0] & 0x40u8) != 0u8)
+            assert h.dcid.len() <= MAX_CID_LEN && h.scid.len() <= MAX_CID_LEN
+            assert h.token_offset <= pkt.len()
+            assert h.token_len <= pkt.len() - h.token_offset
+            if !(h.kind is .Initial) {
+                assert h.token_offset == 0 && h.token_len == 0
+            }
+            if h.kind is .Short {
+                assert h.version == 0u32 && h.dcid.len() == local_dcid_len && h.scid.is_empty()
+            } else if h.kind is .VersionNegotiation {
+                assert h.version == 0u32
+            } else {
+                assert h.version != 0u32
+            }
+        }
+        .Err(e) => assert e is Error.BufferTooSmall { .. } || e is Error.ProtocolError { .. },
+    }
+}

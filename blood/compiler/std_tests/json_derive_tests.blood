@@ -1,0 +1,389 @@
+namespace blood.std_tests;
+
+/// A record whose marked members leave their keys out when they are empty, so the comma
+/// between the members that are written is decided while the object is being written.
+@derive(std.Json)
+pub struct Marked {
+    name: str,
+    @std.Json(omit_empty: true)
+    margin: Option<str>,
+    @std.Json(omit_empty: true)
+    note: str,
+    @std.Json(omit_empty: true)
+    tags: Vec<str>,
+}
+
+test "a marked member holds nothing is left out of the written object" {
+    let bare: Marked = Marked { name: "k", margin: Option.None, note: "", tags: [] }
+    assert std.json.encode(bare) == "{\"name\":\"k\"}"
+}
+
+test "a member omitted in the middle leaves one comma between its neighbors" {
+    let mid: Marked = Marked { name: "k", margin: Option.None, note: "n", tags: [] }
+    assert std.json.encode(mid) == "{\"name\":\"k\",\"note\":\"n\"}"
+}
+
+test "a marked member holding something is written with its key" {
+    let full: Marked = Marked { name: "k", margin: Option.Some { value: "m" }, note: "n", tags: ["t"] }
+    assert std.json.encode(full) == "{\"name\":\"k\",\"margin\":\"m\",\"note\":\"n\",\"tags\":[\"t\"]}"
+}
+
+test "an omitted member reads back as its absent value" {
+    let back: Marked = std.json.decode<Marked>("{\"name\":\"k\",\"note\":\"n\"}")?
+    assert back.name == "k" && back.margin is Option.None && back.note == "n" && back.tags.len() == 0
+}
+
+/// A variant whose marked member leaves its key out when it is empty, the same writer the
+/// struct takes.
+@derive(std.Json)
+pub enum Chosen {
+    Plain,
+    Described {
+        @std.Json(omit_empty: true)
+        label: Option<str>,
+    },
+}
+
+test "a variant's marked member is omitted empty and written held" {
+    let bare: Chosen = Chosen.Described { label: Option.None }
+    assert std.json.encode(bare) == "{\"Described\":{}}"
+    let full: Chosen = Chosen.Described { label: Option.Some { value: "x" } }
+    assert std.json.encode(full) == "{\"Described\":{\"label\":\"x\"}}"
+    let back: Chosen = std.json.decode<Chosen>("{\"Described\":{}}")?
+    assert back is Chosen.Described { label: Option.None }
+}
+
+/// A member with nothing declared is required: a missing key fails naming it, where
+/// the deriver used to hand the member the type's zero silently.
+@derive(std.Json)
+pub struct Locked { name: str, count: u64 }
+
+test "a member with no default, no mark and no rule is required: a missing key fails naming it" {
+    let assert .Err(missing_name) = try std.json.decode<Locked>("{\"count\":1}")
+    assert missing_name.field == .Some("name")
+    assert missing_name.expected == "str"
+    assert missing_name.found is std.json.Token.Missing
+    let assert .Err(missing_count) = try std.json.decode<Locked>("{\"name\":\"k\"}")
+    assert missing_count.field == .Some("count")
+    let back: Locked = std.json.decode<Locked>("{\"name\":\"k\",\"count\":2}")?
+    assert back.name == "k" && back.count == 2
+}
+
+/// A declared default is the whole truth of a missing key: the literal the struct
+/// names, not the type's zero.
+@derive(std.Json)
+pub struct Tuned { port: u16 = 8080, label: str = "anon" }
+
+test "a declared default is what a missing key decodes to, not the type's zero" {
+    let bare: Tuned = std.json.decode<Tuned>("{}")?
+    assert bare.port == 8080 && bare.label == "anon"
+    let back: Tuned = std.json.decode<Tuned>("{\"port\":79,\"label\":\"t\"}")?
+    assert back.port == 79 && back.label == "t"
+}
+
+/// An `Option` member keeps the type's contract: a missing key is `None`, a present one reads.
+@derive(std.Json)
+pub struct Choosy { pick: Option<str>, tag: str }
+
+test "an Option member reads a missing key as None" {
+    let back: Choosy = std.json.decode<Choosy>("{\"tag\":\"t\"}")?
+    assert back.pick is Option.None && back.tag == "t"
+}
+
+/// A Pack-derived `= []` names the empty it stands for: a missing key decodes to it.
+@derive(std.Json)
+pub struct Packed { words: Vec<str> = [] }
+
+test "a Pack-derived empty default reads a missing key as the empty vec it names" {
+    let back: Packed = std.json.decode<Packed>("{}")?
+    assert back.words.len() == 0
+}
+
+test "the writer's own omission round-trips: a marked member reads back as its absent value" {
+    let bare: Marked = Marked { name: "k", margin: Option.None, note: "", tags: [] }
+    let text: str = std.json.encode(bare)
+    assert text == "{\"name\":\"k\"}"
+    let back: Marked = std.json.decode<Marked>(text)?
+    assert back.name == "k" && back.margin is .None && back.note == "" && back.tags.len() == 0
+}
+
+/// A member the record does not declare is skipped whole, whatever shape it holds: an object
+/// in an array in an object, every scalar token, and the known member after it still reads.
+@derive(std.Json, Copy)
+pub struct Known { kept: u64 }
+
+test "unknown members of every JSON shape are skipped, and a known member after them reads" {
+    let src = "{\"junk\":{\"deep\":[1,\"s\",true,false,null,{\"n\":2}]},\"more\":[[[]]],\"kept\":7}"
+    let back: Known = std.json.decode<Known>(src)?
+    assert back.kept == 7
+}
+
+test "fast-path fallback refuses duplicate keys and preserves escaped keys, whitespace, and exact errors" {
+    let dup_src = "{\"name\":\"first\",\"count\":1,\"name\":\"second\"}"
+    let assert .Err(dup) = try std.json.decode<Locked>(dup_src)
+    assert dup.at == 26 && dup.field == .Some("name") && dup.expected == "a unique field"
+    assert dup.found is std.json.Token.Str
+    let esc: Locked = std.json.decode<Locked>("{\"\\u006eame\":\"ok\",\"count\":9}")?
+    assert esc.name == "ok" && esc.count == 9
+    let ws: Locked = std.json.decode<Locked>(" { \"count\" : 4 , \"name\" : \"sp\" } ")?
+    assert ws.name == "sp" && ws.count == 4
+    let opt: Choosy = std.json.decode<Choosy>("{\"pick\":\"yes\",\"tag\":\"t\"}")?
+    assert opt.pick is Option.Some { value: "yes" } && opt.tag == "t"
+    let bare_e: Chosen = std.json.decode<Chosen>("\"Plain\"")?
+    assert bare_e is Chosen.Plain
+    assert (try std.json.decode<Locked>("{\"bad\\z\":1,\"name\":\"k\",\"count\":2}")) is .Err(_)
+    let assert .Err(wrong) = try std.json.decode<Locked>("{\"name\":\"k\",\"count\":\"wrong\"}")
+    assert wrong.at == 20 && wrong.field == .Some("count") && wrong.expected == "u64"
+    assert wrong.found is std.json.Token.Str
+}
+
+priv const NESTING_LIMIT: str = "at most 128 levels of nesting"
+
+priv fn nested_json(open: str, leaf: str, close: str, depth: u64) -> str {
+    "${std.text.repeat(open, depth)}$leaf${std.text.repeat(close, depth)}"
+}
+
+priv fn mutual_json(depth: u64) -> str {
+    let leaf: str = if depth % 2u64 == 1u64 { "{\"b\":null}" } else { "null" }
+    nested_json("{\"b\":{\"a\":", leaf, "}}", depth / 2u64)
+}
+
+priv fn decode_at<T: std.Json>(src: str, start: u64) -> T fails { std.json.Bad } {
+    let raw: Vec<u8> = std.bytes.of_str(src)
+    let at: u64 = start
+    std.Json.from_json(raw.view_of(), mut at)?
+}
+
+priv fn assert_too_deep<T: std.Json>(src: str) needs { std.test.Asserts } {
+    let assert .Err(err) = try std.json.decode<T>(src)
+    std.test.assert_msg(err.expected == NESTING_LIMIT, "got expected: ${err.expected}")
+}
+
+priv fn assert_too_deep_at<T: std.Json>(src: str, start: u64) needs { std.test.Asserts } {
+    let assert .Err(err) = try decode_at<T>(src, start)
+    std.test.assert_msg(err.expected == NESTING_LIMIT, "at=$start: got ${err.expected}")
+}
+
+test "unknown members reject mismatched brackets, missing separators, and >MAX_DEPTH nesting" {
+    let bad: Vec<str> = [
+        "{\"kept\":1,\"extra\":[}",
+        "{\"kept\":1,\"extra\":{1 2 3}}",
+        "{\"kept\":1,\"extra\":[,,,:::]}",
+    ]
+    for i: u64 in 0..bad.len() {
+        std.test.assert_msg((try std.json.decode<Known>(bad[i])) is .Err(_), "case $i")
+    }
+    let deep129: str = nested_json("[", "", "]", std.json.MAX_DEPTH + 1u64)
+    assert (try std.json.decode<Known>("{\"kept\":1,\"extra\":$deep129}")) is .Err(_)
+}
+
+@derive(std.Json)
+pub struct OuterValues { xs: Vec<std.json.Value> }
+
+@derive(std.Json)
+pub enum OptNode {
+    Nil,
+    Cons { next: Option<OptNode> },
+}
+
+@derive(std.Json)
+pub struct OptWrap { node: OptNode }
+
+@derive(std.Json)
+pub struct MutA { b: Option<MutB> }
+
+@derive(std.Json)
+pub struct MutB { a: Option<MutA> }
+
+test "Outer { xs: Vec<Value> } allows total depth 128 and rejects 129" {
+    let arr126: str = nested_json("[", "", "]", std.json.MAX_DEPTH - 2u64)
+    let ok_doc: str = "{\"xs\":[$arr126]}"
+    let ok: OuterValues = std.json.decode<OuterValues>(ok_doc)?
+    assert ok.xs.len() == 1u64
+
+    let bad_doc: str = "{\"xs\":[[$arr126]]}"
+    assert (try std.json.decode<OuterValues>(bad_doc)) is .Err(_)
+
+    // Direct std.Json.from_json at offset 0 also enforces total depth 128.
+    assert (try decode_at<OuterValues>(bad_doc, 0u64)) is .Err(_)
+}
+
+test "indirect and mutual recursive derived types allow depth 128 and reject 129 on compact JSON" {
+    // OptNode.Cons is {"Cons":{"next":...}} = 2 container levels per Cons.
+    // 64 Cons ending in null = 128 container levels (accepted); wrapped in OptWrap = 129 (rejected); 65 Cons = 130 (rejected).
+    let cons64: str = nested_json("{\"Cons\":{\"next\":", "null", "}}", 64u64)
+    let ok_opt: OptNode = std.json.decode<OptNode>(cons64)?
+    assert ok_opt is OptNode.Cons
+
+    assert (try std.json.decode<OptWrap>("{\"node\":$cons64}")) is .Err(_)
+
+    let cons65: str = "{\"Cons\":{\"next\":$cons64}}"
+    assert (try std.json.decode<OptNode>(cons65)) is .Err(_)
+
+    // Direct mid-buffer from_json (at > 0) on cyclic enum still rejects >MAX_DEPTH without stack overflow.
+    assert (try decode_at<OptNode>("xx$cons65", 2u64)) is .Err(_)
+
+    // Mutual recursion MutA <-> MutB: 1 container level per object.
+    // 128 objects = accepted; 129 objects = rejected (via decode AND mid-buffer direct from_json).
+    let ok_mut: MutA = std.json.decode<MutA>(mutual_json(std.json.MAX_DEPTH))?
+    assert ok_mut.b is Option.Some
+
+    let mut129: str = mutual_json(std.json.MAX_DEPTH + 1u64)
+    assert (try std.json.decode<MutA>(mut129)) is .Err(_)
+    assert (try decode_at<MutA>("xx$mut129", 2u64)) is .Err(_)
+}
+
+@derive(std.Json)
+pub enum BigEnum17 {
+    V01, V02, V03, V04, V05, V06, V07, V08,
+    V09, V10, V11, V12, V13, V14, V15, V16,
+    V17 { val: std.json.Value },
+}
+
+pub type PosCount = u64 where self > 0u64;
+
+@derive(std.Json)
+pub struct SlowRefined {
+    n: PosCount,
+    val: std.json.Value,
+}
+
+test "derived cyclic, >16-variant enum, and !json_can_fast struct enforce MAX_DEPTH in single pass" {
+    // 1. Direct from_json(at = 0) and leading-whitespace decode on cyclic MutA.
+    let mut129: str = mutual_json(std.json.MAX_DEPTH + 1u64)
+    assert_too_deep<MutA>(mut129)
+    assert_too_deep<MutA>("  $mut129")
+    assert_too_deep_at<MutA>(mut129, 0u64)
+
+    // 2. Direct from_json(at = 0) and decode on cyclic OptNode with exact nesting error.
+    let cons65: str = nested_json("{\"Cons\":{\"next\":", "null", "}}", 65u64)
+    assert_too_deep<OptNode>(cons65)
+    assert_too_deep_at<OptNode>(cons65, 0u64)
+
+    // 3. BigEnum17 (>16 variants, bypasses json_fast_enum): {"V17":{"val":...}} uses 2 levels.
+    let arr126: str = nested_json("[", "", "]", std.json.MAX_DEPTH - 2u64)
+    let big_ok_doc: str = "{\"V17\":{\"val\":$arr126}}"
+    let big_ok: BigEnum17 = std.json.decode<BigEnum17>(big_ok_doc)?
+    assert big_ok is BigEnum17.V17
+
+    let big_bad_doc: str = "{\"V17\":{\"val\":[$arr126]}}"
+    assert_too_deep<BigEnum17>(big_bad_doc)
+    assert_too_deep<BigEnum17>("  $big_bad_doc")
+    assert_too_deep_at<BigEnum17>("xx$big_bad_doc", 2u64)
+
+    // 4. SlowRefined (!json_can_fast due to refined field): {"n":1,"val":...} uses 1 level.
+    let arr127: str = "[$arr126]"
+    let slow_ok: SlowRefined = std.json.decode<SlowRefined>("{\"n\":1,\"val\":$arr127}")?
+    assert slow_ok.n == 1u64
+    let slow_bad_doc: str = "{\"n\":1,\"val\":[$arr127]}"
+    assert_too_deep<SlowRefined>(slow_bad_doc)
+    assert_too_deep_at<SlowRefined>("xx$slow_bad_doc", 2u64)
+
+    // 5. Passing leading-whitespace deep array to a struct rejects immediately without pre-scan.
+    let assert .Err(wrong_tok) = try std.json.decode<MutA>("  [[$arr127]]")
+    assert wrong_tok.expected != NESTING_LIMIT && wrong_tok.found is std.json.Token.OpenList
+}
+
+@derive(std.Json, std.Eq)
+pub enum DerivedWide20 {
+    V01 { id: u64, a: i64, b: str, c: bool },
+    V02 { id: u64, a: i64, b: str, c: bool },
+    V03 { id: u64, a: i64, b: str, c: bool },
+    V04 { id: u64, a: i64, b: str, c: bool },
+    V05 { id: u64, a: i64, b: str, c: bool },
+    V06 { id: u64, a: i64, b: str, c: bool },
+    V07 { id: u64, a: i64, b: str, c: bool },
+    V08 { id: u64, a: i64, b: str, c: bool },
+    V09 { id: u64, a: i64, b: str, c: bool },
+    V10 { id: u64, a: i64, b: str, c: bool },
+    V11 { id: u64, a: i64, b: str, c: bool },
+    V12 { id: u64, a: i64, b: str, c: bool },
+    V13 { id: u64, a: i64, b: str, c: bool },
+    V14 { id: u64, a: i64, b: str, c: bool },
+    V15 { id: u64, a: i64, b: str, c: bool },
+    V16 { id: u64, a: i64, b: str, c: bool },
+    V17 { id: u64, a: i64, b: str, c: bool },
+    V18 { id: u64, a: i64, b: str, c: bool },
+    V19 { id: u64, a: i64, b: str, c: bool },
+    V20 { id: u64, a: i64, b: str, c: bool },
+}
+
+test "derived JSON round-trips a 20-variant enum with four fields per variant" {
+    let v = DerivedWide20.V20 { id: 20u64, a: -2i64, b: "wide", c: true }
+    assert std.json.decode<DerivedWide20>(std.json.encode(v))? == v
+}
+
+@derive(std.Json, std.Eq)
+pub enum DerivedWide25 {
+    V01 { id: u64, a: i64, b: str, c: bool },
+    V02 { id: u64, a: i64, b: str, c: bool },
+    V03 { id: u64, a: i64, b: str, c: bool },
+    V04 { id: u64, a: i64, b: str, c: bool },
+    V05 { id: u64, a: i64, b: str, c: bool },
+    V06 { id: u64, a: i64, b: str, c: bool },
+    V07 { id: u64, a: i64, b: str, c: bool },
+    V08 { id: u64, a: i64, b: str, c: bool },
+    V09 { id: u64, a: i64, b: str, c: bool },
+    V10 { id: u64, a: i64, b: str, c: bool },
+    V11 { id: u64, a: i64, b: str, c: bool },
+    V12 { id: u64, a: i64, b: str, c: bool },
+    V13 { id: u64, a: i64, b: str, c: bool },
+    V14 { id: u64, a: i64, b: str, c: bool },
+    V15 { id: u64, a: i64, b: str, c: bool },
+    V16 { id: u64, a: i64, b: str, c: bool },
+    V17 { id: u64, a: i64, b: str, c: bool },
+    V18 { id: u64, a: i64, b: str, c: bool },
+    V19 { id: u64, a: i64, b: str, c: bool },
+    V20 { id: u64, a: i64, b: str, c: bool },
+    V21 { id: u64, a: i64, b: str, c: bool },
+    V22 { id: u64, a: i64, b: str, c: bool },
+    V23 { id: u64, a: i64, b: str, c: bool },
+    V24 { id: u64, a: i64, b: str, c: bool },
+    V25 { id: u64, a: i64, b: str, c: bool },
+}
+
+test "derived JSON round-trips a 25-variant enum with four fields per variant" {
+    let v = DerivedWide25.V25 { id: 25u64, a: -2i64, b: "wide", c: true }
+    assert std.json.decode<DerivedWide25>(std.json.encode(v))? == v
+}
+
+@derive(std.Json, std.Eq)
+pub enum DerivedWide32 {
+    V01 { id: u64, a: i64, b: str, c: bool },
+    V02 { id: u64, a: i64, b: str, c: bool },
+    V03 { id: u64, a: i64, b: str, c: bool },
+    V04 { id: u64, a: i64, b: str, c: bool },
+    V05 { id: u64, a: i64, b: str, c: bool },
+    V06 { id: u64, a: i64, b: str, c: bool },
+    V07 { id: u64, a: i64, b: str, c: bool },
+    V08 { id: u64, a: i64, b: str, c: bool },
+    V09 { id: u64, a: i64, b: str, c: bool },
+    V10 { id: u64, a: i64, b: str, c: bool },
+    V11 { id: u64, a: i64, b: str, c: bool },
+    V12 { id: u64, a: i64, b: str, c: bool },
+    V13 { id: u64, a: i64, b: str, c: bool },
+    V14 { id: u64, a: i64, b: str, c: bool },
+    V15 { id: u64, a: i64, b: str, c: bool },
+    V16 { id: u64, a: i64, b: str, c: bool },
+    V17 { id: u64, a: i64, b: str, c: bool },
+    V18 { id: u64, a: i64, b: str, c: bool },
+    V19 { id: u64, a: i64, b: str, c: bool },
+    V20 { id: u64, a: i64, b: str, c: bool },
+    V21 { id: u64, a: i64, b: str, c: bool },
+    V22 { id: u64, a: i64, b: str, c: bool },
+    V23 { id: u64, a: i64, b: str, c: bool },
+    V24 { id: u64, a: i64, b: str, c: bool },
+    V25 { id: u64, a: i64, b: str, c: bool },
+    V26 { id: u64, a: i64, b: str, c: bool },
+    V27 { id: u64, a: i64, b: str, c: bool },
+    V28 { id: u64, a: i64, b: str, c: bool },
+    V29 { id: u64, a: i64, b: str, c: bool },
+    V30 { id: u64, a: i64, b: str, c: bool },
+    V31 { id: u64, a: i64, b: str, c: bool },
+    V32 { id: u64, a: i64, b: str, c: bool },
+}
+
+test "derived JSON round-trips a 32-variant enum with four fields per variant" {
+    let v = DerivedWide32.V32 { id: 32u64, a: -2i64, b: "wide", c: true }
+    assert std.json.decode<DerivedWide32>(std.json.encode(v))? == v
+}

@@ -1,0 +1,1507 @@
+/// Tests for `bdev gen-guide`: include resolution, link and leak validation, staged directory
+/// drift checks, and a live validation check against the repository's `docs/guide/`.
+namespace bdev;
+
+priv fn guide_test_root(root: str, topics: str, card_id: str, card: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${root}/docs/guide")?
+    std.sys.Fs.write("${root}/docs/guide/topics.tsv", std.bytes.of_str(topics))?
+    if card_id.len() > 0u64 {
+        std.sys.Fs.write("${root}/docs/guide/${card_id}.md", std.bytes.of_str(card))?
+    }
+}
+
+priv fn guide_test_render_ok(res: Result<GuideSet, Vec<str>>) -> str {
+    match res {
+        .Ok(set) => {
+            let out: str = set.topics_tsv.clone()
+            for card in set.cards {
+                out.push("\n")
+                out.push(card.text)
+            }
+            out
+        },
+        .Err(_) => {
+            assert false
+            ""
+        },
+    }
+}
+
+priv fn guide_test_has_error(res: Result<GuideSet, Vec<str>>, needle: str) -> bool {
+    match res {
+        .Ok(_) => false,
+        .Err(errs) => {
+            let found: bool = false
+            for e in errs {
+                if e.contains(needle) { found = true }
+            }
+            found
+        },
+    }
+}
+
+priv fn guide_test_assert_exclude_error(
+    root: str, exclude: str, card: str, needle: str,
+) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError } {
+    guide_test_root(root, "demo\t4096\tDemo\tSummary\n", "demo", card)?
+    std.sys.Fs.write("${root}/.oss-export-exclude", std.bytes.of_str(exclude))?
+    std.test.assert_msg(
+        guide_test_has_error(gen_guide_render(root), needle),
+        "${root}: expected error containing ${needle}",
+    )
+}
+
+priv fn guide_test_assert_exclude_ok(
+    root: str, exclude: str, card: str, needle: str,
+) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError } {
+    guide_test_root(root, "demo\t4096\tDemo\tSummary\n", "demo", card)?
+    std.sys.Fs.write("${root}/.oss-export-exclude", std.bytes.of_str(exclude))?
+    let res: Result<GuideSet, Vec<str>> = gen_guide_render(root)
+    if res is .Ok(_) {
+        let out: str = guide_test_render_ok(res)
+        std.test.assert_msg(out.contains(needle), "${root}: expected output containing ${needle}")
+    } else {
+        std.test.assert_msg(false, "${root}: expected render ok for ${needle}")
+    }
+}
+
+priv fn guide_test_err_count(res: Result<GuideSet, Vec<str>>) -> u64 {
+    match res {
+        .Ok(_) => 0u64,
+        .Err(errs) => errs.len(),
+    }
+}
+
+/// Decode the POSIX-quoted command between backticks in a `gen-guide` drift hint.
+priv fn guide_test_decode_sh_cmd(err: str) -> Vec<str> {
+    let marker: str = "regenerate with `"
+    let start: u64 = match find_from(err, marker, 0u64) {
+        .Some(at) => at + marker.len(),
+        .None => {
+            assert false
+            0u64
+        },
+    }
+    let end: u64 = start
+    let found_end: bool = false
+    while end < err.len() {
+        let b: u8 = err.byte(end)
+        if b == '`' {
+            found_end = true
+            break
+        }
+        if b == '\'' {
+            end += 1u64
+            while end < err.len() && err.byte(end) != '\'' { end += 1u64 }
+            if end < err.len() { end += 1u64 }
+            continue
+        }
+        if b == '\\' {
+            end += 1u64
+            if end < err.len() {
+                end += 1u64
+                while end < err.len() && (err.byte(end) & 192u8) == 128u8 { end += 1u64 }
+            }
+            continue
+        }
+        end += 1u64
+    }
+    assert found_end
+    let cmd: str = err[start..end].clone()
+    let words: Vec<str> = []
+    let cur: str = ""
+    let in_word: bool = false
+    let i: u64 = 0u64
+    let n: u64 = cmd.len()
+    while i < n {
+        let b: u8 = cmd.byte(i)
+        if b == ' ' || b == '\t' {
+            if in_word {
+                words.push(cur.clone())
+                cur = ""
+                in_word = false
+            }
+            i += 1u64
+            continue
+        }
+        in_word = true
+        if b == '\'' {
+            i += 1u64
+            let seg: u64 = i
+            while seg < n && cmd.byte(seg) != '\'' { seg += 1u64 }
+            assert seg < n
+            cur.push(cmd[i..seg])
+            i = seg + 1u64
+        } else if b == '\\' {
+            i += 1u64
+            assert i < n
+            let end_c: u64 = i + 1u64
+            while end_c < n && (cmd.byte(end_c) & 192u8) == 128u8 { end_c += 1u64 }
+            cur.push(cmd[i..end_c])
+            i = end_c
+        } else {
+            let seg: u64 = i
+            while seg < n {
+                let c: u8 = cmd.byte(seg)
+                if c == ' ' || c == '\t' || c == '\'' || c == '\\' { break }
+                seg += 1u64
+            }
+            cur.push(cmd[i..seg])
+            i = seg
+        }
+    }
+    if in_word { words.push(cur.clone()) }
+    words
+}
+
+priv fn guide_tests_repo_root() -> Result<str, str> needs { std.sys.Fs } {
+    let cands: Vec<str> = [".", "..", "../.."]
+    for cand in cands {
+        let path: str = "${cand}/docs/guide/topics.tsv"
+        let found: bool = try {
+            std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?.kind is std.sys.FileKind.File
+        } catch {
+            std.sys.IoError { .. } => false,
+        }
+        if found { return .Ok(cand.clone()) }
+    }
+    .Err("no docs/guide/topics.tsv under ., .., ../..")
+}
+
+test "gen-guide renders includes, skips code links, stages directory, and checks drift" {
+    provide { std.sys.MemFs, SkillStdio } {
+        let root: str = "/g1"
+        let topics: str = "demo\t4096\tDemo\tDemo card summary\n"
+        let card: str = "# Demo\n\n```blood\nlet s = r#\"hi\"#\n[not](a/link)\n```\n\nInline `[skip](b/link)` is ignored.\n\nSelf: [demo](demo.md).\n\n<!-- include: ex.blood#demo -->\n<!-- include: plain.txt -->\n"
+        guide_test_root(root, topics, "demo", card)?
+        std.sys.Fs.write("${root}/docs/guide/README.md", std.bytes.of_str("# Readme\n"))?
+        std.sys.Fs.write("${root}/ex.blood", std.bytes.of_str("namespace ex;\n// @guide:begin demo\nfn demo() -> u64 { 1 }\n// @guide:end demo\nmore\n"))?
+        std.sys.Fs.write("${root}/plain.txt", std.bytes.of_str("Plain text line\n"))?
+        let rendered: str = guide_test_render_ok(gen_guide_render(root))
+        assert rendered.contains("fn demo() -> u64 { 1 }")
+        assert rendered.contains("Plain text line")
+        assert !rendered.contains("<!-- include:")
+        assert run_gen_guide(.Some(root.clone()), true, .None) == 0u8
+        assert run_gen_guide(.Some(root.clone()), false, .Some("${root}/out")) == 0u8
+        assert std.sys.Fs.read_text("${root}/out/topics.tsv")? == topics
+        assert std.sys.Fs.read_text("${root}/out/demo.md")?.contains("Plain text line")
+        assert run_gen_guide(.Some(root.clone()), true, .Some("${root}/out")) == 0u8
+        std.sys.Fs.write("${root}/out/extra.md", std.bytes.of_str("# Extra\n"))?
+        let (extra_rc, extra_err): (u8, str) = provide { std.sys.Stdio.Capture } {
+            let rc: u8 = gen_guide_check(root, "${root}/out")
+            (rc, std.sys.Stdio.Capture.stderr_text() ?? "")
+        }
+        assert extra_rc == 1u8
+        assert extra_err.contains("unexpected entry 'extra.md'")
+        assert extra_err.contains("remove unexpected entries")
+        std.sys.Fs.remove("${root}/out/extra.md")?
+        // Same-length card drift (exit 1), same-length invalid UTF-8 (exit 2), and standalone topics.tsv drift (exit 1).
+        let staged_demo: Vec<u8> = std.sys.Fs.read("${root}/out/demo.md")?
+        let same_len_demo: Vec<u8> = staged_demo.clone()
+        same_len_demo[0u64] = '!'
+        std.sys.Fs.write("${root}/out/demo.md", same_len_demo)?
+        assert gen_guide_check(root, "${root}/out") == 1u8
+        let bad_utf8: Vec<u8> = staged_demo.clone()
+        bad_utf8[0u64] = 0xffu8
+        std.sys.Fs.write("${root}/out/demo.md", bad_utf8)?
+        assert gen_guide_check(root, "${root}/out") == 2u8
+        std.sys.Fs.write("${root}/out/demo.md", staged_demo.clone())?
+        let same_len_topics: str = std.text.replace(topics, "Demo card", "Dema card")
+        assert same_len_topics.len() == topics.len()
+        std.sys.Fs.write("${root}/out/topics.tsv", std.bytes.of_str(same_len_topics))?
+        assert gen_guide_check(root, "${root}/out") == 1u8
+        std.sys.Fs.write("${root}/out/topics.tsv", std.bytes.of_str(topics))?
+        // Refuse non-regular/symlink --out and existing leaf targets on both write and check.
+        std.sys.Fs.write("${root}/out-file", std.bytes.of_str("x"))?
+        std.sys.Fs.symlink("${root}/out", "${root}/out-link")?
+        for bad_out in ["${root}/out-file", "${root}/out-link"] {
+            assert run_gen_guide(.Some(root.clone()), false, .Some(bad_out.clone())) == 2u8
+            assert gen_guide_check(root, bad_out) == 2u8
+        }
+        for leaf in ["topics.tsv", "demo.md"] {
+            let lp: str = "${root}/out/${leaf}"
+            let saved: Vec<u8> = std.sys.Fs.read(lp)?
+            std.sys.Fs.remove(lp)?
+            std.sys.Fs.symlink("${root}/out-file", lp)?
+            assert run_gen_guide(.Some(root.clone()), false, .Some("${root}/out")) == 2u8
+            assert gen_guide_check(root, "${root}/out") == 2u8
+            std.sys.Fs.remove(lp)?
+            std.sys.Fs.make_dir_all(lp)?
+            assert run_gen_guide(.Some(root.clone()), false, .Some("${root}/out")) == 2u8
+            assert gen_guide_check(root, "${root}/out") == 2u8
+            std.sys.Fs.remove_tree(lp)?
+            std.sys.Fs.write(lp, saved)?
+        }
+        // Root --out joins children without producing a leading double slash.
+        if std.path.host_flavor() is std.path.PathFlavor.Posix {
+            std.sys.Fs.make_dir_all("/topics.tsv")?
+            let (wrc, werr): (u8, str) = provide { std.sys.Stdio.Capture } {
+                let rc: u8 = run_gen_guide(.Some(root.clone()), false, .Some("/"))
+                (rc, std.sys.Stdio.Capture.stderr_text() ?? "")
+            }
+            assert wrc == 2u8 && werr.contains("gen-guide: /topics.tsv:") && !werr.contains("//topics.tsv")
+            let (crc, cerr): (u8, str) = provide { std.sys.Stdio.Capture } {
+                let rc: u8 = gen_guide_check(root, "/")
+                (rc, std.sys.Stdio.Capture.stderr_text() ?? "")
+            }
+            assert crc == 2u8 && cerr.contains("gen-guide: /topics.tsv:") && !cerr.contains("//topics.tsv")
+            std.sys.Fs.remove_tree("/topics.tsv")?
+        }
+        // Bare drive-like root keeps the overlap guard aligned with the rendered source directory.
+        assert guide_source_dir("C:") == "C:/${GUIDE_DIR_REL}"
+        assert "${guide_source_dir("C:")}/topics.tsv" == "C:/${GUIDE_TOPICS_REL}"
+        guide_test_root("C:", topics, "demo", "# Demo\n")?
+        assert run_gen_guide(.Some("C:"), false, .Some("C:/docs/guide")) == 2u8
+        std.sys.Fs.write("${root}/out/demo.md", std.bytes.of_str("drift\n"))?
+        assert gen_guide_check(root, "${root}/out") == 1u8
+        std.sys.Fs.write("${root}/out/demo.md", Vec.filled<u8>(4096u64, 'x'))?
+        assert gen_guide_check(root, "${root}/out") == 1u8
+        std.sys.Fs.remove("${root}/out/demo.md")?
+        assert gen_guide_check(root, "${root}/out") == 1u8
+        assert gen_guide_check(root, "${root}/missing") == 2u8
+        assert run_gen_guide(.Some(root.clone()), false, .None) == 2u8
+        assert run_gen_guide(.Some(root.clone()), false, .Some("")) == 2u8
+        assert run_gen_guide(.Some(root.clone()), true, .Some("")) == 2u8
+
+        // Refuse --out aliasing or landing inside source docs/guide (including via symlink parent).
+        std.sys.Fs.symlink(root, "/g1-link")?
+        assert run_gen_guide(.Some(root.clone()), false, .Some("${root}/docs/guide")) == 2u8
+        assert run_gen_guide(.Some(root.clone()), false, .Some("${root}/docs/guide/sub")) == 2u8
+        assert run_gen_guide(.Some(root.clone()), false, .Some("${root}/docs/guide/missing/..")) == 2u8
+        assert run_gen_guide(.Some(root.clone()), false, .Some("/g1-link/docs/guide")) == 2u8
+        assert !std.sys.Fs.exists("${root}/docs/guide/sub")?
+        assert !std.sys.Fs.exists("${root}/docs/guide/missing")?
+        assert std.sys.Fs.read_text("${root}/docs/guide/demo.md")? == card
+        assert std.sys.Fs.read_text("${root}/docs/guide/topics.tsv")? == topics
+
+        // Exact GUIDE_TOPICS_MAX_BYTES (65,536) boundary and one byte over, plus NUL/sign/overflow.
+        let hdr: str = "demo\t4096\tDemo\tSummary\n# "
+        let pad_len: u64 = GUIDE_TOPICS_MAX_BYTES - hdr.len() - 1u64
+        let pad: str = std.text.from_utf8(Vec.filled<u8>(pad_len, 'a'))?
+        let exact: str = "${hdr}${pad}\n"
+        assert exact.len() == GUIDE_TOPICS_MAX_BYTES
+        guide_test_root("/gb", exact, "demo", "# Demo\n")?
+        assert gen_guide_render("/gb") is .Ok(_)
+        std.sys.Fs.write("/gb/docs/guide/topics.tsv", std.bytes.of_str("${hdr}${pad}a\n"))?
+        assert guide_test_has_error(gen_guide_render("/gb"), "65536")
+        std.sys.Fs.write("/gb/docs/guide/topics.tsv", std.bytes.of_str("demo\t4096\tDemo\tSum\0\n"))?
+        assert guide_test_has_error(gen_guide_render("/gb"), "NUL")
+        std.sys.Fs.write("/gb/docs/guide/topics.tsv", std.bytes.of_str("demo\t+4096\tDemo\tSum\n"))?
+        assert guide_test_has_error(gen_guide_render("/gb"), "invalid max_bytes")
+        std.sys.Fs.write("/gb/docs/guide/topics.tsv", std.bytes.of_str("demo\t18446744073709551616\tDemo\tSum\n"))?
+        assert guide_test_has_error(gen_guide_render("/gb"), "invalid max_bytes")
+    }
+    assert is_text_doc("share/guide/topics.tsv")
+    assert is_text_doc("share/blood/guide/topics.tsv")
+    assert !is_text_doc("other/topics.tsv")
+}
+
+test "gen-guide rejects orphan cards, reserved and duplicate ids, size caps and headings" {
+    provide { std.sys.MemFs, SkillStdio } {
+        let r1: str = "/v1"
+        guide_test_root(r1, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nBody.\n")?
+        std.sys.Fs.write("${r1}/docs/guide/extra.md", std.bytes.of_str("# Extra\n"))?
+        assert guide_test_has_error(gen_guide_render(r1), "orphan")
+
+        let r2: str = "/v2"
+        guide_test_root(r2, "std\t4096\tStd\tSummary\n", "", "")?
+        assert guide_test_has_error(gen_guide_render(r2), "reserved")
+
+        let r3: str = "/v3"
+        guide_test_root(r3, "demo\t4096\tDemo\tSummary\ndemo\t4096\tDemo2\tSummary2\n", "demo", "# Demo\n\nBody.\n")?
+        assert guide_test_has_error(gen_guide_render(r3), "duplicate")
+
+        let r4: str = "/v4"
+        guide_test_root(r4, "demo\t5\tDemo\tSummary\n", "demo", "# Demo\n\nLonger than five bytes.\n")?
+        assert guide_test_has_error(gen_guide_render(r4), "max_bytes")
+
+        let r5: str = "/v5"
+        guide_test_root(r5, "demo\t4096\tDemo\tSummary\n", "demo", "No heading here\n")?
+        assert guide_test_has_error(gen_guide_render(r5), "heading")
+    }
+}
+
+test "gen-guide rejects leaks, broken includes, traversal and bad links" {
+    provide { std.sys.MemFs, SkillStdio } {
+        let r6: str = "/v6"
+        guide_test_root(r6, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee docs/grades/ for scores.\n")?
+        assert guide_test_has_error(gen_guide_render(r6), "docs/grades")
+
+        let r7: str = "/v7"
+        guide_test_root(r7, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee Docs/Grades/ for scores.\n")?
+        assert guide_test_has_error(gen_guide_render(r7), "docs/grades")
+
+        let r7b: str = "/v7b"
+        guide_test_root(r7b, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee docs/grades for scores.\n")?
+        assert guide_test_has_error(gen_guide_render(r7b), "docs/grades")
+
+        let r8: str = "/v8"
+        guide_test_root(r8, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n<!-- include: ex.blood#nope -->\n")?
+        std.sys.Fs.write("${r8}/ex.blood", std.bytes.of_str("namespace ex;\n// @guide:begin demo\nfn demo() -> u64 { 1 }\n// @guide:end demo\n"))?
+        assert guide_test_has_error(gen_guide_render(r8), "anchor")
+
+        let r9: str = "/v9"
+        guide_test_root(r9, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n<!-- include: ex.blood#open -->\n")?
+        std.sys.Fs.write("${r9}/ex.blood", std.bytes.of_str("namespace ex;\n// @guide:begin open\nfn open() {}\n"))?
+        assert guide_test_has_error(gen_guide_render(r9), "anchor")
+
+        let r10: str = "/v10"
+        guide_test_root(r10, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n<!-- include: ../secret.txt -->\n")?
+        assert guide_test_has_error(gen_guide_render(r10), "invalid include")
+
+        let r11: str = "/v11"
+        guide_test_root(r11, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [missing](nope.md).\n")?
+        assert guide_test_has_error(gen_guide_render(r11), "broken relative link")
+
+        let r12: str = "/v12"
+        guide_test_root(r12, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [etc](../../../etc/passwd).\n")?
+        assert guide_test_has_error(gen_guide_render(r12), "escapes")
+
+        let r13: str = "/v13"
+        guide_test_root(r13, "demo\t4096\tDemo leaks apps/grpc-bench\tSummary\n", "demo", "# Demo\n\nBody.\n")?
+        std.sys.Fs.write("${r13}/.oss-export-exclude", std.bytes.of_str("/apps/grpc-bench/\n"))?
+        assert guide_test_has_error(gen_guide_render(r13), "banned internal reference")
+
+        let r14: str = "/v14"
+        guide_test_root(r14, "demo\t4096\tDemo\tSee apps/blood-token\n", "demo", "# Demo\n\nBody.\n")?
+        std.sys.Fs.write("${r14}/.oss-export-exclude", std.bytes.of_str("/apps/blood-token/\n"))?
+        assert guide_test_has_error(gen_guide_render(r14), "banned internal reference")
+
+        let r15: str = "/v15"
+        guide_test_root(r15, "readme\t4096\tReadme\tSummary\n", "", "")?
+        assert guide_test_has_error(gen_guide_render(r15), "reserved")
+
+        let r16: str = "/v16"
+        guide_test_root(r16, "demo\t4096\tDemo\tSummary\r\n", "demo", "# Demo\n\nBody.\n")?
+        assert guide_test_has_error(gen_guide_render(r16), "carriage return")
+    }
+}
+
+test "gen-guide rejects empty root, drive prefixes, empty anchors and dead inline topic refs" {
+    provide { std.sys.MemFs, SkillStdio } {
+        assert guide_test_has_error(gen_guide_render(""), "root")
+        assert run_gen_guide(.Some(""), false, .None) == 1u8
+        assert gen_guide_check("", "/never") == 1u8
+
+        let r1: str = "/d1"
+        guide_test_root(r1, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n<!-- include: C:foo -->\n")?
+        assert guide_test_has_error(gen_guide_render(r1), "invalid include")
+
+        let r2: str = "/d2"
+        guide_test_root(r2, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [w](C:foo).\n")?
+        assert guide_test_has_error(gen_guide_render(r2), "invalid relative link")
+
+        let r3: str = "/d3"
+        guide_test_root(r3, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n<!-- include: ex.blood# -->\n")?
+        std.sys.Fs.write("${r3}/ex.blood", std.bytes.of_str("namespace ex;\n"))?
+        assert guide_test_has_error(gen_guide_render(r3), "empty anchor")
+
+        let r4: str = "/d4"
+        guide_test_root(r4, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee `blood guide bogus`.\n")?
+        assert guide_test_has_error(gen_guide_render(r4), "unknown inline guide topic")
+
+        let r5: str = "/d5"
+        guide_test_root(r5, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee `blood guide <topic>` and `blood guide std`.\n")?
+        let ok5: str = guide_test_render_ok(gen_guide_render(r5))
+        assert ok5.contains("blood guide std")
+
+        let r6: str = "/d6"
+        guide_test_root(r6, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n``[skip](gone.md) `blood guide bogus` ``\n")?
+        let ok6: str = guide_test_render_ok(gen_guide_render(r6))
+        assert ok6.contains("skip")
+
+        let r7: str = "/d7"
+        guide_test_root(r7, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n````\n[not](gone.md)\n```\n`blood guide bogus`\n````\n")?
+        let ok7: str = guide_test_render_ok(gen_guide_render(r7))
+        assert ok7.contains("blood guide bogus")
+
+        let r8: str = "/d8"
+        guide_test_root(r8, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nUnmatched ` then [broken](gone.md).\n")?
+        assert guide_test_has_error(gen_guide_render(r8), "broken relative link")
+
+        let r9: str = "/d9"
+        guide_test_root(r9, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nUnmatched `` then `blood guide bogus`.\n")?
+        assert guide_test_has_error(gen_guide_render(r9), "unknown inline guide topic")
+    }
+}
+
+test "gen-guide rejects symlinks at final and intermediate path components" {
+    provide { std.sys.MemFs, SkillStdio } {
+        let r1: str = "/s1"
+        guide_test_root(r1, "demo\t4096\tDemo\tSummary\n", "", "")?
+        std.sys.Fs.write("${r1}/real.md", std.bytes.of_str("# Real\n\nBody.\n"))?
+        std.sys.Fs.symlink("${r1}/real.md", "${r1}/docs/guide/demo.md")?
+        assert guide_test_has_error(gen_guide_render(r1), "symlink")
+
+        let r2: str = "/s2"
+        guide_test_root(r2, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n<!-- include: link.blood -->\n")?
+        std.sys.Fs.write("${r2}/real.blood", std.bytes.of_str("namespace ex;\n"))?
+        std.sys.Fs.symlink("${r2}/real.blood", "${r2}/link.blood")?
+        assert guide_test_has_error(gen_guide_render(r2), "symlink")
+
+        let r3: str = "/s3"
+        guide_test_root(r3, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [secret](sub/secret.md).\n")?
+        std.sys.Fs.make_dir_all("${r3}/outside")?
+        std.sys.Fs.write("${r3}/outside/secret.md", std.bytes.of_str("# Secret\n"))?
+        std.sys.Fs.symlink("${r3}/outside", "${r3}/docs/guide/sub")?
+        assert guide_test_has_error(gen_guide_render(r3), "symlink")
+
+        let r4: str = "/s4"
+        guide_test_root(r4, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [secret](sub/../secret.md).\n")?
+        std.sys.Fs.write("${r4}/docs/guide/secret.md", std.bytes.of_str("# Secret\n"))?
+        std.sys.Fs.make_dir_all("${r4}/outside")?
+        std.sys.Fs.symlink("${r4}/outside", "${r4}/docs/guide/sub")?
+        assert guide_test_has_error(gen_guide_render(r4), "symlink")
+
+        let r5: str = "/s5"
+        let out5: str = "/s5-outside"
+        std.sys.Fs.make_dir_all("${r5}/docs/guide")?
+        std.sys.Fs.make_dir_all(out5)?
+        std.sys.Fs.write("${r5}/docs/guide/demo.md", std.bytes.of_str("# Demo\n\nBody.\n"))?
+        std.sys.Fs.write("${out5}/topics.tsv", std.bytes.of_str("demo\t4096\tDemo\tSummary\n"))?
+        std.sys.Fs.symlink("${out5}/topics.tsv", "${r5}/docs/guide/topics.tsv")?
+        assert guide_test_has_error(gen_guide_render(r5), "symlink")
+
+        let r6: str = "/s6"
+        let out6: str = "/s6-outside"
+        std.sys.Fs.make_dir_all("${r6}/docs")?
+        std.sys.Fs.make_dir_all(out6)?
+        std.sys.Fs.write("${out6}/topics.tsv", std.bytes.of_str("# no topics\n"))?
+        std.sys.Fs.symlink(out6, "${r6}/docs/guide")?
+        assert guide_test_has_error(gen_guide_render(r6), "symlink")
+    }
+}
+
+test "gen-guide validates the checked-in docs/guide/ cards" {
+    provide { std.sys.SystemFs, std.sys.SystemStdio } {
+        let root: str = match guide_tests_repo_root() {
+            .Ok(r) => r,
+            .Err(_) => "",
+        }
+        assert root != ""
+        assert run_gen_guide(.Some(root.clone()), true, .None) == 0u8
+        let cli_src: str = std.sys.Fs.read_text("${root}/compiler/drive/cli_guide.blood")?
+        assert cli_src.contains("GUIDE_TOPICS_MAX_BYTES: u64 = 65_536u64")
+        assert cli_src.contains("GUIDE_CARD_MAX_BYTES: u64 = 131_072u64")
+        assert GUIDE_TOPICS_MAX_BYTES == 65_536u64
+        assert GUIDE_TOTAL_CAP <= 131_072u64
+    }
+}
+
+test "bdev CLI parses gen-guide flags and exec_words runs --check" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.SystemStdio, std.sys.Clock.Live } {
+        match parse_bdev_args(["gen-guide", "--root", "repo", "--check", "--out", "out.blood"])? {
+            Cmd.GenGuide { root, check, out } => {
+                assert root is .Some { value } && value == "repo"
+                assert check
+                assert out is .Some { value } && value == "out.blood"
+            },
+            _ => assert false,
+        }
+        match parse_bdev_args(["gen-guide"])? {
+            Cmd.GenGuide { root, check, out } => {
+                assert root is .None
+                assert !check
+                assert out is .None
+            },
+            _ => assert false,
+        }
+        let repo_root: str = match guide_tests_repo_root() {
+            .Ok(r) => r,
+            .Err(_) => "",
+        }
+        assert repo_root != ""
+        assert exec_words(["gen-guide", "--root", repo_root, "--check"]) == 0u8
+    }
+}
+
+test "gen-guide derives excluded paths from .oss-export-exclude and delegates private hits" {
+    provide { std.sys.MemFs, SkillStdio } {
+        let excl: str = "# comment\n/.oss-export-exclude\n.git/\n.blood/\ntarget/\n/apps/blood-image/\n/apps/kv/\n/site/\n/docs/grades/\n/releases/pending/v0.0.*.md\n"
+        let no_terms: Vec<GuideExclude> = []
+
+        let excl_cases: [(str, str, str); 4] = [
+            ("/e1", "# Demo\n\nUses apps/blood-image here.\n", "apps/blood-image"),
+            ("/e2", "# Demo\n\nUses apps/kv here.\n", "apps/kv"),
+            ("/e3", "# Demo\n\nSee site/content/x.md.\n", "site/"),
+            ("/e4", "# Demo\n\nSee releases/pending/v0.0.19.md.\n", "releases/pending/v0.0.*.md"),
+        ]
+        for (root, card, needle) in excl_cases {
+            guide_test_assert_exclude_error(root, excl, card, needle)?
+        }
+
+        guide_test_assert_exclude_ok("/e5", excl,
+            "# Demo\n\nCall site, website/x.md, apps/kvm, .blood/, and .git/index.\n", "Call site")?
+
+        let user_home: str = std.text.concat(std.text.concat("/Us", "ers/"), "alice/work")
+        assert guide_banned_term(user_home, no_terms.view_of()) is .Some(_)
+        let linux_home: str = std.text.concat(std.text.concat("/ho", "me/"), "bob/work")
+        assert guide_banned_term(linux_home, no_terms.view_of()) is .Some(_)
+        let tailnet: str = std.text.concat("box.example.ts.", "net")
+        assert guide_banned_term(tailnet, no_terms.view_of()) is .Some(_)
+        let org_internal: str = std.text.concat("anoma", "lyco/internal")
+        assert guide_banned_term(org_internal, no_terms.view_of()) is .Some(_)
+        let repo_term: str = std.text.concat("blood", "-private")
+        assert guide_banned_term(repo_term, no_terms.view_of()) is .Some(_)
+        assert guide_banned_term("/home/linuxbrew/.linuxbrew/bin/blood", no_terms.view_of()) is .None
+
+        let e6: str = "/e6"
+        guide_test_root(e6, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nBody.\n")?
+        std.sys.Fs.write("${e6}/real-exclude", std.bytes.of_str("/apps/kv/\n"))?
+        std.sys.Fs.symlink("${e6}/real-exclude", "${e6}/.oss-export-exclude")?
+        assert guide_test_has_error(gen_guide_render(e6), "symlink")
+
+        let excl_glob: str = "${excl}/tools/blood-*.sh\n/apps/foo*bar/\n"
+        let glob_err_cases: [(str, str, str, str); 5] = [
+            ("/e7", excl_glob.clone(), "# Demo\n\nRun tools/blood-secret.sh here.\n",
+                "tools/blood-*.sh"),
+            ("/e9", excl_glob.clone(), "# Demo\n\nSee apps/fooxbar/a.blood.\n", "apps/foo*bar/"),
+            ("/e10", excl_glob.clone(), "# Demo\n\nSee apps/fooxbar.\n", "apps/foo*bar/"),
+            ("/e14", "+ /apps/keep/\n", "# Demo\n\nBody.\n", "unsupported exclude rule"),
+            ("/e15", "- /apps/explicit/\n", "# Demo\n\nUses apps/explicit/x here.\n",
+                "apps/explicit"),
+        ]
+        for (root, rules, card, needle) in glob_err_cases {
+            guide_test_assert_exclude_error(root, rules, card, needle)?
+        }
+
+        let glob_ok_cases: [(str, str, str, str); 3] = [
+            ("/e8", excl_glob.clone(),
+                "# Demo\n\nRun tools/blood-secret.md and mytools/blood-secret.sh here.\n",
+                "blood-secret.md"),
+            ("/e11", excl_glob.clone(), "# Demo\n\nSee apps/fooxbarbaz.\n", "apps/fooxbarbaz"),
+            ("/e12", excl.clone(), "# Demo\n\nSee releases/pending/v0.0.19.txt.\n", "v0.0.19.txt"),
+        ]
+        for (root, rules, card, needle) in glob_ok_cases {
+            guide_test_assert_exclude_ok(root, rules, card, needle)?
+        }
+    }
+}
+
+test "gen-guide matches non-slash globs, ? globs, anchored wildcards and rejects ! rules" {
+    provide { std.sys.MemFs, SkillStdio } {
+        assert guide_has_path_term("apps/fooxbar", "apps/foo*bar")
+        assert guide_has_path_term("apps/fooxbar/", "apps/foo*bar")
+        assert guide_has_path_term("apps/fooxbar/a.blood", "apps/foo*bar")
+        assert !guide_has_path_term("apps/fooxbar.md", "apps/foo*bar")
+
+        assert guide_has_path_term("releases/pending/v0.0.19+build.md", "releases/pending/v0.0.*.md")
+        assert guide_has_path_term("releases/pending/v0.0.é.md", "releases/pending/v0.0.*.md")
+        assert guide_has_path_term("releases/pending/v0.0.1.md—note", "releases/pending/v0.0.*.md")
+        assert guide_has_path_term("**releases/pending/v0.0.1.md**", "releases/pending/v0.0.*.md")
+
+        assert guide_has_path_term("tools/blood-a.sh", "tools/blood-?.sh")
+        assert !guide_has_path_term("tools/blood-ab.sh", "tools/blood-?.sh")
+
+        assert guide_has_path_term("releases/pending/v0.0.19.md#breaking", "releases/pending/v0.0.*.md")
+        assert guide_has_path_term("releases/pending/v0.0.19.md&&true", "releases/pending/v0.0.*.md")
+        assert guide_has_path_term("releases/pending/v0.0.19.md...", "releases/pending/v0.0.*.md")
+        assert guide_has_path_term("tools/blood-secret.sh&", "tools/blood-*.sh")
+        assert !guide_has_path_term("étools/blood-secret.sh", "tools/blood-*.sh")
+        assert guide_has_path_term("--out=tools/blood-secret.sh", "tools/blood-*.sh")
+        assert guide_has_path_term("other/apps/fooxbar", "apps/foo*bar")
+        assert !guide_has_path_term("myapps/fooxbar", "apps/foo*bar")
+        assert guide_has_path_term("https://github.com/anomalyco/blood/blob/main/releases/pending/v0.0.19.md", "releases/pending/v0.0.*.md")
+        assert guide_has_path_term("file:///repo/releases/pending/v0.0.19.md", "releases/pending/v0.0.*.md")
+        assert guide_has_path_term("~/blood/releases/pending/v0.0.19.md", "releases/pending/v0.0.*.md")
+        assert guide_has_path_term(std.text.concat("$", "root/releases/pending/v0.0.19.md"), "releases/pending/v0.0.*.md")
+        assert guide_has_path_term("../guide/../../releases/pending/v0.0.19.md", "releases/pending/v0.0.*.md")
+        assert guide_has_path_term("a/./app/private/x.blood", "?pp/private/")
+        assert !guide_has_path_term(".././secret", "?*secret")
+        assert guide_has_path_term("./app/private/x.blood", "?pp/private/")
+        assert guide_has_path_term("../../app/private/x.blood", "?pp/private/")
+        assert guide_has_path_term("/app/private/x.blood", "?pp/private/")
+        assert !guide_has_path_term("./secret", "?*secret")
+        assert guide_has_path_term("xsecret", "?*secret")
+        assert !guide_has_path_term("./foo", "*/foo")
+        assert guide_has_path_term("a/foo", "*/foo")
+        assert guide_has_path_term("apps/foox.", "apps/foo*.")
+        assert !guide_has_path_term("apps/foox", "apps/foo*.")
+
+        assert guide_bare_wildcard("*")
+        assert guide_bare_wildcard("/*/")
+        assert guide_bare_wildcard("*?")
+        assert guide_bare_wildcard("?*")
+        assert guide_bare_wildcard("?")
+        assert !guide_bare_wildcard("apps/foo*bar")
+
+        let anchored: str = "/foo*bar/\n/app?/private/\n/*.secret\n"
+        let glob_err_cases: [(str, str, str, str); 6] = [
+            ("/g1", "/apps/foo*bar\n", "# Demo\n\nSee apps/fooxbar/a.blood.\n", "apps/foo*bar"),
+            ("/g3", anchored.clone(), "# Demo\n\nSee fooxbar/a.blood.\n", "foo*bar/"),
+            ("/g5", anchored.clone(), "# Demo\n\nSee apps/private/x.blood.\n", "app?/private/"),
+            ("/g7", anchored.clone(), "# Demo\n\nSee top.secret.\n", "*.secret"),
+            ("/g8", anchored.clone(), "# Demo\n\nSee dir/a.secret.\n", "*.secret"),
+            ("/g10", "!/apps/keep/\n", "# Demo\n\nBody.\n", "unsupported exclude rule"),
+        ]
+        for (root, rules, card, needle) in glob_err_cases {
+            guide_test_assert_exclude_error(root, rules, card, needle)?
+        }
+
+        let glob_ok_cases: [(str, str, str, str); 5] = [
+            ("/w1", "/*\n/*/\n/*?\n/?*\n/?\n",
+                "# Demo\n\nNormal prose with apps/anything here.\n", "Normal prose"),
+            ("/g2", "/apps/foo*bar\n", "# Demo\n\nSee apps/fooxbar.md.\n", "apps/fooxbar.md"),
+            ("/g4", anchored.clone(),
+                "# Demo\n\nSee other.blood and myfooxbar/a.blood.\n", "other.blood"),
+            ("/g6", anchored.clone(),
+                "# Demo\n\nSee app/private/x.blood and appsx/private/x.blood.\n",
+                "appsx/private/x.blood"),
+            ("/g9", anchored.clone(), "# Demo\n\nSee dir/a.txt.\n", "dir/a.txt"),
+        ]
+        for (root, rules, card, needle) in glob_ok_cases {
+            guide_test_assert_exclude_ok(root, rules, card, needle)?
+        }
+    }
+}
+
+test "gen-guide catches excluded fragments and paths with relative prefixes" {
+    provide { std.sys.MemFs, SkillStdio } {
+        let excl: str = "# comment\n/releases/pending/v0.0.*.md\n/?pp/private/\n"
+        let p1: str = "/p1"
+        guide_test_root(p1, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [notes](../../releases/pending/v0.0.19.md#changes).\n")?
+        std.sys.Fs.make_dir_all("${p1}/releases/pending")?
+        std.sys.Fs.write("${p1}/releases/pending/v0.0.19.md", std.bytes.of_str("# Pending\n"))?
+        std.sys.Fs.write("${p1}/.oss-export-exclude", std.bytes.of_str(excl))?
+        let r1: Result<GuideSet, Vec<str>> = gen_guide_render(p1)
+        assert guide_test_err_count(r1) == 1u64
+        assert guide_test_has_error(r1, "releases/pending/v0.0.*.md")
+
+        guide_test_assert_exclude_error("/p2", excl,
+            "# Demo\n\nSee ./app/private/x.blood and ../../app/private/x.blood.\n",
+            "?pp/private/")?
+
+        let p3: str = "/p3"
+        guide_test_root(p3, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [notes](../../releases/pending/v0.0.19(rc).md).\n")?
+        std.sys.Fs.make_dir_all("${p3}/releases/pending")?
+        std.sys.Fs.write("${p3}/releases/pending/v0.0.19(rc).md", std.bytes.of_str("# Pending\n"))?
+        std.sys.Fs.write("${p3}/.oss-export-exclude", std.bytes.of_str(excl))?
+        let r3: Result<GuideSet, Vec<str>> = gen_guide_render(p3)
+        assert guide_test_err_count(r3) == 1u64
+        assert guide_test_has_error(r3, "releases/pending/v0.0.*.md")
+        assert guide_test_has_error(r3, "via link")
+
+        let pending_cases: [(str, str); 16] = [
+            ("/ic1", "# Demo\n\nSee `releases/pending/v0.0.19(rc).md`.\n"),
+            ("/ic2", "# Demo\n\nSee `cat releases/pending/v0.0.19(rc).md#top`.\n"),
+            ("/ic3", "# Demo\n\nSee \"releases/pending/v0.0.19(rc).md\".\n"),
+            ("/ic4", "# Demo\n\nSee 'releases/pending/v0.0.19(rc).md'.\n"),
+            ("/p6", "# Demo\n\nSee https://github.com/anomalyco/blood/blob/main/releases/pending/v0.0.19.md.\n"),
+            ("/bs1", "# Demo\n\n\"unclosed \\\n\"releases/pending/v0.0.19(rc).md\"\n"),
+            ("/pr1", "# Demo\n\nSee r\"releases/pending/v0.0.19(rc).md\".\n"),
+            ("/pr2", "# Demo\n\nSee `foo`'s 'releases/pending/v0.0.19(rc).md'.\n"),
+            ("/pr3", "# Demo\n\nSee café's 'releases/pending/v0.0.19(rc).md'.\n"),
+            ("/ft1", "# Demo\n\n~~~sh\ncat releases/pending/v0.0.19(rc).md\n~~~\n"),
+            ("/ft2", "# Demo\n\n```sh\necho \"```\"\n```\n\n```sh\ncat releases/pending/v0.0.19(rc).md\n```\n"),
+            ("/cs1", "# Demo\n\nSee `[notes](releases/pending/v0.0.19(rc).md)`.\n"),
+            ("/cs2", "# Demo\n\nSee `(releases/pending/v0.0.19(rc).md)`.\n"),
+            ("/cs3", "# Demo\n\nSee `releases/pending/v0.0.19(rc).md:`.\n"),
+            ("/cs4", "# Demo\n\nSee `git show main:releases/pending/v0.0.19(rc).md`.\n"),
+            ("/vg1", "# Demo\n\nSee `cat releases/pending/v0.0.*.md`.\n"),
+        ]
+        for (root, card) in pending_cases {
+            guide_test_assert_exclude_error(root, excl, card, "releases/pending/v0.0.*.md")?
+        }
+
+        let pending_ok_cases: [(str, str, str); 6] = [
+            ("/ia1", "# Demo\n\nSee `cat releases/pending/v0.0.19.txt docs/readme.md`.\n",
+                "docs/readme.md"),
+            ("/ia2", "# Demo\n\nSee `[releases/pending/v0.0.19.txt](docs/a.md)`.\n",
+                "releases/pending/v0.0.19.txt"),
+            ("/ia3", "# Demo\n\nSee `releases/pending/v0.0.19.txt,docs/a.md`.\n", "docs/a.md"),
+            ("/bs2", "# Demo\n\n\"unclosed \\\nreleases/pending/v0.0.19.txt:docs/a.md \"ok\"\n",
+                "ok"),
+            ("/cs5", "# Demo\n\nSee `releases/pending/v0.0.19.txt:docs/a.md`.\n", "docs/a.md"),
+            ("/cs6", "# Demo\n\nSee `releases/pending/v0.0.19.md~`.\n", "v0.0.19.md~"),
+        ]
+        for (root, card, needle) in pending_ok_cases {
+            guide_test_assert_exclude_ok(root, excl, card, needle)?
+        }
+
+        let ia4: str = "/ia4"
+        guide_test_root(ia4, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nDon't read [releases/pending/v0.0.19.txt](demo.md) — it's fine.\n")?
+        std.sys.Fs.write("${ia4}/.oss-export-exclude", std.bytes.of_str(excl))?
+        let okia4: str = guide_test_render_ok(gen_guide_render(ia4))
+        assert okia4.contains("it's fine")
+
+        let p4: str = "/p4"
+        guide_test_root(p4, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [notes](../guide/../../releases/pending/v0.0.19.md).\n")?
+        std.sys.Fs.make_dir_all("${p4}/releases/pending")?
+        std.sys.Fs.write("${p4}/releases/pending/v0.0.19.md", std.bytes.of_str("# Pending\n"))?
+        std.sys.Fs.write("${p4}/.oss-export-exclude", std.bytes.of_str(excl))?
+        let r4: Result<GuideSet, Vec<str>> = gen_guide_render(p4)
+        assert guide_test_err_count(r4) == 1u64
+        assert guide_test_has_error(r4, "releases/pending/v0.0.*.md")
+
+        let p4b: str = "/p4b"
+        guide_test_root(p4b, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [notes](../../releases/pending/../pending/v0.0.19.md).\n")?
+        std.sys.Fs.make_dir_all("${p4b}/releases/pending")?
+        std.sys.Fs.write("${p4b}/releases/pending/v0.0.19.md", std.bytes.of_str("# Pending\n"))?
+        std.sys.Fs.write("${p4b}/.oss-export-exclude", std.bytes.of_str(excl))?
+        let r4b: Result<GuideSet, Vec<str>> = gen_guide_render(p4b)
+        assert guide_test_err_count(r4b) == 1u64
+        assert guide_test_has_error(r4b, "releases/pending/v0.0.*.md")
+        assert guide_test_has_error(r4b, "via link")
+
+        let p5: str = "/p5"
+        guide_test_root(p5, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [g](../grades.json).\n")?
+        std.sys.Fs.write("${p5}/docs/grades.json", std.bytes.of_str("{}\n"))?
+        let r5: Result<GuideSet, Vec<str>> = gen_guide_render(p5)
+        assert guide_test_err_count(r5) == 1u64
+        assert guide_test_has_error(r5, "docs/grades")
+        assert guide_test_has_error(r5, "via link")
+
+        let n1: str = "/n1"
+        guide_test_root(n1, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [cut](../language-cutover.md).\n")?
+        std.sys.Fs.write("${n1}/docs/language-cutover.md", std.bytes.of_str("# Cutover\n"))?
+        std.sys.Fs.write("${n1}/.oss-export-exclude", std.bytes.of_str("/docs/language-cutover.md\n"))?
+        let rn1: Result<GuideSet, Vec<str>> = gen_guide_render(n1)
+        assert guide_test_err_count(rn1) == 1u64
+        assert guide_test_has_error(rn1, "docs/language-cutover.md")
+        assert guide_test_has_error(rn1, "via link")
+
+        let n2: str = "/n2"
+        guide_test_root(n2, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [f](../../apps/forge).\n")?
+        std.sys.Fs.make_dir_all("${n2}/apps/forge")?
+        let rn2: Result<GuideSet, Vec<str>> = gen_guide_render(n2)
+        assert guide_test_err_count(rn2) == 1u64
+        assert guide_test_has_error(rn2, "apps/forge/")
+        assert guide_test_has_error(rn2, "via link")
+
+        let n3: str = "/n3"
+        guide_test_root(n3, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [s](../../site).\n")?
+        std.sys.Fs.write("${n3}/site", std.bytes.of_str("page\n"))?
+        std.sys.Fs.write("${n3}/.oss-export-exclude", std.bytes.of_str("/site/\n"))?
+        let okn3: str = guide_test_render_ok(gen_guide_render(n3))
+        assert okn3.contains("Demo")
+
+        let n4: str = "/n4"
+        guide_test_root(n4, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [s](../../site).\n")?
+        std.sys.Fs.make_dir_all("${n4}/site")?
+        std.sys.Fs.write("${n4}/.oss-export-exclude", std.bytes.of_str("/site/\n"))?
+        let rn4: Result<GuideSet, Vec<str>> = gen_guide_render(n4)
+        assert guide_test_err_count(rn4) == 1u64
+        assert guide_test_has_error(rn4, "site/")
+        assert guide_test_has_error(rn4, "via link")
+
+        let n5: str = "/n5"
+        guide_test_root(n5, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [gg](../grades-guide.md).\n")?
+        std.sys.Fs.write("${n5}/docs/grades-guide.md", std.bytes.of_str("# Grades guide\n"))?
+        let okn5: str = guide_test_render_ok(gen_guide_render(n5))
+        assert okn5.contains("grades-guide.md")
+
+        let dp: str = "/dp"
+        guide_test_root(dp, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [p](../private).\n")?
+        std.sys.Fs.make_dir_all("${dp}/docs")?
+        std.sys.Fs.write("${dp}/docs/private", std.bytes.of_str("x\n"))?
+        std.sys.Fs.write("${dp}/.oss-export-exclude", std.bytes.of_str("/docs/private/\n"))?
+        let okdp: str = guide_test_render_ok(gen_guide_render(dp))
+        assert okdp.contains("See [p](../private).")
+
+        let dpd: str = "/dpd"
+        guide_test_root(dpd, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [p](../private).\n")?
+        std.sys.Fs.make_dir_all("${dpd}/docs/private")?
+        std.sys.Fs.write("${dpd}/.oss-export-exclude", std.bytes.of_str("/docs/private/\n"))?
+        let rdpd: Result<GuideSet, Vec<str>> = gen_guide_render(dpd)
+        assert guide_test_err_count(rdpd) == 1u64
+        assert guide_test_has_error(rdpd, "docs/private")
+        assert guide_test_has_error(rdpd, "via link")
+
+        let db: str = "/db"
+        guide_test_root(db, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [b](../both).\n")?
+        std.sys.Fs.make_dir_all("${db}/docs")?
+        std.sys.Fs.write("${db}/docs/both", std.bytes.of_str("x\n"))?
+        std.sys.Fs.write("${db}/.oss-export-exclude", std.bytes.of_str("/docs/both/\n/docs/both\n"))?
+        let rdb: Result<GuideSet, Vec<str>> = gen_guide_render(db)
+        assert guide_test_err_count(rdb) == 1u64
+        assert guide_test_has_error(rdb, "docs/both")
+        assert guide_test_has_error(rdb, "via link")
+
+        let pr4: str = "/pr4"
+        guide_test_root(pr4, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee —'releases/pending/v0.0.19(rc).md'.\n")?
+        std.sys.Fs.write("${pr4}/.oss-export-exclude", std.bytes.of_str(excl))?
+        assert guide_test_has_error(gen_guide_render(pr4), "releases/pending/v0.0.*.md")
+
+        let u1: str = "/u1"
+        guide_test_root(u1, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [notes](https://example.org/releases/pending/v0.0.19(rc).md).\n")?
+        std.sys.Fs.write("${u1}/.oss-export-exclude", std.bytes.of_str(excl))?
+        let ru1: Result<GuideSet, Vec<str>> = gen_guide_render(u1)
+        assert guide_test_err_count(ru1) == 1u64
+        assert guide_test_has_error(ru1, "releases/pending/v0.0.*.md")
+        assert guide_test_has_error(ru1, "via link")
+
+        let u2: str = "/u2"
+        guide_test_root(u2, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [notes](https://example.org/releases/pending/v0.0.19.md).\n")?
+        std.sys.Fs.write("${u2}/.oss-export-exclude", std.bytes.of_str(excl))?
+        let ru2: Result<GuideSet, Vec<str>> = gen_guide_render(u2)
+        assert guide_test_err_count(ru2) == 1u64
+        assert guide_test_has_error(ru2, "releases/pending/v0.0.*.md")
+    }
+}
+
+test "gen-guide catches glob edge cases across fences, quotes, and brackets" {
+    provide { std.sys.MemFs, SkillStdio } {
+        let excl: str = "# comment\n/releases/pending/v0.0.*.md\n/?pp/private/\n"
+        let excl_r7: str = "# comment\n/releases/pending/v0.0.*.md\n/?pp/private/\n/tools/blood-*.sh\n"
+
+        let pending_cases: [(str, str); 22] = [
+            ("/of1", "# Demo\n\n```sh title=\"releases/pending/v0.0.19.md\"\necho hi\n```\n"),
+            ("/of2", "# Demo\n\n```releases/pending/v0.0.19.md\necho hi\n```\n"),
+            ("/of3", "# Demo\n\n~~~sh title=\"releases/pending/v0.0.19(rc).md\"\necho hi\n~~~\n"),
+            ("/td1", "# Demo\n\nSee \"(releases/pending/v0.0.19.md).\".\n"),
+            ("/td2", "# Demo\n\n\"see [releases/pending/v0.0.19.md].\"\n"),
+            ("/pp1", "# Demo\n\nSee `url(releases/pending/v0.0.19.md)`.\n"),
+            ("/pp2", "# Demo\n\nSee `url(releases/pending/v0.0.19(rc).md)`.\n"),
+            ("/ap1", "# Demo\n\n[foo](demo.md)'s 'releases/pending/v0.0.19(rc).md'.\n"),
+            ("/ap2", "# Demo\n\n\"foo\"'s 'releases/pending/v0.0.19(rc).md'.\n"),
+            ("/vg4", "# Demo\n\nSee releases/pending/v0.0.*.md.\n"),
+            ("/mm1", "# Demo\n\nSee *releases/pending/v0.0.19.md*.\n"),
+            ("/mm2", "# Demo\n\nSee *releases/pending/v0.0.*.md*.\n"),
+            ("/mm4", "# Demo\n\nSee ~~releases/pending/v0.0.19.md~~.\n"),
+            ("/mm5", "# Demo\n\nSee ~~releases/pending/v0.0.*.md~~.\n"),
+            ("/qm1", "# Demo\n\nSee \"**releases/pending/v0.0.19.md**\".\n"),
+            ("/qm2", "# Demo\n\nSee \"**releases/pending/v0.0.*.md**\".\n"),
+            ("/fm1", "# Demo\n\n```c\n/*releases/pending/v0.0.19.md*/\n```\n"),
+            ("/fm2", "# Demo\n\n   ```sh title=\"releases/pending/v0.0.19.md\"\necho hi\n   ```\n"),
+            ("/fm3", "# Demo\n\n```sh *releases/pending/v0.0.19.md*\necho hi\n```\n"),
+            ("/bi2", "# Demo\n\nSee `open(releases/pending/v0.0.19.md).read()`.\n"),
+            ("/bi3", "# Demo\n\nSee `[releases/pending/v0.0.19.md][ref]`.\n"),
+            ("/ap3", "# Demo\n\n[items]'s 'releases/pending/v0.0.19(rc).md'.\n"),
+        ]
+        for (root, card) in pending_cases {
+            guide_test_assert_exclude_error(root, excl, card, "releases/pending/v0.0.*.md")?
+        }
+
+        let tool_cases: [(str, str); 9] = [
+            ("/ct1", "# Demo\n\nSee `$(tools/blood-secret.sh --check)`.\n"),
+            ("/ct2", "# Demo\n\nSee `OUT=$(tools/blood-secret.sh --check)`.\n"),
+            ("/ct3", "# Demo\n\nSee `$(tools/blood-secret.sh|cat)`.\n"),
+            ("/pp3", "# Demo\n\nSee `!(tools/blood-secret.sh)`.\n"),
+            ("/pp4", "# Demo\n\nSee `arr[tools/blood-secret.sh]`.\n"),
+            ("/mm3", "# Demo\n\nSee ...*tools/blood-secret.sh*\n"),
+            ("/bm1", "# Demo\n\nSee `*tools/blood-secret.sh*`.\n"),
+            ("/bi1", "# Demo\n\nSee `$(tools/blood-secret.sh)/output`.\n"),
+            ("/bi4", "# Demo\n\nSee `arr[tools/blood-secret.sh][0]`.\n"),
+        ]
+        for (root, card) in tool_cases {
+            guide_test_assert_exclude_error(root, excl_r7, card, "tools/blood-*.sh")?
+        }
+
+        let ok_cases: [(str, str, str); 7] = [
+            ("/td3", "# Demo\n\nSee `releases/pending/v0.0.19.md~.`.\n", "v0.0.19.md~."),
+            ("/vg2", "# Demo\n\nSee `releases/pending/v0.0.*.md~`.\n", "v0.0.*.md~"),
+            ("/vg3", "# Demo\n\nSee `releases/pending/v0.0.*.md.bak`.\n", "v0.0.*.md.bak"),
+            ("/u3", "# Demo\n\n[notes](https://example.org/releases/pending/v0.0.*.md.bak)\n",
+                "notes"),
+            ("/bg1", "# Demo\n\nSee releases/pending/v0.0.*.md~.\n", "v0.0.*.md~."),
+            ("/ub1", "# Demo\n\n[notes](https://example.org/releases/pending/v0.0.*.md~)\n",
+                "notes"),
+            ("/ub2", "# Demo\n\n[notes](https://example.org/releases/pending/v0.0.19.md~)\n",
+                "notes"),
+        ]
+        for (root, card, needle) in ok_cases {
+            guide_test_assert_exclude_ok(root, excl, card, needle)?
+        }
+
+        let qd: str = "/qd"
+        guide_test_root(qd, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee \"[notes](https://example.org/releases/pending/v0.0.19(rc).md)\".\n")?
+        std.sys.Fs.write("${qd}/.oss-export-exclude", std.bytes.of_str(excl))?
+        let rqd: Result<GuideSet, Vec<str>> = gen_guide_render(qd)
+        assert guide_test_err_count(rqd) == 1u64
+        assert guide_test_has_error(rqd, "releases/pending/v0.0.*.md")
+
+        let db2: str = "/db2"
+        guide_test_root(db2, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [b](../both).\n")?
+        std.sys.Fs.make_dir_all("${db2}/docs")?
+        std.sys.Fs.write("${db2}/docs/both", std.bytes.of_str("x\n"))?
+        std.sys.Fs.write("${db2}/.oss-export-exclude", std.bytes.of_str("/docs/both\n/docs/both/\n"))?
+        let rdb2: Result<GuideSet, Vec<str>> = gen_guide_render(db2)
+        assert guide_test_err_count(rdb2) == 1u64
+        assert guide_test_has_error(rdb2, "docs/both")
+        assert guide_test_has_error(rdb2, "via link")
+
+        let rule_cases: [(str, str, str); 5] = [
+            ("/vq1", "# Demo\n\nSee `tools/blood-?.sh`.\n", "tools/blood-?.sh"),
+            ("/vq2", "# Demo\n\nSee `apps/foo?`.\n", "apps/foo?"),
+            ("/gs1", "# Demo\n\nSee docs/**/secret.md.\n", "docs/**/secret.md"),
+            ("/gs2", "# Demo\n\nSee tools/blood-a+*.sh.\n", "tools/blood-a+*.sh"),
+            ("/bi7", "# Demo\n\nSee `(apps/foox.).`.\n", "apps/foo?."),
+        ]
+        for (root, card, needle) in rule_cases {
+            guide_test_assert_exclude_error(root, "/${needle}\n", card, needle)?
+        }
+
+        let rule_ok_cases: [(str, str, str, str); 4] = [
+            ("/pq", "/apps/foo?\n", "# Demo\n\nWhat about apps/foo?\n", "apps/foo?"),
+            ("/vq3", "/?foo\n", "# Demo\n\nSee https://example.org/?foo=1.\n", "?foo=1"),
+            ("/bi5", "/v0.0.*.md\n", "# Demo\n\nSee `backup(v0.0.19).md`.\n", "backup(v0.0.19).md"),
+            ("/bi6", "/apps/foo*.\n", "# Demo\n\nSee `(apps/foox).`.\n", "(apps/foox)."),
+        ]
+        for (root, rules, card, needle) in rule_ok_cases {
+            guide_test_assert_exclude_ok(root, rules, card, needle)?
+        }
+
+        let many_open: str = "`"
+        let many_open_k: u64 = 0u64
+        while many_open_k < 4000u64 {
+            many_open = std.text.concat(many_open, "(")
+            many_open_k += 1u64
+        }
+        many_open = std.text.concat(many_open, "releases/pending/v0.0.1.txt`")
+        assert !guide_has_path_term(many_open, "releases/pending/v0.0.*.md")
+
+        let ts1: str = "/ts1"
+        guide_test_root(ts1, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [f](../../apps/fooxbar).\n")?
+        std.sys.Fs.make_dir_all("${ts1}/apps")?
+        std.sys.Fs.write("${ts1}/apps/fooxbar", std.bytes.of_str("x\n"))?
+        std.sys.Fs.write("${ts1}/.oss-export-exclude", std.bytes.of_str("/apps/foo*bar/\n/apps/foo*bar\n"))?
+        let rts1: Result<GuideSet, Vec<str>> = gen_guide_render(ts1)
+        assert guide_test_err_count(rts1) == 1u64
+        assert guide_test_has_error(rts1, "banned internal reference 'apps/foo*bar'")
+        assert !guide_test_has_error(rts1, "apps/foo*bar/")
+        assert !guide_test_has_error(rts1, "broken relative link")
+    }
+}
+
+test "gen-guide handles dir-only globs, matched nested openers, verbatim boundaries, and link dedup" {
+    provide { std.sys.MemFs, SkillStdio } {
+        // Matched inner opener after unmatched outer opener: open((draft)/secret.md --flag)
+        assert guide_has_path_term("see `open((draft)/secret.md --flag)`.", "(draft)/*.md")
+        // Leading single ~ and ~~~ in code spans and verbatim globs
+        assert guide_has_path_term("see `~releases/pending/v0.0.19.md`.", "releases/pending/v0.0.*.md")
+        assert guide_has_path_term("see `~~~releases/pending/v0.0.19.md~~~`.", "releases/pending/v0.0.*.md")
+        assert guide_has_path_term("see ~releases/pending/v0.0.*.md.", "releases/pending/v0.0.*.md")
+        assert !guide_has_path_term("see foo~releases/pending/v0.0.*.md.", "releases/pending/v0.0.*.md")
+        assert !guide_has_path_term("see releases/pending/v0.0.*.md~.", "releases/pending/v0.0.*.md")
+        // Narrower glob inside code span
+        assert guide_has_path_term("see `releases/pending/v0.0.19*.md`.", "releases/pending/v0.0.*.md")
+        assert !guide_has_path_term("see `releases/pending/v0.0.19*.md~`.", "releases/pending/v0.0.*.md")
+        // Verbatim glob boundary consistency
+        assert !guide_has_path_term("see releases/pending/v0.0.*.md+backup.", "releases/pending/v0.0.*.md")
+        assert !guide_has_path_term("see releases/pending/v0.0.*.md.é.", "releases/pending/v0.0.*.md")
+        assert !guide_has_path_term("see releases/pending/v0.0.*.md..bak.", "releases/pending/v0.0.*.md")
+        assert !guide_has_path_term("see releases/pending/v0.0.*.md.~", "releases/pending/v0.0.*.md")
+        assert !guide_has_path_term("see apps/foo*..", "apps/foo*.")
+        // Trailing-? globs: quiet in prose/tables, caught in quotes, code, and fences
+        assert !guide_has_path_term("| is it apps/foo?|", "apps/foo?")
+        assert guide_has_path_term("see \"apps/foo?\".", "apps/foo?")
+        assert guide_has_path_term("see `rm apps/foo? /tmp`.", "apps/foo?")
+        assert guide_has_path_term("```sh\nrm apps/foo?\n```\n", "apps/foo?")
+        // Leading-? verbatim glob: caught on anchored/relative, quiet on URL query
+        assert guide_has_path_term("see /?pp/private/x.", "?pp/private/")
+        assert guide_has_path_term("see ./?pp/private/x.", "?pp/private/")
+        assert !guide_has_path_term("see https://example.org/?foo=1.", "?foo")
+        // Dir-only glob rule respects regular file vs directory on normalized link
+        let dgf: str = "/dgf"
+        guide_test_root(dgf, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [p](../../docs/private).\n")?
+        std.sys.Fs.make_dir_all("${dgf}/docs")?
+        std.sys.Fs.write("${dgf}/docs/private", std.bytes.of_str("x\n"))?
+        std.sys.Fs.write("${dgf}/.oss-export-exclude", std.bytes.of_str("/docs/priv?te/\n"))?
+        let okdgf: str = guide_test_render_ok(gen_guide_render(dgf))
+        assert okdgf.contains("docs/private")
+        let dgd: str = "/dgd"
+        guide_test_root(dgd, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [p](../../docs/private).\n")?
+        std.sys.Fs.make_dir_all("${dgd}/docs/private")?
+        std.sys.Fs.write("${dgd}/.oss-export-exclude", std.bytes.of_str("/docs/priv?te/\n"))?
+        let rdgd: Result<GuideSet, Vec<str>> = gen_guide_render(dgd)
+        assert guide_test_err_count(rdgd) == 1u64
+        assert guide_test_has_error(rdgd, "docs/priv?te/")
+        assert !guide_has_path_term("see private.", "priv?te/")
+        assert guide_has_path_term("see private/x.", "priv?te/")
+        let dgfl: str = "/dgfl"
+        guide_test_root(dgfl, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [p](../../docs/private).\n")?
+        std.sys.Fs.make_dir_all("${dgfl}/docs")?
+        std.sys.Fs.write("${dgfl}/docs/private", std.bytes.of_str("x\n"))?
+        std.sys.Fs.write("${dgfl}/.oss-export-exclude", std.bytes.of_str("/docs/private/\n"))?
+        let okdgfl: str = guide_test_render_ok(gen_guide_render(dgfl))
+        assert okdgfl.contains("docs/private")
+        // Repeated via-link hits on the same excluded rule stem deduplicate across a card
+        let dup: str = "/duplink"
+        guide_test_root(dup, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [a](../private) and [b](../private).\n")?
+        std.sys.Fs.make_dir_all("${dup}/docs/private")?
+        std.sys.Fs.write("${dup}/.oss-export-exclude", std.bytes.of_str("/docs/private/\n"))?
+        let rdup: Result<GuideSet, Vec<str>> = gen_guide_render(dup)
+        assert guide_test_err_count(rdup) == 1u64
+        assert guide_test_has_error(rdup, "via link")
+        // Nested $(...) and repeated x() tokens finish quickly without matching
+        let nest: str = "`"
+        let nk: u64 = 0u64
+        while nk < 400u64 {
+            nest = std.text.concat(nest, "$(")
+            nk += 1u64
+        }
+        nest = std.text.concat(nest, "releases/pending/v0.0.1.txt")
+        nk = 0u64
+        while nk < 400u64 {
+            nest = std.text.concat(nest, ")")
+            nk += 1u64
+        }
+        nest = std.text.concat(nest, "`")
+        assert !guide_has_path_term(nest, "releases/pending/v0.0.*.md")
+        let reps: str = "`"
+        nk = 0u64
+        while nk < 400u64 {
+            reps = std.text.concat(reps, "x() ")
+            nk += 1u64
+        }
+        reps = std.text.concat(reps, "releases/pending/v0.0.1.txt`")
+        assert !guide_has_path_term(reps, "releases/pending/v0.0.*.md")
+        // Relative-link masking edge cases stay banned
+        let ff: str = std.text.from_scalar(12u32)
+        let rl1: str = "/rl1"
+        guide_test_root(rl1, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [p](?apps/forge/secret).\n")?
+        assert guide_test_has_error(gen_guide_render(rl1), "apps/forge/")
+        let rl2: str = "/rl2"
+        guide_test_root(rl2, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [p](demo.md#apps/forge/secret).\n")?
+        assert guide_test_has_error(gen_guide_render(rl2), "apps/forge/")
+        guide_test_assert_exclude_error("/rl3", "/docs/design/\n",
+            "# Demo\n\nSee [p](demo.md?x=docs/design/foo.md).\n", "docs/design")?
+        let rl4: str = "/rl4"
+        guide_test_root(rl4, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee [p](${ff}#apps/forge/secret).\n")?
+        assert guide_test_has_error(gen_guide_render(rl4), "apps/forge/")
+        // topics.tsv title and summary stay unmasked
+        let tp1: str = "/tp1"
+        guide_test_root(tp1, "demo\t4096\tSee [p](apps/forge/secret)\tSummary\n", "demo", "# Demo\n\nBody.\n")?
+        assert guide_test_has_error(gen_guide_render(tp1), "apps/forge/")
+        let tp2: str = "/tp2"
+        guide_test_root(tp2, "demo\t4096\tDemo\tSee [p](docs/design/foo.md)\n", "demo", "# Demo\n\nBody.\n")?
+        std.sys.Fs.write("${tp2}/.oss-export-exclude", std.bytes.of_str("/docs/design/\n"))?
+        assert guide_test_has_error(gen_guide_render(tp2), "docs/design")
+        // Multi-segment dir-only glob ending in .
+        assert guide_has_path_term("see apps/foo1.", "apps/foo*./")
+        assert guide_has_path_term("see `apps/foo1.`.", "apps/foo*./")
+        // Starless exact pruning with interior ./, ../, //
+        assert !guide_has_path_term("see `x(a/./secret)`.", "?/secret")
+        assert !guide_has_path_term("see `x(a/../secret)`.", "??/secret")
+        assert !guide_has_path_term("see `x(a//pp/private)`.", "?pp/private/")
+        // Single ~ after . and filename bytes in code, fences, and prose
+        assert !guide_has_path_term("see `releases/pending/v0.0.19.md.~`.", "releases/pending/v0.0.*.md")
+        assert !guide_has_path_term("see `releases/pending/v0.0.*.md.~`.", "releases/pending/v0.0.*.md")
+        assert !guide_has_path_term("```sh\nreleases/pending/v0.0.*.md.~\n```\n", "releases/pending/v0.0.*.md")
+        assert !guide_has_path_term("see releases/pending/v0.0.19.md.~1~", "releases/pending/v0.0.*.md")
+        assert !guide_has_path_term("see apps/foo*.~", "apps/foo*.")
+        // Aligned-* narrower glob inside a code span
+        assert guide_has_path_term("see `releases/pending/v0.0.*-rc.md`.", "releases/pending/v0.0.*.md")
+        // Single-segment dir-only glob on external URL
+        guide_test_assert_exclude_ok("/url1", "/priv?te/\n",
+            "# Demo\n\nSee [p](https://example.org/private).\n", "private")?
+        guide_test_assert_exclude_error("/url2", "/priv?te/\n",
+            "# Demo\n\nSee [p](https://example.org/private/x).\n", "priv?te/")?
+    }
+}
+
+test "gen-guide rejects unclosed fences and backtick info strings do not open fences" {
+    provide { std.sys.MemFs, SkillStdio } {
+        let f1: str = "/f1"
+        guide_test_root(f1, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n```a`b```\n[broken](missing.md)\n`blood guide bogus`\n")?
+        assert guide_test_has_error(gen_guide_render(f1), "broken relative link")
+        assert guide_test_has_error(gen_guide_render(f1), "unknown inline guide topic")
+
+        let f2: str = "/f2"
+        guide_test_root(f2, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n```blood\nlet x = 1\n")?
+        assert guide_test_has_error(gen_guide_render(f2), "unclosed code fence")
+
+        let f3: str = "/f3"
+        guide_test_root(f3, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n~~~\nlet x = 1\n")?
+        assert guide_test_has_error(gen_guide_render(f3), "unclosed code fence")
+    }
+}
+
+test "gen-guide validates links with titles, angle dests, parens and escaped backticks" {
+    provide { std.sys.MemFs, SkillStdio } {
+        let l1: str = "/k1"
+        guide_test_root(l1, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n[d](demo.md \"Title\") [d](<demo.md>) [fn](../a(b).md) [x](HTTPS://example.com)\n")?
+        std.sys.Fs.make_dir_all("${l1}/docs")?
+        std.sys.Fs.write("${l1}/docs/a(b).md", std.bytes.of_str("# A\n"))?
+        let ok1: str = guide_test_render_ok(gen_guide_render(l1))
+        assert ok1.contains("HTTPS://example.com")
+
+        let l2: str = "/k2"
+        guide_test_root(l2, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nfoo](missing.md) and x\\](missing.md) stay quiet.\n")?
+        let ok2: str = guide_test_render_ok(gen_guide_render(l2))
+        assert ok2.contains("foo](missing.md)")
+
+        let l3: str = "/k3"
+        guide_test_root(l3, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee \\`[bad](missing.md)\\`.\n")?
+        assert guide_test_has_error(gen_guide_render(l3), "broken relative link")
+
+        let l4: str = "/k4"
+        guide_test_root(l4, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee \\`blood guide bogus\\`.\n")?
+        let ok4: str = guide_test_render_ok(gen_guide_render(l4))
+        assert ok4.contains("blood guide bogus")
+    }
+}
+
+test "gen-guide parses inline blood guide flags, placeholders and escapes" {
+    provide { std.sys.MemFs, SkillStdio } {
+        let rejected: Vec<str> = [
+            "blood guide bogus --json",
+            "blood guide bogus --format json",
+            "blood guide bogus | head",
+            "blood guide bogus|head",
+            "blood guide  bogus",
+            "blood guide --json bogus",
+            "blood guide --format json bogus",
+            "blood guide old_topic",
+            "blood guide Std",
+            "blood guide -- --bogus",
+            "blood guide -- bogus",
+            "blood guide --format [json|text] bogus",
+            "blood guide --format <fmt|json> bogus",
+            "blood guide --format=<fmt> bogus",
+            "blood guide --format=<fmt|json> bogus",
+            "blood guide --format=[fmt|json] bogus",
+            "blood guide bogus>out",
+            "blood guide std#x",
+            "blood guide [unclosed",
+            "blood guide -- --foo=<in",
+            "blood guide --format= bogus",
+            "blood guide --db <root>/.blood bogus",
+            "blood guide --slot <name> bogus",
+            "blood guide --slot std bogus",
+            "blood guide --db <root>/<sub.blood> bogus",
+            "blood guide --db foo/<bar> bogus",
+            "blood guide <root>/.blood",
+            "blood guide --db=foo/<bar> bogus",
+            "blood guide --db=<root>/<sub.blood> bogus",
+            "blood guide --branch=feat/<name> bogus",
+            "blood guide --db prefix-<id> bogus",
+            "blood guide --db=foo/[a|b] bogus",
+            "blood guide --db=[a|b]/[c|d] bogus",
+            "blood guide <root>/<sub.blood>",
+            "blood guide [a]/[b]",
+            "blood guide [a]foo[b]",
+            "blood guide -- <root>/<sub.blood>",
+            "blood guide [a]<b>",
+            "blood guide <a><b>",
+            "blood guide [a]<b|c>",
+            "blood guide -- [a]<b>",
+            "blood guide <a>[b|c]",
+        ]
+        let i: u64 = 0u64
+        for command in rejected {
+            let r: str = "/t${i}"
+            guide_test_root(r, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nRun `${command}`.\n")?
+            assert guide_test_has_error(gen_guide_render(r), "unknown inline guide topic")
+            i += 1u64
+        }
+        assert guide_extract_inline_topic(" <a>[b|c]") is .Some("<a>[b|c]")
+        let accepted: Vec<str> = [
+            "blood guide std --json",
+            "blood guide --json std",
+            "blood guide --format json std",
+            "blood guide --format=<in",
+            "blood guide --format=<fmt>",
+            "blood guide --format=<fmt|json> [topic|list]",
+            "blood guide --format=<fmt> demo",
+            "blood guide std | head",
+            "blood guide std|head",
+            "blood guide --json",
+            "blood guide [topic]",
+            "blood guide <topic>",
+            "blood guide",
+            "blood guide [topic|list]",
+            "blood guide <topic|list>",
+            "blood guide [a]<in",
+            "blood guide <a><in",
+            "blood guide >out",
+            "blood guide >>out",
+            "blood guide > out",
+            "blood guide <in",
+            "blood guide <<EOF",
+            "blood guide #comment",
+            "blood guide # comment",
+            "blood guide std>out",
+            "blood guide std<in",
+            "blood guide -- std",
+            "blood guide --",
+            "blood guide -- [topic|list]",
+            "blood guide --db <root>/.blood std",
+            "blood guide --slot dev std",
+            "blood guide --slot=<name> std",
+            "blood guide --db foo/<bar> std",
+            "blood guide --db [root|alt]/.blood std",
+            "blood guide --db <root>/.blood>out",
+            "blood guide --db=foo/<bar> std",
+            "blood guide --db=<root>/<sub.blood> std",
+            "blood guide --db=/tmp/<dir>/.blood std",
+            "blood guide --self-profile-trace=/tmp/<name>.json",
+            "blood guide --self-profile-trace=/tmp/<name>.json std",
+            "blood guide --self-profile-trace trace-<id>.json std",
+            "blood guide --db=foo/[a|b] std",
+        ]
+        let j: u64 = 0u64
+        for command in accepted {
+            let r: str = "/u${j}"
+            guide_test_root(r, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nRun `${command}`.\n")?
+            let ok: str = guide_test_render_ok(gen_guide_render(r))
+            assert ok.contains(command)
+            j += 1u64
+        }
+    }
+}
+
+test "gen-guide drift hint shell-quotes root and out path" {
+    let (code1, err1): (u8, str) = provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        guide_test_root(".", "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nBody.\n")?
+        std.sys.Fs.make_dir_all("./share/guide")?
+        let code: u8 = gen_guide_check(".", "./share/guide")
+        let err: str = std.sys.Stdio.Capture.stderr_text() ?? ""
+        (code, err)
+    }
+    assert code1 == 1u8
+    assert err1.contains("bdev gen-guide --out 'share/guide'")
+    assert !err1.contains("--root")
+
+    let (code2, err2): (u8, str) = provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        guide_test_root(".", "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nBody.\n")?
+        std.sys.Fs.make_dir_all("custom-guide")?
+        let code: u8 = gen_guide_check(".", "custom-guide")
+        let err: str = std.sys.Stdio.Capture.stderr_text() ?? ""
+        (code, err)
+    }
+    assert code2 == 1u8
+    assert err2.contains("bdev gen-guide --out 'custom-guide'")
+    assert !err2.contains("--root")
+
+    let (code3, err3): (u8, str) = provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        guide_test_root("/repo", "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nBody.\n")?
+        std.sys.Fs.make_dir_all("/repo/out-guide")?
+        let code: u8 = gen_guide_check("/repo", "/repo/out-guide")
+        let err: str = std.sys.Stdio.Capture.stderr_text() ?? ""
+        (code, err)
+    }
+    assert code3 == 1u8
+    assert err3.contains("bdev gen-guide --root '/repo' --out '/repo/out-guide'")
+
+    let (code4, err4): (u8, str) = provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let root: str = "/my repo/it's"
+        let out_path: str = "${root}/out-guide"
+        guide_test_root(root, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nBody.\n")?
+        std.sys.Fs.make_dir_all(out_path)?
+        let code: u8 = gen_guide_check(root, out_path)
+        let err: str = std.sys.Stdio.Capture.stderr_text() ?? ""
+        (code, err)
+    }
+    assert code4 == 1u8
+    assert err4.contains("bdev gen-guide --root '/my repo/it'\\''s' --out '/my repo/it'\\''s/out-guide'")
+
+    let words1: Vec<str> = guide_test_decode_sh_cmd(err1)
+    let words2: Vec<str> = guide_test_decode_sh_cmd(err2)
+    let words3: Vec<str> = guide_test_decode_sh_cmd(err3)
+    let words4: Vec<str> = guide_test_decode_sh_cmd(err4)
+    assert words1.len() == 4u64 && words1[0u64] == "bdev" && words1[1u64] == "gen-guide"
+    assert words2.len() == 4u64 && words2[0u64] == "bdev" && words2[1u64] == "gen-guide"
+    assert words3.len() == 6u64 && words3[0u64] == "bdev" && words3[1u64] == "gen-guide"
+    assert words4.len() == 6u64 && words4[0u64] == "bdev" && words4[1u64] == "gen-guide"
+    let guide_spec: GenSpec = GenSpec { label: "gen-guide", cmd_prefix: "bdev gen-guide" }
+    assert gen_drift_cmd(guide_spec, ".", ".//out.blood") == "bdev gen-guide --out './/out.blood'"
+    assert gen_drift_cmd(guide_spec, ".", "./") == "bdev gen-guide --out './'"
+    assert gen_drift_cmd(guide_spec, ".", ".///out.blood") == "bdev gen-guide --out './//out.blood'"
+    let cmd_dd: str = gen_drift_cmd(guide_spec, ".", ".//out.blood")
+    let words_dd: Vec<str> = guide_test_decode_sh_cmd("regenerate with `${cmd_dd}`")
+    assert words_dd.len() == 4u64 && words_dd[0u64] == "bdev" && words_dd[1u64] == "gen-guide"
+    assert words_dd[2u64] == "--out" && words_dd[3u64] == ".//out.blood"
+
+    let bt_root: str = "/my `repo`"
+    let bt_out: str = "/my `repo`/out`1.blood"
+    let cmd_bt: str = gen_drift_cmd(guide_spec, bt_root, bt_out)
+    let words_bt: Vec<str> = guide_test_decode_sh_cmd("regenerate with `${cmd_bt}`")
+    assert words_bt.len() == 6u64 && words_bt[0u64] == "bdev" && words_bt[1u64] == "gen-guide"
+    assert words_bt[2u64] == "--root" && words_bt[3u64] == bt_root
+    assert words_bt[4u64] == "--out" && words_bt[5u64] == bt_out
+    let words_bt2: Vec<str> = guide_test_decode_sh_cmd("regenerate with `bdev gen-guide --out 'a`b.blood'`")
+    assert words_bt2.len() == 4u64 && words_bt2[3u64] == "a`b.blood"
+    let words_utf8: Vec<str> = guide_test_decode_sh_cmd("regenerate with `echo \\é`")
+    assert words_utf8.len() == 2u64 && words_utf8[0u64] == "echo" && words_utf8[1u64] == "é"
+
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        match parse_bdev_args(words1[1u64..words1.len()].to_vec())? {
+            Cmd.GenGuide { root, check, out } => {
+                assert root is .None
+                assert out is .Some { value } && value == "share/guide"
+                assert !check
+            },
+            _ => assert false,
+        }
+        match parse_bdev_args(words2[1u64..words2.len()].to_vec())? {
+            Cmd.GenGuide { root, check, out } => {
+                assert root is .None
+                assert out is .Some { value } && value == "custom-guide"
+                assert !check
+            },
+            _ => assert false,
+        }
+        match parse_bdev_args(words3[1u64..words3.len()].to_vec())? {
+            Cmd.GenGuide { root, check, out } => {
+                assert root is .Some { value } && value == "/repo"
+                assert out is .Some { value } && value == "/repo/out-guide"
+                assert !check
+            },
+            _ => assert false,
+        }
+        match parse_bdev_args(words4[1u64..words4.len()].to_vec())? {
+            Cmd.GenGuide { root, check, out } => {
+                assert root is .Some { value } && value == "/my repo/it's"
+                assert out is .Some { value } && value == "/my repo/it's/out-guide"
+                assert !check
+            },
+            _ => assert false,
+        }
+        match parse_bdev_args(words_dd[1u64..words_dd.len()].to_vec())? {
+            Cmd.GenGuide { root, check, out } => {
+                assert root is .None
+                assert out is .Some { value } && value == ".//out.blood"
+                assert !check
+            },
+            _ => assert false,
+        }
+    }
+}
+
+test "gen-guide rejects bare apps/forge URLs and prose while keeping dir-only link check" {
+    provide { std.sys.MemFs, SkillStdio } {
+        let gf1: str = "/gf1"
+        guide_test_root(gf1, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n[f](https://example.com/org/repo/tree/main/apps/forge)\n")?
+        let rgf1: Result<GuideSet, Vec<str>> = gen_guide_render(gf1)
+        assert guide_test_err_count(rgf1) == 1u64
+        assert guide_test_has_error(rgf1, "apps/forge/")
+        assert !guide_test_has_error(rgf1, "via link")
+
+        let gf2: str = "/gf2"
+        guide_test_root(gf2, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n[f](https://example.com/org/repo/tree/main/apps/forge?tab=1#top)\n")?
+        let rgf2: Result<GuideSet, Vec<str>> = gen_guide_render(gf2)
+        assert guide_test_err_count(rgf2) == 1u64
+        assert guide_test_has_error(rgf2, "apps/forge/")
+
+        let gf3: str = "/gf3"
+        guide_test_root(gf3, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n[f](https://example.com/org/repo/tree/main/apps/forged)\n")?
+        let okgf3: str = guide_test_render_ok(gen_guide_render(gf3))
+        assert okgf3.contains("Demo")
+
+        let gf4: str = "/gf4"
+        guide_test_root(gf4, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n[f](https://example.com/org/repo/tree/main/apps/forge-next)\n")?
+        let okgf4: str = guide_test_render_ok(gen_guide_render(gf4))
+        assert okgf4.contains("Demo")
+
+        let no_excl: Vec<GuideExclude> = []
+        assert guide_url_excluded("https://example.com/org/repo/tree/main/apps/forge", no_excl.view_of()) is .Some { value } && value == "apps/forge/"
+        assert guide_url_excluded("https://example.com/org/repo/tree/main/apps/forge?tab=1#top", no_excl.view_of()) is .Some { value } && value == "apps/forge/"
+        assert guide_url_excluded("https://example.com/org/repo/tree/main/apps/forge/sub", no_excl.view_of()) is .Some { value } && value == "apps/forge/"
+        assert guide_url_excluded("https://example.com/org/repo/tree/main/apps/forged", no_excl.view_of()) is .None
+        assert guide_url_excluded("https://example.com/org/repo/tree/main/apps/forge-next", no_excl.view_of()) is .None
+
+        let gf5: str = "/gf5"
+        guide_test_root(gf5, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\nSee apps/forge for details.\n")?
+        let rgf5: Result<GuideSet, Vec<str>> = gen_guide_render(gf5)
+        assert guide_test_err_count(rgf5) == 1u64
+        assert guide_test_has_error(rgf5, "apps/forge/")
+        assert !guide_test_has_error(rgf5, "via link")
+
+        let gf6: str = "/gf6"
+        guide_test_root(gf6, "demo\t4096\tDemo\tSummary\n", "demo", "# Demo\n\n[f](../../apps/forge)\n")?
+        std.sys.Fs.make_dir_all("${gf6}/apps")?
+        std.sys.Fs.write("${gf6}/apps/forge", std.bytes.of_str("x\n"))?
+        let okgf6: str = guide_test_render_ok(gen_guide_render(gf6))
+        assert okgf6.contains("Demo")
+
+        let link_line: str = "See `[skip](apps/forge)`, unbalanced ] (x), broken](x), [a](one.md) and [b](https://example.com/apps/forge)."
+        let lb7: [u8] = link_line
+        let nocode7: Vec<u8> = dg_strip_code(link_line)
+        let nc7: [u8] = nocode7.view_of()
+        let got7: Vec<str> = []
+        let at7: u64 = 0u64
+        while dg_next_link(lb7, nc7, at7) is .Some(lk) {
+            got7.push(link_line[lk.ds..lk.ds + lk.dl].clone())
+            at7 = lk.end + 1u64
+        }
+        assert got7.len() == 2u64
+        assert got7[0u64] == "one.md"
+        assert got7[1u64] == "https://example.com/apps/forge"
+        assert dg_next_link(lb7, nc7, at7) is .None
+    }
+}
+
+test "guide_resolve_includes enforces per-card count, byte budget, and bounded no-follow guards" {
+    provide { std.sys.MemFs, SkillStdio } {
+        let r: str = "/inc-lim"
+        std.sys.Fs.make_dir_all("${r}/sub")?
+        std.sys.Fs.make_dir_all("/inc-outside")?
+        std.sys.Fs.write("${r}/a.md", std.bytes.of_str("aaa"))?
+        std.sys.Fs.write("${r}/b.md", std.bytes.of_str("bbb"))?
+        std.sys.Fs.write("${r}/c.md", std.bytes.of_str("c"))?
+        std.sys.Fs.write("${r}/empty.md", std.bytes.of_str(""))?
+        std.sys.Fs.write("${r}/big.md", std.bytes.of_str("0123456789"))?
+        std.sys.Fs.write("${r}/bad.bin", [0xffu8, 0xfeu8])?
+        std.sys.Fs.write("/inc-outside/x.md", std.bytes.of_str("ext"))?
+        std.sys.Fs.symlink("/inc-outside", "${r}/linkdir")?
+
+        // Per-card include count cap (2 allowed, 3rd rejected).
+        let e_cnt: Vec<str> = []
+        let card_cnt: str = "<!-- include: a.md -->\n<!-- include: b.md -->\n<!-- include: a.md -->"
+        let out_cnt: str = std.text.join(guide_resolve_include_segments(r, "demo", card_cnt, mut e_cnt, 1024u64, 2u64), "\n")
+        assert out_cnt == "aaa\nbbb\n<!-- include: a.md -->"
+        assert e_cnt.len() == 1u64 && e_cnt[0u64].contains("exceeds max 2 includes per card")
+
+        // Cumulative byte budget: 3 + 3 = 6 allowed, 0-byte allowed at 0 remaining, +1 byte rejected.
+        let e_bud: Vec<str> = []
+        let card_bud: str = "<!-- include: a.md -->\n<!-- include: b.md -->\n<!-- include: empty.md -->\n<!-- include: c.md -->"
+        let out_bud: str = std.text.join(guide_resolve_include_segments(r, "demo", card_bud, mut e_bud, 6u64, 10u64), "\n")
+        assert out_bud == "aaa\nbbb\n\n<!-- include: c.md -->"
+        assert e_bud.len() == 1u64 && e_bud[0u64].contains("exceeds remaining include budget")
+
+        // Single oversized include rejected without consuming remaining budget.
+        let e_big: Vec<str> = []
+        let card_big: str = "<!-- include: big.md -->\n<!-- include: a.md -->"
+        let out_big: str = std.text.join(guide_resolve_include_segments(r, "demo", card_big, mut e_big, 5u64, 10u64), "\n")
+        assert out_big == "<!-- include: big.md -->\naaa"
+        assert e_big.len() == 1u64 && e_big[0u64].contains("exceeds remaining include budget")
+
+        // Intermediate symlink directory, directory target, non-UTF-8 file, and empty path segment.
+        let e_sym: Vec<str> = []
+        let out_sym: str = std.text.join(guide_resolve_include_segments(r, "demo", "<!-- include: linkdir/x.md -->", mut e_sym, 1024u64, 10u64), "\n")
+        assert out_sym == "<!-- include: linkdir/x.md -->"
+        assert e_sym.len() == 1u64 && e_sym[0u64].contains("symlink not allowed")
+
+        let e_dir: Vec<str> = []
+        let out_dir: str = std.text.join(guide_resolve_include_segments(r, "demo", "<!-- include: sub -->", mut e_dir, 1024u64, 10u64), "\n")
+        assert out_dir == "<!-- include: sub -->"
+        assert e_dir.len() == 1u64 && e_dir[0u64].contains("not a regular file")
+
+        let e_utf: Vec<str> = []
+        let out_utf: str = std.text.join(guide_resolve_include_segments(r, "demo", "<!-- include: bad.bin -->", mut e_utf, 1024u64, 10u64), "\n")
+        assert out_utf == "<!-- include: bad.bin -->"
+        assert e_utf.len() == 1u64 && e_utf[0u64].contains("not UTF-8")
+
+        let e_seg: Vec<str> = []
+        let out_seg: str = std.text.join(guide_resolve_include_segments(r, "demo", "<!-- include: sub//a.md -->", mut e_seg, 1024u64, 10u64), "\n")
+        assert out_seg == "<!-- include: sub//a.md -->"
+        assert e_seg.len() == 1u64 && e_seg[0u64].contains("invalid include target")
+
+        // NotUtf8 consumes read budget.
+        let e_utf2: Vec<str> = []
+        let card_utf2: str = "<!-- include: bad.bin -->\n<!-- include: a.md -->"
+        let out_utf2: str = std.text.join(guide_resolve_include_segments(r, "demo", card_utf2, mut e_utf2, 4u64, 10u64), "\n")
+        assert out_utf2 == card_utf2
+        assert e_utf2.len() == 2u64
+        assert e_utf2[0u64].contains("not UTF-8")
+        assert e_utf2[1u64].contains("exceeds remaining include budget") && e_utf2[1u64].contains("3 > 2")
+
+        // Intermediate non-directory.
+        let e_ndir: Vec<str> = []
+        let card_ndir: str = "<!-- include: a.md/x.md -->"
+        let out_ndir: str = std.text.join(guide_resolve_include_segments(r, "demo", card_ndir, mut e_ndir, 1024u64, 10u64), "\n")
+        assert out_ndir == card_ndir
+        assert e_ndir.len() == 1u64
+        assert e_ndir[0u64] == "gen-guide: demo:1: cannot include 'a.md/x.md': ${std.sys.IoKind.NotDir}"
+
+        // Empty-anchor directive consumes the count cap.
+        let e_empty: Vec<str> = []
+        let card_empty: str = "<!-- include: a.md# -->\n<!-- include: b.md -->"
+        let out_empty: str = std.text.join(guide_resolve_include_segments(r, "demo", card_empty, mut e_empty, 1024u64, 1u64), "\n")
+        assert out_empty == card_empty
+        assert e_empty.len() == 2u64
+        assert e_empty[0u64].contains("empty anchor")
+        assert e_empty[1u64].contains("exceeds max 1 includes per card")
+    }
+}

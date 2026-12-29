@@ -1,0 +1,370 @@
+/// v0.1.4 regex parity pins:
+/// - Perl/Rust leftmost-first zero-width repetition semantics (`(|a)*`, `(|ab)*`,
+///   `(a|)*`, `(|a)+`, `(|a){2,3}`, `(?:x|)*`) in BOTH the default PikeVM engine and the
+///   backtracking `-P` PCRE engine.
+/// - The `-P` backref prefilter/anchor: mandatory-literal start windows and the sound `X+` run-end
+///   skip, so huge single-line word runs are skipped instead of rescanned from every byte.
+namespace regex
+
+priv fn v14_span(s: Option<Span>, lo: u64, hi: u64) -> bool {
+    match s {
+        Option.Some(sp) => sp.lo == lo && sp.hi == hi,
+        Option.None => false,
+    }
+}
+
+priv fn v14_all(p: Pike, hay: str) -> buf<Span> {
+    let w: PikeWork = p.work()
+    pike_find_all_first(p.prog, p.alphabet, mut w, hay, false)
+}
+
+priv fn v14_find_from(p: Pike, hay: str, from: u64) -> Option<Span> {
+    let w: PikeWork = p.work()
+    find_first_bytes(p, mut w, hay, from)
+}
+
+priv fn v14_spans_eq(got: buf<Span>, want_lo: [u64], want_hi: [u64]) -> bool {
+    if got.len() != want_lo.len { return false }
+    for i in 0..got.len() {
+        let sp: Span = got.get(i)
+        if sp.lo != want_lo[i] || sp.hi != want_hi[i] { return false }
+    }
+    true
+}
+
+test "v014 pike leftmost-first: empty first branch wins in a star" {
+    let p: Pike = pike_unicode("(|a)*")?
+    let two: buf<Span> = v14_all(p, "a")
+    assert v14_spans_eq(two, [0u64, 1u64], [0u64, 1u64])
+    let three: buf<Span> = v14_all(p, "ab")
+    assert v14_spans_eq(three, [0u64, 1u64, 2u64], [0u64, 1u64, 2u64])
+    assert v14_span(v14_find_from(p, "ab", 0), 0, 0)
+}
+
+test "v014 pike leftmost-first: (|ab)* is empty at 0, 1, 2" {
+    let p: Pike = pike_unicode("(|ab)*")?
+    let xs: buf<Span> = v14_all(p, "ab")
+    assert v14_spans_eq(xs, [0u64, 1u64, 2u64], [0u64, 1u64, 2u64])
+}
+
+test "v014 pike leftmost-first: a-first branch consumes, then empty at EOF" {
+    let p: Pike = pike_unicode("(a|)*")?
+    let xs: buf<Span> = v14_all(p, "a")
+    assert v14_spans_eq(xs, [0u64], [1u64])
+    assert v14_span(v14_find_from(p, "a", 1), 1, 1)
+}
+
+test "v014 pike leftmost-first: plus and bounded nullable repeats" {
+    let plus: Pike = pike_unicode("(|a)+")?
+    let xs: buf<Span> = v14_all(plus, "a")
+    assert v14_spans_eq(xs, [0u64, 1u64], [0u64, 1u64])
+    let bounded: Pike = pike_unicode("(|a){2,3}")?
+    let ys: buf<Span> = v14_all(bounded, "a")
+    assert v14_spans_eq(ys, [0u64, 1u64], [0u64, 1u64])
+}
+
+test "v014 pike leftmost-first: x-first star consumes the whole run" {
+    let p: Pike = pike_unicode("(?:x|)*")?
+    let xs: buf<Span> = v14_all(p, "xx")
+    assert v14_spans_eq(xs, [0u64], [2u64])
+}
+
+test "v014 pcre leftmost-first: empty first branch wins in a star" {
+    let m: PcreMatcher = compile_pcre("(|a)*")?
+    assert v14_span(m.find("ab"), 0, 0)
+    let m2: PcreMatcher = compile_pcre("(|ab)*")?
+    assert v14_span(m2.find("ab"), 0, 0)
+    assert m2.count_all("ab", false) == 3
+}
+
+test "v014 pcre leftmost-first: a-first branch consumes, then empty" {
+    let m: PcreMatcher = compile_pcre("(a|)*")?
+    assert v14_span(m.find("ab"), 0, 1)
+    assert m.count_all("a", false) == 1
+}
+
+test "v014 pcre leftmost-first: plus and bounded nullable repeats" {
+    let plus: PcreMatcher = compile_pcre("(|a)+")?
+    assert v14_span(plus.find("a"), 0, 0)
+    assert plus.count_all("a", false) == 2
+    let bounded: PcreMatcher = compile_pcre("(|a){2,3}")?
+    assert v14_span(bounded.find("a"), 0, 0)
+    assert bounded.count_all("a", false) == 2
+    let x: PcreMatcher = compile_pcre("(?:x|)*")?
+    assert v14_span(x.find("xx"), 0, 2)
+    assert x.count_all("xx", false) == 1
+}
+
+test "v014 pcre empty repeat in a required context still backtracks into a non-empty body" {
+    let m: PcreMatcher = compile_pcre("(|a)*b")?
+    assert v14_span(m.find("ab"), 0, 2)
+    let g: PcreMatcher = compile_pcre("(a*)*b")?
+    assert v14_span(g.find("aab"), 0, 3)
+    assert !g.is_match("aaaa")
+}
+
+test "v014 pcre backref parity: suffix starts, ASCII and UTF-8 identifiers" {
+    let m: PcreMatcher = compile_pcre("(\\w+) == \\1")?
+    // "ab == b" matches the leftmost valid start: the second `b`.
+    assert v14_span(m.find("ab == b"), 1, 7)
+    assert v14_span(m.find("caf\u{e9} == caf\u{e9}"), 0, 14)
+    assert v14_span(m.find("\u{3b1}\u{3b2} == \u{3b1}\u{3b2}"), 0, 12)
+    let ws: PcreMatcher = compile_pcre("(\\w+)\\s+\\1")?
+    assert v14_span(ws.find("foo  foo bar"), 0, 8)
+}
+
+test "v014 pcre backref parity: optional whitespace equals and lookarounds" {
+    let m: PcreMatcher = compile_pcre("(\\w+)\\s*==\\s*\\1")?
+    assert v14_span(m.find("ab == b"), 1, 7)
+    assert v14_span(m.find("ab==b"), 1, 5)
+    let la: PcreMatcher = compile_pcre("(\\w+)(?=\\s==)")?
+    assert v14_span(la.find("xx == xx"), 0, 2)
+    let lb: PcreMatcher = compile_pcre("(?<=ab)c")?
+    assert v14_span(lb.find("abc"), 2, 3)
+}
+
+priv fn v014_hex_line(n: u64) -> str {
+    let s: str = ""
+    for _i in 0..n { s.push("0") }
+    s.push(" x == x")
+    s
+}
+
+test "v014 pcre anchor skips a huge word run that is not before the literal" {
+    let hay: str = v014_hex_line(10000)
+    let m: PcreMatcher = compile_pcre("(\\w+) == \\1")?
+    let m2: PcreMatcher = compile_pcre("(\\w+)\\s*==\\s*\\1")?
+    let t0: u64 = std.perf.now_ns()
+    let a: Option<Span> = m.find(hay)
+    let b: Option<Span> = m2.find(hay)
+    let spent: u64 = std.perf.now_ns() - t0
+    assert v14_span(a, 10001, 10007)
+    assert v14_span(b, 10001, 10007)
+    // Without the mandatory-literal start window this is quadratic (>1 s); 100 ms leaves slack
+    // for poisoned/uncached runs while still catching any regression.
+    assert spent < 100_000_000
+}
+
+test "v014 pcre run-end skip: optional whitespace before a non-literal follow atom" {
+    // The byte right after the `X+` run may be a `Y*` gap byte, so the run-end check must
+    // accept the gap class too, or the only valid start inside the run is skipped.
+    let m: PcreMatcher = compile_pcre("(\\w+)\\s*[:=]\\s*\\1")?
+    assert v14_span(m.find("ab : b"), 1, 6)
+    let eq: PcreMatcher = compile_pcre("(\\w+)\\s*=+\\s*\\1")?
+    assert v14_span(eq.find("ab == b"), 1, 7)
+}
+
+test "v014 pcre run-end skip: case-insensitive separator literal" {
+    let m: PcreMatcher = compile_pcre("(?i)(\\d+)\\s*x\\s*\\1")?
+    assert v14_span(m.find("12 x 2"), 1, 6)
+}
+
+test "v014 pcre first-mask: non-ASCII follow byte never overflows the mask shift" {
+    let m: PcreMatcher = compile_pcre("(\\w+)\\s*é\\s*\\1")?
+    assert v14_span(m.find("ab é b"), 1, 7)
+    let set: PcreMatcher = compile_pcre("(\\w+)\\s*[=é]\\s*\\1")?
+    assert v14_span(set.find("ab é b"), 1, 7)
+}
+
+priv fn assert_nullable_repeat_caps(
+    pat: str, hay: str,
+    g0: (u64, u64), g1: Option<(u64, u64)>, g2: Option<(u64, u64)>,
+) needs { std.test.Asserts } fails { Refused } {
+    let m = Matcher.compile(pat, CompileOptions {})?
+    let assert .Some(mc) = m.captures(hay)
+    assert mc.group(0) == .Some(g0)
+    assert mc.group(1) == g1
+    assert mc.group(2) == g2
+    let pk = pike_unicode(pat)?
+    let w = pk.work()
+    assert v14_span(find_first_bytes(pk, mut w, hay, 0), g0.0, g0.1)
+    let assert .Some(pc) = pike_captures_bytes(pk.prog, pk.alphabet, mut w, hay, 0)
+    assert pc.group(0) == .Some(g0)
+    assert pc.group(1) == g1
+    assert pc.group(2) == g2
+    let sp = Span { lo: 0, hi: hay.len() }
+    if g0.0 == 0 {
+        let assert .Some(bs) = pike_captures_bitstate_at(pk.prog, pk.alphabet, hay, sp, .Hard)
+        assert bs.group(0) == .Some(g0)
+        assert bs.group(1) == g1
+        assert bs.group(2) == g2
+    }
+}
+
+test "nullable alternative inside repeat keeps RE2/Rust spans and captures across Pike engines" {
+    assert_nullable_repeat_caps("(?:b||a)*", "ba", (0, 2), .None, .None)?
+    assert_nullable_repeat_caps("(b||a)*", "ba", (0, 2), .Some((1, 2)), .None)?
+    assert_nullable_repeat_caps("(?:b||a)+", "ba", (0, 2), .None, .None)?
+    assert_nullable_repeat_caps("(?:b||a){2,}", "ba", (0, 1), .None, .None)?
+    assert_nullable_repeat_caps("(?:b||a){2,}", "bba", (0, 3), .None, .None)?
+    assert_nullable_repeat_caps("(?:b*|a)*", "ba", (0, 2), .None, .None)?
+    assert_nullable_repeat_caps("(?:b?|a)*", "ba", (0, 2), .None, .None)?
+    assert_nullable_repeat_caps("(?:a*|b*)*", "ab", (0, 2), .None, .None)?
+    assert_nullable_repeat_caps("(?:b|a??)*", "ba", (0, 2), .None, .None)?
+    assert_nullable_repeat_caps("(?:b|a*?)*", "baa", (0, 2), .None, .None)?
+    assert_nullable_repeat_caps("(?:(a)|())*", "aa", (0, 2), .Some((1, 2)), .None)?
+    assert_nullable_repeat_caps("(?:(a)|(b*))*", "ba", (0, 2), .Some((1, 2)), .Some((0, 1)))?
+    assert_nullable_repeat_caps("(?:(b*)|(a))*", "ba", (0, 2), .Some((0, 1)), .Some((1, 2)))?
+    assert_nullable_repeat_caps("(?:b|()|c)*", "bc", (0, 2), .None, .None)?
+    assert_nullable_repeat_caps("(?:b|(|a))*", "ba", (0, 2), .Some((1, 2)), .None)?
+    assert_nullable_repeat_caps("((|a)*)*", "a", (0, 0), .Some((0, 0)), .Some((0, 0)))?
+    assert_nullable_repeat_caps("()*", "", (0, 0), .Some((0, 0)), .None)?
+    assert_nullable_repeat_caps("()*?", "", (0, 0), .None, .None)?
+    assert_nullable_repeat_caps("(?:)*", "", (0, 0), .None, .None)?
+    assert_nullable_repeat_caps("(|a)*?b", "ab", (0, 2), .Some((0, 1)), .None)?
+    assert_nullable_repeat_caps("(a|)*?b", "b", (0, 1), .None, .None)?
+
+    // Raw-byte PikeVM (`pike_add_thread_raw`) shares the same repeat semantics.
+    let raw_span = Matcher.from_parsed(
+        parse_runtime_bytes(r"(?-u)(?:b||a)*|\xff")?, budget: .Runtime,
+    )?
+    assert raw_span.prog.raw_bytes
+    assert v14_spans_eq(pike_find_all_bytes(raw_span, b"ba"), [0], [2])
+    let raw_cap = Matcher.from_parsed(
+        parse_runtime_bytes(r"(?-u)(?:(a)|(b*))*|\xff")?, budget: .Runtime,
+    )?
+    assert raw_cap.prog.raw_bytes
+    let rw = pike_work_empty()
+    let assert .Some(rc) = pike_captures_bytes(raw_cap.prog, raw_cap.alphabet, mut rw, b"ba", 0)
+    assert rc.group(0) == .Some((0, 2))
+    assert rc.group(1) == .Some((1, 2))
+    assert rc.group(2) == .Some((0, 1))
+
+    // PCRE keeps PCRE2 backtracking semantics on the same patterns.
+    let pm = compile_pcre("(?:(a)|(b*))*")?
+    let assert .Some(pc) = pm.captures_at("ba", 0)
+    assert v14_span(pc[0], 0, 2)
+    assert v14_span(pc[1], 1, 2)
+    assert v14_span(pc[2], 2, 2)
+    let pm_span = compile_pcre("x(?:b||a)*")?
+    assert v14_span(pm_span.find("xba"), 0, 2)
+}
+
+test "pcre_only_semantics routes nullable unbounded repeats to PCRE without changing needs_pcre" {
+    let routed = [
+        "x(?:b||a)*",
+        "(?:b||a)+",
+        "(?:(a)|(b*))*",
+        "(?:a?)*",
+        "(|a)*",
+        "()*",
+        "a?*",
+        "(?x)(?:b||a) *",
+        "(?x)(?:b||a) # comment\n +",
+        "(?:b||a){2,}",
+    ]
+    for pat in routed {
+        assert pcre_only_semantics(pat)
+        assert !needs_pcre(pat)
+    }
+    let fast = ["a*", "[a-z]+", "(ab)+", "(?:a|b)*", "(?:b||a)?", "(?:)*", "a+b*", "x(?:b||a*"]
+    for pat in fast {
+        assert !pcre_only_semantics(pat)
+    }
+}
+
+test "ordered splitter matches Pike and Matcher captures on nullable unbounded repeats" {
+    let cases = [
+        ("x(?:|a)*", "xa", 1u64),
+        ("x(?:|a){0,}", "xa", 1u64),
+        ("x(?:|a)+", "xa", 1u64),
+        ("x(?:|a){2,}", "xa", 1u64),
+        ("x(?:|a)*?", "xa", 1u64),
+        ("x(?:|a)+?", "xa", 1u64),
+        ("x(?:b||a)*", "xa", 1u64),
+        ("x(?:b||a)*", "xba", 3u64),
+        ("x(?:b||a)+", "xa", 1u64),
+        ("x(?:b||a)+", "xba", 3u64),
+        ("x(?:b||a){2,}", "xba", 2u64),
+        ("x(?:b||a){2,}", "xbba", 4u64),
+        ("x(?:a*|b*)*", "xab", 3u64),
+        ("x(?:a*|b*)*", "xb", 1u64),
+        ("x(?:b*|a)*", "xa", 1u64),
+        ("x(?:b*|a)*", "xba", 3u64),
+        ("x(?:b?|a)*", "xa", 1u64),
+        ("x(?:b?|a)*", "xba", 3u64),
+        ("x(?:(?:|a)*)*", "xa", 1u64),
+        ("x(?:|a)*?b", "xab", 3u64),
+        ("x(?:a|)*?b", "xb", 2u64),
+        ("x(?:a|)*", "xa", 2u64),
+        ("x(?:a|)+?", "xaa", 2u64),
+        ("xx(?:a|){0,}?", "xxa", 2u64),
+        ("x(?:a|){2,}?", "xaaa", 3u64),
+        ("x(?:a??)*", "xa", 1u64),
+        ("x(?:a*?)*", "xaa", 1u64),
+        ("x(?:b|a??)*", "xba", 3u64),
+        ("x(?:b|a*?)*", "xbaa", 3u64),
+        ("x(?:b|a*?)+", "xbaa", 3u64),
+        ("x(?:b|a*?){2,}", "xbaa", 2u64),
+        ("x(?:ba+?|a*?)*", "xbaa", 4u64),
+        ("x(?:ba{2,}?|a*?)*", "xbaaa", 5u64),
+        ("x(?:ba*?|a*?)*", "xba", 3u64),
+        ("x(?:b(?:|a)*a*?|a*?)*", "xba", 3u64),
+        ("x(?:a*?|a*?)", "xa", 1u64),
+        ("x(?:)*", "xa", 1u64),
+        ("x()*", "xa", 1u64),
+        ("x(?:$|a)*", "xa", 2u64),
+        ("x(?:(?!b)|a)*", "xa", 1u64),
+        ("x(?:ab)+", "xabab", 5u64),
+    ]
+    for (pat, hay, want_end) in cases {
+        let total = "${pat}|[\\s\\S]"
+        let sc = scanner(pattern_unicode(total)?)
+        assert end(sc, hay, 0) == want_end
+        let pk = pike_unicode(total)?
+        let w = pk.work()
+        assert v14_span(find_first_bytes(pk, mut w, hay, 0), 0, want_end)
+        let m = Matcher.compile(total, CompileOptions {})?
+        let assert .Some(cap) = m.captures(hay)
+        assert cap.group(0) == .Some((0, want_end))
+    }
+
+    // `pat_node_cost` bounds lowered NFA nodes, including nullable stars and `max == 0` repeats.
+    let budgeted = [
+        "x(?:|a)*", "x(?:|a)*?", "x(?:|a)+", "x(?:|a){2,}", "x(?:)*", "x(?:(?:|a)*)*",
+        "x{0}+", "x(?:x{0}+|a)*", "x(?:ba*?|a*?)*", "x(?:ba+?|a*?)*", "x(?:ba{2,}?|a*?)*",
+        "xa+?", "xa{2,}?",
+    ]
+    for pat in budgeted {
+        let parsed = parse_unicode(pat)?
+        let masks = std.buf.filled<u64>(parsed.sets.len(), 1)
+        let n = nfa()
+        let done = accept(mut n)
+        let _ = pat_lower(mut n, parsed.parts, parsed.root, masks, 2, 3, true, done)
+        assert !n.over
+        assert n.open_heads.len() == 0
+        assert n.nodes.len() - 1 <= pat_node_cost(parsed.parts, parsed.root)
+    }
+}
+
+test "lazy single-symbol stars still share on acyclic and Take-terminated tails" {
+    let arms = "[a-h]*a[a-h]*?|[a-h]*b[a-h]*?|[a-h]*c[a-h]*?|[a-h]*d[a-h]*?"
+    let tail = "[a-h]*e[a-h]*?|[a-h]*f[a-h]*?|[a-h]*g[a-h]*?|[a-h]*h[a-h]*?"
+    let sc_z = scanner(pattern_unicode("x(?:${arms}|${tail})z|[\\s\\S]")?)
+    assert end(sc_z, "xabcz", 0) == 5
+    assert end(sc_z, "xabc", 0) == 1
+
+    // Inside an outer repeat, `Take` and closed `Fork`/`Ahead` exits still share lazy tails.
+    let sc_rep = scanner(pattern_unicode("x(?:(?:${arms}|${tail})z)*|[\\s\\S]")?)
+    assert end(sc_rep, "xazbhz", 0) == 6
+    assert end(sc_rep, "xazb", 0) == 3
+    let sc_alt = scanner(pattern_unicode("x(?:(?:${arms}|${tail})(?:y|z))*|[\\s\\S]")?)
+    assert end(sc_alt, "xaybhz", 0) == 6
+    assert end(sc_alt, "xayb", 0) == 3
+    let sc_la = scanner(pattern_unicode("x(?:(?:${arms}|${tail})(?!q)z)*|[\\s\\S]")?)
+    assert end(sc_la, "xazbhz", 0) == 6
+
+    // `(?U)` `$`-terminated twin has `to = Ahead(eof, Match)` with no open repeat.
+    let u_arms = "[a-h]*a[a-h]*|[a-h]*b[a-h]*|[a-h]*c[a-h]*|[a-h]*d[a-h]*"
+    let u_tail = "[a-h]*e[a-h]*|[a-h]*f[a-h]*|[a-h]*g[a-h]*|[a-h]*h[a-h]*"
+    let sc_eof = scanner(pattern_unicode("(?U)x(?:${u_arms}|${u_tail})$|[\\s\\S]")?)
+    assert end(sc_eof, "xabch", 0) == 5
+    assert end(sc_eof, "xabcz", 0) == 1
+
+    // `Matcher` keeps its flat-DFA prelocator instead of falling back to `pike_only_matcher`.
+    let m_pat = "(?U)^(?:.*a.*|.*b.*|.*c.*|.*d.*|.*e.*|.*f.*|.*g.*|.*h.*)"
+    let m = Matcher.compile(m_pat, CompileOptions {})?
+    assert has_match_dfa(m)
+    assert is_match(m, "zzhzz")
+    assert !is_match(m, "zzzzz")
+}

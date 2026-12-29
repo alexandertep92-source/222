@@ -1,0 +1,539 @@
+/// Git references (`HEAD`, branches, tags, remotes, `packed-refs`, symbolic refs, and worktree
+/// per-worktree vs common refs). Pure Blood (`needs { std.sys.Fs }` for disk reads; `parse_packed_refs`
+/// is pure).
+namespace git.refs
+
+/// Upper bound on a loose ref file (4 KiB) and `packed-refs` (64 MiB).
+priv const MAX_LOOSE_REF_BYTES: u64 = 4_096u64
+priv const MAX_PACKED_REFS_BYTES: u64 = 67_108_864u64
+priv const MAX_SYMREF_DEPTH: u64 = 16u64
+
+/// What a Git ref points to: a concrete object ID or another ref name (`ref: ...`).
+@derive(Eq, Show)
+pub enum RefTarget {
+    Direct { oid: git.Oid }
+    Symbolic { target: str }
+}
+
+/// One Git reference with its full name, target, and optional peeled OID from `packed-refs`.
+@derive(Eq, Show)
+pub struct Ref {
+    pub name: str
+    pub target: RefTarget
+    pub peeled: Option<git.Oid> = .None
+}
+
+/// Validates a Git ref name against path traversal and control bytes (fail-closed).
+pub fn is_safe_ref_name(name: str) -> bool {
+    let n: u64 = name.len()
+    if n == 0u64 || n > 1024u64 { return false }
+    if name.byte(0u64) == '/' || name.byte(n - 1u64) == '/' { return false }
+    if name.byte(0u64) == '.' || name.byte(n - 1u64) == '.' { return false }
+    let prev_slash: bool = true
+    let prev_dot: bool = false
+    for i in 0u64..n {
+        let c: u8 = name.byte(i)
+        if c < 33u8 || c == 127u8 || c == '\\' || c == '~' || c == '^' || c == ':' || c == '?' || c == '*' || c == '[' {
+            return false
+        }
+        if c == '/' {
+            if prev_slash { return false }
+            prev_slash = true
+            prev_dot = false
+        } else if c == '.' {
+            if prev_dot || prev_slash { return false }
+            prev_dot = true
+            prev_slash = false
+        } else {
+            prev_slash = false
+            prev_dot = false
+        }
+    }
+    true
+}
+
+priv const MAIN_WORKTREE_PREFIX: str = "main-worktree/"
+
+/// Whether `name` is a Git root ref: `HEAD`, a documented irregular root ref, or an ASCII
+/// uppercase/underscore name ending in `_HEAD` (such as `ORIG_HEAD` or `REBASE_HEAD`).
+priv fn is_root_ref(name: str) -> bool {
+    if name == "HEAD" || name == "AUTO_MERGE" || name == "BISECT_EXPECTED_REV"
+        || name == "MERGE_AUTOSTASH" || name == "NOTES_MERGE_PARTIAL" || name == "NOTES_MERGE_REF"
+    {
+        return true
+    }
+    if !std.text.ends_with(name, "_HEAD") { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'A' && c <= 'Z') || c == '_') { return false }
+    }
+    true
+}
+
+/// Whether `name` is an unprefixed per-worktree ref (excluding `main-worktree/*`).
+priv fn is_local_worktree_ref(name: str) -> bool {
+    is_root_ref(name)
+        || std.text.starts_with(name, "refs/bisect/")
+        || std.text.starts_with(name, "refs/rewritten/")
+        || std.text.starts_with(name, "refs/worktree/")
+}
+
+/// Whether `name` is a per-worktree ref (per `git-worktree(1)`), never read from `packed-refs`.
+/// Unprefixed refs live under `repo.git_dir`; `main-worktree/<ref>` reads `<ref>` under
+/// `repo.common_dir`.
+pub fn is_worktree_ref(name: str) -> bool {
+    is_local_worktree_ref(name) || std.text.starts_with(name, MAIN_WORKTREE_PREFIX)
+}
+
+/// Parses a loose ref file body (`"ref: <target>\n"` or `"<hex-oid>\n"`), returning `None` if malformed.
+priv fn try_parse_loose_ref(fmt: git.ObjectFormat, raw: [u8]) -> Option<RefTarget> {
+    let end: u64 = raw.len
+    while end > 0u64 && (raw[end - 1u64] == '\n' || raw[end - 1u64] == '\r' || raw[end - 1u64] == ' ' || raw[end - 1u64] == '\t') {
+        end -= 1u64
+    }
+    if end == 0u64 { return .None }
+    let trimmed: [u8] = raw[0u64..end]
+    if trimmed.len > 4u64 && std.bytes.eq(trimmed[0u64..4u64], b"ref:") {
+        let p: u64 = 4u64
+        while p < trimmed.len && (trimmed[p] == ' ' || trimmed[p] == '\t') { p += 1u64 }
+        let target_opt: Option<str> = try { .Some(std.bytes.to_str(trimmed[p..trimmed.len])?) } catch { std.Malformed { .. } => .None }
+        let .Some(target) = target_opt else { return .None }
+        if !is_safe_ref_name(target) { return .None }
+        return .Some(RefTarget.Symbolic { target: target })
+    }
+    let concrete: git.ObjectFormat = if fmt is git.ObjectFormat.Sha256 { git.ObjectFormat.Sha256 } else { git.ObjectFormat.Sha1 }
+    if trimmed.len != concrete.hex_len() { return .None }
+    let .Some(oid) = git.Oid.try_from_hex(trimmed) else { return .None }
+    .Some(RefTarget.Direct { oid: oid })
+}
+
+/// Parses a loose ref file body (`"ref: <target>\n"` or `"<hex-oid>\n"`).
+pub fn parse_loose_ref(fmt: git.ObjectFormat, raw: [u8]) -> RefTarget fails { git.Error } {
+    let .Some(t) = try_parse_loose_ref(fmt, raw) else { fail git.Error.BadRef }
+    t
+}
+
+/// Whether `name` is a Git special head file (`FETCH_HEAD` or `MERGE_HEAD`) whose first line
+/// starts with a direct hex OID followed by optional tab-delimited metadata or further lines.
+priv fn is_special_head(name: str) -> bool {
+    name == "FETCH_HEAD" || name == "MERGE_HEAD"
+}
+
+/// Parses the leading hex OID of `FETCH_HEAD` or `MERGE_HEAD`, matching Git's delimiter rule
+/// (EOF or ASCII `' '`, `'\t'`, `'\n'`, `'\r'`); symbolic refs and trailing non-space bytes fail.
+priv fn parse_special_head(fmt: git.ObjectFormat, raw: [u8]) -> RefTarget fails { git.Error } {
+    let hex_len = fmt.hex_len()
+    if raw.len() < hex_len { fail git.Error.BadRef }
+    if raw.len() > hex_len {
+        let sep = raw[hex_len]
+        if sep != ' ' && sep != '\t' && sep != '\n' && sep != '\r' {
+            fail git.Error.BadRef
+        }
+    }
+    let .Some(oid) = git.Oid.try_from_hex(raw[0..hex_len]) else { fail git.Error.BadRef }
+    .Direct { oid }
+}
+
+/// Reads at most `limit` leading bytes of a regular file without reading the rest of the file,
+/// preserving `Fs.read_regular_bounded`'s non-blocking open and regular-file kind check.
+priv fn read_regular_prefix(path: str, limit: u64) -> std.bytes.Bytes
+    needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlock) catch { e => fail e.with_path(path) }
+    defer std.sys.Fs.close_quiet(move fd)
+    let st = std.sys.Fs.stat_fd(fd) catch { e => fail e.with_path(path) }
+    if !(st.kind is .File) {
+        let kind: std.sys.IoKind = if st.kind is .Dir { .IsDir } else { .Invalid }
+        fail std.sys.io(kind, "").with_path(path)
+    }
+    let out = std.bytes.Bytes.with_capacity(limit)
+    let _ = std.sys.Fs.read_at(fd, 0, limit, mut out) catch { e => fail e.with_path(path) }
+    out
+}
+
+/// Parses a `packed-refs` buffer, attaching `^<peeled-oid>` lines to the preceding ref.
+pub fn parse_packed_refs(fmt: git.ObjectFormat, data: [u8]) -> Vec<Ref> fails { git.Error } {
+    let concrete: git.ObjectFormat = if fmt is git.ObjectFormat.Sha256 { git.ObjectFormat.Sha256 } else { git.ObjectFormat.Sha1 }
+    let hex_len: u64 = concrete.hex_len()
+    let out: Vec<Ref> = []
+    let pos: u64 = 0u64
+    let n: u64 = data.len
+    while pos < n {
+        let nl: u64 = std.bytes.find_byte(data, pos, n, '\n')
+        let end: u64 = nl
+        if end > pos && data[end - 1u64] == '\r' { end -= 1u64 }
+        let next_pos: u64 = if nl < n { nl + 1u64 } else { n }
+        if end == pos || data[pos] == '#' {
+            pos = next_pos
+            continue
+        }
+        let line: [u8] = data[pos..end]
+        if line[0u64] == '^' {
+            if out.len() == 0u64 || line.len != 1u64 + hex_len { fail git.Error.BadRef }
+            let peeled: git.Oid = try { git.Oid.from_hex(line[1u64..line.len])? } catch { _ => fail git.Error.BadRef }
+            let last_idx: u64 = out.len() - 1u64
+            out[last_idx].peeled = .Some(peeled)
+            pos = next_pos
+            continue
+        }
+        if line.len <= hex_len + 1u64 || line[hex_len] != ' ' { fail git.Error.BadRef }
+        let oid: git.Oid = try { git.Oid.from_hex(line[0u64..hex_len])? } catch { _ => fail git.Error.BadRef }
+        let name: str = try { std.bytes.to_str(line[hex_len + 1u64..line.len])? } catch { _ => fail git.Error.BadRef }
+        if !is_safe_ref_name(name) { fail git.Error.BadRef }
+        out.push(Ref { name: name, target: RefTarget.Direct { oid: oid }, peeled: .None })
+        pos = next_pos
+    }
+    out
+}
+
+/// Joins a safe `/`-separated ref name onto `base_dir` using `flavor` separators.
+priv fn join_ref_path_in(flavor: std.path.PathFlavor, base_dir: str, ref_name: str) -> str {
+    let cur = base_dir.clone()
+    let start: u64 = 0
+    let n = ref_name.len()
+    while start < n {
+        let sl = std.bytes.find_byte(ref_name, start, n, '/')
+        cur = std.path.join_in(flavor, cur, ref_name[start..sl].clone())
+        start = if sl < n { sl + 1 } else { n }
+    }
+    cur
+}
+
+/// Joins a safe `/`-separated ref name onto `base_dir`.
+priv fn join_ref_path(base_dir: str, ref_name: str) -> str {
+    join_ref_path_in(std.path.host_flavor(), base_dir, ref_name)
+}
+
+/// Reads `<common_dir>/packed-refs` if present, else returns an empty list.
+priv fn read_packed_refs_file(repo: git.Repo, fmt: git.ObjectFormat) -> Vec<Ref> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let p: str = std.path.join_in(std.path.host_flavor(), repo.common_dir, "packed-refs")
+    let raw: std.bytes.Bytes = try {
+        std.sys.Fs.read_regular_bounded(p, MAX_PACKED_REFS_BYTES)?
+    } catch {
+        std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => return [],
+        std.sys.IoError { kind: std.sys.IoKind.Invalid, .. } => fail git.Error.BadRef,
+        _ => ?,
+    }
+    parse_packed_refs(fmt, raw.view_of())?
+}
+
+/// Whether `path` is a non-verbatim Windows path, where `std.sys.SystemFs` rejects trailing-dot
+/// components with `IoKind.Invalid` instead of opening literal entries.
+priv fn is_non_verbatim_win_in(flavor: std.path.PathFlavor, path: str) -> bool {
+    (flavor is .Windows)
+        && !std.path.win_kind_seps_literal(std.path.parse_win_prefix(path).kind)
+}
+
+/// Promotes a resolved Windows `.DriveAbs` or complete `.Unc` path to a strict `\\?\` or
+/// `\\?\UNC\` path with `\` separators (passing complete already-verbatim paths through).
+/// Returns `.None` on POSIX or unpromotable prefixes (such as `.Device`, `.DriveRel`, `.Rooted`,
+/// `.Relative`, or incomplete `.Unc`).
+priv fn promote_win_verbatim_in(flavor: std.path.PathFlavor, resolved: str) -> Option<str> {
+    if !(flavor is .Windows) { return .None }
+    let wp = std.path.parse_win_prefix(resolved)
+    if !std.path.win_prefix_is_complete(resolved, wp) { return .None }
+    match wp.kind {
+        .DriveAbs => {
+            let norm = std.path.normalize_in(.Windows, resolved)
+            .Some("\\\\?\\${norm}")
+        },
+        .Unc => {
+            let norm = std.path.normalize_in(.Windows, resolved)
+            .Some("\\\\?\\UNC\\${norm[2..]}")
+        },
+        .VerbatimDrive | .VerbatimUnc | .Verbatim => .Some(resolved.clone()),
+        .Relative | .Rooted | .DriveRel | .Device => .None,
+    }
+}
+
+/// Whether the first trailing-dot directory component of `name` exists as a non-file entry in its
+/// parent under `base`, so unpromotable Windows prefixes fail closed only when an entry is present.
+priv fn has_first_trailing_dot_entry(
+    flavor: std.path.PathFlavor, base: str, name: str,
+) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = base.clone()
+    let start: u64 = 0
+    let n = name.len()
+    while start < n {
+        let sl = std.bytes.find_byte(name, start, n, '/')
+        if sl == n { return false }
+        let seg = name[start..sl]
+        if std.text.ends_with(seg, ".") {
+            let entries = try { std.sys.Fs.list(parent)? } catch {
+                std.sys.IoError { kind: .NotFound | .NotDir, .. } => return false,
+                _ => ?,
+            }
+            let seg_ascii = std.text.is_ascii(seg)
+            for de in entries {
+                if de.kind is .File || !std.text.ends_with(de.name, ".") { continue }
+                if de.name == "." || de.name == ".." { continue }
+                // Without full Windows Unicode case folding, fail closed whenever either name is
+                // non-ASCII so a case-equivalent trailing-dot directory cannot be missed.
+                if !seg_ascii || !std.text.is_ascii(de.name)
+                    || std.text.eq_ignore_ascii_case(de.name, seg)
+                {
+                    return true
+                }
+            }
+            return false
+        }
+        parent = std.path.join_in(flavor, parent, name[start..sl].clone())
+        start = sl + 1
+    }
+    false
+}
+
+/// Reads a non-special loose ref, keeping `Fs.open` separate from bounded reading so
+/// `IoKind.Invalid` on a non-verbatim Windows trailing-dot path promotes `base` to `\\?\`, while
+/// oversized or non-regular files still fail `git.Error.BadRef` and non-aliasing `Fs` layers stay
+/// untouched.
+priv fn read_loose_ref_bytes(
+    base: str, name: str, path: str,
+) -> Option<std.bytes.Bytes> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let fd = try { std.sys.Fs.open(path, .ReadNonBlock)? } catch {
+        std.sys.IoError { kind: .NotFound | .NotDir | .IsDir, .. } => return .None,
+        e => {
+            if !(e.kind is .Invalid) { fail e.with_path(path) }
+            let flavor = std.path.host_flavor()
+            if !std.text.contains(name, "./") || !is_non_verbatim_win_in(flavor, base) {
+                fail git.Error.BadRef
+            }
+            let resolved = try { std.sys.Fs.resolve(base)? } catch {
+                std.sys.IoError { kind: .NotFound | .NotDir, .. } => return .None,
+                _ => ?,
+            }
+            let .Some(vbase) = promote_win_verbatim_in(flavor, resolved) else {
+                if has_first_trailing_dot_entry(flavor, base, name)? {
+                    fail e.with_path(path)
+                }
+                return .None
+            }
+            let vpath = join_ref_path_in(flavor, vbase, name)
+            return try {
+                .Some(std.sys.Fs.read_regular_bounded(vpath, MAX_LOOSE_REF_BYTES)?)
+            } catch {
+                std.sys.IoError { kind: .NotFound | .NotDir | .IsDir, .. } => .None,
+                std.sys.IoError { kind: .Invalid, .. } => fail git.Error.BadRef,
+                _ => ?,
+            }
+        },
+    }
+    defer std.sys.Fs.close_quiet(move fd)
+    try {
+        .Some(std.sys.Fs.read_regular_bounded_fd(fd, MAX_LOOSE_REF_BYTES)?)
+    } catch {
+        std.sys.IoError { kind: .NotFound | .NotDir | .IsDir, .. } => .None,
+        std.sys.IoError { kind: .Invalid, .. } => fail git.Error.BadRef,
+        e => fail e.with_path(path),
+    }
+}
+
+/// Tries to read a loose ref file for `name`, returning `None` if absent.
+priv fn try_read_loose_ref(repo: git.Repo, fmt: git.ObjectFormat, name: str) -> Option<Ref> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    if !is_safe_ref_name(name) { fail git.Error.BadRef }
+    let is_main_wt = std.text.starts_with(name, MAIN_WORKTREE_PREFIX)
+    let rel = if is_main_wt { name[MAIN_WORKTREE_PREFIX.len()..] } else { name }
+    let is_local = is_local_worktree_ref(rel)
+    if is_main_wt && !is_local { return .None }
+    let base = if is_local && !is_main_wt { repo.git_dir } else { repo.common_dir }
+    let path = join_ref_path(base, rel)
+    let special = is_special_head(rel)
+    let raw: std.bytes.Bytes = if special {
+        try { read_regular_prefix(path, fmt.hex_len() + 1)? } catch {
+            std.sys.IoError { kind: .NotFound | .NotDir | .IsDir, .. } => return .None,
+            std.sys.IoError { kind: .Invalid, .. } => fail git.Error.BadRef,
+            _ => ?,
+        }
+    } else {
+        let .Some(bytes) = read_loose_ref_bytes(base, rel, path)? else { return .None }
+        bytes
+    }
+    let target = if special {
+        parse_special_head(fmt, raw.view_of())?
+    } else {
+        parse_loose_ref(fmt, raw.view_of())?
+    }
+    .Some(Ref { name: name.clone(), target: target, peeled: .None })
+}
+
+/// Reads one ref by exact name (loose first, then `packed-refs`).
+pub fn read_ref(repo: git.Repo, name: str) -> Ref needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let fmt: git.ObjectFormat = repo.object_format()?
+    read_ref_fmt(repo, fmt, name)?
+}
+
+/// Reads one ref by exact name using an already-detected `ObjectFormat`.
+pub fn read_ref_fmt(repo: git.Repo, fmt: git.ObjectFormat, name: str) -> Ref needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    if try_read_loose_ref(repo, fmt, name)? is .Some(r) { return r }
+    if !is_worktree_ref(name) {
+        let packed: Vec<Ref> = read_packed_refs_file(repo, fmt)?
+        for pr in packed {
+            if pr.name == name { return pr.clone() }
+        }
+    }
+    fail git.Error.RefNotFound
+}
+
+/// Reads `HEAD` directly (may be symbolic or detached direct OID).
+pub fn read_head(repo: git.Repo) -> Ref needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    read_ref(repo, "HEAD")?
+}
+
+/// Resolves `name` through symbolic refs (up to 16 hops) to its target OID.
+pub fn resolve_ref(repo: git.Repo, name: str) -> git.Oid needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let fmt: git.ObjectFormat = repo.object_format()?
+    resolve_ref_fmt(repo, fmt, name)?
+}
+
+/// Resolves `name` using an already-detected `ObjectFormat`.
+pub fn resolve_ref_fmt(repo: git.Repo, fmt: git.ObjectFormat, name: str) -> git.Oid needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let cur: str = name.clone()
+    for _ in 0u64..MAX_SYMREF_DEPTH {
+        let r: Ref = read_ref_fmt(repo, fmt, cur)?
+        match r.target {
+            RefTarget.Direct { oid } => return oid,
+            RefTarget.Symbolic { target } => cur = target,
+        }
+    }
+    fail git.Error.RefLoop
+}
+
+/// Resolves `HEAD` to `.Some(oid)`, or `.None` on an unborn branch (e.g. fresh `git init`).
+pub fn resolve_head(repo: git.Repo) -> Option<git.Oid> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let fmt: git.ObjectFormat = repo.object_format()?
+    resolve_head_fmt(repo, fmt)?
+}
+
+/// Resolves `HEAD` using an already-detected `ObjectFormat`.
+pub fn resolve_head_fmt(repo: git.Repo, fmt: git.ObjectFormat) -> Option<git.Oid> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let head: Ref = read_ref_fmt(repo, fmt, "HEAD")?
+    match head.target {
+        RefTarget.Direct { oid } => .Some(oid),
+        RefTarget.Symbolic { target } => {
+            try { .Some(resolve_ref_fmt(repo, fmt, target)?) } catch {
+                git.Error.RefNotFound => .None,
+                e => fail e,
+            }
+        },
+    }
+}
+
+/// Returns the short branch name when `HEAD` points to `refs/heads/<name>`, or `.None` if detached.
+pub fn head_branch(repo: git.Repo) -> Option<str> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let head: Ref = read_head(repo)?
+    match head.target {
+        RefTarget.Symbolic { target } => {
+            if std.text.starts_with(target, "refs/heads/") {
+                .Some(target[11u64..target.len()].clone())
+            } else {
+                .None
+            }
+        },
+        RefTarget.Direct { .. } => .None,
+    }
+}
+
+/// Which loose refs `walk_loose_refs` visits under a directory.
+@derive(Copy)
+priv enum LooseRefScope {
+    All
+    SharedOnly
+}
+
+/// Recursively collects loose refs under `dir` with logical prefix `ref_prefix` (e.g. `"refs"`).
+priv fn walk_loose_refs(
+    dir: str, ref_prefix: str, fmt: git.ObjectFormat, depth: u64, scope: LooseRefScope, mut seen: std.Map<str, Ref>,
+) needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    if depth > 64u64 { return }
+    let flavor = std.path.host_flavor()
+    let walk_dir = dir.clone()
+    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir)? } catch {
+        std.sys.IoError { kind: .NotFound | .NotDir, .. } => return,
+        e => {
+            if !(e.kind is .Invalid) || !is_non_verbatim_win_in(flavor, dir) { fail e }
+            let .Some(leaf) = std.path.file_name_view_in(flavor, dir) else { fail e }
+            if !std.text.ends_with(leaf, ".") { fail e }
+            let .Some(parent) = std.path.parent_view_in(flavor, dir) else { fail e }
+            let resolved = try { std.sys.Fs.resolve(parent.to_owned())? } catch {
+                std.sys.IoError { kind: .NotFound | .NotDir, .. } => return,
+                _ => ?,
+            }
+            let .Some(vparent) = promote_win_verbatim_in(flavor, resolved) else { fail e }
+            walk_dir = std.path.join_in(flavor, vparent, leaf.to_owned())
+            try { std.sys.Fs.list(walk_dir)? } catch {
+                std.sys.IoError { kind: .NotFound | .NotDir, .. } => return,
+                _ => ?,
+            }
+        },
+    }
+    for de in entries {
+        if de.name.len() == 0u64 || de.name.byte(0u64) == '.' { continue }
+        if std.text.ends_with(de.name, ".lock") { continue }
+        let child_path = std.path.join_in(flavor, walk_dir, de.name)
+        let child_ref: str = if ref_prefix.len() == 0u64 { de.name.clone() } else { "${ref_prefix}/${de.name}" }
+        match de.kind {
+            .Dir => {
+                if scope is .SharedOnly && is_worktree_ref("${child_ref}/") { continue }
+                walk_loose_refs(child_path, child_ref, fmt, depth + 1u64, scope, mut seen)?
+            },
+            .File => {
+                if !is_safe_ref_name(child_ref) { continue }
+                let raw: std.bytes.Bytes = try {
+                    std.sys.Fs.read_regular_bounded(child_path, MAX_LOOSE_REF_BYTES)?
+                } catch {
+                    std.sys.IoError { kind: std.sys.IoKind.NotFound, .. } => continue,
+                    std.sys.IoError { kind: std.sys.IoKind.Invalid, .. } => continue,
+                    _ => ?,
+                }
+                let .Some(target) = try_parse_loose_ref(fmt, raw.view_of()) else { continue }
+                seen.insert(child_ref.clone(), Ref { name: child_ref, target: target, peeled: .None })
+            },
+            .Symlink | .Other => (),
+        }
+    }
+}
+
+/// Lists all refs whose full name starts with `prefix` (pass `""` or `"refs/"` for all refs),
+/// merging loose refs over `packed-refs` and returning them sorted by ref name.
+pub fn list_refs(repo: git.Repo, prefix: str) -> Vec<Ref> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    let fmt: git.ObjectFormat = repo.object_format()?
+    let by_name: std.Map<str, Ref> = std.Map.new()
+    // 1. packed-refs first (lowest precedence)
+    let packed: Vec<Ref> = read_packed_refs_file(repo, fmt)?
+    for pr in move packed {
+        if prefix.len() == 0u64 || std.text.starts_with(pr.name, prefix) {
+            let k: str = pr.name.clone()
+            by_name.insert(k, move pr)
+        }
+    }
+    let linked = repo.git_dir != repo.common_dir
+    // 2. loose refs in common_dir/refs override packed-refs (skipping the main worktree's
+    // per-worktree namespaces when reading a linked worktree)
+    let common_refs: str = std.path.join_in(std.path.host_flavor(), repo.common_dir, "refs")
+    let common_scope = if linked { LooseRefScope.SharedOnly } else { LooseRefScope.All }
+    walk_loose_refs(common_refs, "refs", fmt, 0u64, common_scope, mut by_name)?
+    // 3. per-worktree refs in git_dir (when linked worktree)
+    if linked {
+        for sub in ["refs/bisect", "refs/rewritten", "refs/worktree"] {
+            let sub_dir = join_ref_path(repo.git_dir, sub)
+            walk_loose_refs(sub_dir, sub, fmt, 0u64, LooseRefScope.All, mut by_name)?
+        }
+    }
+    let out: Vec<Ref> = []
+    for k in by_name.keys() {
+        if prefix.len() == 0u64 || std.text.starts_with(k, prefix) {
+            if by_name.get_cloned(k) is .Some(r) { out.push(r) }
+        }
+    }
+    out.sort_by(|a: Ref, b: Ref| -> std.Ordering { a.name.cmp(b.name) })
+    out
+}
+
+/// Lists local branches (`refs/heads/*`).
+pub fn list_branches(repo: git.Repo) -> Vec<Ref> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    list_refs(repo, "refs/heads/")?
+}
+
+/// Lists tags (`refs/tags/*`).
+pub fn list_tags(repo: git.Repo) -> Vec<Ref> needs { std.sys.Fs } fails { git.Error, std.sys.IoError } {
+    list_refs(repo, "refs/tags/")?
+}

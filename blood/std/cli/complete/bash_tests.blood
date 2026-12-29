@@ -1,0 +1,329 @@
+/// Regression tests verifying bash completion quotes file and directory names as literal shell
+/// words instead of inserting raw shell syntax, on both bash 4+ and bash 3.2.
+namespace cli.complete_tests
+
+/// Spec with file, directory, choice, `none`, and positional file hints (plus a subcommand).
+priv fn bash_quote_spec() -> cli.Spec {
+    let s = cli.root("tool", "Quote fixture.")
+    let _ = cli.sub(mut s, cli.ROOT_CMD, "serve", "Serve.")
+    let _ = cli.arg(mut s, cli.ROOT_CMD, "config", .One, cli.Attrs {
+        role: .Option { long: "config" },
+        help: "Config file.",
+        complete: "files",
+    })
+    let _ = cli.arg(mut s, cli.ROOT_CMD, "dir", .One, cli.Attrs {
+        role: .Option { long: "dir" },
+        help: "Target dir.",
+        complete: "dirs",
+    })
+    let _ = cli.arg(mut s, cli.ROOT_CMD, "mode", .One, cli.Attrs {
+        role: .Option { long: "mode" },
+        help: "Mode.",
+        choices: ["fast", "slow"],
+    })
+    let _ = cli.arg(mut s, cli.ROOT_CMD, "width", .One, cli.Attrs {
+        role: .Option { long: "width" },
+        help: "Width.",
+        complete: "none",
+    })
+    let _ = cli.arg(mut s, cli.ROOT_CMD, "file", .Many, cli.Attrs {
+        role: .Positional { value_name: "FILE" },
+        help: "Input file.",
+        complete: "files",
+    })
+    s
+}
+
+/// Spec with an unhinted value-taking option and a directory option, so bash keeps `-o default`.
+priv fn bash_auto_spec() -> cli.Spec {
+    let s = cli.root("tool", "Auto fixture.")
+    let _ = cli.arg(mut s, cli.ROOT_CMD, "input", .One, cli.Attrs {
+        role: .Option { long: "input" },
+        help: "Unhinted option.",
+    })
+    let _ = cli.arg(mut s, cli.ROOT_CMD, "dir", .One, cli.Attrs {
+        role: .Option { long: "dir" },
+        help: "Target dir.",
+        complete: "dirs",
+    })
+    s
+}
+
+/// Spec with a `serve` subcommand and a file-hinted optional-value switch (`default_missing`).
+priv fn bash_default_missing_spec() -> cli.Spec {
+    let s = cli.root("tool", "Optional-value fixture.")
+    let _ = cli.sub(mut s, cli.ROOT_CMD, "serve", "Serve.")
+    let _ = cli.arg(mut s, cli.ROOT_CMD, "verify", .One, cli.Attrs {
+        role: .Option { long: "verify" },
+        help: "Optional verify file.",
+        complete: "files",
+        opts: cli.ArgOptions { default_missing: "auto" },
+    })
+    s
+}
+
+test "bash registers -o filenames for bash 3.2 only when a spec emits file or dir arms" {
+    let hinted = cli.complete(bash_quote_spec(), .Bash)
+    assert hinted.contains("if (( BASH_VERSINFO[0] >= 4 )); then\n")
+    assert hinted.contains("    complete -F _tool_complete 'tool'\n")
+    assert hinted.contains("    complete -o filenames -F _tool_complete 'tool'\n")
+    assert !hinted.contains("-o default")
+    assert hinted.contains("                    _tool_complete_files -f \"$$cur\"\n")
+    assert std.text.split(hinted, "_tool_complete_files() {").len() == 2
+    assert std.text.split(hinted, "done < <(compgen \"$$1\" -- \"$$cur\")").len() == 2
+
+    let auto_sh = cli.complete(bash_auto_spec(), .Bash)
+    assert auto_sh.contains("    complete -o default -F _tool_complete 'tool'\n")
+    assert auto_sh.contains("    complete -o default -o filenames -F _tool_complete 'tool'\n")
+    assert auto_sh.contains("            _tool_complete_files -f \"$$cur\"\n")
+    assert auto_sh.contains("            _tool_complete_files -d \"$$cur\"\n")
+    assert std.text.split(auto_sh, "_tool_complete_files() {").len() == 2
+    assert auto_sh.contains("builtin compopt +o default -o filenames 2>/dev/null")
+    assert auto_sh.contains("[ \"$$1\" = \"-d\" ] || (( _drop && !_keep_def ))")
+
+    let opt_sh = cli.complete(bash_default_missing_spec(), .Bash)
+    assert opt_sh.contains("    complete -o default -F _tool_complete 'tool'\n")
+    assert opt_sh.contains("    complete -o default -o filenames -F _tool_complete 'tool'\n")
+    assert opt_sh.contains("            _tool_complete_files -f \"$$cur\"\n")
+    assert std.text.split(opt_sh, "_tool_complete_files() {").len() == 2
+
+    let opt_auto = cli.root("tool", "")
+    let _ = cli.arg(mut opt_auto, cli.ROOT_CMD, "verify", .One, cli.Attrs {
+        role: .Option { long: "verify" },
+        help: "Unhinted optional value.",
+        opts: cli.ArgOptions { default_missing: "auto" },
+    })
+    let opt_auto_sh = cli.complete(opt_auto, .Bash)
+    assert opt_auto_sh.contains("            _tool_complete_files -f \"$$cur\"\n")
+    assert opt_auto_sh.contains("    complete -o default -o filenames -F _tool_complete 'tool'\n")
+
+    let words_only = cli.root("app", "")
+    let _ = cli.arg(mut words_only, cli.ROOT_CMD, "mode", .One, cli.Attrs {
+        role: .Option { long: "mode" },
+        help: "Mode.",
+        choices: ["fast", "slow"],
+    })
+    let _ = cli.arg(mut words_only, cli.ROOT_CMD, "color", .One, cli.Attrs {
+        role: .Option { long: "color" },
+        help: "Color.",
+        choices: ["auto", "always"],
+        opts: cli.ArgOptions { default_missing: "auto" },
+    })
+    let words_sh = cli.complete(words_only, .Bash)
+    assert words_sh.contains("'--color')\n            COMPREPLY=()\n")
+    assert words_sh.contains("for cand in 'auto' 'always'; do\n")
+    assert !words_sh.contains("-o filenames")
+    assert !words_sh.contains("compopt")
+    assert !words_sh.contains("_app_complete_files")
+    assert words_sh.contains("complete -o default -F _app_complete 'app'\n")
+
+    if std.os.target_os() != 2 {
+        assert have("bash")
+        assert syntax_ok(hinted, "bash", "-n")
+        assert syntax_ok(auto_sh, "bash", "-n")
+        assert syntax_ok(opt_sh, "bash", "-n")
+        assert syntax_ok(words_sh, "bash", "-n")
+    }
+}
+
+test "bash emits the file helper once and skips unreachable file hints" {
+    let many = cli.root("tool", "Many options.")
+    for i in 0..32 {
+        let hint = if i % 3 == 0 {
+            ""
+        } else if i % 3 == 1 {
+            "files"
+        } else {
+            "dirs"
+        }
+        let _ = cli.arg(mut many, cli.ROOT_CMD, "opt${i}", .One, cli.Attrs {
+            role: .Option { long: "opt-${i}" },
+            help: "Option.",
+            complete: hint,
+        })
+    }
+    let many_sh = cli.complete(many, .Bash)
+    assert std.text.split(many_sh, "_tool_complete_files() {").len() == 2
+    assert std.text.split(many_sh, "done < <(compgen \"$$1\" -- \"$$cur\")").len() == 2
+    assert many_sh.len() < 25000
+
+    let shadowed = cli.root("app", "Unreachable file hints.")
+    let _ = cli.arg(mut shadowed, cli.ROOT_CMD, "config", .One, cli.Attrs {
+        role: .Option { long: "config" },
+        help: "Root choice shadows default child.",
+        choices: ["a", "b"],
+    })
+    let def = cli.default_sub(mut shadowed, cli.ROOT_CMD, "Default.")
+    let _ = cli.arg(mut shadowed, def, "config", .One, cli.Attrs {
+        role: .Option { long: "config" },
+        help: "Shadowed file option.",
+        complete: "files",
+    })
+    let _ = cli.arg(mut shadowed, cli.ROOT_CMD, "items", .Many, cli.Attrs {
+        role: .Positional { value_name: "ITEM" },
+        help: "Variadic words.",
+        choices: ["x", "y"],
+    })
+    let _ = cli.arg(mut shadowed, cli.ROOT_CMD, "after", .One, cli.Attrs {
+        role: .Positional { value_name: "FILE" },
+        help: "Unreachable after Many.",
+        complete: "files",
+    })
+    let shadowed_sh = cli.complete(shadowed, .Bash)
+    assert !shadowed_sh.contains("-o filenames")
+    assert !shadowed_sh.contains("compopt")
+    assert !shadowed_sh.contains("_app_complete_files")
+    assert shadowed_sh.contains("complete -o default -F _app_complete 'app'\n")
+
+    if std.os.target_os() != 2 {
+        assert have("bash")
+        assert syntax_ok(many_sh, "bash", "-n")
+        assert syntax_ok(shadowed_sh, "bash", "-n")
+    }
+}
+
+test "bash file completion runs under set -eu, bypasses shadowing, and drops split fragments" {
+    if std.os.target_os() == 2 { return }
+    assert have("bash")
+    let sh = cli.complete(bash_quote_spec(), .Bash)
+    let driver = "set -eu\n"
+    driver.push("root=$$(cd \"$$(dirname \"$$0\")\" && pwd)\n")
+    driver.push("mkdir -p \"$$root/bin\" \"$$root/home/sub\" \"$$root/work\"\n")
+    driver.push("printf '#!/bin/sh\\n: > \"%s/MARK_PATH\"\\n' \"$$root\"")
+    driver.push(" > \"$$root/bin/compopt\"\n")
+    driver.push("chmod +x \"$$root/bin/compopt\"\n")
+    driver.push("compopt() { : > \"$$root/MARK_FN\"; }\n")
+    driver.push("export PATH=\"$$root/bin:$$PATH\" HOME=\"$$root/home\"\n")
+    driver.push(": > \"$$root/home/sub/note.txt\"\n")
+    driver.push(": > \"$$root/home/sub/\"'t$$(touch MARK_CMD).txt'\n")
+    driver.push("cd \"$$root/work\"\n")
+    driver.push(": > 'a$$(touch MARK_CMD).txt'\n")
+    driver.push(": > $$'i`touch MARK_NL`\\ni`touch MARK_NL`'\n")
+    driver.push("mkdir $$'d\\nother' $$'directory\\notherdir' otherdir\n")
+    driver.push(": > other\n")
+    driver.push(": > $$'report\\n.env'\n")
+    driver.push(": > .env\n")
+    driver.push(": > 'm`touch MARK_LCP`1'\n")
+    driver.push(": > 'm`touch MARK_LCP`2'\n")
+    driver.push(": > alpha1\n")
+    driver.push(": > alpha2\n")
+    driver.push("ln -s /nonexistent_blood_5182 'bad`touch MARK_SYM`'\n")
+    driver.push("ln -s /nonexistent_blood_5182 plain_link\n")
+    driver.push(sh)
+    driver.push("run_case() {\n")
+    driver.push("    COMPREPLY=()\n")
+    driver.push("    COMP_WORDS=(\"$$@\")\n")
+    driver.push("    COMP_CWORD=$$(($${#COMP_WORDS[@]} - 1))\n")
+    driver.push("    _tool_complete\n")
+    driver.push("    printf 'COUNT=%d\\n' \"$${#COMPREPLY[@]}\"\n")
+    driver.push("    if (( $${#COMPREPLY[@]} > 0 )); then\n")
+    driver.push("        printf 'ITEM=%s\\n' \"$${COMPREPLY[@]}\" | LC_ALL=C sort\n")
+    driver.push("    fi\n")
+    driver.push("}\n")
+    driver.push("run_case tool --config a\n")
+    driver.push("run_case tool --config i\n")
+    driver.push("run_case tool --dir d\n")
+    driver.push("run_case tool --dir dir\n")
+    driver.push("run_case tool --config rep\n")
+    driver.push("run_case tool --config bad\n")
+    driver.push("run_case tool --config plain_\n")
+    driver.push("run_case tool --config alpha\n")
+    driver.push("run_case tool --config '~/sub/n'\n")
+    driver.push("COMPREPLY=(); COMP_WORDS=(tool --config '~/sub/t'); COMP_CWORD=2\n")
+    driver.push("_tool_complete\n")
+    driver.push("if [ \"$${COMPREPLY[0]-}\" = ")
+    driver.push("\"$$root/home/sub/\"'t$$(touch MARK_CMD).txt' ]; then\n")
+    driver.push("    echo 'TILDE_OK'\n")
+    driver.push("fi\n")
+    driver.push("if (( BASH_VERSINFO[0] >= 4 )); then\n")
+    driver.push("    (shopt -s nocasematch extglob; run_case tool --config m)\n")
+    driver.push("    (enable -n compopt; COMP_TYPE=9; run_case tool --config a)\n")
+    driver.push("    (mkdir -p \"$$root/fig\" && cd \"$$root/fig\"\n")
+    driver.push("     : > 'f`touch MARK_FIG`1'; : > 'f`touch MARK_FIG`2'; : > fb.o\n")
+    driver.push("     : > 'g`touch MARK_FIG`1.o'; : > 'g`touch MARK_FIG`2.o'; : > gb.o\n")
+    driver.push("     : > 'u$$VAR.1'; : > 'u$$VAR.2'; : > $$'ub\\xc3\\xa9'\n")
+    driver.push("     : > 'q$$VAR.txt'\n")
+    driver.push("     fig_n() {\n")
+    driver.push("         COMPREPLY=(); COMP_WORDS=(tool --config \"$$1\"); COMP_CWORD=2\n")
+    driver.push("         _tool_complete; printf '%d' \"$${#COMPREPLY[@]}\"\n")
+    driver.push("     }\n")
+    driver.push("     shopt -s nocasematch extglob\n")
+    driver.push("     r=\"$$(FIGNORE=.o fig_n f)$$(FIGNORE=::: fig_n f)\"\n")
+    driver.push("     r=\"$$r$$(FIGNORE='x\\:b' fig_n f)$$(FIGNORE='x\\:' fig_n f)\"\n")
+    driver.push("     r=\"$$r$$(LC_ALL=C.UTF-8 FIGNORE=$$'\\xa9' fig_n u)\"\n")
+    driver.push("     r=\"$$r$$(FIGNORE=.o fig_n g)\"\n")
+    driver.push("     r=\"$$r$$(FIGNORE=.o fig_n q)$$(FIGNORE=.txt fig_n q)\"\n")
+    driver.push("     unset FIGNORE; r=\"$$r$$(fig_n f)\"\n")
+    driver.push("     echo \"FIG=$$r\"\n")
+    driver.push("     if [[ -e MARK_FIG ]]; then echo 'MARKED:MARK_FIG'; fi)\n")
+    driver.push("else\n")
+    driver.push("    echo 'COUNT=0'\n")
+    driver.push("    echo 'COUNT=0'\n")
+    driver.push("    echo 'FIG=030000113'\n")
+    driver.push("fi\n")
+    driver.push("if (( BASH_VERSINFO[0] >= 5 )); then\n")
+    driver.push("    (shopt -s localvar_inherit; declare -i _cand_lo=0 _lcp=0 cand=0\n")
+    driver.push("     declare -a hits=(0)\n")
+    driver.push("     : > 'hits[$$(touch MARK_LVI)0]+1'\n")
+    driver.push("     : > 'hits[$$(touch MARK_LVI)0]+2'\n")
+    driver.push("     run_case tool --config hits)\n")
+    driver.push("    (shopt -s localvar_inherit; declare -l _lcp_path=''\n")
+    driver.push("     : > 'U`touch MARK_LVI`1'; : > 'U`touch MARK_LVI`2'\n")
+    driver.push("     : > 'u`touch MARK_LVI`'\n")
+    driver.push("     if [[ ! -e 'U`touch MARK_LVI`' ]]; then\n")
+    driver.push("         run_case tool --config U\n")
+    driver.push("     else echo 'COUNT=0'; fi)\n")
+    driver.push("else\n")
+    driver.push("    echo 'COUNT=0'\n")
+    driver.push("    echo 'COUNT=0'\n")
+    driver.push("fi\n")
+    driver.push("tfd=''\n")
+    driver.push("if [[ -d /proc/self/fd ]]; then\n")
+    driver.push("    while IFS= read -r _; do\n")
+    driver.push("        for (( n = 10; n < 64; n++ )); do\n")
+    driver.push("            if [[ -e \"/proc/self/fd/$$n\" ]]; then tfd=\"$$n\"; break; fi\n")
+    driver.push("        done\n")
+    driver.push("    done < <(printf 'x\\n')\n")
+    driver.push("fi\n")
+    driver.push("if [[ -n \"$$tfd\" && ! -e \"/proc/self/fd/$$tfd\" ]]; then\n")
+    driver.push("    ln -s \"/proc/self/fd/$$tfd\" 'fd`touch MARK_FD`'\n")
+    driver.push("    run_case tool --config fd\n")
+    driver.push("else\n")
+    driver.push("    echo 'COUNT=0'\n")
+    driver.push("fi\n")
+    driver.push("(mkdir -p \"$$root/real\" '$$COLDIR'\n")
+    driver.push(" : > \"$$root/real/x1\"; : > \"$$root/real/x2\"\n")
+    driver.push(" ln -s /nonexistent_blood_5182 '$$COLDIR/x1'\n")
+    driver.push(" export COLDIR=\"$$root/real\"\n")
+    driver.push(" compgen() { printf '%s\\n' '$$COLDIR/x1' '$$COLDIR/x2'; }\n")
+    driver.push(" COMPREPLY=(); COMP_WORDS=(tool --config '$$COLDIR/x'); COMP_CWORD=2\n")
+    driver.push(" _tool_complete\n")
+    driver.push(" if [ \"$${#COMPREPLY[@]}\" = 2 ] ")
+    driver.push("&& [ \"$${COMPREPLY[0]}\" = \"$$root/real/x1\" ]")
+    driver.push(" && [ \"$${COMPREPLY[1]}\" = \"$$root/real/x2\" ]; then echo 'COL_OK'; fi)\n")
+    driver.push("(unset eq_pfx; COMPREPLY=(); _tool_complete_files -f alpha\n")
+    driver.push(" echo \"DIRECT=$${#COMPREPLY[@]}\")\n")
+    driver.push("(unset COMPREPLY; COMP_WORDBREAKS=' '; COMP_WORDS=(tool '--config=zzz')\n")
+    driver.push(" COMP_CWORD=1; _tool_complete\n")
+    driver.push(" if [[ -z \"$${COMPREPLY[@]+x}\" ]]; then echo 'EQ_EMPTY'; fi)\n")
+    driver.push("(unset COMPREPLY; COMP_WORDBREAKS=' '; COMP_WORDS=(tool '--config=a')\n")
+    driver.push(" COMP_CWORD=1; _tool_complete\n")
+    driver.push(" if [[ -n \"$${COMPREPLY[@]+x}\" ]]; then n=$${#COMPREPLY[@]}; else n=0; fi\n")
+    driver.push(" if (( BASH_VERSINFO[0] >= 4 )); then want=0; else want=3; fi\n")
+    driver.push(" if [ \"$$n\" -eq \"$$want\" ]; then echo 'EQ_OK'; else echo \"EQ=$$n\"; fi)\n")
+    driver.push("unset HOME\n")
+    driver.push("run_case tool --config '~/sub/n'\n")
+    driver.push("for m in \"$$root/MARK_PATH\" \"$$root/MARK_FN\" ")
+    driver.push("MARK_CMD MARK_NL MARK_SYM MARK_LCP MARK_LVI MARK_FD; do\n")
+    driver.push("    if [[ -e \"$$m\" ]]; then echo \"MARKED:$$m\"; fi\n")
+    driver.push("done\n")
+    let out = run_file(driver, "bash", "quote.sh") ?? ""
+    let want = "COUNT=3\nITEM=a$$(touch MARK_CMD).txt\nITEM=alpha1\nITEM=alpha2\n"
+    want.push("COUNT=0\nCOUNT=0\nCOUNT=0\nCOUNT=0\nCOUNT=0\n")
+    want.push("COUNT=1\nITEM=plain_link\n")
+    want.push("COUNT=2\nITEM=alpha1\nITEM=alpha2\n")
+    want.push("COUNT=1\nITEM=~/sub/note.txt\nTILDE_OK\n")
+    want.push("COUNT=0\nCOUNT=0\nFIG=030000113\nCOUNT=0\nCOUNT=0\nCOUNT=0\n")
+    want.push("COL_OK\nDIRECT=2\nEQ_EMPTY\nEQ_OK\nCOUNT=0\n")
+    assert out == want
+}

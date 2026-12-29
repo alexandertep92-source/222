@@ -1,0 +1,345 @@
+/// Tests for `unused_needs` (`rules/unused/needs.blood`): real checked snippets whose `needs` rows are
+/// used directly, through a call or a provided layer, or not at all.
+namespace blood.lint;
+
+/// Items: 0 Fs, 1 Clock, 2 Marker, 3 FakeFs, 4 ClockFs, 5 read_twice, 6 dead, 7 direct,
+/// 8 transitive, 9 half, 10 via_layer, 11 shadowed, 12 marker_only.
+priv const UN_SRC: str = "namespace demo;\nservice Fs { fn read() -> u64 }\nservice Clock { fn now() -> u64 }\nservice Marker {}\nlayer FakeFs: Fs { fn read() -> u64 { 1u64 } }\nlayer ClockFs: Fs needs { Clock } { fn read() -> u64 { Clock.now() } }\nfn read_twice() -> u64 needs { Fs } { Fs.read() + Fs.read() }\nfn dead() -> u64 needs { Fs } { 1u64 }\nfn direct() -> u64 needs { Fs } { Fs.read() }\nfn transitive() -> u64 needs { Fs } { read_twice() }\nfn half() -> u64 needs { Fs, Clock } { Fs.read() }\nfn via_layer() -> u64 needs { Clock } { provide { ClockFs } { Fs.read() } }\nfn shadowed() -> u64 needs { Fs } { provide { FakeFs } { Fs.read() } }\nfn marker_only() -> u64 needs { Marker } { 1u64 }\n"
+
+priv fn un_count(target: u32, cfg: LintConfig) -> u64 fails { blood.Rejected, blood.Unsupported } {
+    LintReport.count_rule(lint_checked_snippet(UN_SRC, target, cfg)?, RuleId.UnusedNeeds)
+}
+
+test "lint UnusedNeeds: flags a need nothing reaches, and a need a local provide shadows" {
+    let dead = lint_checked_snippet(UN_SRC, 6u32, LintConfig.empty())?
+    assert LintReport.count_rule(dead, RuleId.UnusedNeeds) == 1
+    assert dead.findings[0].severity.eq(Severity.Advice) && dead.findings[0].message.contains("Fs")
+    assert !LintReport.has_warnings(dead)
+    let half = lint_checked_snippet(UN_SRC, 9u32, LintConfig.empty())?
+    assert LintReport.count_rule(half, RuleId.UnusedNeeds) == 1
+    assert half.findings[0].message.contains("Clock") && !half.findings[0].message.contains("needs { demo.Fs }")
+    assert un_count(11u32, LintConfig.empty())? == 1
+}
+
+test "lint UnusedNeeds: a need used directly, through a call or through a provided layer is clean" {
+    assert un_count(7u32, LintConfig.empty())? == 0
+    assert un_count(8u32, LintConfig.empty())? == 0
+    assert un_count(10u32, LintConfig.empty())? == 0
+    // A marker service passes no evidence, so the rule cannot see its use and never judges it.
+    assert un_count(12u32, LintConfig.empty())? == 0
+}
+
+test "lint UnusedNeeds: allowing unused_needs in blood-lint.json silences it" {
+    assert RuleId.from_code("unused_needs") is Option.Some(r) && r.eq(RuleId.UnusedNeeds)
+    assert un_count(6u32, LintConfig.with_allowed([RuleId.UnusedNeeds]))? == 0
+    assert un_count(9u32, LintConfig.with_allowed([RuleId.UnusedNeeds]))? == 0
+}
+test "collect_need_evidence covers bound==0 filter" {
+    let g = blood.cfg.Cfg { entry: blood.Ordinal.of(0u64) }
+    g.evidence = [
+        blood.Evidence.Bound { param: 2u32, bound: 0u32 },
+        blood.Evidence.Bound { param: 3u32, bound: 1u32 },
+    ]
+    let found = Set.new<u32>()
+    assert collect_need_evidence_in(g, 1u64, mut found)
+    assert found.contains(2u32) && !found.contains(3u32)
+}
+
+test "lint UnusedNeeds: collect_need_evidence fails closed when closure fuel runs out" {
+    let leaf = blood.cfg.Cfg { entry: blood.Ordinal.of(0u64) }
+    leaf.evidence = [blood.Evidence.Bound { param: 0u32, bound: 0u32 }]
+    let ok_leaf = Set.new<u32>()
+    assert collect_need_evidence_in(leaf, 0u64, mut ok_leaf) && ok_leaf.contains(0u32)
+
+    let mid = blood.cfg.Cfg { entry: blood.Ordinal.of(0u64) }
+    let _ = blood.push_id(mut mid.closures, blood.cfg.CfgClosure { params: [], captures: [], ret: blood.TY_ZERO, body: leaf })
+    let cut_mid = Set.new<u32>()
+    assert !collect_need_evidence_in(mid, 0u64, mut cut_mid)
+    let ok_mid = Set.new<u32>()
+    assert collect_need_evidence_in(mid, 1u64, mut ok_mid) && ok_mid.contains(0u32)
+
+    let outer = blood.cfg.Cfg { entry: blood.Ordinal.of(0u64) }
+    let _ = blood.push_id(mut outer.closures, blood.cfg.CfgClosure { params: [], captures: [], ret: blood.TY_ZERO, body: mid })
+    let cut_outer = Set.new<u32>()
+    assert !collect_need_evidence_in(outer, 1u64, mut cut_outer)
+    let ok_outer = Set.new<u32>()
+    assert collect_need_evidence_in(outer, 2u64, mut ok_outer) && ok_outer.contains(0u32)
+}
+
+test "lint UnusedNeeds: resolves reordered env.slot and lineage handles by target identity" {
+    // Item 9 is `fn half() -> u64 needs { Fs, Clock } { Fs.read() }`; item 2 is `Marker`.
+    let base = snippet_draft_subject(UN_SRC, 9u32)?
+    let Option.Some(sig) = base.sig else { assert false; return }
+    let Option.Some(base_checked) = base.checked else { assert false; return }
+    let base_env = base.env
+    let base_def = base.def
+    let base_name = base.def_name
+    let base_pres = base.presentation
+    let sn = base_env.slot.len()
+    assert sn >= 2u64
+
+    // Prepend `Marker` (row 2) to env.slot and shift checked header needs by +1 so raw draft slot
+    // indices miss `Clock` (the unused need) unless resolved by target identity.
+    let shifted_slot: Vec<u32> = [2u32]
+    for s in base_env.slot { shifted_slot.push(s) }
+    let shifted_needs: Vec<blood.SlotPath> = []
+    for p in base_checked.cfg.header.needs {
+        assert p.slots.len() == 1u64
+        shifted_needs.push(blood.SlotPath { slots: [p.slots[0] + 1u16], forwarded: p.forwarded })
+    }
+
+    let hash_env = base_env.clone()
+    hash_env.slot = shifted_slot.clone()
+    let hash_checked = base_checked.clone()
+    hash_checked.cfg.header.needs = shifted_needs.clone()
+    let hash_sub = LintSubject { def_name: base_name.clone(), def: base_def.clone(), env: hash_env, presentation: base_pres.clone() }
+    let hash_rep = LintReport.empty()
+    check_unused_needs(hash_sub, sig, hash_checked, mut hash_rep)
+    assert LintReport.count_rule(hash_rep, RuleId.UnusedNeeds) == 1u64
+    assert hash_rep.findings[0].message.contains("Clock") && !hash_rep.findings[0].message.contains("Fs")
+
+    // Lineage-handle targets in checked.def resolve via env.lineages even when env.defs holds
+    // unrelated hashes, env.slot is shifted, and subject.def.slots is empty.
+    let rn = base_env.defs.len()
+    let lin_slots: Vec<blood.Slot> = []
+    for sl in base_def.slots {
+        let row = base_env.defs.index_of(sl.target) ?? rn
+        assert row < rn
+        lin_slots.push(blood.Slot { target: blood.slot_lineage_handle(88u64, row), iface: sl.iface, body: sl.body, calls: sl.calls })
+    }
+    let orig_slot = base_env.slot.clone()
+    let lin_env = base_env
+    lin_env.slot = shifted_slot
+    lin_env.lineages = [blood.DefSubject.Definition { hi: 88u64, lo: r } for r in 0..rn]
+    lin_env.defs = [test_hash(8000u64 + r) for r in 0..rn]
+    let lin_checked = base_checked.clone()
+    lin_checked.def = blood.Def { slots: lin_slots, ..base_def.clone() }
+    lin_checked.cfg.header.needs = shifted_needs
+    let lin_sub = LintSubject {
+        def_name: base_name.clone(),
+        def: blood.Def { slots: [], ..base_def.clone() },
+        env: lin_env.clone(),
+        presentation: base_pres.clone(),
+    }
+    let lin_rep = LintReport.empty()
+    check_unused_needs(lin_sub, sig, lin_checked, mut lin_rep)
+    assert LintReport.count_rule(lin_rep, RuleId.UnusedNeeds) == 1u64
+    assert lin_rep.findings[0].message.contains("Clock") && !lin_rep.findings[0].message.contains("Fs")
+
+    // A lineage handle absent from env.lineages returns None and does not fall back to raw slot index.
+    let miss_env = lin_env
+    miss_env.slot = orig_slot
+    let miss_checked = base_checked
+    let miss_slots: Vec<blood.Slot> = [
+        blood.Slot { target: blood.slot_lineage_handle(88u64, 9999u64 + i), iface: false, body: true, calls: false }
+        for i in 0..base_def.slots.len()
+    ]
+    miss_checked.def = blood.Def { slots: miss_slots, ..base_def.clone() }
+    let miss_sub = LintSubject { def_name: base_name, def: base_def, env: miss_env, presentation: base_pres }
+    let miss_rep = LintReport.empty()
+    check_unused_needs(miss_sub, sig, miss_checked, mut miss_rep)
+    assert LintReport.count_rule(miss_rep, RuleId.UnusedNeeds) == 0u64
+}
+
+test "lint UnusedNeeds: empty env name and presentation slot fall back to this service" {
+    // Item 9 is `fn half() -> u64 needs { Fs, Clock } { Fs.read() }`; Clock is the unused need.
+    let base = snippet_draft_subject(UN_SRC, 9u32)?
+    let Option.Some(sig) = base.sig else { assert false; return }
+    let Option.Some(base_checked) = base.checked else { assert false; return }
+    let base_env = base.env
+    let base_def = base.def
+    let base_name = base.def_name
+    let Option.Some(base_pres) = base.presentation else { assert false; return }
+    let blank_names: Vec<str> = ["" for _ in 0..base_env.names.len()]
+    let blank_slots: Vec<str> = ["" for _ in 0..base_pres.slots.len()]
+
+    // Both env.names[row] and presentation.slots[at] are empty while slot_name_idx still yields Some(at).
+    let empty_env = base_env.clone()
+    empty_env.names = blank_names.clone()
+    let empty_pres = Option.Some(blood.Presentation { slots: blank_slots.clone(), ..base_pres.clone() })
+    let empty_sub = LintSubject { def_name: base_name.clone(), def: base_def.clone(), env: empty_env.clone(), presentation: empty_pres }
+    let def_kind = base_checked.def.kind.clone()
+    let blood.DefKind.Fn { func } = def_kind else { assert false; return }
+    assert func.services.len() == 2u64
+    let Option.Some(at) = slot_name_idx(empty_sub, func.services[1]) else { assert false; return }
+    assert at < blank_slots.len() && empty_sub.presentation is Option.Some(p) && p.slots[at] == ""
+    let empty_rep = LintReport.empty()
+    check_unused_needs(empty_sub, sig, base_checked, mut empty_rep)
+    assert LintReport.count_rule(empty_rep, RuleId.UnusedNeeds) == 1u64
+    assert empty_rep.findings[0].message.contains("`needs { this service }`")
+    assert !empty_rep.findings[0].message.contains("`needs {  }`")
+    assert empty_rep.findings[0].suggestion is Option.Some(hint) && hint.contains("`this service`")
+
+    // A non-empty presentation slot still names the row when env.names[row] is empty.
+    let named_slots = blank_slots.clone()
+    named_slots[at] = "MyClock"
+    let named_pres = Option.Some(blood.Presentation { slots: named_slots, ..base_pres.clone() })
+    let named_sub = LintSubject { def_name: base_name.clone(), def: base_def.clone(), env: empty_env, presentation: named_pres }
+    let named_rep = LintReport.empty()
+    check_unused_needs(named_sub, sig, base_checked, mut named_rep)
+    assert LintReport.count_rule(named_rep, RuleId.UnusedNeeds) == 1u64
+    assert named_rep.findings[0].message.contains("`needs { MyClock }`")
+    assert !named_rep.findings[0].message.contains("this service")
+
+    // The shared namer also falls back to "this error" for an UnusedFails row with blank names and slots.
+    let fails_src = "namespace demo;\nstruct A {}\nfn dead() -> u64 fails { A } { 1u64 }\n"
+    let fails_base = snippet_draft_subject(fails_src, 1u32)?
+    let Option.Some(fails_checked) = fails_base.checked else { assert false; return }
+    let Option.Some(fails_pres) = fails_base.presentation else { assert false; return }
+    let fails_env = fails_base.env
+    fails_env.names = ["" for _ in 0..fails_env.names.len()]
+    let fails_sub = LintSubject {
+        def_name: fails_base.def_name,
+        def: fails_base.def,
+        env: fails_env,
+        presentation: Option.Some(blood.Presentation { slots: ["" for _ in 0..fails_pres.slots.len()], ..fails_pres }),
+    }
+    let Option.Some(fails_row) = blood.row_at(fails_sub.env, fails_checked.cfg.header.fails[0]) else { assert false; return }
+    assert unused_row_name(fails_sub, fails_row.to_u64(), 0u64, UnusedRowKind.Fails) == "this error"
+}
+
+priv fn count_unused_needs(sub: LintSubject, sig: blood.Sig, checked: blood.Checked) -> u64 {
+    let rep = LintReport.empty()
+    check_unused_needs(sub, sig, checked, mut rep)
+    LintReport.count_rule(rep, .UnusedNeeds)
+}
+
+priv fn unused_needs_closure(move body: blood.cfg.Cfg) -> blood.cfg.CfgClosure {
+    blood.cfg.CfgClosure { params: [], captures: [], ret: blood.TY_ZERO, body }
+}
+
+priv fn unused_needs_open_block() -> blood.cfg.Block {
+    blood.cfg.Block { ops: [], term: .Open, loop_head: .None }
+}
+
+test "lint UnusedNeeds: skips @todo and @intrinsic functions while flagging complete ones" {
+    // Item 6 is `fn dead() -> u64 needs { Fs } { 1u64 }`.
+    let base = snippet_draft_subject(UN_SRC, 6)?
+    let .Some(sig) = base.sig.clone() else { assert false; return }
+    let .Some(base_checked) = base.checked.clone() else { assert false; return }
+    assert count_unused_needs(base, sig, base_checked) == 1
+
+    let intrinsic = base_checked.clone()
+    let .Fn { func: int_fn } = intrinsic.def.kind.clone() else { assert false; return }
+    intrinsic.def.kind = .Fn { func: blood.DefFn { intrinsic: .Some("nope"), ..int_fn } }
+    assert count_unused_needs(base, sig, intrinsic) == 0
+
+    let todo = base_checked
+    let .Fn { func: todo_fn } = todo.def.kind.clone() else { assert false; return }
+    todo.def.kind = .Fn { func: blood.DefFn { todo: .Some("b1234"), ..todo_fn } }
+    assert count_unused_needs(base, sig, todo) == 0
+
+    // Full lint() dispatch still reports TodoLeftInProd while suppressing UnusedNeeds.
+    let todo_sub = LintSubject { def: todo.def.clone(), checked: .Some(todo), ..base }
+    let rep = lint(todo_sub, LintConfig.empty())
+    assert LintReport.count_rule(rep, .TodoLeftInProd) == 1
+    assert LintReport.count_rule(rep, .UnusedNeeds) == 0
+}
+
+test "lint UnusedNeeds: skips holed root, closure and op CFGs" {
+    // Item 9 is `fn half() -> u64 needs { Fs, Clock } { Fs.read() }`; Clock is unused.
+    let base = snippet_draft_subject(UN_SRC, 9)?
+    let .Some(sig) = base.sig.clone() else { assert false; return }
+    let .Some(base_checked) = base.checked.clone() else { assert false; return }
+    assert count_unused_needs(base, sig, base_checked) == 1
+
+    let holed_one = base_checked.clone()
+    holed_one.cfg.header.holes = 1
+    assert count_unused_needs(base, sig, holed_one) == 0
+
+    let holed_many = base_checked.clone()
+    holed_many.cfg.header.holes = 2
+    assert count_unused_needs(base, sig, holed_many) == 0
+
+    // A hole-free child with no open terminators still lets the unused need fire.
+    let clean_child = blood.cfg.Cfg { entry: blood.Ordinal.of(0) }
+    let clean_block = blood.cfg.Block { ops: [], term: .Unreachable, loop_head: .None }
+    let _ = blood.push_id(mut clean_child.blocks, clean_block)
+    let with_clean = base_checked.clone()
+    let _ = blood.push_id(mut with_clean.cfg.closures, unused_needs_closure(clean_child))
+    assert count_unused_needs(base, sig, with_clean) == 1
+
+    let holed_child = blood.cfg.Cfg { entry: blood.Ordinal.of(0) }
+    holed_child.header.holes = 1
+    let leaf_out = Set.new<u32>()
+    assert !collect_need_evidence_in(holed_child, 0, mut leaf_out)
+    let with_holed_child = base_checked.clone()
+    let _ = blood.push_id(mut with_holed_child.cfg.closures, unused_needs_closure(holed_child))
+    assert count_unused_needs(base, sig, with_holed_child) == 0
+
+    // A hole-free, sealed op CFG without evidence still lets the unused need fire.
+    let clean_op = blood.cfg.Cfg { entry: blood.Ordinal.of(0) }
+    let clean_op_block = blood.cfg.Block { ops: [], term: .Unreachable, loop_head: .None }
+    let _ = blood.push_id(mut clean_op.blocks, clean_op_block)
+    let with_clean_op = base_checked.clone()
+    with_clean_op.ops.push(clean_op)
+    assert count_unused_needs(base, sig, with_clean_op) == 1
+
+    let holed_op = blood.cfg.Cfg { entry: blood.Ordinal.of(0) }
+    holed_op.header.holes = 1
+    let with_holed_op = base_checked
+    with_holed_op.ops.push(holed_op)
+    assert count_unused_needs(base, sig, with_holed_op) == 0
+}
+
+test "lint UnusedNeeds: skips Term.Open in root, closure and op CFGs" {
+    // Item 9 is `fn half() -> u64 needs { Fs, Clock } { Fs.read() }`; Clock is unused.
+    let base = snippet_draft_subject(UN_SRC, 9)?
+    let .Some(sig) = base.sig.clone() else { assert false; return }
+    let .Some(base_checked) = base.checked.clone() else { assert false; return }
+    assert count_unused_needs(base, sig, base_checked) == 1
+    let entry_idx = blood.Ordinal.index(base_checked.cfg.entry)
+    assert entry_idx < base_checked.cfg.blocks.rows.len()
+
+    // Unreachable appended Term.Open block (matching unused_fails), and one in the middle.
+    let open_tail = base_checked.clone()
+    let _ = blood.push_id(mut open_tail.cfg.blocks, unused_needs_open_block())
+    assert count_unused_needs(base, sig, open_tail) == 0
+    let sealed_after = blood.cfg.Block { ops: [], term: .Unreachable, loop_head: .None }
+    let _ = blood.push_id(mut open_tail.cfg.blocks, sealed_after)
+    assert count_unused_needs(base, sig, open_tail) == 0
+
+    // Reachable entry block left open before a sealed trailing block (non-last index).
+    let open_entry = base_checked.clone()
+    let entry_block = blood.cfg.Block {
+        term: .Open,
+        ..open_entry.cfg.blocks.rows[entry_idx].clone()
+    }
+    blood.cfg.cfg_set_row(mut open_entry.cfg.blocks, open_entry.cfg.entry, entry_block)
+    let sealed_tail = blood.cfg.Block { ops: [], term: .Unreachable, loop_head: .None }
+    let _ = blood.push_id(mut open_entry.cfg.blocks, sealed_tail)
+    assert entry_idx + 1 < open_entry.cfg.blocks.rows.len()
+    assert count_unused_needs(base, sig, open_entry) == 0
+
+    // Synthetic Term.Nonlocal and Term.Unreachable controls (non-open) remain judged.
+    let nonlocal_child = blood.cfg.Cfg { entry: blood.Ordinal.of(0) }
+    let nonlocal_block = blood.cfg.Block {
+        ops: [],
+        term: .Nonlocal { kind: .Return, value: .None },
+        loop_head: .None,
+    }
+    let _ = blood.push_id(mut nonlocal_child.blocks, nonlocal_block)
+    let with_nonlocal = base_checked.clone()
+    let _ = blood.push_id(mut with_nonlocal.cfg.closures, unused_needs_closure(nonlocal_child))
+    assert count_unused_needs(base, sig, with_nonlocal) == 1
+
+    let unreach = base_checked.clone()
+    let unreach_block = blood.cfg.Block { ops: [], term: .Unreachable, loop_head: .None }
+    let _ = blood.push_id(mut unreach.cfg.blocks, unreach_block)
+    assert count_unused_needs(base, sig, unreach) == 1
+
+    // Open block inside a nested closure (including at fuel 0) or an op CFG fails closed.
+    let open_child = blood.cfg.Cfg { entry: blood.Ordinal.of(0) }
+    let _ = blood.push_id(mut open_child.blocks, unused_needs_open_block())
+    let leaf_out = Set.new<u32>()
+    assert !collect_need_evidence_in(open_child, 0, mut leaf_out)
+    let with_open_child = base_checked.clone()
+    let _ = blood.push_id(mut with_open_child.cfg.closures, unused_needs_closure(open_child))
+    assert count_unused_needs(base, sig, with_open_child) == 0
+
+    let open_op = blood.cfg.Cfg { entry: blood.Ordinal.of(0) }
+    let _ = blood.push_id(mut open_op.blocks, unused_needs_open_block())
+    let with_open_op = base_checked
+    with_open_op.ops.push(open_op)
+    assert count_unused_needs(base, sig, with_open_op) == 0
+}

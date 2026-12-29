@@ -1,0 +1,312 @@
+namespace cache
+
+test "shard counts must be supported powers of two within capacity" {
+    assert MAX_SHARDS == 256
+    let valid: [(u64, u64); 3] = [(1, 1), (MAX_SHARDS, MAX_SHARDS), (MAX_ENTRIES, 2)]
+    for (cap, shards) in valid {
+        let c = ShardedLru.new<u64, u64>(cap, shards)?
+        assert c.capacity() == cap
+        c.close()
+    }
+    assert try {
+        let c = ShardedLru.new<u64, u64>(MAX_ENTRIES + 1, 2)?
+        c.close()
+        false
+    } catch { Error.InvalidConfig => true }
+    let counts: [u64; 3] = [0, 3, 512]
+    for shards in counts {
+        assert try {
+            let c = ShardedCache.new<u64, u64>(Config { max_entries: 512 }, shards)?
+            c.close()
+            false
+        } catch { Error.InvalidConfig => true }
+        assert try {
+            let c = ShardedLru.new<u64, u64>(64, shards)?
+            c.close()
+            false
+        } catch { Error.InvalidConfig => true }
+    }
+    // Isolate the shard ceiling from the per-shard minimum.
+    assert try {
+        let c = ShardedLru.new<u64, u64>(512, 512)?
+        c.close()
+        false
+    } catch { Error.InvalidConfig => true }
+    assert try {
+        let c = ShardedLru.new<u64, u64>(7, 8)?
+        c.close()
+        false
+    } catch { Error.InvalidConfig => true }
+}
+
+test "an eager sharded LRU routes repeated operations to the same shard" {
+    let uneven = ShardedLru.new<u64, u64>(10, 4)?
+    defer uneven.close()
+    let quotas: [u64; 4] = [3, 3, 2, 2]
+    for i in 0..4 {
+        assert uneven.shard_at(i).with({ mut s => s.capacity() }) == quotas[i]
+    }
+    let c = ShardedLru.with_capacity<u64, u64>(64, 8)?
+    defer c.close()
+    assert c.shard_count() == 8
+    assert c.capacity() == 64
+    assert c.shard_index(42) < 8
+    assert c.shard_for(42).with({ mut s => s.put(42, 7) }) is .None
+    expect_value(c.shard_for(42).with({ mut s => s.get(42) }), 7)
+    expect_value(c.shard_for(42).with({ mut s => s.remove(42) }), 7)
+    assert c.len() == 0
+}
+
+test "borrowed string routing finds the previous LRU value" {
+    let c = ShardedLru.new<str, u64>(16, 4)?
+    defer c.close()
+    let key = "distributed"
+    assert c.shard_for_str(key).with({ mut s => s.put_str(key, 1) }) is .None
+    expect_value(c.shard_for_str(key).with({ mut s => s.put_str(key, 2) }), 1)
+    expect_value(c.shard_for_str(key).with({ mut s => s.get_str(key) }), 2)
+}
+
+test "each padded LRU mutex occupies one cache line" {
+    let bytes = std.mem.size_of<std.sync.CachePadded<std.sync.Mutex<Lru<u64, u64>>>>()
+    assert bytes == std.sync.CACHE_LINE_BYTES
+}
+
+test "high word keys and page-aligned keys reach all sixteen shards" {
+    let c = ShardedLru.new<u64, u64>(64, 16)?
+    defer c.close()
+    let shifts: [u64; 2] = [32, 16]
+    for shift in shifts {
+        let seen: [bool; 16] = [false; 16]
+        for i in 0..512 { seen[c.shard_index(i << shift)] = true }
+        for hit in seen { assert hit }
+    }
+}
+
+test "shard routing matches four independent LRUs and their counter sums" {
+    let c = ShardedLru.new<u64, u64>(48, 4)?
+    defer c.close()
+    let refs: Vec<Lru<u64, u64>> = []
+    for _ in 0..4 { refs.push(Lru.new<u64, u64>(12)?) }
+    let r = std.rand.seeded(110)
+    for i in 0..2000 {
+        let key = r.below(96)
+        let idx = c.shard_index(key)
+        let op = r.below(4)
+        let got = c.shard_for(key).with { mut s =>
+            if op < 2 { s.put(key, i) } else if op == 2 { s.get(key) } else { s.remove(key) }
+        }
+        let want = if op < 2 {
+            refs[idx].put(key, i)
+        } else if op == 2 {
+            refs[idx].get(key)
+        } else {
+            refs[idx].remove(key)
+        }
+        compare_value(got, want)
+    }
+    let n: u64 = 0
+    let hits: u64 = 0
+    let misses: u64 = 0
+    let evictions: u64 = 0
+    for s in refs {
+        n += s.len()
+        hits += s.stats().hits
+        misses += s.stats().misses
+        evictions += s.stats().evicted_capacity
+    }
+    assert evictions > 0
+    assert c.len() == n
+    let totals = c.stats()
+    assert totals.entries == n
+    assert totals.hits == hits
+    assert totals.misses == misses
+    assert totals.evicted_capacity == evictions
+}
+
+test "each enabled bound must supply a quota to every shard" {
+    for cfg in [Config { max_entries: 8 }, Config { max_weight: 8 }] {
+        let c = ShardedCache.new<u64, u64>(cfg, 8)?
+        assert c.shard_count() == 8
+        c.close()
+    }
+    for cfg in [Config { max_entries: 4 }, Config { max_weight: 4 }] {
+        assert try {
+            let c = ShardedCache.new<u64, u64>(cfg, 8)?
+            c.close()
+            false
+        } catch { Error.InvalidConfig => true }
+    }
+}
+
+priv fn shard_config() -> Config {
+    Config { max_entries: 64, max_weight: 512, ttl_ns: 500, policy: .TinyLfu }
+}
+
+test "shards retain global settings and honor a shorter per-entry TTL" {
+    let cfg = shard_config()
+    let c = ShardedCache.new<u64, u64>(cfg, 8)?
+    defer c.close()
+    assert c.config() == cfg
+    assert c.shard_count() == 8
+    assert c.shard_index(1) < 8
+    let _ = c.shard_for(1).with({ mut s => s.put_with_ttl(1, 7, 50, 1000) })
+    expect_value(c.shard_for(1).with({ mut s => s.get_at(1, 1049) }), 7)
+    assert c.shard_for(1).with({ mut s => s.get_at(1, 1050) }) is .None
+    let _ = c.shard_at(0).with({ mut s => s.put_with_ttl(2, 2, 50, 1000) })
+    let _ = c.shard_at(1).with({ mut s => s.put_with_ttl(3, 3, 200, 1000) })
+    expect_value(c.next_expiry_ns(), 1050)
+    let _ = c.shard_at(2).with({ mut s => s.put_with_ttl(4, 4, 20, 1000) })
+    expect_value(c.next_expiry_ns(), 1020)
+    assert c.stats().hits == 1
+    assert c.stats().misses == 1
+    c.reset_stats()
+    assert c.stats().hits == 0
+    assert c.stats().misses == 0
+    assert c.stats().entries == 3
+    assert c.weight() == 3
+    c.clear()
+    assert c.len() == 0
+    assert c.weight() == 0
+    assert c.next_expiry_ns() is .None
+}
+
+test "a borrowed string write contributes to the global earliest expiry" {
+    let c = ShardedCache.new<str, u64>(Config { max_entries: 16, ttl_ns: 100 }, 4)?
+    defer c.close()
+    let _ = c.shard_for_str("a").with({ mut s => s.put_at("a", 42, 1000) })
+    expect_value(c.next_expiry_ns(), 1100)
+    expect_value(c.shard_for_str("a").with({ mut s => s.get_at("a", 1050) }), 42)
+}
+
+priv fn lru_work(c: ShardedLru<u64, u64>, worker: u64) {
+    for i in 0..500 {
+        let k = (i + 17 * worker) % 128
+        let _ = c.shard_for(k).with { mut s =>
+            if i % 5 == 0 { s.put(k, i) } else { s.get(k) }
+        }
+    }
+}
+
+test "concurrent shard readers count every lookup before reset and clear" {
+    let c = ShardedLru.with_capacity<u64, u64>(64, 8)?
+    defer c.close()
+    let _ = c.shard_for(1).with({ mut s => s.put(1, 7) })
+    expect_value(c.shard_for(1).with({ mut s => s.get(1) }), 7)
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let a = fork { lru_work(c, 0) }
+            let b = fork { lru_work(c, 1) }
+            let d = fork { lru_work(c, 2) }
+            lru_work(c, 3)
+            a.join_ok()
+            b.join_ok()
+            d.join_ok()
+        }
+    }
+    assert c.len() > 0
+    assert c.len() <= 64
+    let s = c.stats()
+    assert s.hits + s.misses == 1601
+    c.reset_stats()
+    assert c.stats().hits == 0
+    assert c.stats().misses == 0
+    assert c.stats().entries > 0
+    c.clear()
+    assert c.len() == 0
+}
+
+priv fn timed_work(c: ShardedCache<u64, u64>, worker: u64) {
+    for i in 0..500 {
+        let k = (i + worker) % 16
+        let now = 4 * i + worker
+        let w = 1 + i % 8
+        let _ = c.shard_for(k).with { mut s =>
+            if i % 5 == 0 {
+                s.put_weighted_at(k, i, w, now)
+            } else if i % 5 == 1 {
+                s.put_weighted_with_ttl(k, i, w, 40, now)
+            } else if i % 5 == 2 {
+                s.remove_at(k, now)
+            } else {
+                s.get_at(k, now)
+            }
+        }
+        if i % 41 == 0 { let _ = c.purge_expired(now) }
+    }
+}
+
+test "contended timed shards enforce local quotas and aggregate live entries" {
+    let cfg = Config {
+        max_entries: 16, max_weight: 64, ttl_ns: 120, tti_ns: 60, policy: .TinyLfu,
+    }
+    let c = ShardedCache.with_capacity<u64, u64>(cfg, 16, 4)?
+    defer c.close()
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let a = fork { timed_work(c, 0) }
+            let b = fork { timed_work(c, 1) }
+            let d = fork { timed_work(c, 2) }
+            timed_work(c, 3)
+            a.join_ok()
+            b.join_ok()
+            d.join_ok()
+        }
+    }
+    let entries: u64 = 0
+    let weight: u64 = 0
+    let reads: u64 = 0
+    for i in 0..4 {
+        let s = c.shard_at(i).with({ mut shard => shard.stats() })
+        assert s.entries <= 4
+        assert s.weight <= 16
+        entries += s.entries
+        weight += s.weight
+        reads += s.hits + s.misses
+    }
+    assert entries > 0
+    assert reads == 800
+    assert c.len() == entries
+    assert c.weight() == weight
+    let stats = c.stats()
+    assert stats.entries == entries
+    assert stats.weight == weight
+    assert stats.hits + stats.misses == reads
+    assert c.next_expiry_ns() is .Some(_)
+    assert c.purge_expired(1_000_000) == entries
+    assert c.len() == 0
+    assert c.weight() == 0
+    assert c.next_expiry_ns() is .None
+}
+
+priv fn weighted_work(c: ShardedCache<u64, u64>, worker: u64) {
+    for i in 0..400 {
+        let k = (i + 17 * worker) % 128
+        let now = i * 10
+        let _ = c.shard_for(k).with { mut s =>
+            if i % 4 == 0 { s.put_weighted_at(k, i, 1 + i % 32, now) } else { s.get_at(k, now) }
+        }
+    }
+}
+
+test "concurrent weighted shards stay bounded and drain at expiry" {
+    let c = ShardedCache.new<u64, u64>(shard_config(), 8)?
+    defer c.close()
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let a = fork { weighted_work(c, 0) }
+            let b = fork { weighted_work(c, 1) }
+            let d = fork { weighted_work(c, 2) }
+            weighted_work(c, 3)
+            a.join_ok()
+            b.join_ok()
+            d.join_ok()
+        }
+    }
+    let n = c.len()
+    assert n > 0
+    assert n <= 64
+    assert c.weight() <= 512
+    assert c.stats().hits + c.stats().misses == 1200
+    assert c.purge_expired(100_000) == n
+    assert c.len() == 0
+}

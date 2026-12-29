@@ -1,0 +1,346 @@
+namespace cache
+
+priv fn expect_weight(c: Cache<u64, u64>, weight: u64) needs { std.test.Asserts } {
+    assert c.weight() == weight
+    assert c.seg_weight[0] + c.seg_weight[1] + c.seg_weight[2] == weight
+    assert c.weight() <= c.config().max_weight
+}
+
+priv fn sole_entry(c: Cache<u64, u64>, k: u64, v: u64, w: u64) needs { std.test.Asserts } {
+    assert c.len() == 1
+    expect_value(c.peek(k), v)
+    expect_weight(c, w)
+}
+
+priv fn max_cache(policy: Policy) -> Cache<u64, u64> fails { Error } {
+    Cache.new<u64, u64>(Config { max_weight: std.u64.MAX, policy })?
+}
+
+test "two weights over half the integer range force eviction or admission rejection" {
+    let w: u64 = 0x8000_0000_0000_0010
+    for policy in [Policy.Lru, Policy.TinyLfu] {
+        let c = max_cache(policy)?
+        let _ = c.put_weighted(1, 10, w)
+        let _ = c.put_weighted(2, 20, w)
+        match policy {
+            .Lru => {
+                sole_entry(c, 2, 20, w)
+                assert c.stats().evicted_capacity == 1
+            },
+            .TinyLfu => {
+                sole_entry(c, 1, 10, w)
+                assert c.stats().rejected_admission == 1
+                assert c.stats().inserts == 1
+            },
+        }
+    }
+}
+
+test "growing a small neighbor to maximum weight counts one update" {
+    for policy in [Policy.Lru, Policy.TinyLfu] {
+        let c = max_cache(policy)?
+        let _ = c.put_weighted(1, 10, 0x8000_0000_0000_0010)
+        let _ = c.put_weighted(2, 20, 100)
+        expect_value(c.put_weighted(2, 21, std.u64.MAX), 20)
+        sole_entry(c, 2, 21, std.u64.MAX)
+        assert !c.contains(1)
+        assert c.stats().updates == 1
+        assert c.stats().inserts == 2
+    }
+}
+
+priv fn frequency(c: Cache<u64, u64>, key: u64) -> u8 {
+    sketch_estimate(c.sketch, loading_key_m32(key))
+}
+
+priv fn protected_pair(limit: u64) -> Cache<u64, u64> fails { Error } {
+    let cfg = Config { max_entries: 16, max_weight: limit, policy: .TinyLfu }
+    let c = Cache.new<u64, u64>(cfg)?
+    let _ = c.put_weighted(1, 10, 3000)
+    let _ = c.put_weighted(2, 20, 2000)
+    for _ in 0..4 { let _ = c.get(1) }
+    c.reset_stats()
+    c
+}
+
+priv fn expect_pair_weights(c: Cache<u64, u64>) needs { std.test.Asserts } {
+    expect_value(c.peek(1), 10)
+    expect_value(c.peek(2), 20)
+    assert c.seg_weight[0] == 2000
+    assert c.seg_weight[2] == 3000
+    expect_weight(c, 5000)
+}
+
+priv fn reject_cold(mut c: Cache<u64, u64>, w: u64) needs { std.test.Asserts } {
+    assert c.weight() > std.u64.MAX - w
+    assert c.weight() - c.seg_weight[0] > c.config().max_weight - w
+    let _ = c.put_weighted(4, 40, w)
+    assert !c.contains(4)
+    assert c.stats().rejected_admission == 1
+    assert c.stats().evicted_capacity == 0
+    assert c.stats().inserts == 0
+    assert c.stats().updates == 0
+    assert frequency(c, 4) <= frequency(c, 1)
+}
+
+test "a losing candidate leaves window and protected weights intact at huge limits" {
+    let limits: [u64; 2] = [std.u64.MAX, std.u64.MAX - 1000]
+    for limit in limits {
+        let c = protected_pair(limit)?
+        expect_pair_weights(c)
+        let w = if limit == std.u64.MAX { limit - 500 } else { limit - 2500 }
+        reject_cold(mut c, w)
+        expect_pair_weights(c)
+    }
+}
+
+test "with no window a protected victim survives both lower and equal estimates" {
+    let c = protected_pair(std.u64.MAX)?
+    expect_value(c.remove(2), 20)
+    assert c.seg_count[0] == 0
+    assert c.seg_count[2] == 1
+    reject_cold(mut c, std.u64.MAX - 500)
+    assert frequency(c, 4) < frequency(c, 1)
+    sketch_clear(mut c.sketch)
+    sketch_increment(mut c.sketch, loading_key_m32<u64>(1))
+    c.reset_stats()
+    reject_cold(mut c, std.u64.MAX - 500)
+    assert frequency(c, 4) == 1
+    assert frequency(c, 1) == 1
+    sole_entry(c, 1, 10, 3000)
+}
+
+test "a hotter candidate can displace both the window and protected victim" {
+    let c = protected_pair(std.u64.MAX)?
+    expect_pair_weights(c)
+    for _ in 0..8 { sketch_increment(mut c.sketch, loading_key_m32<u64>(4)) }
+    assert frequency(c, 4) > frequency(c, 1)
+    let w = std.u64.MAX - 500
+    let _ = c.put_weighted(4, 40, w)
+    sole_entry(c, 4, 40, w)
+    assert c.stats().inserts == 1
+    assert c.stats().evicted_capacity == 2
+    assert c.stats().rejected_admission == 0
+}
+
+test "the first candidate sample beats an aged protected entry" {
+    let c = protected_pair(std.u64.MAX)?
+    expect_value(c.remove(2), 20)
+    assert c.seg_count[2] == 1
+    sketch_clear(mut c.sketch)
+    assert frequency(c, 1) == 0
+    assert frequency(c, 4) == 0
+    let w = std.u64.MAX - 500
+    let _ = c.put_weighted(4, 40, w)
+    assert frequency(c, 4) == 1
+    sole_entry(c, 4, 40, w)
+    assert c.stats().evicted_capacity == 1
+}
+
+test "admission checks every required main victim before removing any segment" {
+    let c = protected_pair(std.u64.MAX)?
+    let _ = c.put_weighted(3, 30, 1000)
+    assert c.seg_weight[0] == 1000
+    assert c.seg_weight[1] == 2000
+    assert c.seg_weight[2] == 3000
+    c.reset_stats()
+    reject_cold(mut c, std.u64.MAX - 500)
+    assert frequency(c, 4) <= frequency(c, 2)
+    // Now the candidate beats probation alone. Protected must still veto admission.
+    c.reset_stats()
+    reject_cold(mut c, std.u64.MAX - 500)
+    assert frequency(c, 4) > frequency(c, 2)
+    assert c.seg_weight[0] == 1000
+    assert c.seg_weight[1] == 2000
+    assert c.seg_weight[2] == 3000
+    expect_value(c.peek(1), 10)
+    expect_value(c.peek(2), 20)
+    expect_value(c.peek(3), 30)
+}
+
+test "a deficit covered by the window leaves protected entries alone" {
+    let limits: [u64; 2] = [3500, 3000]
+    for limit in limits {
+        let c = protected_pair(std.u64.MAX)?
+        assert c.weight() > limit
+        assert c.weight() - limit <= c.seg_weight[0]
+        let _ = c.put_weighted(4, 40, std.u64.MAX - limit)
+        assert !c.contains(2)
+        expect_value(c.peek(1), 10)
+        expect_value(c.peek(4), 40)
+        expect_weight(c, std.u64.MAX - (limit - 3000))
+        assert c.stats().rejected_admission == 0
+        assert c.stats().evicted_capacity == 1
+    }
+}
+
+test "a near-maximum overwrite excludes its own slot on both policies" {
+    for policy in [Policy.Lru, Policy.TinyLfu] {
+        let cfg = Config { max_entries: 16, max_weight: std.u64.MAX, policy }
+        let c = Cache.new<u64, u64>(cfg)?
+        let _ = c.put_weighted(1, 10, 5)
+        let _ = c.put_weighted(2, 20, std.u64.MAX / 2)
+        if policy is .TinyLfu {
+            expect_value(c.get(1), 10)
+            assert c.slots.get(cache_find(c, 1).to_u64()).seg == SEG_PROTECTED
+        }
+        c.reset_stats()
+        expect_value(c.put_weighted(1, 11, std.u64.MAX - 10), 10)
+        sole_entry(c, 1, 11, std.u64.MAX - 10)
+        assert c.stats().updates == 1
+        assert c.stats().inserts == 0
+        assert c.stats().evicted_capacity == 1
+        if policy is .TinyLfu { assert c.seg_weight[2] == std.u64.MAX - 10 }
+        let _ = c.put_weighted(3, 30, 5)
+        assert c.contains(3)
+        expect_value(c.put_weighted(1, 12, std.u64.MAX), 11)
+        assert !c.contains(3)
+        assert c.stats().evicted_capacity == 2
+        if policy is .TinyLfu { assert c.slots.get(0).seg == SEG_PROTECTED }
+        sole_entry(c, 1, 12, std.u64.MAX)
+        assert c.stats().updates == 2
+    }
+}
+
+test "the excluded last slot follows swap removal across two evictions" {
+    for policy in [Policy.Lru, Policy.TinyLfu] {
+        let c = max_cache(policy)?
+        for k in 1..4 { let _ = c.put_weighted(k, k, 100) }
+        assert cache_find(c, 3) == 2
+        expect_value(c.put_weighted(3, 33, std.u64.MAX), 3)
+        assert cache_find(c, 3) == 0
+        sole_entry(c, 3, 33, std.u64.MAX)
+        assert c.stats().evicted_capacity == 2
+        assert c.stats().updates == 1
+    }
+}
+
+test "a sole resident grows to maximum weight without eviction" {
+    for policy in [Policy.Lru, Policy.TinyLfu] {
+        let c = max_cache(policy)?
+        let _ = c.put_weighted(1, 10, 5)
+        expect_value(c.put_weighted(1, 11, std.u64.MAX), 10)
+        sole_entry(c, 1, 11, std.u64.MAX)
+        assert c.stats().updates == 1
+        assert c.stats().inserts == 1
+        assert c.stats().evicted_capacity == 0
+    }
+}
+
+test "a heavy replacement of an expired key counts as a fresh insertion" {
+    for policy in [Policy.Lru, Policy.TinyLfu] {
+        let c = max_cache(policy)?
+        let _ = c.put_weighted_with_ttl(1, 10, 3000, 100, 0)
+        let _ = c.put_weighted_with_ttl(2, 20, 10, 10, 0)
+        c.reset_stats()
+        let w = std.u64.MAX - 500
+        assert c.put_weighted_at(2, 21, w, 11) is .None
+        sole_entry(c, 2, 21, w)
+        assert c.stats().evicted_expired == 1
+        assert c.stats().evicted_capacity == 1
+        assert c.stats().inserts == 1
+        assert c.stats().updates == 0
+    }
+}
+
+priv fn expiring_trio() -> Cache<u64, u64> fails { Error } {
+    let cfg = Config {
+        max_entries: 16, max_weight: std.u64.MAX - 1000, ttl_ns: 100, policy: .TinyLfu,
+    }
+    let c = Cache.new<u64, u64>(cfg)?
+    let _ = c.put_weighted_with_ttl(3, 30, 1000, 5, 0)
+    let _ = c.put_weighted(1, 10, 2000)
+    let _ = c.put_weighted(2, 20, 100)
+    for _ in 0..4 { let _ = c.get(1) }
+    c.reset_stats()
+    c
+}
+
+test "purging an expired slot can still leave a cold candidate short of space" {
+    let c = expiring_trio()?
+    assert c.seg_count[2] == 1
+    assert c.seg_count[0] == 1
+    let _ = c.put_weighted_at(4, 40, std.u64.MAX - 2500, 10)
+    assert c.stats().evicted_expired == 1
+    assert c.stats().rejected_admission == 1
+    assert c.stats().updates == 0
+    assert c.stats().inserts == 0
+    assert c.stats().evicted_capacity == 0
+    assert !c.contains(4)
+    assert !c.contains(3)
+    expect_value(c.peek(1), 10)
+    expect_value(c.peek(2), 20)
+    assert c.seg_weight[2] == 2000
+    assert c.seg_weight[0] == 100
+    expect_weight(c, 2100)
+}
+
+test "a live window overwrite survives purge and evicts main to fit" {
+    let c = expiring_trio()?
+    assert c.seg_count[2] == 1
+    assert c.seg_count[0] == 1
+    let w = std.u64.MAX - 2500
+    expect_value(c.put_weighted_at(2, 21, w, 10), 20)
+    sole_entry(c, 2, 21, w)
+    assert !c.contains(1)
+    assert c.stats().evicted_expired == 1
+    assert c.stats().evicted_capacity == 1
+    assert c.stats().rejected_admission == 0
+    assert c.stats().updates == 1
+    assert c.stats().inserts == 0
+}
+
+priv fn verify_ids(c: Cache<u64, u64>, live_ids: [bool], last: u64) needs { std.test.Asserts } {
+    let seen: [bool; 120] = [false; 120]
+    for i in 0..c.len() {
+        let id = c.slots.get(i).val
+        assert id <= last
+        assert !seen[id]
+        seen[id] = true
+    }
+    for id in 0..(last + 1) { assert seen[id] == live_ids[id] }
+}
+
+test "collecting puts partition every submitted value between residents and evictions" (seed: u64) {
+    let t = std.tape.fresh(seed)
+    let bounds: [(u64, u64, u64); 5] = [
+        (4, 4, 20), (4, 10, 20), (4, std.u64.MAX, 20), (4, 0, 0), (0, 10, 20),
+    ]
+    let edges: [u64; 4] = [0, 1, std.u64.MAX / 2 + t.pick(8), std.u64.MAX]
+    for run in 0..(1 + 2 * bounds.len()) {
+        if run == 0 && seed != 0 { continue }
+        let policy = if run % 2 == 0 { Policy.TinyLfu } else { Policy.Lru }
+        let (cap, max, ttl) = if run == 0 { bounds[1] } else { bounds[(run - 1) / 2] }
+        let cfg = Config { max_entries: cap, max_weight: max, ttl_ns: ttl, policy }
+        let c = Cache.new<u64, u64>(cfg)?
+        let active: [bool; 120] = [false; 120]
+        let evicted: Vec<u64> = []
+        let now: u64 = 0
+        let steps: u64 = if run == 0 { 120 } else { 50 }
+        for id in 0..steps {
+            let key = if run == 0 || max == 0 { id % 9 } else { t.pick(10) }
+            let w = if run == 0 {
+                id % 15
+            } else if max == std.u64.MAX || t.bool() {
+                edges[t.pick(4)]
+            } else {
+                t.pick(max + 4)
+            }
+            now += t.pick(7)
+            evicted.clear()
+            active[id] = true
+            let before = c.len()
+            let custom = ttl > 0 && t.bool()
+            cache_put_evicting(mut c, key, id, w, custom, t.pick(30), now, mut evicted)
+            assert before + 1 == c.len() + evicted.len()
+            for old in evicted {
+                assert old <= id
+                assert active[old]
+                active[old] = false
+            }
+            verify_ids(c, active, id)
+            if cap > 0 { assert c.len() <= cap }
+            if max > 0 { assert c.weight() <= max }
+        }
+    }
+}

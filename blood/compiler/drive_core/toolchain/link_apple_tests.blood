@@ -1,0 +1,1488 @@
+/// Framework and SDK checks, libtool archives, Mach-O staging and signature identity.
+namespace blood.drive_core;
+
+/// Sign staged `path` in place using `link_codesign_ident`, preserving its inode and mode bits.
+priv fn link_sign_apple_inproc(plan: LinkPlan, path: str) -> InprocSign needs { std.os.Libc } {
+    provide { std.sys.SystemFs } { link_sign_apple_inproc_fs(plan, path) }
+}
+
+test "drive test_runner: macOS links reject ambient or unpinned -F framework search paths" {
+    assert link_first_bad_framework_flag(["-F/System/Library/Frameworks", "-F", "/Library/Frameworks"]) is Option.None
+    assert link_first_bad_framework_flag(["-Wl,-F,/System/Library/Frameworks", "-Wl,-F/Library/Frameworks"]) is Option.None
+    assert link_first_bad_framework_flag(["-F", "/tmp/frameworks"]) is Option.Some
+    assert link_first_bad_framework_flag(["-F", "~/Library/Frameworks"]) is Option.Some
+    for bad in [
+        "-F~/Library/Frameworks",
+        "-F/Users/alice/Library/Frameworks",
+        "-F",
+        "-Wl,-F",
+        "-Wl,-F,/tmp/frameworks",
+        "-Wl,-F/System/Library/Frameworks,-F,/tmp/evil",
+        "-Wl,-dead_strip,-F,/tmp/evil",
+        "-Wl,-dead_strip,-F/tmp/evil",
+        "-Wl,-F~/Library/Frameworks",
+    ] {
+        assert link_first_bad_framework_flag([bad.clone()]) is Option.Some
+    }
+    provide { std.os.Libc } {
+        let dir = scratch_work_dir("fw-pin")?
+        defer { std.os.remove_all(dir) ?? () }
+        let refused = try {
+            let _ = link_objects_with(
+                LinkPlan { objects: ["$dir/missing.o"], out_path: "$dir/app", target: MACOS_ARM64 },
+                LinkInputs { ld_flags: ["-F~/Library/Frameworks"] },
+                "/nonexistent/clang",
+            )?
+            false
+        } catch { LinkFault.Cc { stderr, .. } => stderr.contains("unpinned macOS framework search path") && stderr.contains("~/Library/Frameworks"), _ => ? }
+        assert refused
+    }
+}
+
+/// `codesign` defaults the signature's identifier to the file's own name, and the link signs the
+/// staging `.tmp`, whose name carries this run's pid and nonce: two builds of one source then
+/// differ. The identifier now comes from the final output name, and `-install_name` keeps the
+/// final basename too, never the staging path.
+test "drive test_runner: an Apple dylib's install name and ad-hoc identifier name the final output, never the .tmp stage" {
+    let plan = LinkPlan { objects: ["lib.o"], out_path: "dist/libfoo.dylib", kind: LinkKind.CDylib, purpose: EmitPurpose.Release, target: MACOS_ARM64 }
+    let staged = "dist/libfoo.dylib.61847.671740298072000.tmp"
+    let argv = link_argv(plan.clone(), LinkInputs {}, "dist/libfoo.rsp", staged, LinkLld.Absent)
+    assert argv.contains(staged)
+    assert argv.contains("-Wl,-install_name,@rpath/libfoo.dylib")
+    assert !argv.contains("@rpath/libfoo.dylib")
+    assert !argv.contains("-install_name")
+    assert link_codesign_ident(plan.out_path) == "libfoo.dylib"
+    assert link_codesign_ident("dist/") == "blood-bin"
+    let cs = link_codesign_argv(link_codesign_ident(plan.out_path), staged)
+    let expected: Vec<str> = [
+        "-s", "-", "-f", "-o", "linker-signed", "-i", "libfoo.dylib", "--", staged.clone(),
+    ]
+    assert cs == expected
+}
+
+/// ld64 signs an executable on its own, but with the staging `.tmp` name it was handed, so an
+/// executable's implicit identifier carries this run's pid and nonce just as a dylib's would.
+/// The link re-signs every Apple Mach-O image under the final basename, executables included.
+test "drive test_runner: every Apple Mach-O link kind re-signs under the final basename, executables included" {
+    assert link_is_image(LinkKind.Executable) && link_is_image(LinkKind.HostExport)
+    assert link_is_image(LinkKind.Dylib) && link_is_image(LinkKind.CDylib)
+    let plan = LinkPlan { objects: ["hello.o"], out_path: "dist/hello", kind: LinkKind.Executable, purpose: EmitPurpose.Release, target: MACOS_ARM64 }
+    let staged = "dist/hello.61847.671740298072000.tmp"
+    assert link_codesign_ident(plan.out_path) == "hello"
+    let cs = link_codesign_argv(link_codesign_ident(plan.out_path), staged)
+    let expected: Vec<str> = [
+        "-s", "-", "-f", "-o", "linker-signed", "-i", "hello", "--", staged.clone(),
+    ]
+    assert cs == expected
+}
+
+test "drive test_runner: a static archive is a real BSD ar and links into a C consumer" {
+    let host = host_target()
+    if !link_is_apple(host) { return }
+    provide { std.os.Libc } {
+        let dir = scratch_work_dir("staticlib-e2e")?
+        defer { std.os.remove_all(dir) ?? () }
+        let cc = cc_program()
+        write_rsp("$dir/lib.c", "int b2_static_probe(int x) { return x + 1; }\n")?
+        let c_argv: Vec<str> = [cc.clone(), "-c", "-O0"]
+        let tf = link_target_flag(host)
+        if tf != "" { c_argv.push(tf) }
+        c_argv.push("$dir/lib.c"); c_argv.push("-o"); c_argv.push("$dir/lib.o")
+        assert run_cmd_ok(c_argv)
+        let archive = "$dir/libprobe.a"
+        let _ = link_objects_with(
+            LinkPlan { objects: ["$dir/lib.o"], out_path: archive.clone(), kind: LinkKind.StaticLib, purpose: EmitPurpose.Release, target: host },
+            LinkInputs {},
+            cc.clone(),
+        )?
+        let disk = system_disk()
+        let ar_bytes = disk_read(mut disk, archive.clone())?
+        assert link_bytes_has(ar_bytes.view_of(), "!<arch>")
+        assert link_bytes_has(ar_bytes.view_of(), "lib.o")
+        write_rsp("$dir/main.c", "extern int b2_static_probe(int x);\nint main(void) { return b2_static_probe(41) == 42 ? 0 : 1; }\n")?
+        assert run_cmd_ok([cc.clone(), "$dir/main.c", archive, "-o", "$dir/consumer"])
+        assert run_cmd_ok(["$dir/consumer"])
+    }
+}
+
+test "apple staticlib LTO: policy, prelink argv, anchor metadata, libLTO lookup and scratch EEXIST" {
+    // BLOOD_LTO / BLOOD_NO_LTO policy stays active for Apple StaticLib and unchanged elsewhere.
+    let policy_rows: Vec<(str, str, LinkKind, Target, LtoMode)> = [
+        ("", "", .StaticLib, MACOS_ARM64, .Off), ("thin", "", .StaticLib, MACOS_ARM64, .Thin),
+        ("full", "", .StaticLib, MACOS_ARM64, .Full), ("thin", "1", .StaticLib, MACOS_ARM64, .Off),
+        ("thin", "", .StaticLib, LINUX_X64, .Thin), ("", "", .CDylib, MACOS_ARM64, .Thin),
+        ("full", "", .Executable, MACOS_ARM64, .Full), ("full", "", .CDylib, WINDOWS_X64, .Full),
+    ]
+    for (opt_in, opt_out, kind, target, want) in policy_rows {
+        assert lto_mode_for(opt_in, opt_out, .Release, kind, target) == want
+    }
+
+    let base = LinkPlan { objects: ["a.o"], out_path: "liba.a", purpose: .Release, target: MACOS_ARM64, kind: .StaticLib }
+    assert !staticlib_needs_lto_prelink(base)
+    assert staticlib_needs_lto_prelink(LinkPlan { knobs: LinkKnobs { lto: .Thin }, ..base.clone() })
+    assert staticlib_needs_lto_prelink(LinkPlan { knobs: LinkKnobs { lto: .Full }, ..base.clone() })
+
+    let plain_spec = StaticlibPrelinkSpec { pfx: "", filelist: "f.list", exp: "f.exp", out: "-pre.o" }
+    let argv_rows: Vec<(ApplePrelinkLto, Vec<str>)> = [
+        (
+            ApplePrelinkLto { mode: .Thin, library: "-lib/libLTO.dylib", opt: .None, cpu: " NATIVE ", features: "", anchor: "@a.o" },
+            ["-r", "-arch", "arm64", "-lto_library", "./-lib/libLTO.dylib", "-O3", "-filelist", "f.list", "./@a.o", "-o", "./-pre.o"],
+        ),
+        (
+            ApplePrelinkLto { mode: .Full, library: "/x/libLTO.dylib", opt: .Some(.Os), cpu: "apple-m1", features: "+dotprod", anchor: "-a.o" },
+            ["-r", "-arch", "arm64", "-lto_library", "/x/libLTO.dylib", "-O2", "-mllvm", "-mcpu=apple-m1", "-mllvm", "-mattr=+dotprod", "-add_empty_section", "__TEXT", "__const", "-filelist", "f.list", "./-a.o", "-o", "./-pre.o"],
+        ),
+        (
+            ApplePrelinkLto { mode: .Thin, library: "@lib/libLTO.dylib", opt: .Some(.O0), cpu: "", features: "", anchor: "a.o" },
+            ["-r", "-arch", "arm64", "-lto_library", "./@lib/libLTO.dylib", "-O0", "-filelist", "f.list", "a.o", "-o", "./-pre.o"],
+        ),
+        (
+            ApplePrelinkLto { mode: .Thin, library: "/x/libLTO.dylib", opt: .Some(.Oz), cpu: "", features: "", anchor: "a.o" },
+            ["-r", "-arch", "arm64", "-lto_library", "/x/libLTO.dylib", "-O2", "-filelist", "f.list", "a.o", "-o", "./-pre.o"],
+        ),
+    ]
+    for (cfg, want) in argv_rows {
+        assert staticlib_prelink_argv(plain_spec, .Some(cfg.clone())) == want
+    }
+    let pfx_argv = staticlib_prelink_argv(
+        StaticlibPrelinkSpec { pfx: "myrt", filelist: "f.list", exp: "f.exp", out: "pre.o" },
+        .Some(ApplePrelinkLto { mode: .Full, library: "/x/libLTO.dylib", opt: .Some(.O3), cpu: "", features: "", anchor: "anc.o" }),
+    )
+    assert pfx_argv.contains("-lto_library") && pfx_argv.contains("-add_empty_section")
+    assert pfx_argv.contains("-exported_symbols_list") && pfx_argv.contains("_myrt_thread_enter")
+    assert pfx_argv.contains("anc.o")
+
+    // All 10 Apple arm64 slices produce valid 128-byte MH_OBJECT anchors with LC_SEGMENT_64 + LC_BUILD_VERSION.
+    let slice_rows: Vec<(Target, Option<u32>, u32, u32)> = [
+        (MACOS_ARM64, .None, 1, 15 << 16), (MACOS_ARM64, .Some((14 << 16) | (5 << 8) | 1), 1, (14 << 16) | (5 << 8) | 1),
+        (IOS_ARM64, .Some(14 << 16), 2, (17 << 16) | (4 << 8)), (IOS_SIM_ARM64, .None, 7, (17 << 16) | (4 << 8)),
+        (MACCATALYST_ARM64, .None, 6, (17 << 16) | (4 << 8)), (TVOS_ARM64, .None, 3, (17 << 16) | (4 << 8)),
+        (TVOS_SIM_ARM64, .None, 8, (17 << 16) | (4 << 8)), (VISIONOS_ARM64, .None, 11, (1 << 16) | (1 << 8)),
+        (VISIONOS_SIM_ARM64, .None, 12, (1 << 16) | (1 << 8)), (WATCHOS_ARM64, .None, 4, 26 << 16),
+        (WATCHOS_SIM_ARM64, .None, 9, (10 << 16) | (4 << 8)),
+    ]
+    for (target, ov, want_plat, want_minos) in slice_rows {
+        let p = LinkPlan { target, macos_minos: ov, ..base.clone() }
+        let .Some((plat, minos)) = apple_lto_anchor_version(p) else { assert false; return }
+        assert plat == want_plat && minos == want_minos
+        let raw = apple_lto_anchor_bytes(plat, minos)
+        assert raw.len() == 128
+        let .Some(mf) = binfmt.parse_macho64(raw.view_of()) else { assert false; return }
+        assert mf.header.cputype == binfmt.CPU_TYPE_ARM64 && mf.header.filetype == binfmt.MH_OBJECT
+        assert mf.header.flags == MH_SUBSECTIONS_VIA_SYMBOLS && mf.segments.len() == 1 && mf.sections.len() == 0
+        let .Some(bv) = mf.build else { assert false; return }
+        assert bv.platform == want_plat && bv.minos == want_minos && bv.sdk == 0
+    }
+    assert apple_lto_anchor_version(LinkPlan { target: LINUX_X64, ..base.clone() }) is .None
+
+    provide { std.os.Libc, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let dir = scratch_work_dir("apple-static-lto-unit")?
+        defer { std.os.remove_all(dir) ?? () }
+        let empty_env = darwin_live_stamp_env("")
+        assert (try apple_staticlib_lto_library("", empty_env, "out.a")) is .Err(.Cc { stderr, .. }) && stderr.contains("cannot resolve compiler driver")
+        assert (try apple_staticlib_lto_library("$dir/missing-clang", empty_env, "out.a")) is .Err(_)
+        assert darwin_default_root_candidates(DARWIN_CLT_DEV, "clang") == ["/Library/Developer/CommandLineTools/usr/bin/clang"]
+
+        // Plain LTO (no --rt-prefix) preserves a pre-existing .rsp.d and sweeps .filelist without creating .prelink.exp;
+        // without a collision, an empty driver fails closed before spawning ld and sweeps all owned scratch.
+        let out = join_root_rel(dir, "libfoo.a")
+        let lto_plan = LinkPlan { objects: [join_root_rel(dir, "missing.o")], out_path: out.clone(), purpose: .Release, kind: .StaticLib, target: MACOS_ARM64, knobs: LinkKnobs { lto: .Thin } }
+        let sc = LinkScratch.of(out, 42, 9)
+        let stage = "${sc.rsp}.d"
+        std.os.mkdir(stage, 448)?
+        let inner = join_root_rel(stage, "keep")
+        write_file_bytes(inner, b"keep-lto")?
+        assert link_test_archive_outcome(lto_plan, sc) == std.os.EEXIST
+        assert link_test_read_text(inner)? == "keep-lto"
+        assert !std.os.exists("${sc.rsp}.filelist")? && !std.os.exists("${sc.rsp}.prelink.exp")?
+        let sc_empty = LinkScratch.of(out, 42, 11)
+        assert link_test_archive_outcome(lto_plan, sc_empty) == -1
+        assert !std.os.exists("${sc_empty.rsp}.filelist")? && !std.os.exists("${sc_empty.rsp}.d")?
+
+        // --symbols is refused for Apple LTO staticlibs (ld -r drops DWARF), allowed for --lto off and Linux ELF.
+        let sym_modes: Vec<(Target, LtoMode, bool)> = [
+            (MACOS_ARM64, .Thin, true), (MACOS_ARM64, .Full, true),
+            (MACOS_ARM64, .Off, false), (LINUX_X64, .Thin, false),
+        ]
+        for (st, sm, want_refused) in sym_modes {
+            let sp = LinkPlan { target: st, debug_symbols: true, knobs: LinkKnobs { lto: sm }, ..base.clone() }
+            let got = link_static_archive_unsupported(sp, LinkInputs {})
+            if want_refused { assert got is .Some(why) && why.contains("--symbols") } else { assert got is .None }
+        }
+
+        if host_path_style() is .Posix {
+            // A CR/LF in the output directory is refused before staging (pre-created .d would yield EEXIST otherwise).
+            let nl_dir = "$dir/bad\ndir"
+            std.os.mkdir(nl_dir, 448)?
+            let nl_out = join_root_rel(nl_dir, "libfoo.a")
+            let nl_sc = LinkScratch.of(nl_out, 42, 10)
+            std.os.mkdir("${nl_sc.rsp}.d", 448)?
+            let nl_plan = LinkPlan { out_path: nl_out, ..lto_plan.clone() }
+            assert link_test_archive_outcome(nl_plan, nl_sc) == -1
+            assert !std.os.exists("${nl_sc.rsp}.filelist")? && std.os.exists("${nl_sc.rsp}.d")?
+
+            // Bare PATH lookup (including a literal backslash directly in PATH ahead of a decoy) and
+            // symlinked drivers pick the canonical ../lib/libLTO.dylib; absent/invalid fail closed.
+            let prefix = "$dir/pre\\fix"
+            let sel_dev = "$dir/sel\\dev"
+            let sel_app = "$dir/Sel.app"
+            let tc_rel = "Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr"
+            for sub in [
+                "$prefix/bin", "$prefix/lib", "$dir/ext/bin", "$dir/ext/lib", "$dir/decoy/bin", "$dir/decoy/lib",
+                "$dir/shim", "$sel_dev/usr/bin", "$sel_dev/usr/lib", "$sel_dev/$tc_rel/bin", "$sel_dev/$tc_rel/lib",
+                "$sel_app/$tc_rel/bin", "$sel_app/$tc_rel/lib",
+            ] {
+                std.os.mkdir_all(sub)?
+            }
+            let real_cc = "$prefix/bin/clang-21"
+            let link_cc = "$dir/ext/bin/clang-21"
+            let real_lib = "$prefix/lib/libLTO.dylib"
+            let shim_cc = "$dir/shim/clang"
+            for bin in [
+                real_cc.clone(), "$dir/decoy/bin/clang-21", shim_cc.clone(),
+                "$sel_dev/usr/bin/clang", "$sel_dev/$tc_rel/bin/clang", "$sel_app/$tc_rel/bin/clang",
+            ] {
+                write_file_bytes(bin, b"#!/bin/sh\nexit 0\n")?
+                let fd = std.os.open(bin, std.os.O_RDONLY, 0)?
+                defer { std.os.close_quiet(move fd) }
+                std.os.fchmod(fd.raw, 493)?
+            }
+            for lib in [
+                "$dir/ext/lib/libLTO.dylib", "$dir/decoy/lib/libLTO.dylib", real_lib.clone(),
+                "$sel_dev/usr/lib/libLTO.dylib", "$sel_dev/$tc_rel/lib/libLTO.dylib", "$sel_app/$tc_rel/lib/libLTO.dylib",
+            ] {
+                write_file_bytes(lib, b"lto")?
+            }
+            assert std.r#test.try_make_file_link(link_cc, real_cc)?
+            let got_link = apple_staticlib_lto_library(link_cc, empty_env, "out.a")?
+            let got_bare = apple_staticlib_lto_library("clang-21", darwin_live_stamp_env("$prefix/bin:$dir/decoy/bin"), "out.a")?
+            assert got_link == got_bare && got_link.ends_with("/pre\\fix/bin/../lib/libLTO.dylib")
+            std.os.unlink(real_lib)?
+            assert (try apple_staticlib_lto_library(link_cc, empty_env, "out.a")) is .Err(_)
+            write_file_bytes(real_lib, b"")?
+            assert (try apple_staticlib_lto_library(link_cc, empty_env, "out.a")) is .Err(_)
+            std.os.unlink(real_lib)?
+            assert std.r#test.try_make_file_link(real_lib, "$dir/no-such.dylib")?
+            assert (try apple_staticlib_lto_library(link_cc, empty_env, "out.a")) is .Err(_)
+
+            // Shim resolution matches link proofs on conflicting direct vs nested Contents/Developer slots
+            // (including a literal backslash in the root): only explicit DEVELOPER_DIR expands .app bundles.
+            assert std.r#test.try_make_file_link("$dir/sel-valid", sel_dev)?
+            assert std.r#test.try_make_file_link("$dir/sel-bundle", sel_app)?
+            let shim_env = DarwinStampEnv {
+                is_macos: true, path_env: "", sdkroot: "", dev_dir: "", toolchains: "",
+                library_path: "", deployment_target: "", select_link: "$dir/sel-valid",
+                shim_ref: shim_cc.clone(), shim_alt: "", default_roots: [sel_dev.clone()], xcrun_mode: .Disabled,
+            }
+            assert apple_staticlib_lto_library(shim_cc, shim_env, "out.a")?.ends_with("/sel\\dev/usr/bin/../lib/libLTO.dylib")
+            let bundle_env = DarwinStampEnv { select_link: "$dir/sel-bundle", ..shim_env.clone() }
+            assert (try apple_staticlib_lto_library(shim_cc, bundle_env, "out.a")) is .Err(_)
+            let fb_env = DarwinStampEnv { select_link: "$dir/sel-absent", ..shim_env.clone() }
+            assert apple_staticlib_lto_library(shim_cc, fb_env, "out.a")?.ends_with("/sel\\dev/usr/bin/../lib/libLTO.dylib")
+            let app_env = DarwinStampEnv { dev_dir: sel_app, ..shim_env.clone() }
+            assert apple_staticlib_lto_library(shim_cc, app_env, "out.a")?.ends_with("/Sel.app/$tc_rel/bin/../lib/libLTO.dylib")
+            let dev_env = DarwinStampEnv { dev_dir: sel_dev, ..shim_env }
+            assert apple_staticlib_lto_library(shim_cc, dev_env, "out.a")?.ends_with("/sel\\dev/$tc_rel/bin/../lib/libLTO.dylib")
+        }
+    }
+}
+
+test "apple staticlib LTO: lowers ThinLTO and FullLTO bitcode to deterministic native Mach-O archives" {
+    let host = physical_host_target()
+    if host != MACOS_ARM64 { return }
+    provide { std.os.Libc } {
+        let cc = cc_program()
+        if !link_cc_is_clang(cc) || !run_cmd_ok([cc.clone(), "--version"]) { return }
+        let dir = scratch_work_dir("apple-static-lto-e2e")?
+        defer { std.os.remove_all(dir) ?? () }
+        write_rsp("$dir/a.c", "int blood_thread_enter(void){return 0;}\nvoid blood_thread_leave(void){}\nint blood_last_trap_code(void){return 7;}\nconst char *blood_last_trap_msg(void){return \"ok\";}\nint blood_cdylib_last_trap(void){return 0;}\nextern int helper(int);\nint add_one(int x){return helper(x)+1;}\n")?
+        write_rsp("$dir/b.c", "int helper(int x){return x;}\n")?
+        write_rsp("$dir/main.c", "int add_one(int);\nint main(void){return add_one(41)==42?0:1;}\n")?
+        write_rsp("$dir/main_pfx.c", "int add_one(int);\nint mylib_last_trap_code(void);\nint main(void){return (add_one(41)==42 && mylib_last_trap_code()==7)?0:1;}\n")?
+        let disk = system_disk()
+        let cases: Vec<(str, LtoMode, str, str, Option<u32>, u32)> = [
+            ("thin", .Thin, "-flto=thin", "--target=arm64-apple-macosx15.0", .None, 15 << 16),
+            ("full", .Full, "-flto=full", "--target=arm64-apple-macosx15.0", .None, 15 << 16),
+            ("full144", .Full, "-flto=full", "--target=arm64-apple-macosx14.4", .Some((14 << 16) | (4 << 8)), (14 << 16) | (4 << 8)),
+        ]
+        for (tag, mode, flto, tf, minos_ov, want_minos) in cases {
+            let oa = "$dir/a_$tag.o"
+            let ob = "$dir/b_$tag.o"
+            assert run_cmd_ok([cc.clone(), "-c", "-O3", tf.clone(), flto.clone(), "$dir/a.c", "-o", oa.clone()])
+            assert run_cmd_ok([cc.clone(), "-c", "-O3", tf.clone(), flto.clone(), "$dir/b.c", "-o", ob.clone()])
+            let a1 = "$dir/lib1_$tag.a"
+            let a2 = "$dir/lib2_$tag.a"
+            let plan = LinkPlan { objects: [oa, ob], out_path: a1.clone(), purpose: .Release, target: host, kind: .StaticLib, knobs: LinkKnobs { lto: mode, opt: .Some(.O3) }, macos_minos: minos_ov }
+            let _ = link_objects_with(plan, LinkInputs {}, cc)?
+            let _ = link_objects_with(LinkPlan { out_path: a2.clone(), ..plan.clone() }, LinkInputs {}, cc)?
+            let b1 = disk_read(mut disk, a1)?
+            let b2 = disk_read(mut disk, a2)?
+            assert same_bytes(b1.view_of(), b2.view_of()) && link_bytes_has(b1.view_of(), "!<arch>")
+            let udir = "$dir/u_$tag"
+            std.os.mkdir(udir, 448)?
+            assert run_cmd_ok(["/bin/sh", "-c", "cd \"$$1\" && /usr/bin/ar -x \"$$2\"", "_", udir.clone(), a1.clone()])
+            let mem = disk_read(mut disk, "$udir/prelink.o")?
+            let .Some(mf) = binfmt.parse_macho64(mem.view_of()) else { assert false; return }
+            assert mf.header.filetype == binfmt.MH_OBJECT && (mf.header.flags & MH_SUBSECTIONS_VIA_SYMBOLS) != 0
+            let .Some(bv) = mf.build else { assert false; return }
+            assert bv.platform == binfmt.PLATFORM_MACOS && bv.minos == want_minos
+            assert run_cmd_ok(["/usr/bin/clang", tf.clone(), "-Wl,-dead_strip,-fatal_warnings", "$dir/main.c", a1, "-o", "$dir/app_$tag"])
+            assert run_cmd_ok(["$dir/app_$tag"])
+            let ap = "$dir/libp_$tag.a"
+            let _ = link_objects_with(LinkPlan { out_path: ap.clone(), export_symbols: .Some(["add_one"]), rt_prefix: "mylib", ..plan }, LinkInputs {}, cc)?
+            assert run_cmd_ok(["/usr/bin/clang", tf.clone(), "-Wl,-dead_strip,-fatal_warnings", "$dir/main_pfx.c", ap, "-o", "$dir/app_p_$tag"])
+            assert run_cmd_ok(["$dir/app_p_$tag"])
+        }
+    }
+}
+
+test "drive test_runner: a static archive file list keeps a path with spaces raw" {
+    provide { std.os.Libc } {
+        let dir = scratch_work_dir("static-filelist")?
+        defer { std.os.remove_all(dir) ?? () }
+        let path = "$dir/objects"
+        let plan = LinkPlan { objects: ["$dir/a b.o", "$dir/c.o"], out_path: "$dir/liba.a", kind: LinkKind.StaticLib, target: MACOS_ARM64 }
+        assert write_darwin_filelist(path.clone(), plan, LinkInputs { native_objs: ["$dir/native d.o"] })
+        let raw = std.bytes.Bytes.new()
+        std.os.read_file(path, mut raw)?
+        let text = std.bytes.to_str(raw.view_of())?
+        assert text == "$dir/a b.o\n$dir/c.o\n$dir/native d.o\n"
+        assert !text.contains("\"")
+    }
+}
+
+test "drive test_runner: staticlib prelink argv guards leading - and @ path operands" {
+    let paths: Vec<str> = ["@dir", "-dir", "dir"]
+    let guarded: Vec<str> = ["./@dir", "./-dir", "dir"]
+    for i in 0..paths.len() {
+        let p = paths[i]
+        let g = guarded[i]
+        let argv = staticlib_prelink_argv(StaticlibPrelinkSpec { pfx: "liba", filelist: "${p}/files.list", exp: "${p}/exports.txt", out: "${p}/prelink.o" }, .None)
+        let i_exp = for j in 0..argv.len() { if argv[j] == "-exported_symbols_list" { break j } } else { 999u64 }
+        assert i_exp + 1u64 < argv.len() && argv.get(i_exp + 1u64)? == "${g}/exports.txt"
+        let i_file = for j in 0..argv.len() { if argv[j] == "-filelist" { break j } } else { 999u64 }
+        assert i_file + 1u64 < argv.len() && argv.get(i_file + 1u64)? == "${g}/files.list"
+        let i_out = for j in 0..argv.len() { if argv[j] == "-o" { break j } } else { 999u64 }
+        assert i_out + 1u64 < argv.len() && argv.get(i_out + 1u64)? == "${g}/prelink.o"
+    }
+}
+
+test "drive test_runner: static archives are not images, not shared, and reject link-only inputs" {
+    assert link_is_archive(LinkKind.StaticLib) && !link_is_image(LinkKind.StaticLib)
+    assert link_is_library(LinkKind.StaticLib) && link_is_library(LinkKind.CDylib)
+    assert !link_is_shared(LinkKind.StaticLib)
+    provide { std.os.Libc } {
+        let plan = LinkPlan { objects: ["a.o"], out_path: "dist/liba.a", kind: LinkKind.StaticLib, target: MACOS_ARM64 }
+        for lt in [LINUX_X64, LINUX_ARM64, LINUX_X64_MUSL, LINUX_ARM64_MUSL] {
+            let lp = LinkPlan { target: lt, ..plan.clone() }
+            assert link_static_archive_unsupported(lp, LinkInputs {}) is Option.None
+        }
+        let lin_plan = LinkPlan { target: LINUX_X64, ..plan.clone() }
+        assert link_static_archive_unsupported(lin_plan, LinkInputs { libs: ["z"] }) is Option.Some(lin_why) && lin_why.contains("-l/-L/-framework")
+        for bad in [WINDOWS_X64, ANDROID_ARM64, WASM32_UNKNOWN] {
+            let bp = LinkPlan { target: bad, ..plan.clone() }
+            assert link_static_archive_unsupported(bp, LinkInputs {}) is Option.Some(why) && why.contains("arm64 Apple and Linux ELF targets only")
+        }
+        let x64_plan = LinkPlan { target: MACOS_X64, ..plan.clone() }
+        assert link_static_archive_unsupported(plan, LinkInputs { libs: ["z"] }) is Option.Some(why2) && why2.contains("-l/-L/-framework")
+        assert link_static_archive_unsupported(x64_plan, LinkInputs {}) is Option.Some(why3) && why3.contains("arm64")
+    }
+}
+
+test "drive test_runner: every Apple app destination names its own SDK and static-archive slice" {
+    provide { std.os.Libc } {
+    let app_targets: Vec<Target> = [
+        IOS_ARM64, IOS_SIM_ARM64, MACCATALYST_ARM64,
+        TVOS_ARM64, TVOS_SIM_ARM64,
+        VISIONOS_ARM64, VISIONOS_SIM_ARM64,
+        WATCHOS_ARM64, WATCHOS_SIM_ARM64,
+    ]
+    let sdks: Vec<str> = [
+        "iphoneos", "iphonesimulator", "macosx", "appletvos", "appletvsimulator",
+        "xros", "xrsimulator", "watchos", "watchsimulator",
+    ]
+    let envs: Vec<str> = [
+        "BLOOD_IOS_SDK", "BLOOD_IOS_SIMULATOR_SDK", "BLOOD_MACCATALYST_SDK",
+        "BLOOD_TVOS_SDK", "BLOOD_TVOS_SIMULATOR_SDK", "BLOOD_XROS_SDK", "BLOOD_XROS_SIMULATOR_SDK",
+        "BLOOD_WATCHOS_SDK", "BLOOD_WATCHOS_SIMULATOR_SDK",
+    ]
+    assert app_targets.len() == 9
+    for i in 0..9 {
+        let t = app_targets[i]
+        let plan = LinkPlan { objects: ["a.o"], out_path: "dist/liba.a", kind: LinkKind.StaticLib, target: t }
+        assert link_is_apple_app(t)
+        assert link_is_apple_arm64(t)
+        assert apple_sdk_name(t) == Option.Some(sdks[i].clone())
+        assert apple_sdk_env(t) == Option.Some(envs[i].clone())
+        assert apple_sdk_missing_message(t).contains(sdks[i])
+        assert apple_sdk_missing_message(t).contains(envs[i])
+        if apple_sdk_path(t) is Option.Some {
+            assert link_static_archive_unsupported(plan, LinkInputs {}) is Option.None
+        } else {
+            assert link_static_archive_unsupported(plan, LinkInputs {}) is Option.Some(why) && why.contains(sdks[i])
+        }
+    }
+    assert link_is_apple_app(MACOS_ARM64) == false
+    assert link_is_apple_app(MACOS_X64) == false
+    assert link_is_apple_app(LINUX_X64) == false
+    assert apple_sdk_name(MACOS_ARM64) is Option.None
+    assert apple_sdk_flag(MACOS_ARM64) is Option.None
+    assert link_is_apple_arm64(MACOS_ARM64)
+    assert !link_is_apple_arm64(MACOS_X64)
+
+    // A macOS link searches the host's desktop frameworks; an app slice never does, so AppKit
+    // cannot leak into an iOS, tvOS, visionOS or watchOS archive through a link line.
+    let mac_argv = link_argv(LinkPlan { objects: ["a.o"], out_path: "a.bin", target: MACOS_ARM64 }, LinkInputs {}, "rsp", "tmp", LinkLld.Absent)
+    assert mac_argv.contains("-F/System/Library/Frameworks")
+    for t in app_targets.clone() {
+        let argv = link_argv(LinkPlan { objects: ["a.o"], out_path: "a.bin", target: t }, LinkInputs {}, "rsp", "tmp", LinkLld.Absent)
+        assert !argv.contains("-F/System/Library/Frameworks")
+        let saw_target = false
+        for a in argv { if a.starts_with("--target=") { saw_target = true } }
+        assert saw_target
+    }
+
+    // Unsupported Apple architectures are named before emission, never left to clang; non-Apple
+    // lookalikes containing "apple" as a substring are NOT misclassified as Apple targets.
+    assert (apple_target_refusal("arm64_32-apple-watchos10.0") ?? "").contains("arm64_32")
+    assert (apple_target_refusal("arm64e-apple-ios17.0") ?? "").contains("arm64e")
+    assert (apple_target_refusal("armv7k-apple-watchos10.0") ?? "").contains("32-bit")
+    assert (apple_target_refusal("x86_64-apple-ios17.0-simulator") ?? "").contains("unsupported Apple target")
+    assert (apple_target_refusal("arm64-apple-watchos10.0") ?? "").contains("26.0")
+    assert (apple_target_refusal("arm64-apple-watchos10.4-simulator") ?? "") == ""
+    let mac13_msg = apple_target_refusal("arm64-apple-macosx13.0") ?? ""
+    assert mac13_msg.contains("15.0 floor")
+        && mac13_msg.contains("arm64-apple-macosx15.0")
+        && mac13_msg.contains("macos-arm64")
+        && mac13_msg.contains("MACOSX_DEPLOYMENT_TARGET")
+    let mac14_msg = apple_target_refusal("aarch64-apple-macos14.0") ?? ""
+    assert mac14_msg.contains("arm64-apple-macosx15.0")
+        && mac14_msg.contains("MACOSX_DEPLOYMENT_TARGET")
+    let mac_x64_msg = apple_target_refusal("x86_64-apple-macosx10.13") ?? ""
+    assert mac_x64_msg.contains("15.0 floor")
+        && mac_x64_msg.contains("x86_64-apple-macosx15.0")
+        && mac_x64_msg.contains("macos-x64")
+        && mac_x64_msg.contains("MACOSX_DEPLOYMENT_TARGET")
+    assert (apple_target_refusal("arm64-macosx13.0") ?? "").contains("arm64-apple-macosx15.0")
+    assert (apple_target_refusal("arm64-unknown-macosx13.0") ?? "")
+        .contains("arm64-apple-macosx15.0")
+    assert (apple_target_refusal("x86_64-macosx10.13") ?? "").contains("x86_64-apple-macosx15.0")
+    let dar23_msg = apple_target_refusal("x86_64-apple-darwin23.1.0") ?? ""
+    assert dar23_msg.contains("Darwin 24+")
+        && dar23_msg.contains("x86_64-apple-macosx15.0")
+        && dar23_msg.contains("macos-x64")
+        && dar23_msg.contains("MACOSX_DEPLOYMENT_TARGET")
+    assert (apple_target_refusal("arm64-apple-darwin0") ?? "").contains("Darwin 24+")
+    for ovf_raw in [
+        "arm64-apple-macosx65536.0", "arm64-apple-macosx15.65536", "arm64-apple-darwin65536.0",
+    ] {
+        let ovf_msg = apple_target_refusal(ovf_raw) ?? ""
+        assert ovf_msg.starts_with("macOS target ")
+        assert ovf_msg.contains("out-of-range")
+            && ovf_msg.contains("arm64-apple-macosx15.0")
+            && !ovf_msg.contains("below the floor")
+    }
+    let bad_dot = apple_target_refusal("arm64-apple-macosx.") ?? ""
+    assert bad_dot.contains("unsupported Apple target") && bad_dot.contains("macOS (arm64, x86_64)")
+    assert (apple_target_refusal("arm64-apple-macosxx") ?? "").contains("unsupported Apple target")
+    assert (apple_target_refusal("arm64-apple-macosx15.0-simulator") ?? "")
+        .contains("unsupported Apple target")
+    assert (apple_target_refusal("arm64-apple-macosx15.0-macabi") ?? "")
+        .contains("unsupported Apple target")
+    assert apple_target_refusal("ARM64-APPLE-MACOSX13.0") is .None
+    assert apple_target_refusal("arm64-apple-macosx15.0") is .None
+    assert apple_target_refusal("arm64-apple-macosx") is .None
+    assert apple_target_refusal("x86_64-apple-darwin24.0.0") is .None
+    assert apple_target_refusal("arm64-apple-ios17.4") is .None
+    for (below, floor, link) in [
+        ("arm64-apple-ios17.0", "17.4", "arm64-apple-ios17.4"),
+        ("aarch64-apple-ios17.0", "17.4", "arm64-apple-ios17.4"),
+        ("arm64-apple-ios17.3", "17.4", "arm64-apple-ios17.4"),
+        ("arm64-apple-ios17.3-simulator", "17.4", "arm64-apple-ios17.4-simulator"),
+        ("arm64-apple-ios17.3-macabi", "17.4", "arm64-apple-ios17.4-macabi"),
+        ("arm64-apple-tvos17.3", "17.4", "arm64-apple-tvos17.4"),
+        ("arm64-apple-tvos17.3-simulator", "17.4", "arm64-apple-tvos17.4-simulator"),
+        ("arm64-apple-xros1.0", "1.1", "arm64-apple-xros1.1"),
+        ("arm64-apple-xros1.0-simulator", "1.1", "arm64-apple-xros1.1-simulator"),
+        ("arm64-apple-visionos1.0", "1.1", "arm64-apple-xros1.1"),
+        ("arm64-apple-visionos1.0-simulator", "1.1", "arm64-apple-xros1.1-simulator"),
+        ("arm64-apple-watchos10.3-simulator", "10.4", "arm64-apple-watchos10.4-simulator"),
+    ] {
+        let want = "Apple target '$below' is below the $floor floor "
+        want.push("(use '$link' or omit the version)")
+        assert apple_target_refusal(below) == .Some(want)
+    }
+    let watch_dev = apple_target_refusal("aarch64-apple-watchos10.0") ?? ""
+    assert watch_dev.contains("26.0 floor")
+    assert watch_dev.contains("arm64-apple-watchos10.4-simulator")
+    for (ovf, link) in [
+        ("arm64-apple-ios65536.0", "arm64-apple-ios17.4"),
+        ("arm64-apple-ios17.65536", "arm64-apple-ios17.4"),
+        ("arm64-apple-watchos65536.0", "arm64-apple-watchos26.0"),
+    ] {
+        let want = "Apple target '$ovf' has an out-of-range OS version "
+        want.push("(use '$link' or omit the version)")
+        assert apple_target_refusal(ovf) == .Some(want)
+    }
+    for unversioned in [
+        "arm64-apple-ios",
+        "arm64-apple-ios-simulator",
+        "arm64-apple-ios-macabi",
+        "arm64-apple-tvos",
+        "arm64-apple-tvos-simulator",
+        "arm64-apple-xros",
+        "arm64-apple-xros-simulator",
+        "arm64-apple-visionos",
+        "arm64-apple-visionos-simulator",
+        "arm64-apple-watchos",
+        "arm64-apple-watchos-simulator",
+    ] {
+        assert apple_target_refusal(unversioned) is .None
+    }
+    assert apple_target_refusal("x86_64-unknown-linux-gnu") is Option.None
+    assert apple_target_refusal("pineapple-unknown-linux-gnu") is Option.None
+    assert apple_target_refusal("x86_64-unknown-linux-apple") is Option.None
+
+    if std.os.target() is .MacOs {
+        for t in app_targets {
+            assert apple_sdk_path(t) is Option.Some(path) && path.len() > 0u64
+            assert apple_sdk_flag(t) is Option.Some(flag) && flag.starts_with("-isysroot/")
+        }
+        // The macOS SDK is the one Catalyst compiles against; it must not be confused with the
+        // iOS device SDK even though both triples start with `ios`.
+        let catalyst = apple_sdk_path(MACCATALYST_ARM64) ?? ""
+        let device = apple_sdk_path(IOS_ARM64) ?? ""
+        assert catalyst.len() > 0u64 && device.len() > 0u64 && catalyst != device
+        assert catalyst.contains("MacOSX") && device.contains("iPhoneOS")
+    }
+    }
+}
+
+test "Apple SDK flags respect driver and linker sysroots and skip unrelated operands" {
+    let sdk: Option<str> = .Some("  /My SDK  ")
+    assert cc_flags_with_apple_sysroot(["-O2", "-Xlinker"], sdk) == ["-isysroot/My SDK", "-O2", "-Xlinker"]
+    assert cc_flags_with_apple_sysroot(["-O2"], .Some("  ")) == ["-O2"]
+    assert cc_flags_with_apple_sysroot(["-O2"], .None) == ["-O2"]
+    let explicit: Vec<Vec<str>> = [
+        ["-isysroot", "/user"], ["-isysroot/user"], ["--sysroot", "/user"], ["--sysroot=/user"],
+        ["-syslibroot", "/user"], ["-Wl,-syslibroot,/user"], ["-Wl,-syslibroot", "-Wl,/user"],
+        ["-Xlinker", "-syslibroot", "-Xlinker", "/user"],
+    ]
+    for flags in explicit {
+        assert cc_flags_have_apple_sysroot(flags)
+        assert (cc_flags_last_apple_sysroot(flags) ?? "") == "/user"
+        assert cc_flags_with_apple_sysroot(flags.clone(), sdk) == flags
+    }
+    assert (cc_flags_last_apple_sysroot(["-isysroot/first", "-Wl,-syslibroot,/last"]) ?? "") == "/last"
+    let operands: Vec<str> = ["-Xlinker", "--sysroot=/fake", "-I", "-isysroot/fake"]
+    assert !cc_flags_have_apple_sysroot(operands)
+    assert cc_flags_with_apple_sysroot(move operands, sdk) == ["-isysroot/My SDK", "-Xlinker", "--sysroot=/fake", "-I", "-isysroot/fake"]
+}
+
+test "macOS host SDK selection respects SDKROOT, xcrun, developer selection and installed SDKs" {
+    if !(std.os.target() is .Linux || std.os.target() is .MacOs) { return }
+    provide { std.os.Libc } {
+        let raw_dir = scratch_work_dir("macos-host-sdk")?
+        defer { std.os.remove_all(raw_dir) ?? () }
+        let dir = darwin_resolve_existing_opt(raw_dir) ?? raw_dir.clone()
+        let app = "$dir/Xcode.app"
+        let dev = "$app/Contents/Developer"
+        let xcode_sdk = "$dev/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+        let clt = "$dir/CommandLineTools"
+        let clt_sdk = "$clt/SDKs/MacOSX.sdk"
+        let selected = "$dir/xcode_select_link"
+        let installed = MacOsSdkEnv {
+            sdkroot: "", dev_dir: "", select_link: selected.clone(),
+            default_roots: [dev.clone(), clt.clone()], xcrun_mode: XcrunProbe.Disabled,
+        }
+        assert macos_host_sdk_path_with(installed) is .None
+        std.os.mkdir_all("$clt/SDKs/MacOSX27.sdk")?
+        provide { DirectLdTestSymlink } {
+            let _: i32 = DirectLdTestSymlink.symlink("MacOSX27.sdk", clt_sdk)?
+        }
+        assert (macos_host_sdk_path_with(installed) ?? "") == clt_sdk
+        std.os.mkdir_all(xcode_sdk)?
+        assert (macos_host_sdk_path_with(installed) ?? "") == xcode_sdk
+
+        let fixed = "$dir/Selected.sdk"
+        std.os.mkdir_all(fixed)?
+        let env = MacOsSdkEnv { sdkroot: "  ", xcrun_mode: XcrunProbe.Fixed { path: " $fixed " }, ..installed.clone() }
+        assert (macos_host_sdk_path_with(env) ?? "") == fixed
+        env.sdkroot = " $clt_sdk "
+        assert (macos_host_sdk_path_with(env) ?? "") == clt_sdk
+        env.sdkroot = "$clt/SDKs/MacOSX27.sdk"
+        assert (macos_host_sdk_path_with(env) ?? "") == "$clt/SDKs/MacOSX27.sdk"
+        write_rsp("$dir/file", "file")?
+        for invalid in ["$dir/missing.sdk", "/", "$dir/file", "--sdk", ".."] {
+            env.sdkroot = invalid.clone()
+            assert macos_host_sdk_path_with(env) is .None
+        }
+        env.sdkroot = "macosx"
+        assert (macos_host_sdk_path_with(env) ?? "") == fixed
+        env.xcrun_mode = XcrunProbe.Disabled
+        assert macos_host_sdk_path_with(env) is .None
+        env.xcrun_mode = XcrunProbe.Fixed { path: "$dir/missing.sdk" }
+        assert macos_host_sdk_path_with(env) is .None
+
+        env.sdkroot = ""
+        env.dev_dir = " $clt/ "
+        assert (macos_host_sdk_path_with(env) ?? "") == clt_sdk
+        env.xcrun_mode = XcrunProbe.Disabled
+        env.dev_dir = dev.clone()
+        assert (macos_host_sdk_path_with(env) ?? "") == xcode_sdk
+        env.dev_dir = app.clone()
+        assert (macos_host_sdk_path_with(env) ?? "") == xcode_sdk
+        env.dev_dir = dir.clone()
+        assert macos_host_sdk_path_with(env) is .None
+        provide { DirectLdTestSymlink } {
+            let _: i32 = DirectLdTestSymlink.symlink(clt, selected)?
+            assert (macos_host_sdk_path_with(installed) ?? "") == clt_sdk
+            std.os.unlink(selected)?
+            let _: i32 = DirectLdTestSymlink.symlink("$dir/missing", selected)?
+            assert macos_host_sdk_path_with(installed) is .None
+        }
+
+        if std.os.target() is .MacOs {
+            let gcc = "$dir/bin/gcc"
+            let clang = "$dir/brew/bin/clang"
+            dlt_write_exec(gcc, "#!/bin/sh\nexit 0\n")?
+            dlt_write_exec(clang, "#!/bin/sh\nexit 0\n")?
+            assert macos_link_sdk_for("/usr/bin/clang") is .None
+            assert macos_link_sdk_for("/usr/bin/cc") is .None
+            assert macos_link_sdk_for("/nonexistent/clang") is .None
+            assert macos_link_sdk_for(gcc) is .None
+            let sdk = macos_link_sdk_for(clang)
+            assert sdk is .Some
+            assert sdk == macos_host_sdk_path()
+        }
+    }
+}
+
+test "macOS driver and direct links override a stale Homebrew Clang SDK while preserving user flags" {
+    if !(std.os.target() is .MacOs) { return }
+    provide { std.os.Libc } {
+        let dir = scratch_work_dir("macos-brew-sdk")?
+        defer { std.os.remove_all(dir) ?? () }
+        let names: Vec<str> = ["HOME", "BLOOD_DIRECT_LD", "SDKROOT"]
+        let saved = letest_save_env(names)
+        defer { letest_restore_env(names, saved) }
+        std.os.mkdir_all("$dir/home")?
+        host_setenv("HOME", "$dir/home")
+        host_unsetenv("SDKROOT")
+        let host = host_target()
+        let tf = link_target_flag(host)
+        write_rsp("$dir/main.c", "int main(void) { return 42; }\n")?
+        assert run_cmd_ok(["/usr/bin/clang", tf.clone(), "-c", "$dir/main.c", "-o", "$dir/main.o"])
+        let cfg = "$dir/brew.cfg"
+        let clang = "$dir/brew/bin/clang"
+        write_rsp(cfg, "-isysroot \"$dir/missing/MacOSX15.sdk\"\n")?
+        dlt_write_exec(clang, "#!/bin/sh\nif [ \"$$1\" != --version ]; then printf '%s\\n' \"$$@\" > '$dir/args'; fi\nexec /usr/bin/clang --config '$cfg' \"$$@\"\n")?
+        assert !run_cmd_ok([clang.clone(), tf, "$dir/main.o", "-o", "$dir/broken"])
+
+        for direct in ["0", "1"] {
+            host_setenv("BLOOD_DIRECT_LD", direct)
+            let plan = LinkPlan { objects: ["$dir/main.o"], out_path: "$dir/app-$direct", target: host }
+            let receipt = link_objects_with(plan, LinkInputs {}, clang)?
+            let out = provide { std.sys.SystemProcess } { std.sys.Process.run_status(std.sys.command(receipt.bin_path))? }
+            assert exit_code(out.status) == 42
+            // A driver fallback would overwrite the final dry run's arguments.
+            let args = link_test_read_text("$dir/args")?
+            assert args.starts_with("-###\n") == (direct == "1")
+            assert args.contains("-isysroot/")
+        }
+
+        host_setenv("BLOOD_DIRECT_LD", "0")
+        let refused = try {
+            let _ = link_objects_with(
+                LinkPlan { objects: ["$dir/main.o"], out_path: "$dir/explicit", target: host },
+                LinkInputs { ld_flags: ["-isysroot", "$dir/missing/user.sdk"] },
+                clang,
+            )?
+            false
+        } catch { LinkFault.Cc { .. } => true, _ => ? }
+        assert refused
+        let args = link_test_read_text("$dir/args")?
+        assert args.contains("-isysroot\n$dir/missing/user.sdk\n") && !args.contains("-isysroot/")
+    }
+}
+
+priv fn same_bytes(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() { if a[i] != b[i] { return false } }
+    true
+}
+
+priv fn capture_stdout(argv: Vec<str>) -> Option<str> {
+    if argv.len() == 0 { return Option.None }
+    let cmd = std.sys.command(argv[0].clone())
+    for k in 1..argv.len() { std.sys.arg(mut cmd, argv[k].clone()) }
+    let out = provide { std.sys.SystemProcess } { (try std.sys.Process.run_status(cmd)).ok() }
+    match out {
+        Option.Some(o) => if exit_code(o.status) == 0 { Option.Some(o.stdout.clone()) } else { Option.None }
+        Option.None => Option.None
+    }
+}
+
+/// `codesign` prints a signature's fields to stderr, and its `Identifier=` line names the
+/// ad-hoc identifier a linked image embeds, so a test can read back what the link signed.
+priv fn codesign_ident_of(path: str) -> Option<str> {
+    let cmd = std.sys.command("/usr/bin/codesign")
+    for a in ["-d", "--verbose=4", path.clone()] { std.sys.arg(mut cmd, a) }
+    let out = provide { std.sys.SystemProcess } { (try std.sys.Process.run_status(cmd)).ok() }
+    let text: str = match out { Option.Some(o) => o.stderr.clone(), Option.None => return Option.None }
+    for line in text.split("\n") {
+        let t = line.trim()
+        if t.starts_with("Identifier=") { return Option.Some { value: t[11u64..t.len()].clone() } }
+    }
+    Option.None
+}
+
+/// One cdylib source linked into two directories yields identical bytes, and both the ad-hoc
+/// identifier and install name use only the final basename.
+test "drive test_runner: two Apple cdylibs with one final basename are byte-identical with final signature names" {
+    let host = host_target()
+    if !link_is_apple(host) { return }
+    provide { std.os.Libc } {
+        let signed: bool = try { std.os.exists("/usr/bin/codesign")? } catch { std.os.Errno { .. } => false }
+        if !signed { return }
+        let dir = scratch_work_dir("cdylib-ident")?
+        defer { std.os.remove_all(dir) ?? () }
+        std.os.mkdir_all("$dir/a")?
+        std.os.mkdir_all("$dir/b")?
+        let cc = cc_program()
+        assert run_cmd_ok([cc.clone(), "--version"])
+        write_rsp("$dir/lib.c", "int blood_publish_fn(void) { return 7; }\n")?
+        assert run_cmd_ok([cc.clone(), "-c", "$dir/lib.c", "-o", "$dir/lib.o"])
+        let out_a = "$dir/a/libfoo.dylib"
+        let out_b = "$dir/b/libfoo.dylib"
+        let plan = LinkPlan { objects: ["$dir/lib.o"], out_path: out_a.clone(), kind: LinkKind.CDylib, purpose: EmitPurpose.Release, target: host }
+        let _ = link_objects(plan.clone(), cc.clone())?
+        let _ = link_objects(LinkPlan { out_path: out_b.clone(), ..plan }, cc)?
+        let first = std.bytes.Bytes.new()
+        std.os.read_file(out_a.clone(), mut first)?
+        let second = std.bytes.Bytes.new()
+        std.os.read_file(out_b.clone(), mut second)?
+        assert first.len() > 0
+        assert same_bytes(first.view_of(), second.view_of())
+        assert codesign_ident_of(out_a.clone()) is Option.Some("libfoo.dylib")
+        let shown = capture_stdout(["/usr/bin/otool", "-D", out_a]) ?? ""
+        assert shown.contains("@rpath/libfoo.dylib")
+        assert !shown.contains(".tmp")
+    }
+}
+
+/// Executable output directories do not affect the UUID or ad-hoc signature: only the final
+/// basename reaches `ld` and `codesign`.
+test "drive test_runner: two Apple executables with one final basename are byte-identical and signed under its basename" {
+    let host = host_target()
+    if !link_is_apple(host) { return }
+    provide { std.os.Libc } {
+        let signed: bool = try { std.os.exists("/usr/bin/codesign")? } catch { std.os.Errno { .. } => false }
+        if !signed { return }
+        let dir = scratch_work_dir("exe-ident")?
+        defer { std.os.remove_all(dir) ?? () }
+        std.os.mkdir_all("$dir/a")?
+        std.os.mkdir_all("$dir/b")?
+        let cc = cc_program()
+        assert run_cmd_ok([cc.clone(), "--version"])
+        write_rsp("$dir/main.c", "int main(void) { return 0; }\n")?
+        assert run_cmd_ok([cc.clone(), "-c", "$dir/main.c", "-o", "$dir/main.o"])
+        let out_a = "$dir/a/hello"
+        let out_b = "$dir/b/hello"
+        let plan = LinkPlan { objects: ["$dir/main.o"], out_path: out_a.clone(), kind: LinkKind.Executable, purpose: EmitPurpose.Release, target: host }
+        let _ = link_objects(plan.clone(), cc.clone())?
+        let _ = link_objects(LinkPlan { out_path: out_b.clone(), ..plan }, cc)?
+        let first = std.bytes.Bytes.new()
+        std.os.read_file(out_a.clone(), mut first)?
+        let second = std.bytes.Bytes.new()
+        std.os.read_file(out_b.clone(), mut second)?
+        assert first.len() > 0
+        assert same_bytes(first.view_of(), second.view_of())
+        assert codesign_ident_of(out_a) is .Some("hello")
+        if (try std.os.exists("/usr/bin/strip")).ok() ?? false {
+            assert run_cmd_ok(["/usr/bin/strip", out_a.clone()])
+            assert run_cmd_ok(["/usr/bin/codesign", "--verify", "--strict", out_a.clone()])
+            assert run_cmd_ok([out_a])
+            let sys_cmd: Vec<str> = ["/usr/bin/codesign"]
+            sys_cmd.append_move(link_codesign_argv("hello", out_b))
+            assert run_cmd_ok(sys_cmd)
+            assert run_cmd_ok(["/usr/bin/strip", out_b.clone()])
+            assert run_cmd_ok(["/usr/bin/codesign", "--verify", "--strict", out_b.clone()])
+            assert run_cmd_ok([out_b])
+        }
+    }
+}
+
+test "drive test_runner: darwin filelist writes raw paths and refuses one a line cannot carry" {
+    provide { std.os.Libc } {
+        let dir = scratch_work_dir("p1c-filelist")?
+        defer { std.os.remove_all(dir) ?? () }
+        let fl = "${dir}/objs.fl"
+        let plan = LinkPlan { objects: ["/o/a b.o", "/o/c.o"], out_path: "out/app", target: MACOS_ARM64 }
+        assert write_darwin_filelist(fl.clone(), plan, LinkInputs {})
+        let buf = std.bytes.Bytes.new()
+        std.os.read_file(fl.clone(), mut buf)?
+        let text = (try std.bytes.to_str(buf.view_of())).ok() ?? ""
+        assert text == "/o/a b.o\n/o/c.o\n"
+        let bad = LinkPlan { objects: ["/o/a\nb.o"], out_path: "out/app", target: MACOS_ARM64 }
+        assert !write_darwin_filelist("${dir}/bad.fl".clone(), bad, LinkInputs {})
+        let cr = LinkPlan { objects: ["/o/a\rb.o"], out_path: "out/app", target: MACOS_ARM64 }
+        assert !write_darwin_filelist("${dir}/cr.fl".clone(), cr, LinkInputs {})
+    }
+}
+
+/// Apple's `ld` hashes the output's basename into `LC_UUID`: the scratch name lives in a
+/// directory above a file named for the final output, so one source's two builds get one UUID.
+test "drive test_runner: a macOS link stages its -o under the final basename" {
+    provide { std.os.Libc } {
+        let dir = scratch_work_dir("apple-stage")?
+        defer { std.os.remove_all(dir) ?? () }
+        let tmp = path_join_sep(dir.clone(), "app.61847.671740298072000.tmp")
+        let staged = link_apple_stage_out(tmp.clone(), "dist/app")?
+        assert staged == "${tmp}.d/app"
+        assert std.os.exists("${tmp}.d")?
+        assert path_basename(staged) == "app"
+        let other = link_apple_stage_out(path_join_sep(dir.clone(), "app.1.2.tmp"), "dist/app")?
+        assert other != staged && path_basename(other) == path_basename(staged)
+        let x_tmp = path_join_sep(dir, "x.tmp")
+        assert link_apple_stage_out(x_tmp, "dist/libfoo.dylib")? == join_root_rel("${x_tmp}.d", "libfoo.dylib")
+    }
+}
+
+test "drive test_runner: link_apple_stage_out keeps literal backslashes inside the staging directory on POSIX" {
+    if std.os.target() is .Windows | .Wasm { return }
+    provide { std.os.Libc } {
+        let dir = scratch_work_dir("apple-stage-bs")?
+        defer { std.os.remove_all(dir) ?? () }
+        let bs_dir = "${dir}/a\\b"
+        std.os.mkdir_all(bs_dir)?
+        let bs_tmp = "${bs_dir}/app.1.2.rsp"
+        let staged = link_apple_stage_out(bs_tmp, "prelink.o")?
+        assert staged == "${bs_tmp}.d/prelink.o"
+        assert std.os.exists("${bs_tmp}.d")?
+        write_rsp(staged, "ok")?
+        assert std.os.exists("${bs_tmp}.d/prelink.o")?
+        assert !(std.os.exists("${bs_tmp}.d\\prelink.o")?)
+        std.os.remove_all("${bs_tmp}.d")?
+        assert !(std.os.exists(staged)?)
+        let leaf_tmp = "${dir}/c\\d.tmp"
+        let staged2 = link_apple_stage_out(leaf_tmp, "dist/libfoo.dylib")?
+        assert staged2 == "${leaf_tmp}.d/libfoo.dylib"
+        assert !(std.os.exists("${leaf_tmp}.d\\libfoo.dylib")?)
+    }
+}
+
+priv fn test_macho_put_seg(mut s: Vec<u8>, at: u64, name: str, fileoff: u64, filesize: u64) {
+    let _ = binfmt.patch_u32_le(mut s, at + binfmt.LC_CMD_OFF, binfmt.LC_SEGMENT_64)
+    let _ = binfmt.patch_u32_le(mut s, at + binfmt.LC_CMDSIZE_OFF, 72u32)
+    let raw = std.bytes.of_str(name.clone())
+    for i in 0..raw.len() {
+        let _ = binfmt.patch_u8(mut s, at + binfmt.SEGMENT64_SEGNAME_OFF + i, raw[i])
+    }
+    let _ = binfmt.patch_u64_le(mut s, at + binfmt.SEGMENT64_VMSIZE_OFF, binfmt.align_up(filesize, 0x4000u64))
+    let _ = binfmt.patch_u64_le(mut s, at + binfmt.SEGMENT64_FILEOFF_OFF, fileoff)
+    let _ = binfmt.patch_u64_le(mut s, at + binfmt.SEGMENT64_FILESIZE_OFF, filesize)
+}
+
+priv fn test_macho_image_segs(
+    filetype: u32,
+    pad_cmd_size: u64,
+    with_linkedit: bool,
+    with_sig: bool,
+    text_size: u64,
+    linkedit_off: u64,
+    dataoff: u64,
+    file_size: u64,
+) -> Vec<u8> {
+    let ncmds: u32 = 1u32 + (if with_linkedit { 1u32 } else { 0u32 }) + (if pad_cmd_size >= 8u64 { 1u32 } else { 0u32 }) + (if with_sig { 1u32 } else { 0u32 })
+    let cmds: u64 = 72u64 + (if with_linkedit { 72u64 } else { 0u64 }) + (if pad_cmd_size >= 8u64 { pad_cmd_size } else { 0u64 }) + (if with_sig { 16u64 } else { 0u64 })
+    let header_end: u64 = binfmt.MACH_HEADER_LEN + cmds
+    let eff_text: u64 = if text_size == 0u64 { header_end } else { text_size }
+    let eff_le_off: u64 = if linkedit_off == 0u64 { header_end } else { linkedit_off }
+    let s = Vec.with_capacity<u8>(file_size)
+    binfmt.push_zeros(mut s, file_size)
+    let _ = binfmt.patch_u32_le(mut s, 0u64, binfmt.MH_MAGIC_64)
+    let _ = binfmt.patch_u32_le(mut s, 4u64, binfmt.CPU_TYPE_ARM64)
+    let _ = binfmt.patch_u32_le(mut s, binfmt.MH_FILETYPE_OFF, filetype)
+    let _ = binfmt.patch_u32_le(mut s, binfmt.MH_NCMDS_OFF, ncmds)
+    let _ = binfmt.patch_u32_le(mut s, binfmt.MH_SIZEOFCMDS_OFF, cmds.to_u32())
+    let at: u64 = binfmt.MACH_HEADER_LEN
+    test_macho_put_seg(mut s, at, "__TEXT", 0u64, eff_text)
+    at += 72u64
+    if with_linkedit {
+        let le_size: u64 = if file_size > eff_le_off { file_size - eff_le_off } else { 0u64 }
+        test_macho_put_seg(mut s, at, "__LINKEDIT", eff_le_off, le_size)
+        at += 72u64
+    }
+    if pad_cmd_size >= 8u64 {
+        let _ = binfmt.patch_u32_le(mut s, at + binfmt.LC_CMD_OFF, 0x2Au32)
+        let _ = binfmt.patch_u32_le(mut s, at + binfmt.LC_CMDSIZE_OFF, pad_cmd_size.to_u32())
+        let _ = binfmt.patch_u8(mut s, at + pad_cmd_size - 1u64, 0x5Au8)
+        at += pad_cmd_size
+    }
+    if with_sig {
+        let _ = binfmt.patch_u32_le(mut s, at + binfmt.LC_CMD_OFF, binfmt.LC_CODE_SIGNATURE)
+        let _ = binfmt.patch_u32_le(mut s, at + binfmt.LC_CMDSIZE_OFF, 16u32)
+        let sig_size: u64 = if file_size >= dataoff { file_size - dataoff } else { 16u64 }
+        let _ = binfmt.patch_u32_le(mut s, at + binfmt.LINKEDIT_DATA_DATAOFF_OFF, dataoff.to_u32())
+        let _ = binfmt.patch_u32_le(mut s, at + binfmt.LINKEDIT_DATA_DATASIZE_OFF, sig_size.to_u32())
+    }
+    // Stamp deterministic non-zero bytes on every page boundary, every 256 bytes, and near dataoff
+    // so any offset, alignment, or chunk-boundary mismatch changes a SHA-256 page hash.
+    let i: u64 = header_end
+    while i < file_size {
+        let _ = binfmt.patch_u8(mut s, i, ((i / 256u64) * 37u64 + 19u64).to_u8())
+        i += 256u64
+    }
+    let p: u64 = binfmt.CS_PAGE_BYTES
+    while p < file_size {
+        if p > header_end { let _ = binfmt.patch_u8(mut s, p - 1u64, 0xA1u8) }
+        if p >= header_end { let _ = binfmt.patch_u8(mut s, p, 0xB2u8) }
+        p += binfmt.CS_PAGE_BYTES
+    }
+    for k in 0u64..16u64 {
+        if dataoff + k >= header_end && dataoff + k < file_size {
+            let _ = binfmt.patch_u8(mut s, dataoff + k, (0xC0u64 + k).to_u8())
+        }
+    }
+    s
+}
+
+priv fn test_macho_image(
+    filetype: u32,
+    pad_cmd_size: u64,
+    with_linkedit: bool,
+    with_sig: bool,
+    dataoff: u64,
+    file_size: u64,
+) -> Vec<u8> {
+    test_macho_image_segs(filetype, pad_cmd_size, with_linkedit, with_sig, 0u64, 0u64, dataoff, file_size)
+}
+
+priv fn assert_stream_sign_matches(dir: str, tag: str, ident: str, image: Vec<u8>) needs { std.os.Libc } fails { std.os.Errno, binfmt.CodeSignError, binfmt.VerifyError } {
+    let expected = binfmt.sign_adhoc(image.clone(), ident.clone())?
+    let path = path_join_sep(dir, tag)
+    write_file_bytes(path.clone(), image.view_of())?
+    let plan = LinkPlan { objects: [], out_path: "dist/$ident", target: MACOS_ARM64 }
+    let outcome = link_sign_apple_inproc(plan, path.clone())
+    assert outcome is InprocSign.Signed
+    let got = std.bytes.Bytes.new()
+    std.os.read_file(path, mut got)?
+    assert same_bytes(got.view_of(), expected.image.view_of())
+    let verified = binfmt.verify_adhoc(got.view_of())?
+    assert verified.identifier == ident
+}
+
+test "drive test_runner: in-process streaming ad-hoc sign matches binfmt.sign_adhoc byte-for-byte" {
+    provide { std.os.Libc } {
+        let dir = scratch_work_dir("apple-sign-stream")?
+        defer { std.os.remove_all(dir) ?? () }
+        // Compact executable, growing past initial trailing bytes.
+        assert_stream_sign_matches(dir.clone(), "grow", "tool-with-a-long-name", test_macho_image(binfmt.MH_EXECUTE, 0u64, true, true, 0x200u64, 0x220u64))?
+        // Shrinking existing signature via truncate.
+        assert_stream_sign_matches(dir.clone(), "shrink", "a", test_macho_image(binfmt.MH_EXECUTE, 0u64, true, true, 0x200u64, 0x1000u64))?
+        // Non-16-byte-aligned dataoff: bytes in [dataoff, align_up(dataoff, 16)) stay covered.
+        assert_stream_sign_matches(dir.clone(), "unaligned", "app", test_macho_image(binfmt.MH_EXECUTE, 0u64, true, true, 0x204u64, 0x240u64))?
+        // sig_off equals bounds.end with zero trailing bytes (32 + 72 + 72 + 16 = 192 = 0xC0).
+        assert_stream_sign_matches(dir.clone(), "tight", "x", test_macho_image(binfmt.MH_EXECUTE, 0u64, true, true, 0xC0u64, 0xC0u64))?
+        // Exact page-aligned sig_off (no trailing partial page).
+        assert_stream_sign_matches(dir.clone(), "exact-page", "paged", test_macho_image(binfmt.MH_EXECUTE, 0u64, true, true, 0x2000u64, 0x2100u64))?
+        // Multi-page dylib (exec_flags = 0) with non-page-aligned sig_off.
+        assert_stream_sign_matches(dir.clone(), "dylib", "libfoo.dylib", test_macho_image(binfmt.MH_DYLIB, 0u64, true, true, 0x3450u64, 0x3500u64))?
+        // Load commands spanning past the first 4 KiB page.
+        assert_stream_sign_matches(dir.clone(), "wide-hdr", "wide", test_macho_image(binfmt.MH_EXECUTE, 0x1100u64, true, true, 0x2500u64, 0x2600u64))?
+        // Realistic Mach-O layout where __TEXT extends past header_end and __LINKEDIT starts later
+        // (exercises execSegLimit and __LINKEDIT sizing when parse_macho64_at sees only header_end).
+        assert_stream_sign_matches(dir.clone(), "split-segs-exe", "real-app", test_macho_image_segs(binfmt.MH_EXECUTE, 0u64, true, true, 0x4000u64, 0x8000u64, 0x8900u64, 0x9000u64))?
+        assert_stream_sign_matches(dir.clone(), "split-segs-dylib", "libreal.dylib", test_macho_image_segs(binfmt.MH_DYLIB, 0u64, true, true, 0x4000u64, 0x4000u64, 0x4400u64, 0x4440u64))?
+        // Multi-chunk image larger than APPLE_SIGN_CHUNK_BYTES (256 KiB) with multi-page __TEXT.
+        assert_stream_sign_matches(dir.clone(), "multi-chunk", "big", test_macho_image_segs(binfmt.MH_EXECUTE, 0u64, true, true, 0x20000u64, 0x30000u64, 0x45670u64, 0x45700u64))?
+
+        // In-place update preserves inode and executable mode bits on POSIX.
+        let mode_path = path_join_sep(dir, "mode-keep")
+        let img = test_macho_image(binfmt.MH_EXECUTE, 0u64, true, true, 0x200u64, 0x220u64)
+        write_file_bytes(mode_path.clone(), img.view_of())?
+        if !(std.os.target() is .Windows) {
+            let mfd = std.os.open(mode_path.clone(), std.os.O_RDONLY, 0u32)?
+            defer { std.os.close_quiet(move mfd) }
+            std.os.fchmod(mfd.borrow().raw_fd(), 493u32)?
+        }
+        let before = provide { std.sys.SystemFs } { std.sys.Fs.lstat(mode_path.clone())? }
+        assert link_sign_apple_inproc(LinkPlan { objects: [], out_path: "dist/mode-keep", target: MACOS_ARM64 }, mode_path.clone()) is InprocSign.Signed
+        let after = provide { std.sys.SystemFs } { std.sys.Fs.lstat(mode_path)? }
+        assert before.inode == after.inode
+        if !(std.os.target() is .Windows) {
+            assert (after.mode & 511u16) == 493u16
+        }
+    }
+}
+
+priv fn assert_stream_sign_fallback(dir: str, tag: str, raw: Vec<u8>) needs { std.os.Libc } fails { std.os.Errno } {
+    let path = path_join_sep(dir, tag)
+    write_file_bytes(path.clone(), raw.view_of())?
+    let plan = LinkPlan { objects: [], out_path: "dist/app", target: MACOS_ARM64 }
+    assert link_sign_apple_inproc(plan, path.clone()) is InprocSign.Fallback
+    let got = std.bytes.Bytes.new()
+    std.os.read_file(path, mut got)?
+    assert same_bytes(got.view_of(), raw.view_of())
+}
+
+test "drive test_runner: in-process streaming ad-hoc sign falls back untouched on invalid inputs" {
+    provide { std.os.Libc } {
+        let dir = scratch_work_dir("apple-sign-fallback")?
+        defer { std.os.remove_all(dir) ?? () }
+        assert_stream_sign_fallback(dir.clone(), "plain", std.bytes.of_str("not a mach-o image"))?
+        assert_stream_sign_fallback(dir.clone(), "short", [0xCFu8, 0xFAu8, 0xEDu8, 0xFEu8])?
+        let fat = Vec.with_capacity<u8>(64u64)
+        binfmt.push_zeros(mut fat, 64u64)
+        let _ = binfmt.patch_u32_be(mut fat, 0u64, binfmt.FAT_MAGIC)
+        assert_stream_sign_fallback(dir.clone(), "fat", fat)?
+        let bad_cmds = test_macho_image(binfmt.MH_EXECUTE, 0u64, true, true, 0x200u64, 0x220u64)
+        let bad_sink = Vec.new<u8>()
+        bad_sink.push_bytes(bad_cmds.view_of())
+        let _ = binfmt.patch_u32_le(mut bad_sink, binfmt.MH_SIZEOFCMDS_OFF, 0x9000u32)
+        assert_stream_sign_fallback(dir.clone(), "bad-cmds", bad_sink)?
+        assert_stream_sign_fallback(dir.clone(), "no-sig", test_macho_image(binfmt.MH_EXECUTE, 0u64, true, false, 0x200u64, 0x220u64))?
+        assert_stream_sign_fallback(dir.clone(), "no-linkedit", test_macho_image(binfmt.MH_EXECUTE, 0u64, false, true, 0x200u64, 0x220u64))?
+        assert_stream_sign_fallback(dir.clone(), "sig-past-eof", test_macho_image(binfmt.MH_EXECUTE, 0u64, true, true, 0x400u64, 0x220u64))?
+        let sig_over_sink = Vec.new<u8>()
+        sig_over_sink.push_bytes(test_macho_image(binfmt.MH_EXECUTE, 0u64, true, true, 0x200u64, 0x220u64).view_of())
+        let _ = binfmt.patch_u32_le(mut sig_over_sink, binfmt.MACH_HEADER_LEN + 72u64 + 72u64 + binfmt.LINKEDIT_DATA_DATASIZE_OFF, 0x21u32)
+        assert_stream_sign_fallback(dir, "sig-end-past-eof", sig_over_sink)?
+        let sig_mid_sink = Vec.new<u8>()
+        sig_mid_sink.push_bytes(test_macho_image(binfmt.MH_EXECUTE, 0u64, true, true, 0x200u64, 0x220u64).view_of())
+        let _ = binfmt.patch_u32_le(mut sig_mid_sink, binfmt.MACH_HEADER_LEN + 72u64 + 72u64 + binfmt.LINKEDIT_DATA_DATASIZE_OFF, 0x10u32)
+        let _ = binfmt.patch_u8(mut sig_mid_sink, 0x21Fu64, 0xEEu8)
+        assert_stream_sign_fallback(dir, "sig-trailing-bytes", sig_mid_sink)?
+        // (a) `parts.linkedit_fileoff > sig_off` with `sig_off >= header_end` (0xC0).
+        let before_le = test_macho_image_segs(binfmt.MH_EXECUTE, 0u64, true, true, 0u64, 0x180u64, 0x100u64, 0x220u64)
+        assert binfmt.parse_macho64_at(before_le.view_of(), 0u64, 0xC0u64) is .Some(f)
+            && binfmt.signature_parts(f) is .Some(p)
+            && p.linkedit_fileoff == 0x180u64
+            && p.dataoff == 0x100u64
+        assert_stream_sign_fallback(dir.clone(), "sig-before-linkedit", before_le)?
+        // (b) `parts.linkedit_fileoff <= sig_off < bounds.end` (0x20 <= 0x40 < 0xC0).
+        let in_hdr = test_macho_image_segs(binfmt.MH_EXECUTE, 0u64, true, true, 0u64, 0x20u64, 0x40u64, 0x220u64)
+        assert binfmt.parse_macho64_at(in_hdr.view_of(), 0u64, 0xC0u64) is .Some(f)
+            && binfmt.load_commands(f) is .Some(b)
+            && b.end == 0xC0u64
+            && binfmt.signature_parts(f) is .Some(p)
+            && p.linkedit_fileoff == 0x20u64
+            && p.dataoff == 0x40u64
+        assert_stream_sign_fallback(dir.clone(), "sig-in-hdr", in_hdr)?
+        // (c) Trailing `sizeofcmds` slack (commands end at 0xC0; patched `sizeofcmds = 0xE0` gives
+        // `header_end = 0x100`, `dataoff = 0xE0`). `binfmt.parse_macho64_at` rejects trailing slack
+        // at `pkg/binfmt/macho64.blood:606` via `LoadCommandCursor.exhausted` (lines 431-433), and
+        // `binfmt.load_commands` (`pkg/binfmt/macho64.blood:409-419`) computes
+        // `bounds.end = off + MACH_HEADER_LEN + sizeofcmds` (always equal to `header_end` here),
+        // so `parts.linkedit_fileoff <= bounds.end <= sig_off < header_end` is unreachable today
+        // and `sig_off < header_end` in `link_sign_apple_fd` is strictly defensive.
+        let slack_raw = test_macho_image_segs(binfmt.MH_EXECUTE, 0u64, true, true, 0u64, 0xC0u64, 0xE0u64, 0x220u64)
+        let slack_sink = Vec.new<u8>()
+        slack_sink.push_bytes(slack_raw.view_of())
+        let _ = binfmt.patch_u32_le(mut slack_sink, binfmt.MH_SIZEOFCMDS_OFF, 0xE0u32)
+        let slack = slack_sink
+        assert binfmt.parse_macho64_at(slack.view_of(), 0u64, 0x100u64) is Option.None
+        assert_stream_sign_fallback(dir.clone(), "cmds-slack", slack)?
+        assert link_sign_apple_inproc(LinkPlan { objects: [], out_path: "dist/app", target: MACOS_ARM64 }, path_join_sep(dir.clone(), "missing")) is InprocSign.Fallback
+        assert link_sign_apple_inproc(LinkPlan { objects: [], out_path: "dist/app", target: MACOS_ARM64 }, dir.clone()) is InprocSign.Fallback
+        if !(std.os.target() is .Windows) {
+            let ro_path = path_join_sep(dir, "readonly")
+            let ro_img = test_macho_image(binfmt.MH_EXECUTE, 0u64, true, true, 0x200u64, 0x220u64)
+            write_file_bytes(ro_path.clone(), ro_img.view_of())?
+            {
+                let rfd = std.os.open(ro_path.clone(), std.os.O_RDONLY, 0u32)?
+                defer { std.os.close_quiet(move rfd) }
+                std.os.fchmod(rfd.borrow().raw_fd(), 292u32)?
+            }
+            let writable = provide { std.sys.SystemFs } {
+                try {
+                    let probe = std.sys.Fs.open(ro_path.clone(), std.sys.OpenHow.ReadWrite)?
+                    std.sys.Fs.close_quiet(move probe)
+                    true
+                } catch { std.sys.IoError { .. } => false }
+            }
+            if !writable {
+                assert link_sign_apple_inproc(LinkPlan { objects: [], out_path: "dist/app", target: MACOS_ARM64 }, ro_path.clone()) is InprocSign.Fallback
+                let got = std.bytes.Bytes.new()
+                std.os.read_file(ro_path, mut got)?
+                assert same_bytes(got.view_of(), ro_img.view_of())
+            }
+        }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum AsfStatMode {
+    Pass
+    Fail
+    NonFile
+}
+
+@derive(Copy, Eq)
+priv enum AsfIoMode {
+    Pass
+    Partial { cap: u64 }
+    Zero
+    Over
+    Fail
+}
+
+@derive(Copy, Eq)
+priv struct AsfCfg {
+    stat_mode: AsfStatMode = AsfStatMode.Pass
+    read_mode: AsfIoMode = AsfIoMode.Pass
+    read_trip_at: u64 = 0u64
+    write_mode: AsfIoMode = AsfIoMode.Pass
+    write_trip_at: u64 = 0u64
+    fail_truncate: bool = false
+    fail_close: bool = false
+}
+
+@derive(Copy, Eq)
+priv struct AsfCounts {
+    reads: u64 = 0u64
+    writes: u64 = 0u64
+    truncates: u64 = 0u64
+    writes_at_truncate: u64 = 0u64
+    closes: u64 = 0u64
+    writes_at_close: u64 = 0u64
+    procs: u64 = 0u64
+    proc_codesign: bool = false
+}
+
+priv struct AsfState {
+    cfg: AsfCfg = AsfCfg {}
+    counts: AsfCounts = AsfCounts {}
+}
+
+priv shareable service AsfGate {
+    fn arm(cfg: AsfCfg);
+    fn counts() -> AsfCounts;
+    fn stat_mode() -> AsfStatMode;
+    fn on_read() -> AsfIoMode;
+    fn on_write() -> AsfIoMode;
+    fn on_truncate() -> bool;
+    fn on_close() -> bool;
+    fn on_proc(prog: str);
+}
+
+priv layer AsfStore(): AsfGate {
+    let state: std.sync.Shared<std.sync.Mutex<AsfState>> =
+        std.sync.Shared.new_mutex<AsfState>(AsfState {})
+
+    fn arm(cfg: AsfCfg) {
+        std.sync.Shared.with_mutex<AsfState, ()>(state, |mut s: AsfState| {
+            s.cfg = cfg
+            s.counts = AsfCounts {}
+        })
+    }
+
+    fn counts() -> AsfCounts {
+        std.sync.Shared.with_mutex<AsfState, AsfCounts>(state, |mut s: AsfState| -> AsfCounts {
+            s.counts
+        })
+    }
+
+    fn stat_mode() -> AsfStatMode {
+        std.sync.Shared.with_mutex<AsfState, AsfStatMode>(state, |mut s: AsfState| -> AsfStatMode {
+            s.cfg.stat_mode
+        })
+    }
+
+    fn on_read() -> AsfIoMode {
+        std.sync.Shared.with_mutex<AsfState, AsfIoMode>(state, |mut s: AsfState| -> AsfIoMode {
+            s.counts.reads += 1u64
+            if s.cfg.read_trip_at == 0u64 || s.counts.reads == s.cfg.read_trip_at { s.cfg.read_mode } else { AsfIoMode.Pass }
+        })
+    }
+
+    fn on_write() -> AsfIoMode {
+        std.sync.Shared.with_mutex<AsfState, AsfIoMode>(state, |mut s: AsfState| -> AsfIoMode {
+            s.counts.writes += 1u64
+            if s.cfg.write_trip_at == 0u64 || s.counts.writes == s.cfg.write_trip_at { s.cfg.write_mode } else { AsfIoMode.Pass }
+        })
+    }
+
+    fn on_truncate() -> bool {
+        std.sync.Shared.with_mutex<AsfState, bool>(state, |mut s: AsfState| -> bool {
+            s.counts.truncates += 1u64
+            s.counts.writes_at_truncate = s.counts.writes
+            s.cfg.fail_truncate
+        })
+    }
+
+    fn on_close() -> bool {
+        std.sync.Shared.with_mutex<AsfState, bool>(state, |mut s: AsfState| -> bool {
+            s.counts.closes += 1u64
+            s.counts.writes_at_close = s.counts.writes
+            s.cfg.fail_close
+        })
+    }
+
+    fn on_proc(prog: str) {
+        let is_cs = prog == "/usr/bin/codesign"
+        std.sync.Shared.with_mutex<AsfState, ()>(state, |mut s: AsfState| {
+            s.counts.procs += 1u64
+            s.counts.proc_codesign = is_cs
+        })
+    }
+}
+
+/// Forwarding `std.sys.Fs` injecting partial, zero, overlong, and failing `read_at`/`write_at`,
+/// plus `stat_fd`, `truncate`, and `close` faults over an underlying filesystem.
+priv layer AsfFaultFs: std.sys.Fs needs { std.sys.Fs, AsfGate } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { Option.None }
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } {
+        match AsfGate.stat_mode() {
+            AsfStatMode.Pass => std.sys.Fs.stat_fd(fd)?
+            AsfStatMode.Fail => fail std.sys.io(std.sys.IoKind.Denied, "stat_fd")
+            AsfStatMode.NonFile => {
+                let st = std.sys.Fs.stat_fd(fd)?
+                st.kind = std.sys.FileKind.Other
+                st
+            }
+        }
+    }
+    fn read_at(fd: std.os.Fd, at: u64, len: u64, mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        match AsfGate.on_read() {
+            AsfIoMode.Pass => std.sys.Fs.read_at(fd, at, len, mut into)?
+            AsfIoMode.Partial { cap } => {
+                let take = if len > cap { cap } else { len }
+                std.sys.Fs.read_at(fd, at, take, mut into)?
+            }
+            AsfIoMode.Zero => 0u64
+            AsfIoMode.Over => len + 1u64
+            AsfIoMode.Fail => fail std.sys.io(std.sys.IoKind.BrokenPipe, "read_at")
+        }
+    }
+    fn write_at(fd: std.os.Fd, at: u64, bytes: [u8]) -> u64 fails { std.sys.IoError } {
+        match AsfGate.on_write() {
+            AsfIoMode.Pass => std.sys.Fs.write_at(fd, at, bytes)?
+            AsfIoMode.Partial { cap } => {
+                let take = if bytes.len() > cap { cap } else { bytes.len() }
+                std.sys.Fs.write_at(fd, at, bytes[0u64..take])?
+            }
+            AsfIoMode.Zero => 0u64
+            AsfIoMode.Over => bytes.len() + 1u64
+            AsfIoMode.Fail => fail std.sys.io(std.sys.IoKind.BrokenPipe, "write_at")
+        }
+    }
+    fn truncate(fd: std.os.Fd, len: u64) fails { std.sys.IoError } {
+        if AsfGate.on_truncate() { fail std.sys.io(std.sys.IoKind.BrokenPipe, "truncate") }
+        std.sys.Fs.truncate(fd, len)?
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } {
+        if AsfGate.on_close() {
+            let _ = try std.sys.Fs.close(move fd)
+            fail std.sys.io(std.sys.IoKind.BrokenPipe, "close")
+        }
+        std.sys.Fs.close(move fd)?
+    }
+    ..
+}
+
+/// Process spy that records spawn attempts without running a host binary.
+priv layer AsfSpyProc: std.sys.Process needs { AsfGate } {
+    fn run_status(cmd: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        AsfGate.on_proc(cmd.program)
+        fail std.sys.io(std.sys.IoKind.NotFound, "/usr/bin/codesign")
+    }
+    fn self_path() -> str fails { std.sys.IoError } { "/test" }
+    fn pid() -> u32 { 1u32 }
+    fn kill(_pid: u64, _sig: i32) fails { std.os.Errno } { fail std.os.Errno { code: std.os.ESRCH } }
+    fn ignore_sigpipe() {}
+    fn exit(_code: u8) {}
+}
+
+priv fn asf_run_fd(image: [u8], ident: str, cfg: AsfCfg) -> (InprocSign, AsfCounts, Vec<u8>) needs { std.sys.Fs, AsfGate } fails { std.sys.IoError } {
+    std.sys.Fs.write("/img", std.slice.to_vec(image))?
+    let fd = std.sys.Fs.open("/img", std.sys.OpenHow.ReadWrite)?
+    AsfGate.arm(cfg)
+    let outcome = link_sign_apple_fd(fd, ident)
+    let counts = AsfGate.counts()
+    AsfGate.arm(AsfCfg {})
+    std.sys.Fs.close_quiet(move fd)
+    let after = std.sys.Fs.read("/img")?
+    (outcome, counts, after)
+}
+
+test "drive test_runner: link_sign_write_all and link_sign_read_exact handle partial, zero, overlong, and failing I/O" {
+    provide { std.sim.SimDisk, AsfStore } {
+        provide { std.sys.SimFs } {
+            provide { AsfFaultFs } {
+                let seed: Vec<u8> = [0u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+                std.sys.Fs.write("/io", seed)?
+                let fd = std.sys.Fs.open("/io", std.sys.OpenHow.ReadWrite)?
+                defer std.sys.Fs.close_quiet(move fd)
+                let payload: Vec<u8> = [10u8, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+
+                // Partial-write looping across 4 calls (3 + 3 + 3 + 1) at non-zero offset.
+                AsfGate.arm(AsfCfg { write_mode: AsfIoMode.Partial { cap: 3u64 } })
+                link_sign_write_all(fd, 4u64, payload.view_of())?
+                assert AsfGate.counts().writes == 4u64
+                let disk = std.sys.Fs.read("/io")?
+                let want_disk: Vec<u8> = [0u8, 0, 0, 0, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 0, 0]
+                assert same_bytes(disk.view_of(), want_disk.view_of())
+
+                // Empty write performs zero `write_at` calls.
+                let empty: Vec<u8> = []
+                AsfGate.arm(AsfCfg {})
+                link_sign_write_all(fd, 0u64, empty.view_of())?
+                assert AsfGate.counts().writes == 0u64
+
+                // n == 0 -> IoKind.Other { code: std.os.EIO }.
+                AsfGate.arm(AsfCfg { write_mode: AsfIoMode.Zero })
+                let z_ok = try { link_sign_write_all(fd, 0u64, payload.view_of())?; false } catch {
+                    std.sys.IoError { kind, .. } => kind is std.sys.IoKind.Other { code } && code == std.os.EIO
+                }
+                assert z_ok && AsfGate.counts().writes == 1u64
+
+                // n > want -> IoKind.Invalid.
+                AsfGate.arm(AsfCfg { write_mode: AsfIoMode.Over })
+                let o_ok = try { link_sign_write_all(fd, 0u64, payload.view_of())?; false } catch {
+                    std.sys.IoError { kind, .. } => kind is std.sys.IoKind.Invalid
+                }
+                assert o_ok && AsfGate.counts().writes == 1u64
+
+                // IoError propagation.
+                AsfGate.arm(AsfCfg { write_mode: AsfIoMode.Fail })
+                let e_ok = try { link_sign_write_all(fd, 0u64, payload.view_of())?; false } catch {
+                    std.sys.IoError { kind, path } => kind is std.sys.IoKind.BrokenPipe && path == "write_at"
+                }
+                assert e_ok && AsfGate.counts().writes == 1u64
+
+                // Partial-read looping across 3 calls (4 + 4 + 2), preserving prefix in `into`.
+                let buf = std.bytes.Bytes.new()
+                buf.push_byte(0xEEu8)
+                AsfGate.arm(AsfCfg { read_mode: AsfIoMode.Partial { cap: 4u64 } })
+                assert link_sign_read_exact(fd, 4u64, 10u64, mut buf)
+                assert AsfGate.counts().reads == 3u64
+                let want_buf: Vec<u8> = [0xEEu8, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+                assert same_bytes(buf.view_of(), want_buf.view_of())
+
+                // Zero-length read performs zero `read_at` calls.
+                AsfGate.arm(AsfCfg {})
+                assert link_sign_read_exact(fd, 0u64, 0u64, mut buf)
+                assert AsfGate.counts().reads == 0u64
+
+                // n == 0, n > want, and IoError each return false.
+                AsfGate.arm(AsfCfg { read_mode: AsfIoMode.Zero })
+                assert !link_sign_read_exact(fd, 0u64, 4u64, mut buf) && AsfGate.counts().reads == 1u64
+                AsfGate.arm(AsfCfg { read_mode: AsfIoMode.Over })
+                assert !link_sign_read_exact(fd, 0u64, 4u64, mut buf) && AsfGate.counts().reads == 1u64
+                AsfGate.arm(AsfCfg { read_mode: AsfIoMode.Fail })
+                assert !link_sign_read_exact(fd, 0u64, 4u64, mut buf) && AsfGate.counts().reads == 1u64
+
+                AsfGate.arm(AsfCfg {})
+            }
+        }
+    }
+}
+
+test "drive test_runner: in-process signing maps pre-write faults to Fallback and post-write faults to Failed" {
+    provide { std.sim.SimDisk, AsfStore, AsfSpyProc } {
+        provide { std.sys.SimFs } {
+            provide { AsfFaultFs } {
+                let grow = test_macho_image(binfmt.MH_EXECUTE, 0u64, true, true, 0x200u64, 0x220u64)
+                let shrink = test_macho_image(binfmt.MH_EXECUTE, 0u64, true, true, 0x200u64, 0x1000u64)
+                let paged = test_macho_image(binfmt.MH_EXECUTE, 0u64, true, true, 0x2000u64, 0x2100u64)
+                let expected = binfmt.sign_adhoc(grow.clone(), "app")?
+
+                // Pre-write `stat_fd` failure and non-regular file kind -> Fallback, untouched.
+                let (o_sf, c_sf, b_sf) = asf_run_fd(grow.view_of(), "app", AsfCfg { stat_mode: AsfStatMode.Fail })?
+                assert o_sf is InprocSign.Fallback && c_sf.writes == 0u64 && same_bytes(b_sf.view_of(), grow.view_of())
+                let (o_nf, c_nf, b_nf) = asf_run_fd(grow.view_of(), "app", AsfCfg { stat_mode: AsfStatMode.NonFile })?
+                assert o_nf is InprocSign.Fallback && c_nf.writes == 0u64 && same_bytes(b_nf.view_of(), grow.view_of())
+
+                // Pre-write `read_at` failures across all 4 read sites (header, load cmds, head page, chunk loop).
+                for trip in 1u64..5u64 {
+                    let (o_r, c_r, b_r) = asf_run_fd(paged.view_of(), "app", AsfCfg { read_mode: AsfIoMode.Fail, read_trip_at: trip })?
+                    assert o_r is InprocSign.Fallback && c_r.reads == trip && c_r.writes == 0u64 && same_bytes(b_r.view_of(), paged.view_of())
+                }
+
+                // `write_at` failure -> Failed (both initial SuperBlob write and final header writeback).
+                for wtrip in [1u64, 3u64] {
+                    let (o_w, c_w, _) = asf_run_fd(grow.view_of(), "app", AsfCfg { write_mode: AsfIoMode.Fail, write_trip_at: wtrip })?
+                    assert o_w is InprocSign.Failed { detail } && detail.contains("write failed") && c_w.writes == wtrip && c_w.truncates == 0u64
+                }
+
+                // `truncate` failure on a shrinking image triggers only after all 3 writes finish.
+                let (o_t, c_t, _) = asf_run_fd(shrink.view_of(), "app", AsfCfg { fail_truncate: true })?
+                assert o_t is InprocSign.Failed { detail } && detail.contains("write failed") && c_t.truncates == 1u64 && c_t.writes_at_truncate == 3u64
+                // Growing image skips `truncate` entirely even when `truncate` is armed to fail.
+                let (o_tg, c_tg, b_tg) = asf_run_fd(grow.view_of(), "app", AsfCfg { fail_truncate: true })?
+                assert o_tg is InprocSign.Signed && c_tg.truncates == 0u64 && c_tg.writes == 3u64 && same_bytes(b_tg.view_of(), expected.image.view_of())
+
+                // End-to-end signing under partial reads and writes still matches `binfmt.sign_adhoc`.
+                let (o_p, c_p, b_p) = asf_run_fd(grow.view_of(), "app", AsfCfg { read_mode: AsfIoMode.Partial { cap: 17u64 }, write_mode: AsfIoMode.Partial { cap: 19u64 } })?
+                assert o_p is InprocSign.Signed && c_p.reads > 3u64 && c_p.writes > 3u64 && same_bytes(b_p.view_of(), expected.image.view_of())
+
+                // `link_sign_apple_inproc_fs`: `close` error after writes -> Failed.
+                let plan = LinkPlan { objects: [], out_path: "dist/app", target: MACOS_ARM64 }
+                std.sys.Fs.write("/img", grow.clone())?
+                AsfGate.arm(AsfCfg { fail_close: true })
+                let o_cf = link_sign_apple_inproc_fs(plan.clone(), "/img")
+                let c_cf = AsfGate.counts()
+                assert o_cf is InprocSign.Failed { detail } && detail.contains("close failed") && c_cf.closes == 1u64 && c_cf.writes_at_close == 3u64
+
+                // `link_sign_apple_inproc_fs`: `close` error on Fallback is swallowed by `close_quiet`.
+                std.sys.Fs.write("/bad", std.bytes.of_str("not mach-o"))?
+                AsfGate.arm(AsfCfg { fail_close: true })
+                let o_cfb = link_sign_apple_inproc_fs(plan.clone(), "/bad")
+                let c_cfb = AsfGate.counts()
+                assert o_cfb is InprocSign.Fallback && c_cfb.closes == 1u64 && c_cfb.writes_at_close == 0u64
+
+                // `link_sign_apple_inproc_fs`: `write_at` error is preserved when `close` also fails.
+                std.sys.Fs.write("/img", grow.clone())?
+                AsfGate.arm(AsfCfg { write_mode: AsfIoMode.Fail, fail_close: true })
+                let o_wcf = link_sign_apple_inproc_fs(plan.clone(), "/img")
+                assert o_wcf is InprocSign.Failed { detail } && detail.contains("write failed") && AsfGate.counts().closes == 1u64
+
+                // `link_sign_apple_with`: propagates `LinkFault.Cc` on `Failed` (write or close) without spawning `codesign`.
+                std.sys.Fs.write("/img", grow.clone())?
+                AsfGate.arm(AsfCfg { write_mode: AsfIoMode.Fail })
+                let w_cc = try { link_sign_apple_with(plan.clone(), "/img", false)?; false } catch {
+                    LinkFault.Cc { at, exit, stderr } => at == "codesign /img" && exit == 1u32 && stderr.contains("write failed")
+                    other => fail other
+                }
+                assert w_cc && AsfGate.counts().procs == 0u64
+
+                std.sys.Fs.write("/img", grow.clone())?
+                AsfGate.arm(AsfCfg { fail_close: true })
+                let c_cc = try { link_sign_apple_with(plan.clone(), "/img", false)?; false } catch {
+                    LinkFault.Cc { at, exit, stderr } => at == "codesign /img" && exit == 1u32 && stderr.contains("close failed")
+                    other => fail other
+                }
+                assert c_cc && AsfGate.counts().procs == 0u64
+
+                // `link_sign_apple_with`: `Fallback` delegates to `link_sign_apple_system`.
+                AsfGate.arm(AsfCfg {})
+                let fb_sp = try { link_sign_apple_with(plan.clone(), "/bad", false)?; false } catch {
+                    LinkFault.Spawn { at, path } => at == "codesign /bad" && path == "/usr/bin/codesign"
+                    other => fail other
+                }
+                let c_fb = AsfGate.counts()
+                assert fb_sp && c_fb.procs == 1u64 && c_fb.proc_codesign
+
+                // `link_sign_apple_with`: `Signed` succeeds without spawning `codesign`.
+                std.sys.Fs.write("/img", grow.clone())?
+                AsfGate.arm(AsfCfg {})
+                link_sign_apple_with(plan.clone(), "/img", false)?
+                assert AsfGate.counts().procs == 0u64
+                let got_ok = std.sys.Fs.read("/img")?
+                assert same_bytes(got_ok.view_of(), expected.image.view_of())
+
+                // `link_sign_apple_with`: `force_system` bypasses in-process writes and invokes `codesign`.
+                std.sys.Fs.write("/img", grow.clone())?
+                AsfGate.arm(AsfCfg {})
+                let sys_sp = try { link_sign_apple_with(plan, "/img", true)?; false } catch {
+                    LinkFault.Spawn { at, path } => at == "codesign /img" && path == "/usr/bin/codesign"
+                    other => fail other
+                }
+                let c_sys = AsfGate.counts()
+                assert sys_sp && c_sys.writes == 0u64 && c_sys.procs == 1u64 && c_sys.proc_codesign
+            }
+        }
+    }
+}

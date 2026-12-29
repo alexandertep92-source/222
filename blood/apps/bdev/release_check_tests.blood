@@ -1,0 +1,924 @@
+/// Unit and negative-control tests for the hermetic release gate: a synthetic ELF64 that passes
+/// and one refused per ABI defect (`DT_RELR`, `GLIBC_2.38`, VEX code in a `-baseline` asset, a
+/// private home path), a signed Mach-O that passes and one refused per defect (a non-system dylib,
+/// a tampered page), a PE32+ that passes with `KERNEL32.dll` and is refused with
+/// `libgcc_s_seh-1.dll`, and tar.gz assets that pass and are refused per manifest/owner defect.
+/// Every fixture is built in memory, so the suite runs on every host in milliseconds.
+namespace bdev;
+
+priv fn put16(mut buf: Vec<u8>, at: u64, v: u64) {
+    buf[at] = (v & 0xffu64).to_u8()
+    buf[at + 1u64] = ((v >> 8u64) & 0xffu64).to_u8()
+}
+
+priv fn put32(mut buf: Vec<u8>, at: u64, v: u64) {
+    buf[at] = (v & 0xffu64).to_u8()
+    buf[at + 1u64] = ((v >> 8u64) & 0xffu64).to_u8()
+    buf[at + 2u64] = ((v >> 16u64) & 0xffu64).to_u8()
+    buf[at + 3u64] = ((v >> 24u64) & 0xffu64).to_u8()
+}
+
+priv fn put64(mut buf: Vec<u8>, at: u64, v: u64) {
+    put32(mut buf, at, v & 0xffff_ffffu64)
+    put32(mut buf, at + 4u64, v >> 32u64)
+}
+
+priv fn put_text(mut buf: Vec<u8>, at: u64, text: str) {
+    let bytes: [u8] = text
+    let i: u64 = 0u64
+    while i < bytes.len {
+        buf[at + i] = bytes[i]
+        i += 1u64
+    }
+}
+
+priv fn elf_phdr(mut s: Vec<u8>, at: u64, kind: u32, flags: u32, offset: u64, vaddr: u64, filesz: u64) {
+    let _ = binfmt.patch_u32_le(mut s, at, kind)
+    let _ = binfmt.patch_u32_le(mut s, at + 4u64, flags)
+    let _ = binfmt.patch_u64_le(mut s, at + 8u64, offset)
+    let _ = binfmt.patch_u64_le(mut s, at + 16u64, vaddr)
+    let _ = binfmt.patch_u64_le(mut s, at + 24u64, vaddr)
+    let _ = binfmt.patch_u64_le(mut s, at + 32u64, filesz)
+    let _ = binfmt.patch_u64_le(mut s, at + 40u64, filesz)
+    let _ = binfmt.patch_u64_le(mut s, at + 48u64, if kind == binfmt.PT_INTERP { 1u64 } else { 8u64 })
+}
+
+/// The bytes of a 0x100-flagged section header.
+priv fn elf_shdr(
+    mut s: Vec<u8>,
+    at: u64,
+    name: u32,
+    kind: u32,
+    flags: u64,
+    addr: u64,
+    offset: u64,
+    size: u64,
+    link: u32,
+) {
+    let _ = binfmt.patch_u32_le(mut s, at, name)
+    let _ = binfmt.patch_u32_le(mut s, at + 4u64, kind)
+    let _ = binfmt.patch_u64_le(mut s, at + 8u64, flags)
+    let _ = binfmt.patch_u64_le(mut s, at + 16u64, addr)
+    let _ = binfmt.patch_u64_le(mut s, at + 24u64, offset)
+    let _ = binfmt.patch_u64_le(mut s, at + 32u64, size)
+    let _ = binfmt.patch_u32_le(mut s, at + 40u64, link)
+    let _ = binfmt.patch_u64_le(mut s, at + 48u64, 8u64)
+}
+
+/// A structurally valid ELF64 x86-64 release asset: `PT_INTERP`, `DT_NEEDED libc.so.6`, no
+/// `DT_RELR`, `.gnu.version_r` naming `GLIBC_2.34`, an `x86-64-v3` property note and SSE2 `.text`.
+/// `relr` adds the packed relative relocation table, `glibc` renames the version, `isa` replaces
+/// the note's `x86-64-v3` bit and the `.text` with VEX code, and `text` overrides the code bytes.
+priv fn elf_asset(relr: bool, glibc: str, isa_v3: bool, text: [u8]) -> Vec<u8> {
+    let s: Vec<u8> = Vec.with_capacity<u8>(0x600)
+    binfmt.push_zeros(mut s, 0x600)
+    let _ = binfmt.patch_u8(mut s, 0u64, 0x7fu8)
+    let _ = binfmt.patch_u8(mut s, 1u64, 'E')
+    let _ = binfmt.patch_u8(mut s, 2u64, 'L')
+    let _ = binfmt.patch_u8(mut s, 3u64, 'F')
+    let _ = binfmt.patch_u8(mut s, 4u64, binfmt.ELF_CLASS64)
+    let _ = binfmt.patch_u8(mut s, 5u64, binfmt.ELF_DATA_2LSB)
+    let _ = binfmt.patch_u8(mut s, 6u64, 1u8)
+    let _ = binfmt.patch_u16_le(mut s, 16u64, binfmt.ET_DYN)
+    let _ = binfmt.patch_u16_le(mut s, 18u64, binfmt.EM_X86_64)
+    let _ = binfmt.patch_u32_le(mut s, 20u64, 1u32)
+    let _ = binfmt.patch_u64_le(mut s, 24u64, 0x400140u64)
+    let _ = binfmt.patch_u64_le(mut s, 32u64, 64u64)
+    let _ = binfmt.patch_u64_le(mut s, 40u64, 0x400u64)
+    let _ = binfmt.patch_u16_le(mut s, 52u64, 64u16)
+    let _ = binfmt.patch_u16_le(mut s, 54u64, 56u16)
+    let _ = binfmt.patch_u16_le(mut s, 56u64, 4u16)
+    let _ = binfmt.patch_u16_le(mut s, 58u64, 64u16)
+    let _ = binfmt.patch_u16_le(mut s, 60u64, 7u16)
+    let _ = binfmt.patch_u16_le(mut s, 62u64, 6u16)
+    elf_phdr(mut s, 64u64, binfmt.PT_LOAD, 5u32, 0u64, 0x400000u64, 0x600u64)
+    elf_phdr(mut s, 120u64, binfmt.PT_INTERP, 4u32, 0x120u64, 0x400120u64, 29u64)
+    elf_phdr(mut s, 176u64, binfmt.PT_DYNAMIC, 6u32, 0x180u64, 0x400180u64, 96u64)
+    elf_phdr(mut s, 232u64, binfmt.PT_NOTE, 4u32, 0x2C0u64, 0x4002C0u64, 32u64)
+    put_text(mut s, 0x120u64, "/lib64/ld-linux-x86-64.so.2")
+    // Dynamic table: NEEDED, STRTAB, STRSZ, then DT_RELR/DT_RELRSZ when asked, then NULL.
+    let _ = binfmt.patch_u64_le(mut s, 0x180u64, 1u64)
+    let _ = binfmt.patch_u64_le(mut s, 0x188u64, 1u64)
+    let _ = binfmt.patch_u64_le(mut s, 0x190u64, binfmt.DT_STRTAB.to_u64())
+    let _ = binfmt.patch_u64_le(mut s, 0x198u64, 0x400200u64)
+    let _ = binfmt.patch_u64_le(mut s, 0x1A0u64, binfmt.DT_STRSZ.to_u64())
+    let _ = binfmt.patch_u64_le(mut s, 0x1A8u64, 0x40u64)
+    if relr {
+        let _ = binfmt.patch_u64_le(mut s, 0x1B0u64, binfmt.DT_RELR.to_u64())
+        let _ = binfmt.patch_u64_le(mut s, 0x1B8u64, 0x400340u64)
+        let _ = binfmt.patch_u64_le(mut s, 0x1C0u64, binfmt.DT_RELRSZ.to_u64())
+        let _ = binfmt.patch_u64_le(mut s, 0x1C8u64, 8u64)
+    }
+    // Dynamic string table: libc.so.6 at 1, GLIBC_<version> at 11.
+    put_text(mut s, 0x200u64, "\0libc.so.6\0")
+    put_text(mut s, 0x20Bu64, glibc.clone())
+    // One Verneed naming GLIBC at 11, one Vernaux.
+    let _ = binfmt.patch_u16_le(mut s, 0x280u64, 1u16)
+    let _ = binfmt.patch_u16_le(mut s, 0x282u64, 1u16)
+    let _ = binfmt.patch_u32_le(mut s, 0x284u64, 1u32)
+    let _ = binfmt.patch_u32_le(mut s, 0x288u64, 16u32)
+    let _ = binfmt.patch_u16_le(mut s, 0x296u64, 2u16)
+    let _ = binfmt.patch_u32_le(mut s, 0x298u64, 11u32)
+    // GNU property note declaring x86-64-v3 (bit 2) when asked.
+    let _ = binfmt.patch_u32_le(mut s, 0x2C0u64, 4u32)
+    let _ = binfmt.patch_u32_le(mut s, 0x2C4u64, 16u32)
+    let _ = binfmt.patch_u32_le(mut s, 0x2C8u64, 5u32)
+    put_text(mut s, 0x2CCu64, "GNU\0")
+    let _ = binfmt.patch_u32_le(mut s, 0x2D0u64, 0xC000_8002u32)
+    let _ = binfmt.patch_u32_le(mut s, 0x2D4u64, 4u32)
+    let _ = binfmt.patch_u32_le(mut s, 0x2D8u64, if isa_v3 { 4u32 } else { 0u32 })
+    // .text: the caller's code, zero-padded.
+    let i: u64 = 0u64
+    while i < text.len && i < 0x40u64 {
+        let _ = binfmt.patch_u8(mut s, 0x140u64 + i, text[i])
+        i += 1u64
+    }
+    // Section-name string table.
+    let names: Vec<u8> = Vec.new<u8>()
+    names.push(0u8)
+    let n_text: u64 = names.len()
+    names.push_bytes(".text\0")
+    let n_dynstr: u64 = names.len()
+    names.push_bytes(".dynstr\0")
+    let n_verneed: u64 = names.len()
+    names.push_bytes(".gnu.version_r\0")
+    let n_note: u64 = names.len()
+    names.push_bytes(".note.gnu.property\0")
+    let n_dynamic: u64 = names.len()
+    names.push_bytes(".dynamic\0")
+    let n_shstr: u64 = names.len()
+    names.push_bytes(".shstrtab\0")
+    let names_len: u64 = names.len()
+    let _ = binfmt.patch_bytes(mut s, 0x380u64, names.view_of())
+    elf_shdr(mut s, 0x400u64, 0u32, 0u32, 0u64, 0u64, 0u64, 0u64, 0u32)
+    elf_shdr(mut s, 0x440u64, n_text.to_u32(), 1u32, 6u64, 0x400140u64, 0x140u64, 0x40u64, 0u32)
+    elf_shdr(mut s, 0x480u64, n_dynstr.to_u32(), 3u32, 2u64, 0x400200u64, 0x200u64, 0x40u64, 0u32)
+    elf_shdr(mut s, 0x4C0u64, n_verneed.to_u32(), binfmt.SHT_GNU_VERNEED, 2u64, 0x400280u64, 0x280u64, 0x30u64, 2u32)
+    elf_shdr(mut s, 0x500u64, n_note.to_u32(), binfmt.SHT_NOTE, 2u64, 0x4002C0u64, 0x2C0u64, 0x20u64, 0u32)
+    elf_shdr(mut s, 0x540u64, n_dynamic.to_u32(), 6u32, 2u64, 0x400180u64, 0x180u64, 0x60u64, 2u32)
+    elf_shdr(mut s, 0x580u64, n_shstr.to_u32(), 3u32, 0u64, 0u64, 0x380u64, names_len, 0u32)
+    s
+}
+
+priv fn macho_cmd(mut s: Vec<u8>, at: u64, cmd: u32, size: u32) {
+    let _ = binfmt.patch_u32_le(mut s, at, cmd)
+    let _ = binfmt.patch_u32_le(mut s, at + 4u64, size)
+}
+
+priv fn macho_segment(mut s: Vec<u8>, at: u64, name: str, fileoff: u64, filesize: u64, nsects: u32) {
+    macho_cmd(mut s, at, binfmt.LC_SEGMENT_64, (72u64 + nsects.to_u64() * 80u64).to_u32())
+    put_text(mut s, at + 8u64, name)
+    let _ = binfmt.patch_u64_le(mut s, at + 24u64, 0x1_0000_0000u64)
+    let _ = binfmt.patch_u64_le(mut s, at + 32u64, 0x4000u64)
+    let _ = binfmt.patch_u64_le(mut s, at + 40u64, fileoff)
+    let _ = binfmt.patch_u64_le(mut s, at + 48u64, filesize)
+    let _ = binfmt.patch_u32_le(mut s, at + 56u64, 7u32)
+    let _ = binfmt.patch_u32_le(mut s, at + 60u64, 5u32)
+    let _ = binfmt.patch_u32_le(mut s, at + 64u64, nsects)
+}
+
+/// A Mach-O 64 arm64 executable linking `dylib` and carrying an `LC_CODE_SIGNATURE` placeholder
+/// the in-process signer replaces, exactly as `ld64` leaves room for one.
+priv fn macho_asset(dylib: str) -> Vec<u8> {
+    let commands: u64 = 152u64 + 72u64 + 72u64 + 24u64 + 24u64 + 16u64
+    let s: Vec<u8> = Vec.with_capacity<u8>(0x500)
+    binfmt.push_zeros(mut s, 0x500)
+    let _ = binfmt.patch_u32_le(mut s, 0u64, binfmt.MH_MAGIC_64)
+    let _ = binfmt.patch_u32_le(mut s, 4u64, RELEASE_CPU_ARM64)
+    let _ = binfmt.patch_u32_le(mut s, 12u64, RELEASE_MH_EXECUTE)
+    let _ = binfmt.patch_u32_le(mut s, 16u64, 6u32)
+    let _ = binfmt.patch_u32_le(mut s, 20u64, commands.to_u32())
+    macho_segment(mut s, 32u64, "__TEXT", 0u64, 0x400u64, 1u32)
+    put_text(mut s, 104u64, "__text")
+    put_text(mut s, 120u64, "__TEXT")
+    let _ = binfmt.patch_u64_le(mut s, 104u64 + 32u64, 0x1_0000_0300u64)
+    let _ = binfmt.patch_u64_le(mut s, 104u64 + 40u64, 0x40u64)
+    let _ = binfmt.patch_u32_le(mut s, 104u64 + 48u64, 0x300u32)
+    let _ = binfmt.patch_u32_le(mut s, 104u64 + 64u64, 0x8000_0400u32)
+    macho_segment(mut s, 184u64, "__LINKEDIT", 0x400u64, 0x100u64, 0u32)
+    macho_cmd(mut s, 256u64, binfmt.LC_LOAD_DYLIB, 72u32)
+    let _ = binfmt.patch_u32_le(mut s, 256u64 + 8u64, 24u32)
+    let _ = binfmt.patch_u32_le(mut s, 256u64 + 16u64, 0x0001_0000u32)
+    let _ = binfmt.patch_u32_le(mut s, 256u64 + 20u64, 0x0001_0000u32)
+    put_text(mut s, 256u64 + 24u64, dylib)
+    macho_cmd(mut s, 328u64, binfmt.LC_BUILD_VERSION, 24u32)
+    let _ = binfmt.patch_u32_le(mut s, 328u64 + 8u64, binfmt.PLATFORM_MACOS)
+    let _ = binfmt.patch_u32_le(mut s, 328u64 + 12u64, 0x000F_0000u32)
+    let _ = binfmt.patch_u32_le(mut s, 328u64 + 16u64, 0x000F_0000u32)
+    macho_cmd(mut s, 352u64, binfmt.LC_UUID, 24u32)
+    macho_cmd(mut s, 376u64, binfmt.LC_CODE_SIGNATURE, 16u32)
+    let _ = binfmt.patch_u32_le(mut s, 376u64 + 8u64, 0x480u32)
+    let _ = binfmt.patch_u32_le(mut s, 376u64 + 12u64, 0x80u32)
+    s
+}
+
+priv fn pe_asset(dll: str) -> Vec<u8> {
+    let s: Vec<u8> = Vec.with_capacity<u8>(0x600)
+    binfmt.push_zeros(mut s, 0x600)
+    let _ = binfmt.patch_u16_le(mut s, 0u64, 0x5A4Du16)
+    let _ = binfmt.patch_u32_le(mut s, 0x3Cu64, 0x40u32)
+    let _ = binfmt.patch_u32_le(mut s, 0x40u64, 0x0000_4550u32)
+    let coff: u64 = 0x44u64
+    let _ = binfmt.patch_u16_le(mut s, coff, RELEASE_PE_AMD64)
+    let _ = binfmt.patch_u16_le(mut s, coff + 2u64, 2u16)
+    let _ = binfmt.patch_u16_le(mut s, coff + 16u64, 240u16)
+    let opt: u64 = coff + 20u64
+    let _ = binfmt.patch_u16_le(mut s, opt, 0x020Bu16)
+    let _ = binfmt.patch_u32_le(mut s, opt + 32u64, 0x1000u32)
+    let _ = binfmt.patch_u32_le(mut s, opt + 36u64, 0x200u32)
+    let _ = binfmt.patch_u32_le(mut s, opt + 56u64, 0x3000u32)
+    let _ = binfmt.patch_u32_le(mut s, opt + 60u64, 0x200u32)
+    let _ = binfmt.patch_u16_le(mut s, opt + 68u64, 3u16)
+    let _ = binfmt.patch_u32_le(mut s, opt + 108u64, 16u32)
+    let dirs: u64 = opt + 112u64
+    let _ = binfmt.patch_u32_le(mut s, dirs + 8u64, 0x2000u32)
+    let _ = binfmt.patch_u32_le(mut s, dirs + 12u64, 40u32)
+    let table: u64 = opt + 240u64
+    put_text(mut s, table, ".text")
+    let _ = binfmt.patch_u32_le(mut s, table + 8u64, 0x10u32)
+    let _ = binfmt.patch_u32_le(mut s, table + 12u64, 0x1000u32)
+    let _ = binfmt.patch_u32_le(mut s, table + 16u64, 0x200u32)
+    let _ = binfmt.patch_u32_le(mut s, table + 20u64, 0x200u32)
+    let _ = binfmt.patch_u32_le(mut s, table + 36u64, 0x6000_0020u32)
+    put_text(mut s, table + 40u64, ".idata")
+    let _ = binfmt.patch_u32_le(mut s, table + 48u64, 0x200u32)
+    let _ = binfmt.patch_u32_le(mut s, table + 52u64, 0x2000u32)
+    let _ = binfmt.patch_u32_le(mut s, table + 56u64, 0x200u32)
+    let _ = binfmt.patch_u32_le(mut s, table + 60u64, 0x400u32)
+    let _ = binfmt.patch_u32_le(mut s, table + 76u64, 0x4000_0040u32)
+    let _ = binfmt.patch_u32_le(mut s, 0x400u64, 0x2030u32)
+    let _ = binfmt.patch_u32_le(mut s, 0x40Cu64, 0x2060u32)
+    let _ = binfmt.patch_u32_le(mut s, 0x410u64, 0x2048u32)
+    let _ = binfmt.patch_u64_le(mut s, 0x430u64, 0x2080u64)
+    let _ = binfmt.patch_u64_le(mut s, 0x448u64, 0x2080u64)
+    put_text(mut s, 0x460u64, dll)
+    let _ = binfmt.patch_u16_le(mut s, 0x480u64, 0u16)
+    put_text(mut s, 0x482u64, "ExitProcess")
+    s
+}
+
+/// Whether `report` holds a failing line with `tag`.
+priv fn failed_tag(report: AssetReport, tag: CheckTag) -> bool {
+    for line in report.lines.view_of() {
+        if line.tag == tag && line.state == CheckState.Fail { return true }
+    }
+    false
+}
+
+/// Whether `report` holds a passing line with `tag`.
+priv fn passed_tag(report: AssetReport, tag: CheckTag) -> bool {
+    for line in report.lines.view_of() {
+        if line.tag == tag && line.state == CheckState.Pass { return true }
+    }
+    false
+}
+
+priv fn bgrep_report(bytes: [u8], target: str) -> AssetReport {
+    check_release_asset("bgrep", bytes, .None, .Some(target.clone()), false, RELEASE_GLIBC_CEILING)
+}
+
+priv fn bgrep_tar_report(bytes: [u8]) -> AssetReport {
+    check_release_asset(
+        "bgrep-0.1.4-linux-x86_64.tar.gz", bytes, .None, .None, false, RELEASE_GLIBC_CEILING,
+    )
+}
+
+priv fn bgrep_zip_report(bytes: [u8]) -> AssetReport {
+    check_release_asset(
+        "bgrep-0.4.0-windows-x86_64.zip", bytes, .None, .None, false, RELEASE_GLIBC_CEILING,
+    )
+}
+
+priv fn assert_refused(report: AssetReport, tag: CheckTag) needs { std.test.Asserts } {
+    std.test.assert_msg(!report.passed, "expected refusal for ${tag}")
+    std.test.assert_msg(failed_tag(report, tag), "expected failing ${tag} line")
+}
+
+priv fn assert_refused_detail(
+    report: AssetReport,
+    tag: CheckTag,
+    needle: str,
+) needs { std.test.Asserts } {
+    assert_refused(report, tag)
+    let detail: str = failed_detail(report, tag)
+    std.test.assert_msg(detail.contains(needle), "expected '${needle}' in ${tag}: '${detail}'")
+}
+
+/// A gzipped tar holding `members` (path, mode, uid, uname, bytes) with globals at 0/0.
+priv fn tar_gz_asset(members: [TestMember]) -> Vec<u8> fails { tar.Error } {
+    let writer: tar.Writer = tar.Writer.new()
+    let plain: Vec<u8> = []
+    for member in members {
+        let header: tar.Header = tar.Header.file(member.path.clone(), member.data.len())
+        header.mode = member.mode
+        header.uid = member.uid
+        header.gid = member.gid
+        header.uname = member.uname.clone()
+        header.gname = member.gname.clone()
+        writer.write_entry(header, member.data.view_of(), mut plain)?
+    }
+    writer.finish(mut plain)?
+    std.compress.gzip.compress(plain.view_of())
+}
+
+/// One archive member a test builds. `claimed` overrides the zip's declared uncompressed size (0
+/// means the real data length) so a test can claim more than it carries; `deflated` stores the
+/// bytes as an RFC 1951 stream and `declare_zero` makes both headers claim zero uncompressed bytes.
+pub struct TestMember {
+    path: str
+    mode: u32
+    uid: u64
+    gid: u64
+    uname: str
+    gname: str
+    claimed: u64
+    deflated: bool
+    declare_zero: bool
+    data: Vec<u8>
+}
+
+priv fn member(path: str, dat: [u8]) -> TestMember {
+    let boxed: Vec<u8> = []
+    boxed.push_bytes(dat)
+    TestMember {
+        path: path.clone(),
+        mode: 493u32,
+        uid: 0u64,
+        gid: 0u64,
+        uname: "",
+        gname: "",
+        claimed: 0u64,
+        deflated: false,
+        declare_zero: false,
+        data: boxed,
+    }
+}
+
+priv fn readme(path: str, text: str) -> TestMember {
+    let out: TestMember = member(path, text)
+    out.mode = 420u32
+    out
+}
+
+test "a synthetic ELF64 asset passes every Linux gate" {
+    let code: [u8; 2] = [0x90u8, 0xC3u8]
+    let bytes: Vec<u8> = elf_asset(false, "GLIBC_2.34", true, code)
+    let report: AssetReport = check_release_asset("bgrep", bytes.view_of(), .None, .Some("linux-x86_64"), false, RELEASE_GLIBC_CEILING)
+    assert report.passed
+    assert report.failed == 0u64
+    assert passed_tag(report, CheckTag.Arch)
+    assert passed_tag(report, CheckTag.Interp)
+    assert passed_tag(report, CheckTag.Relr)
+    assert passed_tag(report, CheckTag.Glibc)
+    assert passed_tag(report, CheckTag.Isa)
+    assert passed_tag(report, CheckTag.Deps)
+}
+
+test "a DT_RELR table is refused" {
+    let code: [u8; 2] = [0x90u8, 0xC3u8]
+    let bytes: Vec<u8> = elf_asset(true, "GLIBC_2.34", true, code)
+    assert_refused(bgrep_report(bytes.view_of(), "linux-x86_64"), CheckTag.Relr)
+}
+
+test "a GLIBC_2.38 symbol version is refused" {
+    let code: [u8; 2] = [0x90u8, 0xC3u8]
+    let bytes: Vec<u8> = elf_asset(false, "GLIBC_2.38", true, code)
+    assert_refused(bgrep_report(bytes.view_of(), "linux-x86_64"), CheckTag.Glibc)
+}
+
+test "VEX code in a -baseline asset is refused and the v3 asset declares its level" {
+    let vex: [u8; 4] = [0xC5u8, 0xF9u8, 0xEFu8, 0xC0u8]
+    let bytes: Vec<u8> = elf_asset(false, "GLIBC_2.34", false, vex)
+    assert_refused(bgrep_report(bytes.view_of(), "linux-x86_64-baseline"), CheckTag.Isa)
+    assert_refused(bgrep_report(bytes.view_of(), "linux-x86_64"), CheckTag.Isa)
+}
+
+test "a baseline asset with SSE2 code and no v3 note passes" {
+    let code: [u8; 2] = [0x90u8, 0xC3u8]
+    let bytes: Vec<u8> = elf_asset(false, "GLIBC_2.34", false, code)
+    let report: AssetReport = check_release_asset("bgrep", bytes.view_of(), .None, .Some("linux-x86_64-baseline"), false, RELEASE_GLIBC_CEILING)
+    assert report.passed
+    assert passed_tag(report, CheckTag.Isa)
+}
+
+test "a private home directory inside an ELF64 is refused" {
+    let bytes: Vec<u8> = elf_asset(false, "GLIBC_2.34", true, [0x90u8, 0xC3u8])
+    let needle: str = std.text.concat(std.text.concat("/Us", "ers/"), "kit/b")
+    put_text(mut bytes, 0x300u64, needle)
+    assert_refused(bgrep_report(bytes.view_of(), "linux-x86_64"), CheckTag.Leak)
+}
+
+test "a signed Mach-O asset passes and a non-system dylib or a tampered page is refused" {
+    let clean: Vec<u8> = macho_asset("/usr/lib/libSystem.B.dylib")
+    let signed: binfmt.SignedImage = binfmt.sign_adhoc(move clean, "com.example.bgrep")?
+    let report: AssetReport = check_release_asset("bgrep", signed.image.view_of(), .None, .Some("macos-arm64"), false, RELEASE_GLIBC_CEILING)
+    assert report.passed
+    assert passed_tag(report, CheckTag.Macho)
+
+    let homebrew: Vec<u8> = macho_asset("/usr/lib/libfoo.dylib")
+    let signed_bad: binfmt.SignedImage = binfmt.sign_adhoc(move homebrew, "com.example.bgrep")?
+    assert_refused(bgrep_report(signed_bad.image.view_of(), "macos-arm64"), CheckTag.Macho)
+
+    let tampered: Vec<u8> = signed.image.clone()
+    tampered[0x300u64] = 0xFFu8
+    assert_refused(bgrep_report(tampered.view_of(), "macos-arm64"), CheckTag.Macho)
+}
+
+test "a PE32+ importing KERNEL32.dll passes and libgcc_s_seh-1.dll is refused" {
+    let clean: Vec<u8> = pe_asset("KERNEL32.dll")
+    let report: AssetReport = check_release_asset("bgrep", clean.view_of(), .None, .Some("windows-x86_64"), false, RELEASE_GLIBC_CEILING)
+    assert report.passed
+    assert passed_tag(report, CheckTag.Pe)
+    assert passed_tag(report, CheckTag.Dll)
+
+    let mingw: Vec<u8> = pe_asset("libgcc_s_seh-1.dll")
+    assert_refused(bgrep_report(mingw.view_of(), "windows-x86_64"), CheckTag.Dll)
+}
+
+test "a clean tar.gz release asset passes manifest, owner and ABI" {
+    let code: [u8; 2] = [0x90u8, 0xC3u8]
+    let elf: Vec<u8> = elf_asset(false, "GLIBC_2.34", true, code)
+    let members = with_docs([member("bgrep", elf.view_of())], "bgrep finds things.\n")
+    let report: AssetReport = bgrep_tar_report(tar_gz_asset(members)?.view_of())
+    assert report.passed
+    assert report.target == "linux-x86_64"
+    assert passed_tag(report, CheckTag.Manifest)
+    assert passed_tag(report, CheckTag.Owner)
+    assert passed_tag(report, CheckTag.Arch)
+}
+
+test "a developer-owned or incomplete tarball is refused" {
+    let code: [u8; 2] = [0x90u8, 0xC3u8]
+    let elf: Vec<u8> = elf_asset(false, "GLIBC_2.34", true, code)
+    let owned: TestMember = member("bgrep", elf.view_of())
+    owned.uid = 1000u64
+    owned.uname = "builder"
+    let owned_members = with_docs([owned], "bgrep finds things.\n")
+    let owned_archive: Vec<u8> = tar_gz_asset(owned_members)?
+    assert_refused(bgrep_tar_report(owned_archive.view_of()), CheckTag.Owner)
+
+    let missing: [TestMember; 2] = [
+        member("bgrep", elf.view_of()),
+        readme("README.md", "bgrep finds things.\n"),
+    ]
+    let missing_archive: Vec<u8> = tar_gz_asset(missing)?
+    assert_refused(bgrep_tar_report(missing_archive.view_of()), CheckTag.Manifest)
+
+    let junk = with_docs([member("bgrep", elf.view_of())], "bgrep finds things.\n")
+    junk.push(readme("._bgrep", "AppleDouble\n"))
+    let junk_archive: Vec<u8> = tar_gz_asset(junk)?
+    assert_refused(bgrep_tar_report(junk_archive.view_of()), CheckTag.Manifest)
+}
+
+test "a doc naming a private path is refused while public compiler build verbs pass" {
+    let text: str = std.text.concat(std.text.concat("Run ", "blo"), "od build to make it\n")
+    assert release_tooling_hit(text, "bgrep") is .None
+    assert release_tooling_hit(text, "bdev") is .None
+    let unreleased: str = std.text.concat("Measure with bbe", "nch\n")
+    assert release_tooling_hit(unreleased, "bgrep") is .Some(_)
+    let private: str = std.text.concat(std.text.concat("/Us", "ers/"), "alice/work\n")
+    assert release_private_hit(private) is .Some(_)
+    let brew: str = "/home/linuxbrew/.linuxbrew/bin\n"
+    assert release_private_hit(brew) is .None
+}
+/// The uncompressed size a test zip's headers claim for `member`.
+priv fn test_zip_size(member: TestMember) -> u64 {
+    if member.declare_zero {
+        0u64
+    } else if member.claimed > 0u64 {
+        member.claimed
+    } else {
+        member.data.len()
+    }
+}
+
+/// The bytes a test zip stores for `member`: one stored deflate block when `deflated`, its own
+/// bytes otherwise.
+priv fn test_zip_packed(member: TestMember) -> Vec<u8> needs { std.test.Asserts } {
+    if member.deflated {
+        deflate_stored(member.data.view_of())
+    } else {
+        member.data.clone()
+    }
+}
+
+/// An RFC 1951 stream holding `plain` in a single stored block (BFINAL=1, BTYPE=00): enough to
+/// exercise the deflate branch without a compressor in the test file.
+priv fn deflate_stored(plain: [u8]) -> Vec<u8> needs { std.test.Asserts } {
+    let out: Vec<u8> = []
+    assert plain.len <= 65_535u64
+    out.push(0x01u8)
+    push_z16(mut out, plain.len)
+    push_z16(mut out, plain.len ^ 0xffffu64)
+    out.push_bytes(plain)
+    out
+}
+
+/// A zip holding `members`, with a Unix creator so each member's mode round trips through the
+/// external attributes the gate reads. `deflated` members carry method 8 and `declare_zero` ones
+/// claim zero uncompressed bytes in both headers.
+priv fn zip_asset(members: [TestMember]) -> Vec<u8> needs { std.test.Asserts } {
+    zip_asset_with_extra(members, [], [])
+}
+
+/// Appends the 26-byte header fields shared by a zip local file header and central-directory entry.
+priv fn push_zip_common(mut out: Vec<u8>, member: TestMember, packed_len: u64, extra_len: u64) {
+    push_z16(mut out, 20u64)
+    push_z16(mut out, 0u64)
+    push_z16(mut out, if member.deflated { 8u64 } else { 0u64 })
+    push_z16(mut out, 0u64)
+    push_z16(mut out, 0u64)
+    push_z32(mut out, std.hash.crc32(member.data.view_of()).to_u64())
+    push_z32(mut out, packed_len)
+    push_z32(mut out, test_zip_size(member))
+    push_z16(mut out, member.path.len())
+    push_z16(mut out, extra_len)
+}
+
+/// Like [[zip_asset]], attaching `cd_extra` to each central-directory record and `lfh_extra` to
+/// each local file header with all offsets and sizes recomputed.
+priv fn zip_asset_with_extra(members: [TestMember], cd_extra: [u8], lfh_extra: [u8]) -> Vec<u8> needs { std.test.Asserts } {
+    let out: Vec<u8> = []
+    let offsets: Vec<u64> = []
+    for member in members {
+        offsets.push(out.len())
+        let packed: Vec<u8> = test_zip_packed(member)
+        push_z32(mut out, 0x0403_4b50u64)
+        push_zip_common(mut out, member, packed.len(), lfh_extra.len())
+        out.push_bytes(member.path)
+        out.push_bytes(lfh_extra)
+        out.push_bytes(packed.view_of())
+    }
+    let cd_start: u64 = out.len()
+    for i in 0..members.len() {
+        let member: TestMember = members[i]
+        let packed: Vec<u8> = test_zip_packed(member)
+        push_z32(mut out, 0x0201_4b50u64)
+        push_z16(mut out, (3u64 << 8u64) | 20u64)
+        push_zip_common(mut out, member, packed.len(), cd_extra.len())
+        push_z16(mut out, 0u64)
+        push_z16(mut out, 0u64)
+        push_z16(mut out, 0u64)
+        let raw_mode: u64 = member.mode.to_u64()
+        let typed_mode: u64 = if (raw_mode & 61_440u64) == 0u64 {
+            raw_mode | (if member.path.ends_with("/") { 16_384u64 } else { 32_768u64 })
+        } else {
+            raw_mode
+        }
+        push_z32(mut out, typed_mode << 16u64)
+        push_z32(mut out, offsets[i])
+        out.push_bytes(member.path)
+        out.push_bytes(cd_extra)
+    }
+    let cd_size: u64 = out.len() - cd_start
+    push_z32(mut out, 0x0605_4b50u64)
+    push_z16(mut out, 0u64)
+    push_z16(mut out, 0u64)
+    push_z16(mut out, members.len())
+    push_z16(mut out, members.len())
+    push_z32(mut out, cd_size)
+    push_z32(mut out, cd_start)
+    push_z16(mut out, 0u64)
+    out
+}
+
+/// The central-directory offset a test zip records in its end-of-central-directory record.
+priv fn zip_cd_offset(raw: [u8]) -> u64 {
+    let eocd: u64 = raw.len - 22u64
+    let v: u64 = 0u64
+    let k: u64 = 0u64
+    while k < 4u64 {
+        v |= raw[eocd + 16u64 + k].to_u64() << (k * 8u64)
+        k += 1u64
+    }
+    v
+}
+
+/// A gzipped tar written with validation off, so a test can store two names an extractor would
+/// collapse onto one path (`bgrep` then `./bgrep`).
+priv fn raw_tar_gz_pairs(pairs: [TestMember]) -> Vec<u8> fails { tar.Error } {
+    let writer: tar.Writer = tar.Writer.with_options(tar.Options.raw())
+    let plain: Vec<u8> = []
+    for pair in pairs {
+        let header: tar.Header = tar.Header.file(pair.path.clone(), pair.data.len())
+        writer.write_entry(header, pair.data.view_of(), mut plain)?
+    }
+    writer.finish(mut plain)?
+    std.compress.gzip.compress(plain.view_of())
+}
+
+priv fn push_z16(mut out: Vec<u8>, v: u64) {
+    out.push((v & 0xffu64).to_u8())
+    out.push(((v >> 8u64) & 0xffu64).to_u8())
+}
+
+priv fn push_z32(mut out: Vec<u8>, v: u64) {
+    out.push((v & 0xffu64).to_u8())
+    out.push(((v >> 8u64) & 0xffu64).to_u8())
+    out.push(((v >> 16u64) & 0xffu64).to_u8())
+    out.push(((v >> 24u64) & 0xffu64).to_u8())
+}
+
+test "a clean Windows zip release asset passes from its own central directory" {
+    let pe: Vec<u8> = pe_asset("KERNEL32.dll")
+    let members = with_docs([member("bgrep.exe", pe.view_of())], "bgrep finds things.\n")
+    let archive: Vec<u8> = zip_asset(members)
+    let report: AssetReport = bgrep_zip_report(archive.view_of())
+    assert report.passed
+    assert report.target == "windows-x86_64"
+    assert passed_tag(report, CheckTag.Manifest)
+    assert passed_tag(report, CheckTag.Pe)
+    assert passed_tag(report, CheckTag.Dll)
+
+    let mingw: Vec<u8> = pe_asset("libgcc_s_seh-1.dll")
+    let bad_members = with_docs([member("bgrep.exe", mingw.view_of())], "bgrep finds things.\n")
+    let bad_archive: Vec<u8> = zip_asset(bad_members)
+    assert_refused(bgrep_zip_report(bad_archive.view_of()), CheckTag.Dll)
+}
+
+test "a corrupted zip is refused instead of trusted" {
+    let pe: Vec<u8> = pe_asset("KERNEL32.dll")
+    let members: [TestMember; 2] = [member("bgrep.exe", pe.view_of()), readme("LICENSE", "MIT\n")]
+    let archive: Vec<u8> = zip_asset(members)
+    archive[30u64 + 9u64] = 0x00u8
+    assert_refused(bgrep_zip_report(archive.view_of()), CheckTag.Container)
+}
+
+/// The first failing line's detail under `tag`, or the empty string.
+priv fn failed_detail(report: AssetReport, tag: CheckTag) -> str {
+    for line in report.lines.view_of() {
+        if line.tag == tag && line.state == CheckState.Fail { return line.detail.clone() }
+    }
+    ""
+}
+
+/// A gzipped tar written with validation off, so a test can carry the hostile path or link a real
+/// archive could store even though `tar.Writer`'s defaults refuse it.
+priv fn raw_tar_gz_asset(path: str, link: bool) -> Vec<u8> fails { tar.Error } {
+    let writer: tar.Writer = tar.Writer.with_options(tar.Options.raw())
+    let plain: Vec<u8> = []
+    let header: tar.Header = if link {
+        tar.Header.symlink(path.clone(), "/etc/passwd")
+    } else {
+        tar.Header.file(path.clone(), 0u64)
+    }
+    writer.write_entry(header, [], mut plain)?
+    writer.finish(mut plain)?
+    std.compress.gzip.compress(plain.view_of())
+}
+
+test "a static ELF passes and one foreign DT_NEEDED among allowed ones is refused" {
+    let code: [u8; 2] = [0x90u8, 0xC3u8]
+    // Static: drop PT_DYNAMIC, so `needed` is empty and the empty list must be allowed.
+    let stat: Vec<u8> = elf_asset(false, "GLIBC_2.34", true, code)
+    put32(mut stat, 176u64, 0u64)
+    let stat_report: AssetReport = check_release_asset("bgrep", stat.view_of(), .None, .Some("linux-x86_64"), false, RELEASE_GLIBC_CEILING)
+    assert stat_report.passed
+    assert passed_tag(stat_report, CheckTag.Deps)
+
+    // libc.so.6 plus libzstd.so.1: the allowlist must judge EVERY entry, not stop at the first.
+    let mixed: Vec<u8> = elf_asset(false, "GLIBC_2.34", true, code)
+    put64(mut mixed, 0x1B0u64, 1u64)
+    put64(mut mixed, 0x1B8u64, 0x30u64)
+    put_text(mut mixed, 0x230u64, "libzstd.so.1\0")
+    let mixed_report: AssetReport = bgrep_report(mixed.view_of(), "linux-x86_64")
+    assert_refused_detail(mixed_report, CheckTag.Deps, "libzstd.so.1")
+
+    let none: [str; 0] = []
+    assert files_needed_allowed(none)
+    let both_ok: [str; 2] = ["libc.so.6", "libm.so.6"]
+    assert files_needed_allowed(both_ok)
+}
+
+test "backslash, NUL and ./C: archive paths are refused as escapes" {
+    let bs: str = "..\\..\\evil.dll"
+    assert escapes_root(bs)
+    let nul_bytes: [u8; 5] = ['a', 0u8, 'b', '.', 'c']
+    let nul_path: str = std.text.from_utf8_lossy(nul_bytes)
+    assert escapes_root(nul_path)
+    assert escapes_root("./C:/evil.dll")
+    assert escapes_root("a/../../b")
+    assert !escapes_root("bgrep.exe")
+    assert !escapes_root("./bgrep.exe")
+
+    let hostile: Vec<u8> = raw_tar_gz_asset(bs, false)?
+    assert_refused(bgrep_tar_report(hostile.view_of()), CheckTag.Manifest)
+}
+
+test "a tar symlink or hardlink is refused instead of silently skipped" {
+    let symlink_archive: Vec<u8> = raw_tar_gz_asset("bgrep", true)?
+    assert_refused(bgrep_tar_report(symlink_archive.view_of()), CheckTag.Container)
+
+    let writer: tar.Writer = tar.Writer.with_options(tar.Options.raw())
+    let plain: Vec<u8> = []
+    writer.write_entry(tar.Header.hardlink("bgrep", "other"), [], mut plain)?
+    writer.finish(mut plain)?
+    let hardlink_archive: Vec<u8> = std.compress.gzip.compress(plain.view_of())
+    assert_refused(bgrep_tar_report(hardlink_archive.view_of()), CheckTag.Container)
+}
+
+test "a zip member whose Unix mode says symlink is refused before any data is read" {
+    let pe: Vec<u8> = pe_asset("KERNEL32.dll")
+    let link: TestMember = readme("evil", "/etc/passwd\n")
+    link.mode = 41_471u32
+    let members = with_docs([member("bgrep.exe", pe.view_of())], "bgrep finds things.\n")
+    members.push(link)
+    let archive: Vec<u8> = zip_asset(members)
+    assert_refused_detail(bgrep_zip_report(archive.view_of()), CheckTag.Container, "symlink")
+}
+
+test "a zip member that lies about its size is refused and the cap never resets" {
+    let liar: TestMember = readme("a.txt", "x")
+    liar.claimed = 167_772_160u64
+    let members: [TestMember; 1] = [liar]
+    let archive: Vec<u8> = zip_asset(members)
+    assert_refused_detail(bgrep_zip_report(archive.view_of()), CheckTag.Container, "declares")
+
+    assert release_add_expanded(RELEASE_MAX_EXPANDED - 1u64, 1u64) is .Ok(_)
+    assert release_add_expanded(RELEASE_MAX_EXPANDED, 1u64) is .Err(_)
+    // A member that declares nothing still only gets what is left of the archive's budget.
+    assert release_zip_inflate_cap(0u64) == RELEASE_MAX_EXPANDED
+    assert release_zip_inflate_cap(RELEASE_MAX_EXPANDED - 1u64) == 1u64
+    assert release_zip_inflate_cap(RELEASE_MAX_EXPANDED) == 0u64
+    assert release_zip_inflate_cap(RELEASE_MAX_EXPANDED + 7u64) == 0u64
+}
+
+test "a zip member that declares zero bytes cannot bomb the archive" {
+    let pe: Vec<u8> = pe_asset("KERNEL32.dll")
+    let bomb: TestMember = member("bgrep.exe", pe.view_of())
+    bomb.deflated = true
+    bomb.declare_zero = true
+    let members: [TestMember; 1] = [bomb]
+    let archive: Vec<u8> = zip_asset(members)
+    let report: AssetReport = bgrep_zip_report(archive.view_of())
+    assert_refused_detail(report, CheckTag.Container, "declares 0 uncompressed bytes")
+}
+
+test "a zero-size zip member cannot inflate once the archive budget is spent" {
+    // The first member consumes the whole eight-byte cap; the trailing member declares zero
+    // uncompressed bytes but its deflate body carries three. With `budget == 0`,
+    // `inflate_raw(packed, 0)` must refuse — 0 is a hard zero-byte cap, not "uncapped" — so no
+    // payload can ride a zero-size declaration past an exhausted archive.
+    let first: TestMember = readme("a.exe", "abcdefgh")
+    let bomb: TestMember = readme("b.exe", "ABC")
+    bomb.deflated = true
+    bomb.declare_zero = true
+    let members: [TestMember; 2] = [first, bomb]
+    let archive: Vec<u8> = zip_asset(members)
+    let msg: str = match release_zip_entries_bounded(archive.view_of(), 8u64) {
+        .Ok(_) => "",
+        .Err(why) => why,
+    }
+    assert msg.contains("malformed")
+    assert msg.contains("OutputTooLarge")
+}
+
+test "a deflated zip member whose headers agree passes every gate" {
+    let pe: Vec<u8> = pe_asset("KERNEL32.dll")
+    let binary: TestMember = member("bgrep.exe", pe.view_of())
+    binary.deflated = true
+    let members = with_docs([binary], "bgrep finds things.\n")
+    let archive: Vec<u8> = zip_asset(members)
+    let report: AssetReport = bgrep_zip_report(archive.view_of())
+    assert report.passed
+    assert passed_tag(report, CheckTag.Pe)
+}
+
+test "a zip whose local header disagrees with the central directory is refused" {
+    let pe: Vec<u8> = pe_asset("KERNEL32.dll")
+    let members: [TestMember; 2] = [member("bgrep.exe", pe.view_of()), readme("LICENSE", "MIT\n")]
+    let base: Vec<u8> = zip_asset(members)
+    let cd_at: u64 = zip_cd_offset(base.view_of())
+    let cases: [(u64, u64, u64, str); 7] = [
+        (30u64, 1u64, 0x7au64, "disagree on its name"),
+        (8u64, 2u64, 8u64, "compression method"),
+        (14u64, 1u64, (base[14u64] ^ 0xffu8).to_u64(), "CRC-32"),
+        (18u64, 4u64, 7u64, "compressed size"),
+        (22u64, 4u64, 7u64, "uncompressed size"),
+        (6u64, 2u64, 1u64, "encrypted"),
+        (cd_at + 8u64, 2u64, 1u64, "encrypted"),
+    ]
+    for (at, width, value, needle) in cases {
+        let raw: Vec<u8> = base.clone()
+        for k in 0..width { raw[at + k] = ((value >> (k * 8u64)) & 0xffu64).to_u8() }
+        assert_refused_detail(bgrep_zip_report(raw.view_of()), CheckTag.Container, needle)
+    }
+}
+
+test "a duplicate zip member path cannot replace the checked binary" {
+    let pe: Vec<u8> = pe_asset("KERNEL32.dll")
+    let members = with_docs([member("bgrep.exe", pe.view_of())], "bgrep finds things.\n")
+    members.push(member("./bgrep.exe", pe.view_of()))
+    let archive: Vec<u8> = zip_asset(members)
+    assert_refused_detail(bgrep_zip_report(archive.view_of()), CheckTag.Manifest, "more than once")
+}
+
+test "a duplicate tar member path cannot replace the checked binary" {
+    let code: [u8; 2] = [0x90u8, 0xC3u8]
+    let elf: Vec<u8> = elf_asset(false, "GLIBC_2.34", true, code)
+    let pairs = with_docs([member("bgrep", elf.view_of())], "bgrep finds things.\n")
+    pairs.push(member("./bgrep", elf.view_of()))
+    let archive: Vec<u8> = raw_tar_gz_pairs(pairs)?
+    let report: AssetReport = check_release_asset("bgrep-0.4.0-linux-x86_64.tar.gz", archive.view_of(), .None, .None, false, RELEASE_GLIBC_CEILING)
+    assert_refused_detail(report, CheckTag.Manifest, "more than once")
+}
+
+test "an empty or missing .text in a -baseline asset fails closed" {
+    let code: [u8; 2] = [0x90u8, 0xC3u8]
+    let empty: Vec<u8> = elf_asset(false, "GLIBC_2.34", false, code)
+    put64(mut empty, 0x460u64, 0u64)
+    assert_refused(bgrep_report(empty.view_of(), "linux-x86_64-baseline"), CheckTag.Isa)
+
+    let missing: Vec<u8> = elf_asset(false, "GLIBC_2.34", false, code)
+    put32(mut missing, 0x440u64, 0u64)
+    assert_refused(bgrep_report(missing.view_of(), "linux-x86_64-baseline"), CheckTag.Isa)
+}
+
+test "a tailnet host or any private org repository in a doc is refused" {
+    let tailnet: str = std.text.concat("copied from ci-runner.example.ts.", "net")
+    assert release_private_hit(tailnet) is .Some(_)
+    let prose: str = "built on a release runner"
+    assert release_private_hit(prose) is .None
+    let repo: str = std.text.concat(std.text.concat("https://github.com/anoma", "lyco/"), "anything")
+    assert release_private_hit(repo) is .Some(_)
+}
+
+test "machine numbers are printed with one 0x prefix" {
+    let clean: Vec<u8> = macho_asset("/usr/lib/libSystem.B.dylib")
+    let wrong_arch: AssetReport = check_release_asset("bgrep", clean.view_of(), .None, .Some("macos-x64"), false, RELEASE_GLIBC_CEILING)
+    assert !wrong_arch.passed
+    let macho_detail: str = failed_detail(wrong_arch, CheckTag.Arch)
+    assert macho_detail.contains("0x0x") == false
+    assert macho_detail.contains("0x100000c")
+
+    let pe: Vec<u8> = pe_asset("KERNEL32.dll")
+    let wrong_pe: AssetReport = check_release_asset("bgrep", pe.view_of(), .None, .Some("windows-arm64"), false, RELEASE_GLIBC_CEILING)
+    assert !wrong_pe.passed
+    let pe_detail: str = failed_detail(wrong_pe, CheckTag.Arch)
+    assert pe_detail.contains("0x0x") == false
+    assert pe_detail.contains("0x8664")
+}
+priv layer RelFailStdout(kind: std.sys.IoKind): std.sys.Stdio needs { std.sys.Stdio } {
+    fn write_out(_bytes: [u8]) fails { std.sys.IoError } {
+        fail std.sys.io(kind, "<stdout>")
+    }
+    ..
+}
+
+test "run_release_check drops BrokenPipe quietly and exits 2 on non-EPIPE stdout write failure" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        let code: [u8; 2] = [0x90u8, 0xC3u8]
+        std.sys.Fs.make_dir_all("/rel")?
+        let ok_path: str = "/rel/bgrep-ok"
+        let bad_path: str = "/rel/bgrep-bad"
+        std.sys.Fs.write(ok_path, elf_asset(false, "GLIBC_2.34", true, code))?
+        std.sys.Fs.write(bad_path, elf_asset(true, "GLIBC_2.34", true, code))?
+
+        let enospc: std.sys.IoKind = std.sys.IoKind.Other { code: std.os.ENOSPC }
+        let msg: str = "blood-dev release-check: cannot write the receipt:"
+
+        std.sys.Stdio.Capture.clear_stderr()
+        assert provide { RelFailStdout(std.sys.IoKind.BrokenPipe) } {
+            run_release_check([ok_path.clone()], false, .Some("linux-x86_64"), .None, .None, .None, OutputFormat.Human)
+        } == 0u8
+        assert (std.sys.Stdio.Capture.stderr_text() ?? "") == ""
+
+        assert provide { RelFailStdout(std.sys.IoKind.BrokenPipe) } {
+            run_release_check([ok_path.clone()], false, .Some("linux-x86_64"), .None, .None, .None, OutputFormat.Json)
+        } == 0u8
+        assert (std.sys.Stdio.Capture.stderr_text() ?? "") == ""
+
+        assert provide { RelFailStdout(std.sys.IoKind.BrokenPipe) } {
+            run_release_check([bad_path.clone()], false, .Some("linux-x86_64"), .None, .None, .None, OutputFormat.Human)
+        } == 1u8
+        assert (std.sys.Stdio.Capture.stderr_text() ?? "") == ""
+
+        assert provide { RelFailStdout(enospc) } {
+            run_release_check([ok_path.clone()], false, .Some("linux-x86_64"), .None, .None, .None, OutputFormat.Human)
+        } == 2u8
+        assert (std.sys.Stdio.Capture.stderr_text() ?? "").contains(msg)
+
+        std.sys.Stdio.Capture.clear_stderr()
+        assert provide { RelFailStdout(enospc) } {
+            run_release_check([ok_path], false, .Some("linux-x86_64"), .None, .None, .None, OutputFormat.Json)
+        } == 2u8
+        assert (std.sys.Stdio.Capture.stderr_text() ?? "").contains(msg)
+
+        std.sys.Stdio.Capture.clear_stderr()
+        assert provide { RelFailStdout(enospc) } {
+            run_release_check([bad_path], false, .Some("linux-x86_64"), .None, .None, .None, OutputFormat.Json)
+        } == 2u8
+        assert (std.sys.Stdio.Capture.stderr_text() ?? "").contains(msg)
+    }
+}
+
+test "run_release_check exits 2 on an invalid --aarch64-sysroot before reading assets" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture } {
+        for bad in ["", "-bad", "/a\nb"] {
+            std.sys.Stdio.Capture.clear_stderr()
+            let code: u8 = run_release_check(["/rel/none"], false, .Some("linux-x86_64"), .None, .None, .Some(bad.clone()), OutputFormat.Human)
+            assert code == 2u8
+            assert (std.sys.Stdio.Capture.stderr_text() ?? "").contains("--aarch64-sysroot")
+        }
+    }
+}

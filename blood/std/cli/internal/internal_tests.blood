@@ -1,0 +1,348 @@
+/// Unit tests for the private planning and decode helpers behind the `cli` derivers.
+namespace cli.internal
+
+priv fn stub_uses() -> Uses {
+    let d: std.meta.Def = std.meta.Def { id: 0 }
+    let t: std.meta.Ty = std.meta.Ty { id: 0 }
+    Uses {
+        value: d, kind_t: d, arg: d, sub: d, sub_aliased: d, default_sub: d, hide: d,
+        texts: d,
+        raw_operands: d, raw_operand: d, raw_operand_one: d,
+        os_paths: d, os_path: d, os_path_one: d,
+        os_path_pairs: d, os_path_pair: d, os_path_pair_one: d,
+        pairs: d, pair: d, pair_one: d, groups: d, group: d,
+        count_hits: d, count_u8: d, count_u16: d, count_u32: d,
+        chosen: d, cmd_name: d, is_default_cmd: d,
+        invalid: d, conflicts_of: d,
+        last: d, last_of: d, spec: d, matches_t: d, usage: d, root: d, match_env_bytes: d,
+        report: d, show_fn: d, std_env: d, std_stdio: d,
+        cmd_id_t: t, root_cmd: d, str_t: t,
+    }
+}
+
+priv fn empty_group_plan(shape: FieldShape) -> FieldPlan {
+    FieldPlan {
+        role: cli.ArgRole.Flag { short: "", long: "", aliases: [], negatable: false, default: .None },
+        shape,
+        help: "",
+        opts: Opts {
+            default_missing: "",
+            delimiter: "",
+            negate: [],
+            expand: [],
+            allow_hyphen_values: false,
+            allow_non_letter_hyphens: false,
+            trailing_var_arg: false,
+            prescan: false,
+            early_exit: false,
+            require: [],
+            conflicts: [],
+            env: "",
+        },
+        choices: [],
+        exclusive: false,
+    }
+}
+
+test "group_choices and choice_value refuse empty or non-enum option groups cleanly" {
+    let empty_enum: std.meta.DefInfo = std.meta.DefInfo {
+        name: "Empty",
+        has_origin: false,
+        shape: std.meta.DefShape.Enum { linear: false, variants: [] },
+        path: "probe.Empty",
+        generic_path: "",
+        type_args: [],
+    }
+    let not_enum: std.meta.DefInfo = std.meta.DefInfo {
+        name: "Plain",
+        has_origin: false,
+        shape: std.meta.DefShape.Struct { linear: false, fields: [] },
+        path: "probe.Plain",
+        generic_path: "",
+        type_args: [],
+    }
+    let s: std.meta.Schema = std.meta.Schema {
+        target: std.meta.Def { id: 0 },
+        trait_def: std.meta.Def { id: 0 },
+        defs: [empty_enum, not_enum],
+        types: [],
+        implemented: [],
+        uses: [],
+    }
+    let f: std.meta.Field = std.meta.Field {
+        name: "mode",
+        ty: std.meta.Ty { id: 0 },
+        born: "mode",
+        attrs: [],
+        refined: .None,
+    }
+
+    let r_empty: str = try {
+        let _ = group_choices(s, f, std.meta.Def { id: 0 })?
+        "accepted"
+    } catch { std.meta.Refused { field, reason } => "${field}: ${reason}" }
+    assert r_empty == "mode: an option-group enum must have at least one variant"
+
+    let r_struct: str = try {
+        let _ = group_choices(s, f, std.meta.Def { id: 1 })?
+        "accepted"
+    } catch { std.meta.Refused { field, reason } => "${field}: ${reason}" }
+    assert r_struct == "mode: an option-group field must name an enum"
+
+    let r_oob: str = try {
+        let _ = group_choices(s, f, std.meta.Def { id: 99 })?
+        "accepted"
+    } catch { std.meta.Refused { field, reason } => "${field}: ${reason}" }
+    assert r_oob == "mode: an option-group field must name an enum"
+
+    // `choice_value` does not resolve `def` against `s.defs` (`group_choices` owns enum-shape and
+    // bounds checks); give every call a fresh builder and verify empty plans are refused for empty,
+    // non-enum, and out-of-range defs alike without indexing `plan.choices[0]`.
+    let u: Uses = stub_uses()
+    let b_one: std.meta.Builder = std.meta.builder(s)
+    let r_one: str = try {
+        let _ = choice_value(mut b_one, u, std.meta.Def { id: 0 }, f, empty_group_plan(FieldShape.ChoiceOne), "", "")?
+        "accepted"
+    } catch { std.meta.Refused { field, reason } => "${field}: ${reason}" }
+    assert r_one == "mode: an option-group enum must have at least one variant"
+
+    let b_opt: std.meta.Builder = std.meta.builder(s)
+    let r_opt: str = try {
+        let _ = choice_value(mut b_opt, u, std.meta.Def { id: 0 }, f, empty_group_plan(FieldShape.ChoiceOpt), "", "")?
+        "accepted"
+    } catch { std.meta.Refused { field, reason } => "${field}: ${reason}" }
+    assert r_opt == "mode: an option-group enum must have at least one variant"
+
+    let b_struct: std.meta.Builder = std.meta.builder(s)
+    let r_cv_struct: str = try {
+        let _ = choice_value(mut b_struct, u, std.meta.Def { id: 1 }, f, empty_group_plan(FieldShape.ChoiceOne), "", "")?
+        "accepted"
+    } catch { std.meta.Refused { field, reason } => "${field}: ${reason}" }
+    assert r_cv_struct == "mode: an option-group enum must have at least one variant"
+
+    let b_oob: std.meta.Builder = std.meta.builder(s)
+    let r_cv_oob: str = try {
+        let _ = choice_value(mut b_oob, u, std.meta.Def { id: 99 }, f, empty_group_plan(FieldShape.ChoiceOne), "", "")?
+        "accepted"
+    } catch { std.meta.Refused { field, reason } => "${field}: ${reason}" }
+    assert r_cv_oob == "mode: an option-group enum must have at least one variant"
+}
+
+priv fn plan_reason(s: std.meta.Schema, f: std.meta.Field) -> str {
+    try {
+        let _ = plan_field(s, f)?
+        "accepted"
+    } catch {
+        std.meta.Refused { field, reason } => "${field}: ${reason}",
+    }
+}
+
+test "plan_field refuses env on multi-arity options" {
+    // plan_field refuses non-empty env on inferred and explicit multi-arity options.
+    let schema = std.meta.Schema {
+        target: std.meta.Def { id: 0 },
+        trait_def: std.meta.Def { id: 0 },
+        defs: [],
+        types: [
+            std.meta.TyNode.Str,
+            std.meta.TyNode.Scalar { kind: std.meta.Scalar.U64 },
+            std.meta.TyNode.Tuple { items: [std.meta.Ty { id: 0 }, std.meta.Ty { id: 0 }] },
+            std.meta.TyNode.Tuple { items: [std.meta.Ty { id: 1 }, std.meta.Ty { id: 1 }] },
+        ],
+        implemented: [],
+        uses: [],
+    }
+    let env_attr = std.meta.AttrArg { key: "env", value: std.meta.AttrValue.Str { value: "APP_PAIR" } }
+    let empty_env_attr = std.meta.AttrArg { key: "env", value: std.meta.AttrValue.Str { value: "" } }
+    let arity2_attr = std.meta.AttrArg { key: "arity", value: std.meta.AttrValue.Int { value: 2 } }
+    assert plan_reason(schema, std.meta.Field {
+        name: "kv", ty: std.meta.Ty { id: 2 }, born: "kv", attrs: [env_attr.clone()], refined: .None,
+    }) == "kv: a multi-arity option takes no `env`"
+    assert plan_reason(schema, std.meta.Field {
+        name: "pt", ty: std.meta.Ty { id: 3 }, born: "pt", attrs: [arity2_attr.clone(), env_attr.clone()], refined: .None,
+    }) == "pt: a multi-arity option takes no `env`"
+    assert plan_reason(schema, std.meta.Field {
+        name: "pt", ty: std.meta.Ty { id: 3 }, born: "pt", attrs: [arity2_attr, empty_env_attr], refined: .None,
+    }) == "accepted"
+    assert plan_reason(schema, std.meta.Field {
+        name: "tok", ty: std.meta.Ty { id: 0 }, born: "tok", attrs: [env_attr], refined: .None,
+    }) == "accepted"
+}
+
+@derive(cli.Command)
+priv struct TypedPairCli {
+    priv at: Option<(i32, i32)>,
+    priv nested_at: Option<Option<(i32, i32)>>,
+    @cli.Command(arity: 2)
+    priv explicit_at: Option<Option<(i32, i32)>>,
+    @cli.Command(last_wins: true)
+    priv span: (u16, u16),
+    priv pts: Vec<(i32, i32)>,
+}
+
+test "typed pair options infer arity 2 and decode without explicit arity" {
+    let parsed = cli.parse<TypedPairCli>([
+        "--at", "3", "4", "--nested-at", "11", "12", "--explicit-at", "13", "14",
+        "--span", "1", "2", "--span", "5", "6",
+        "--pts", "7", "8", "--pts", "9", "10",
+    ])?
+    assert parsed.at == .Some((3i32, 4i32))
+    assert parsed.nested_at == .Some(.Some((11i32, 12i32)))
+    assert parsed.explicit_at == .Some(.Some((13i32, 14i32)))
+    assert parsed.span == (5u16, 6u16)
+    assert parsed.pts == [(7i32, 8i32), (9i32, 10i32)]
+
+    let absent = cli.parse<TypedPairCli>(["--span", "0", "1"])?
+    assert absent.at is .None
+    assert absent.nested_at is .None
+    assert absent.explicit_at is .None
+    assert absent.pts.len() == 0
+
+    let short_msg = try {
+        let _ = cli.parse<TypedPairCli>(["--span", "0", "1", "--at", "3"])?
+        "ok"
+    } catch {
+        cli.Usage { message, .. } => message,
+    }
+    assert short_msg.contains("2 values are required for '--at")
+
+    let bad_vec = try {
+        let _ = cli.parse<TypedPairCli>(["--span", "0", "1", "--pts", "3", "nope"])?
+        "ok"
+    } catch {
+        cli.Usage { message, .. } => message,
+    }
+    assert bad_vec.contains("invalid value 'nope' for '--pts")
+
+    let schema = std.meta.Schema {
+        target: std.meta.Def { id: 0 },
+        trait_def: std.meta.Def { id: 0 },
+        defs: [
+            std.meta.DefInfo {
+                name: "Option", has_origin: false, shape: .Other,
+                path: "std.Option", generic_path: "", type_args: [],
+            },
+            std.meta.DefInfo {
+                name: "Vec", has_origin: false, shape: .Other,
+                path: "std.Vec", generic_path: "", type_args: [],
+            },
+        ],
+        types: [
+            .Scalar { kind: .I32 },
+            .Tuple { items: [std.meta.Ty { id: 0 }, std.meta.Ty { id: 0 }] },
+            .Tuple { items: [std.meta.Ty { id: 1 }, std.meta.Ty { id: 0 }] },
+            .Named { def: std.meta.Def { id: 1 }, args: [std.meta.Ty { id: 1 }] },
+            .Named { def: std.meta.Def { id: 0 }, args: [std.meta.Ty { id: 3 }] },
+            .Named { def: std.meta.Def { id: 0 }, args: [std.meta.Ty { id: 1 }] },
+            .Named { def: std.meta.Def { id: 1 }, args: [std.meta.Ty { id: 5 }] },
+            .Named { def: std.meta.Def { id: 0 }, args: [std.meta.Ty { id: 4 }] },
+        ],
+        implemented: [],
+        uses: [],
+    }
+    let arity1 = std.meta.AttrArg { key: "arity", value: .Int { value: 1 } }
+    let pos = std.meta.AttrArg { key: "positional", value: .Bool { value: true } }
+    let dflt = std.meta.AttrArg { key: "default", value: .Str { value: "1" } }
+    let env = std.meta.AttrArg { key: "env", value: .Str { value: "AT" } }
+    assert plan_reason(schema, test_field("at", 1, [arity1]))
+        == "at: a pair option requires `arity: 2`"
+    assert plan_reason(schema, test_field("at", 1, [pos]))
+        == "at: a positional argument cannot be a multi-arity pair or group"
+    assert plan_reason(schema, test_field("at", 1, [dflt]))
+        == "at: a multi-arity option takes no `default`"
+    assert plan_reason(schema, test_field("at", 1, [env]))
+        == "at: a multi-arity option takes no `env`"
+    let nested_msg = "at: nested pair types are not supported; "
+    nested_msg.push("use `(A, B)`, `Option<(A, B)>`, or `Vec<(A, B)>`")
+    assert plan_reason(schema, test_field("at", 2, [])) == nested_msg
+    assert plan_reason(schema, test_field("at", 4, [])) == nested_msg
+    assert plan_reason(schema, test_field("at", 6, [])) == nested_msg
+    assert plan_reason(schema, test_field("at", 7, [])) == nested_msg
+}
+
+priv fn test_field(name: str, ty_id: u64, move attrs: Vec<std.meta.AttrArg>) -> std.meta.Field {
+    std.meta.Field {
+        name: name.clone(), ty: std.meta.Ty { id: ty_id }, born: name.clone(),
+        attrs, refined: .None,
+    }
+}
+
+priv fn default_field(ty_id: u64, value: str) -> std.meta.Field {
+    test_field("v", ty_id, [
+        std.meta.AttrArg { key: "default", value: .Str { value: value.clone() } },
+    ])
+}
+
+test "plan_field rejects unreadable defaults for built-in value types" {
+    let schema = std.meta.Schema {
+        target: std.meta.Def { id: 0 },
+        trait_def: std.meta.Def { id: 0 },
+        defs: [
+            std.meta.DefInfo {
+                name: "Option", has_origin: false, shape: .Other,
+                path: "std.Option", generic_path: "", type_args: [],
+            },
+            std.meta.DefInfo {
+                name: "Vec", has_origin: false, shape: .Other,
+                path: "std.Vec", generic_path: "", type_args: [],
+            },
+            std.meta.DefInfo {
+                name: "ColorMode", has_origin: false, shape: .Other,
+                path: "std.sys.ColorMode", generic_path: "", type_args: [],
+            },
+            std.meta.DefInfo {
+                name: "Custom", has_origin: false, shape: .Other,
+                path: "app.Custom", generic_path: "", type_args: [],
+            },
+        ],
+        types: [
+            .Scalar { kind: .U16 },
+            .Scalar { kind: .I8 },
+            .Scalar { kind: .F32 },
+            .Scalar { kind: .F64 },
+            .Bool,
+            .Named { def: std.meta.Def { id: 0 }, args: [std.meta.Ty { id: 0 }] },
+            .Named { def: std.meta.Def { id: 1 }, args: [std.meta.Ty { id: 4 }] },
+            .Named { def: std.meta.Def { id: 2 }, args: [] },
+            .Named { def: std.meta.Def { id: 3 }, args: [] },
+            .Named { def: std.meta.Def { id: 0 }, args: [std.meta.Ty { id: 5 }] },
+            .Named { def: std.meta.Def { id: 1 }, args: [std.meta.Ty { id: 5 }] },
+        ],
+        implemented: [],
+        uses: [],
+    }
+    let pos_bad = test_field("v", 0, [
+        std.meta.AttrArg { key: "default", value: .Str { value: "70000" } },
+        std.meta.AttrArg { key: "positional", value: .Bool { value: true } },
+    ])
+    assert plan_reason(schema, default_field(0, "abc"))
+        == "v: `default` 'abc' is invalid: expected a number"
+    assert plan_reason(schema, pos_bad)
+        == "v: `default` '70000' is invalid: expected a number at most 65535"
+    assert plan_reason(schema, default_field(1, "-129"))
+        == "v: `default` '-129' is invalid: expected a number from -128 to 127"
+    assert plan_reason(schema, default_field(2, "nope"))
+        == "v: `default` 'nope' is invalid: expected a number"
+    assert plan_reason(schema, default_field(3, "nope"))
+        == "v: `default` 'nope' is invalid: expected a number"
+    assert plan_reason(schema, default_field(5, "bad"))
+        == "v: `default` 'bad' is invalid: expected a number"
+    assert plan_reason(schema, default_field(6, "maybe"))
+        == "v: `default` 'maybe' is invalid: expected true or false"
+    assert plan_reason(schema, default_field(7, "purple"))
+        == "v: `default` 'purple' is invalid: expected one of: never, always, auto"
+
+    assert plan_reason(schema, default_field(0, "65535")) == "accepted"
+    assert plan_reason(schema, default_field(1, "-128")) == "accepted"
+    assert plan_reason(schema, default_field(2, "0.25")) == "accepted"
+    assert plan_reason(schema, default_field(3, "1e9")) == "accepted"
+    assert plan_reason(schema, default_field(7, "auto")) == "accepted"
+    assert plan_reason(schema, default_field(8, "custom_text")) == "accepted"
+    assert plan_reason(schema, default_field(9, "abc"))
+        == "v: `default` 'abc' is invalid: expected a number"
+    assert plan_reason(schema, default_field(10, "abc"))
+        == "v: `default` 'abc' is invalid: expected a number"
+    assert plan_reason(schema, default_field(9, "42")) == "accepted"
+    assert plan_reason(schema, default_field(10, "42")) == "accepted"
+}
+

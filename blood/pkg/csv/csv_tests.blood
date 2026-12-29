@@ -1,0 +1,735 @@
+namespace csv
+
+priv const RFC: Options = Options.rfc4180()
+priv const TSV: Options = Options.tsv()
+priv const STRICT: Options = Options { strict_quotes: true }
+priv const SEMI: Options = Options { delimiter: ';', quote: '\'', strict_quotes: true }
+priv const LAZY: Options = Options { track_lines: false }
+priv const DEFAULT_IS_RFC: bool = RFC == Options {}
+priv const TAB_IS_TSV: bool = TSV == Options { delimiter: '\t' }
+
+test "Preset dialects have constant defaults and inclusive limits" {
+    assert DEFAULT_IS_RFC
+    assert TAB_IS_TSV
+    assert RFC.delimiter == ','
+    assert RFC.quote == '"'
+    assert !RFC.strict_quotes
+    assert RFC.track_lines
+    assert RFC.max_field_bytes == 16_777_216
+    assert RFC.max_fields_per_row == 65_536
+}
+
+test "Skipping an exact UTF-8 BOM starts the first record at byte three" {
+    let data = b"\xef\xbb\xbf\"a,b\",c\n"
+    for i in 0..3 { assert bom_len(data[0..i]) == 0 }
+    assert bom_len(b"\xee\xbb\xbf") == 0
+    assert bom_len(b"\xef\xba\xbf") == 0
+    assert bom_len(b"\xef\xbb\xbe") == 0
+    assert bom_len(data[0..3]) == 3
+    assert bom_len(data) == 3
+    let spans: Vec<FieldSpan> = []
+    assert parse_row(data[0..3], 3, RFC, 1, mut spans)? is .None
+    assert parse_row(data, 3, RFC, 1, mut spans)? is .Some(row) && row.fields == 2
+    assert spans[0].quoting is .Quoted
+    assert spans[0].slice(data).eq(b"a,b")
+    assert spans[1].slice(data).eq(b"c")
+}
+
+test "Borrowing and writing invalid spans produce empty bytes" {
+    let data = b"0123456789"
+    assert FieldSpan { start: 0, end: 3, quoting: .Plain }.slice(data).eq(b"012")
+    assert FieldSpan { start: 7, end: 10, quoting: .Quoted }.slice(data).eq(b"789")
+    let out = std.bytes.Bytes.new()
+    for sp in [
+        FieldSpan { start: 10, end: 10, quoting: .Plain },
+        FieldSpan { start: 8, end: 3, quoting: .Escaped },
+        FieldSpan { start: 2, end: 11, quoting: .Plain },
+        FieldSpan { start: 13, end: 15, quoting: .Quoted },
+    ] {
+        assert sp.slice(data).len() == 0
+        write_span(mut out, data, sp, RFC)
+        assert out.len() == 0
+    }
+}
+
+test "Owned records replace decoded and raw bytes on reuse and clear" {
+    let rec = OwnedRecord.with_capacity(64)
+    let data = b"a,\"b\"\"c\",de\r\nz"
+    assert parse_record(data, 0, RFC, 1, mut rec)? is .Some(r) && r.next == 13
+    assert !rec.is_empty()
+    assert rec.len() == 3
+    assert rec.byte_len() == 6
+    assert rec.raw().eq(b"a,\"b\"\"c\",de")
+    assert rec.field(0).eq(b"a")
+    assert rec.field(1).eq(b"b\"c")
+    assert rec.field(2).eq(b"de")
+    assert rec.field(3).len() == 0
+    assert parse_record(data, 13, RFC, 2, mut rec)? is .Some(r) && r.fields == 1
+    assert rec.raw().eq(b"z")
+    assert rec.len() == 1
+    assert rec.byte_len() == 1
+    assert rec.field(0).eq(b"z")
+    assert rec.field(1).len() == 0
+    rec.clear()
+    assert rec.is_empty()
+    assert rec.len() == 0
+    assert rec.byte_len() == 0
+    assert rec.raw().len() == 0
+    assert rec.field(0).len() == 0
+}
+
+@derive(Copy)
+priv struct StopVisit { priv seen: u64 }
+
+priv fn stop_on_three(data: [u8]) fails { Error, StopVisit } {
+    let seen: u64 = 0
+    for_each_row(data, RFC) { row, _fields =>
+        seen += 1
+        if row.fields == 3 { fail StopVisit { seen } }
+    }?
+}
+
+test "A visitor failure escapes at the second row on plain and quoted input" {
+    let cases: [[u8]; 2] = [b"a,b\n1,2,3\nx\n", b"\"a\",b\n1,\"2\",3\nx\n"]
+    assert plain_all_kind(cases[0], RFC) == 1
+    assert plain_all_kind(cases[1], RFC) != 1
+    for data in cases {
+        let seen: u64 = try { stop_on_three(data)?; 0 } catch {
+            StopVisit { seen } => seen,
+            err => fail err,
+        }
+        assert seen == 2
+    }
+}
+
+// Keep cell boundaries as well as bytes: empty fields and blank rows are different.
+priv struct Log {
+    priv cells: Vec<Vec<u8>> = []
+    priv spans: Vec<FieldSpan> = []
+    priv rows: Vec<Row> = []
+    priv options: Vec<Options> = []
+    priv in_row: u64 = 0
+    priv bad_width: bool = false
+    priv decode: bool = false
+    priv flip: bool = false
+}
+
+impl FieldSink for Log {
+    fn unescape(s: Self) -> bool { s.decode }
+    fn on_field(mut s: Self, field: [u8], opts: Options, span: FieldSpan) {
+        s.in_row += 1
+        s.cells.push(field.to_vec())
+        s.spans.push(span)
+        s.options.push(opts)
+        if s.flip { s.decode = !s.decode; s.flip = false }
+    }
+    fn on_row(mut s: Self, row: Row) {
+        if s.in_row != row.fields { s.bad_width = true }
+        s.in_row = 0
+        s.rows.push(row)
+    }
+}
+
+priv struct Batches { priv log: Log = Log {} }
+
+impl RowSink for Batches {
+    fn on_row(mut s: Self, data: [u8], o: Options, row: Row, fields: [FieldSpan]) {
+        log_spans(mut s.log, data, o, row, fields)
+    }
+}
+
+priv fn log_spans(mut s: Log, data: [u8], o: Options, row: Row, fields: [FieldSpan]) {
+    for sp in fields {
+        if s.decode && sp.quoting is .Escaped {
+            let cell = collapse(sp.slice(data), o.quote)
+            s.on_field(cell.view_of(), o, sp)
+        } else {
+            s.on_field(sp.slice(data), o, sp)
+        }
+    }
+    s.on_row(row)
+}
+
+priv fn same_log(a: Log, b: Log) needs { std.test.Asserts } {
+    assert !a.bad_width
+    assert !b.bad_width
+    assert a.in_row == 0
+    assert b.in_row == 0
+    assert a.rows == b.rows
+    assert a.spans == b.spans
+    assert a.options == b.options
+    assert a.cells == b.cells
+}
+
+priv fn check_record(rec: OwnedRecord, row: Row, data: [u8], start: u64,
+                     spans: [FieldSpan], quote: u8) needs { std.test.Asserts } {
+    assert row.fields == spans.len()
+    assert rec.is_empty() == (spans.len() == 0)
+    assert rec.len() == row.fields
+    let end = row.next
+    if end > start && data[end - 1] == '\n' { end -= 1 }
+    if end > start && data[end - 1] == '\r' { end -= 1 }
+    assert rec.raw().eq(data[start..end])
+    let total: u64 = 0
+    for i in 0..spans.len() {
+        let sp = spans[i]
+        if sp.quoting is .Escaped {
+            let cell = collapse(sp.slice(data), quote)
+            assert rec.field(i).eq(cell.view_of())
+        } else {
+            assert rec.field(i).eq(sp.slice(data))
+        }
+        total += rec.field(i).len()
+    }
+    assert rec.byte_len() == total
+}
+
+priv fn compare_owned(data: [u8], o: Options) needs { std.test.Asserts } fails { Error } {
+    let a = Cursor.new(0, 1)
+    let b = Cursor.new(0, 1)
+    let rec = OwnedRecord.new()
+    let spans: Vec<FieldSpan> = []
+    let left = std.bytes.Bytes.new()
+    let right = std.bytes.Bytes.new()
+    while a.next_row(data, o, mut spans)? is .Some(row) {
+        let start = b.at
+        assert b.next_record(data, o, mut rec)? is .Some(got) && got == row
+        check_record(rec, row, data, start, spans.view_of(), o.quote)
+        write_row(mut left, data, spans, o)
+        write_record(mut right, rec, o)
+        assert left.view_of().eq(right.view_of())
+        left.clear()
+        right.clear()
+    }
+    assert b.next_record(data, o, mut rec)? is .None
+    assert b.at == data.len()
+}
+
+test "Owned and borrowed rows agree on binary, wide and block-straddling records" {
+    let wide = std.text.repeat("x,", 299).concat("y\n")
+    let block = std.text.repeat("p", 61).concat(",zz\n")
+    let many = std.text.repeat(block, 8)
+    let binary = std.bytes.of_str(std.text.repeat("x,", 299))
+    binary.push_bytes(b"\"a\xff\"\"b\"\n")
+    let mixed = std.bytes.of_str(std.text.repeat("x,\"y\",\"z\"\"w\"\n", 80))
+    let a = std.text.repeat("a", 70)
+    let z = std.text.repeat("z", 96)
+    let plain = std.text.repeat("p", 260)
+    assert plain_all_kind(std.bytes.of_str(many), RFC) == 1
+    let crlf = b"a,b\r\n"
+    let late = std.bytes.of_str("$plain,\"x\"\n")
+    assert plain_all_kind(crlf, RFC) == 2
+    assert plain_all_kind(late, RFC) == 0
+    let bad = std.bytes.of_str("$a\"b\n$z")
+    let want = Error.BareQuote { line: 1, offset: 71 }
+    all_fault(bad, STRICT, want)
+    for o in [RFC, LAZY] {
+        let cur = Cursor.new(0, 1)
+        let rec = OwnedRecord.new()
+        let strict = Options { strict_quotes: true, track_lines: o.track_lines }
+        assert (try cur.next_record(bad, strict, mut rec)) is .Err(e) && e == want
+        compare_owned(crlf, o)?
+        compare_owned(late, o)?
+        compare_owned(binary, o)?
+        compare_owned(mixed, o)?
+        for end in [",\"b,c\"\n", ",b\r\n", ",b\rc\n"] {
+            let bytes = std.bytes.of_str("$a$end$z")
+            let log = whole(bytes, o)?
+            compare_owned(bytes, o)?
+            let stop = if end == ",b\rc\n" { 73 } else { 70 + end.len() }
+            let line: u64 = if o.track_lines { 2 } else { 0 }
+            assert log.rows[0] == Row { next: stop, fields: 2, line }
+            assert log.cells[0].view_of().eq(std.bytes.of_str(a))
+            if end == ",\"b,c\"\n" {
+                assert log.cells[1].view_of().eq(b"b,c")
+                assert log.spans[1].quoting is .Quoted
+            } else { assert log.cells[1].view_of().eq(b"b") }
+        }
+        for (bytes, cols) in [(127u64, 129u64), (128, 128), (128, 129)] {
+            let caps = Options {
+                max_field_bytes: bytes, max_fields_per_row: cols, track_lines: o.track_lines,
+            }
+            for n in [47u64, 90] {
+                let tail = std.text.repeat("t", n)
+                let buf = std.bytes.of_str("123456789\nx,$a,y\n$tail")
+                let log = whole(buf, caps)?
+                compare_owned(buf, caps)?
+                assert log.rows[1].fields == 3
+                assert log.rows[1].next == 85
+                assert log.cells[1].view_of().eq(b"x")
+                assert log.cells[2].view_of().eq(std.bytes.of_str(a))
+                assert log.cells[3].view_of().eq(b"y")
+            }
+        }
+        let cases: [[u8]; 6] = [
+            b"", b"\n", b"\"\"", b"\"a\"\"b\",,\r\n", b"\"\r\nx\ry\n\",b\rc,",
+            b"\xff\x80,\0,\"x\xff\"\"\"\n",
+        ]
+        for data in cases { compare_owned(data, o)? }
+        compare_owned(std.bytes.of_str(wide), o)?
+        compare_owned(std.bytes.of_str(many), o)?
+        let blank = std.bytes.of_str("a,b,c\n\n$many")
+        assert whole(blank, o)?.rows[1].fields == 0
+        compare_owned(blank, o)?
+    }
+}
+
+priv const ALPHABET: [u8; 18] = b",;\t\"'\r\n\0\xff\x80\xef\xbb\xbfabc39"
+
+test "Seeded owned records preserve binary quoted and plain fields" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for trial in 0..48 {
+        let data: Vec<u8> = []
+        for i in 0..rng.below(9) {
+            for j in 0..rng.below(7) {
+                if j > 0 { data.push(',') }
+                if rng.below(2) == 0 {
+                    data.push('"')
+                    for k in 0..rng.below(16) {
+                        let b = ALPHABET[rng.below(ALPHABET.len())]
+                        data.push(b)
+                        if b == '"' { data.push(b) }
+                    }
+                    data.push('"')
+                } else {
+                    for k in 0..rng.below(12) { data.push(b"xy\0\xff\x80"[rng.below(5)]) }
+                }
+            }
+            if rng.below(2) == 0 { data.push('\r') }
+            data.push('\n')
+        }
+        compare_owned(data.view_of(), if trial % 2 == 0 { RFC } else { LAZY })?
+    }
+}
+
+priv fn whole(data: [u8], o: Options) -> Log needs { std.test.Asserts } fails { Error } {
+    let a = Log {}
+    let stats = scan_all(data, o, mut a)?
+    let batch = Batches {}
+    assert scan_rows(data, o, mut batch)? == stats
+    same_log(a, batch.log)
+    let (fs, fields) = fold_all(data, o, Log {})?
+    let (rs, rows) = fold_rows(data, o, Batches {})?
+    assert fs == stats
+    assert rs == stats
+    same_log(a, fields)
+    same_log(a, rows.log)
+    let borrowed = Log {}
+    let expected = Log { decode: true }
+    let spans: Vec<FieldSpan> = []
+    let reader = Cursor.new(0, 1)
+    while reader.next_row(data, o, mut spans)? is .Some(row) {
+        if !o.track_lines { assert row.line == 0 }
+        log_spans(mut borrowed, data, o, row, spans)
+        log_spans(mut expected, data, o, row, spans)
+    }
+    same_log(a, borrowed)
+    let decoded = Log { decode: true }
+    assert scan_all(data, o, mut decoded)? == stats
+    same_log(expected, decoded)
+    let visits = Log {}
+    for_each_row(data, o) { row, fields =>
+        assert fields.len() == row.fields
+        log_spans(mut visits, data, o, row, fields)
+    }?
+    same_log(a, visits)
+    let cur = Cursor.new(0, 1)
+    let via_cursor = Log {}
+    while cur.scan_row(data, o, mut via_cursor)? is .Some(row) {
+        assert cur.at == row.next
+        assert cur.line == row.line
+    }
+    same_log(a, via_cursor)
+    let decoder = Cursor.new(0, 1)
+    let cells = Log { decode: true }
+    for row in expected.rows {
+        assert decoder.scan_row(data, o, mut cells)? is .Some(got) && got == row
+    }
+    assert decoder.scan_row(data, o, mut cells)? is .None
+    same_log(expected, cells)
+    let start: u64 = 0
+    let col: u64 = 0
+    let n: u64 = 0
+    for_each_record(data, o) { row, rec =>
+        assert row == a.rows[n]
+        let end = col + row.fields
+        check_record(rec, row, data, start, a.spans.view_of()[col..end], o.quote)
+        start = row.next
+        col = end
+        n += 1
+    }?
+    assert n == stats.rows
+    assert col == stats.fields
+    assert start == data.len()
+    assert stats.rows == a.rows.len()
+    assert stats.fields == a.cells.len()
+    assert count_rows(data, o)? == stats.rows
+    let prefix = count_rows_prefix(data, 0, 1, o, true)?
+    assert prefix.consumed == data.len()
+    assert prefix.rows == stats.rows
+    assert stats.line == (if o.track_lines { prefix.line } else { 0 })
+    move a
+}
+
+test "Batch and cursor callbacks preserve spans across row and field spills" {
+    let data = b"p,\"q\",\"a\"\"b\"\n\r\n".to_vec()
+    data.push_bytes(std.bytes.of_str(std.text.repeat("x,", 63)))
+    data.push_bytes(b"x\n")
+    for i in 0..80 {
+        if i > 0 { data.push(',') }
+        if i % 7 == 0 { data.push_bytes(b"\"q\"\"r\"") } else { data.push('z') }
+    }
+    let log = whole(data.view_of(), RFC)?
+    assert log.rows.len() == 4
+    assert log.cells.len() == 147
+    let plain: u64 = 0
+    let quoted: u64 = 0
+    let escaped: u64 = 0
+    for sp in log.spans {
+        match sp.quoting {
+            .Plain => plain += 1,
+            .Quoted => quoted += 1,
+            .Escaped => escaped += 1,
+        }
+    }
+    assert plain == 133
+    assert quoted == 1
+    assert escaped == 13
+    let long = std.text.repeat("q", 90)
+    let head = std.text.repeat("a,\"x\"\n", 66).concat("a\r\nb\r\"$long\"\n")
+    let wide = std.text.repeat("\"a\"\"b\",", 299)
+    let stream = head.concat(wide).concat("x\n\ns\n1,2\n3,4,5\nend")
+    for o in [RFC, LAZY] {
+        let big = whole(std.bytes.of_str(stream), o)?
+        assert big.rows.len() == 75
+        for i in 0..6 { assert big.rows[69 + i].fields == [300u64, 0, 1, 2, 3, 1][i] }
+    }
+    let line = std.text.repeat("a,", 89).concat("z\n")
+    let block = std.text.repeat(line, 4).concat("\nx")
+    let plain_rows = whole(std.bytes.of_str(block), RFC)?
+    for i in 0..6 { assert plain_rows.rows[i].fields == [90u64, 90, 90, 90, 0, 1][i] }
+}
+
+test "Whole scans agree at maximum caps, split CRLF and an unterminated tail" {
+    let wide = std.text.repeat("a", 170)
+    let esc = std.text.repeat("a\"\"b", 20)
+    let data = "$wide,\"$esc\"\r\n\"x\r\ny\",z\nend"
+    let grid = std.text.repeat(std.text.repeat("x,\"a\r\nb\",", 24).concat("x,y\n"), 40)
+    let seam = std.text.repeat("x", 59).concat(",abc\r\n\"d\ne\"\nf")
+    for track in [true, false] {
+        let o = Options {
+            strict_quotes: true, track_lines: track,
+            max_fields_per_row: std.u64.MAX, max_field_bytes: std.u64.MAX,
+        }
+        for input in [data.clone(), seam.clone()] {
+            let bytes = std.bytes.of_str(input)
+            let log = whole(bytes, o)?
+            assert log.rows.len() == 3
+            assert log.rows[2].line == (if track { 4 } else { 0 })
+            let cut = count_rows_prefix(bytes, 0, 1, o, false)?
+            assert cut.rows == 2
+            assert cut.line == 4
+            assert cut.consumed == log.rows[1].next
+        }
+        let a = std.text.repeat("a", 80)
+        let b = std.text.repeat("b", 90)
+        let c = std.text.repeat("c", 150)
+        let full = std.bytes.of_str("$wide,\"$a\"\"\r\n$b\"\n$a,$c,\"$c\"\n$a")
+        for strict in [true, false] {
+            let caps = Options {
+                strict_quotes: strict, track_lines: track,
+                max_field_bytes: std.u64.MAX, max_fields_per_row: std.u64.MAX,
+            }
+            let log = whole(full, caps)?
+            let kinds = [Quoting.Plain, .Escaped, .Plain, .Plain, .Quoted, .Plain]
+            assert log.cells.len() == 6
+            for i in 0..6 {
+                assert log.cells[i].len() == [170u64, 174, 80, 150, 150, 80][i]
+                assert log.spans[i].quoting == kinds[i]
+            }
+            assert log.rows[0].line == (if track { 3 } else { 0 })
+            assert log.rows[1].line == (if track { 4 } else { 0 })
+            let cut = count_rows_prefix(full, 0, 1, caps, false)?
+            assert cut.rows == 2
+            assert cut.line == 4
+            assert cut.consumed == full.len() - 80
+        }
+        let many = whole(std.bytes.of_str(grid), o)?
+        assert many.cells.len() == 2000
+        assert many.rows[39].line == (if track { 1001 } else { 0 })
+    }
+}
+
+priv fn canonical(data: [u8], o: Options, expected: [u8], widths: [u64])
+    needs { std.test.Asserts } fails { Error } {
+    let spans = std.bytes.Bytes.new()
+    let records = std.bytes.Bytes.new()
+    let n: u64 = 0
+    for_each_row(data, o) { row, fields =>
+        assert row.fields == widths[n]
+        write_row(mut spans, data, fields, o)
+        n += 1
+    }?
+    for_each_record(data, o) { _row, rec => write_record(mut records, rec, o) }?
+    assert count_rows(data, o)? == widths.len()
+    assert n == widths.len()
+    assert spans.view_of().eq(expected)
+    assert records.view_of().eq(expected)
+}
+
+// RFC 4180
+test "CSV and TSV normalize terminators while preserving binary and empty cells" {
+    canonical(b"a\"b\n", RFC, b"\"a\"\"b\"\n", [1])?
+    canonical(b"a\"b,c\n", RFC, b"\"a\"\"b\",c\n", [2])?
+    let loose = b"\"ab\"cd,x\"y\n"
+    canonical(loose, RFC, b"\"\"\"ab\"\"cd\",\"x\"\"y\"\n", [2])?
+    let ragged = b",\n,a\na,\n,,\n\"\"\n\na,b,c,d"
+    canonical(ragged, RFC, b",\n,a\na,\n,,\n\"\"\n\na,b,c,d\n", [2, 2, 2, 3, 1, 0, 4])?
+    let spans: Vec<FieldSpan> = []
+    assert parse_row(loose, 0, RFC, 1, mut spans)? is .Some(r) && r.fields == 2
+    assert spans[0].quoting is .Plain
+    assert spans[0].slice(loose).eq(b"\"ab\"cd")
+    let multi = b"\"line1\nline2\"after,ok\nrow2,val\n"
+    let assert .Some(row) = parse_row(multi, 0, RFC, 1, mut spans)?
+    assert row.fields == 2
+    assert row.line == 3
+    assert spans[0].quoting is .Plain
+    assert spans[0].slice(multi).eq(b"\"line1\nline2\"after")
+    let four = whole(b"\"\"\"\"", RFC)?
+    assert four.spans.len() == 1
+    assert four.spans[0].quoting is .Escaped
+    let rec = OwnedRecord.new()
+    assert parse_record(b"\"\"\"\"", 0, RFC, 1, mut rec)? is .Some(r) && r.fields == 1
+    assert rec.field(0).eq(b"\"")
+    assert parse_row(b"\"\"", 0, RFC, 1, mut spans)? is .Some(r) && r.fields == 1
+    assert spans[0] == FieldSpan { start: 1, end: 1, quoting: .Quoted }
+    assert parse_row(b"", 0, RFC, 1, mut spans)? is .None
+    assert spans.len() == 0
+    assert parse_row(b"\"a\nb\nc\"", 0, RFC, 1, mut spans)? is .Some(r) && r.line == 3
+    assert parse_row(b"\"a\nb\",tail", 0, RFC, 1, mut spans)? is .Some(r) && r.line == 2
+    for o in [RFC, TSV] {
+        canonical(b"", o, b"", [])?
+        canonical(b"\n\r\r\n\"\"", o, b"\n\n\n\"\"\n", [0, 0, 0, 1])?
+        let data = b"\"a\r\nb\",x,\r\n\"c\"\"d\",\"e,f\"\ry\n\xff,\0\xc0\x80\r".to_vec()
+        let want = b"\"a\r\nb\",x,\n\"c\"\"d\",\"e,f\"\ny\n\xff,\0\xc0\x80\n".to_vec()
+        for b in mut data { if b == ',' { b = o.delimiter } }
+        for b in mut want { if b == ',' { b = o.delimiter } }
+        canonical(data, o, want, [3, 2, 1, 2])?
+    }
+}
+
+priv fn transcode(src: str, o: Options, expected: str) needs { std.test.Asserts } fails { Error } {
+    let data = std.bytes.of_str(src)
+    let spans: Vec<FieldSpan> = []
+    let rec = OwnedRecord.new()
+    let a = std.bytes.Bytes.new()
+    let b = std.bytes.Bytes.new()
+    let assert .Some(row) = parse_row(data, 0, RFC, 1, mut spans)?
+    assert parse_record(data, 0, RFC, 1, mut rec)? is .Some(r) && r == row
+    write_row(mut a, data, spans, o)
+    write_record(mut b, rec, o)
+    assert a.view_of().eq(std.bytes.of_str(expected))
+    assert b.view_of().eq(a.view_of())
+}
+
+test "Writer quotes the first special byte and transcodes contiguous rows" {
+    assert !needs_quotes(b"", RFC)
+    let direct = std.bytes.Bytes.new()
+    write_field(mut direct, b"", RFC)
+    assert direct.len() == 0
+    write_field(mut direct, b"\"a,\"\"b\"", RFC)
+    assert direct.view_of().eq(b"\"\"\"a,\"\"\"\"b\"\"\"")
+    let src = "alpha,beta;x,gamma'y"
+    transcode(src, TSV, "alpha\tbeta;x\tgamma'y\n")?
+    transcode(src, SEMI, "alpha;'beta;x';'gamma''y'\n")?
+    transcode("has\ttab,plain", TSV, "\"has\ttab\"\tplain\n")?
+    transcode("a;b,c", SEMI, "'a;b';c\n")?
+    transcode("a'b,c", SEMI, "'a''b';c\n")?
+    let tail = std.text.repeat("t", 40)
+    transcode("ab;c,$tail", SEMI, "'ab;c';$tail\n")?
+    transcode("ab'c,$tail", SEMI, "'ab''c';$tail\n")?
+    transcode("abcd,$tail", SEMI, "abcd;$tail\n")?
+    transcode("abcd,$tail", TSV, "abcd\t$tail\n")?
+    transcode("abcd,efgh\n$tail$tail", TSV, "abcd\tefgh\n")?
+    let huge = std.text.repeat("a", 65_536)
+    transcode("$huge,b\n", TSV, "$huge\tb\n")?
+    let long = std.text.repeat("c", 140)
+    transcode("$long,end\n", TSV, "$long\tend\n")?
+    transcode("alpha,$tail,$tail,omega", TSV, "alpha\t$tail\t$tail\tomega\n")?
+    for n in 1..130 {
+        let clean = std.bytes.of_str(std.text.repeat("z", n))
+        assert !needs_quotes(clean, RFC)
+        assert find_quote_need(clean, ',', '"') == n
+        let out = std.bytes.Bytes.new()
+        write_field(mut out, clean, RFC)
+        assert out.view_of().eq(clean)
+        for pos in [0u64, n / 2, n - 1] {
+            for ch in b",\"\n\r" {
+                let cell = clean.clone()
+                cell[pos] = ch
+                assert needs_quotes(cell, RFC)
+                if ch == ',' {
+                    assert !needs_quotes(cell, TSV)
+                    cell[pos] = '\t'
+                    assert needs_quotes(cell, TSV)
+                    cell[pos] = ','
+                }
+                assert find_quote_need(cell, ',', '"') == pos
+                out.clear()
+                write_field(mut out, cell, RFC)
+                let want: Vec<u8> = ['"']
+                want.push_bytes(cell.view_range(0, pos))
+                if ch == '"' { want.push(ch) }
+                want.push_bytes(cell.view_range(pos, n))
+                want.push('"')
+                assert out.view_of().eq(want)
+            }
+        }
+    }
+    assert find_quote_need(b"abc,def\"g\r\n", ',', '"') == 3
+    assert find_quote_need(b"012,456789\"123456789", ',', '"') == 3
+    assert find_quote_need(b"xxxxx\rxxxx\"xxxxx,xxx\nxxxxxxxxxxx", ',', '"') == 5
+    assert find_quote_need(b"0123456789abcdef0123456789abcdef01\"34,67", ',', '"') == 34
+    direct.clear()
+    write_field(mut direct, b"aaaaaaaaaaaaaaaaa,bc\"de\"fg", RFC)
+    assert direct.view_of().eq(b"\"aaaaaaaaaaaaaaaaa,bc\"\"de\"\"fg\"")
+    direct.clear()
+    write_field(mut direct, b"\"123456789\"01234567890123456789\"", RFC)
+    assert direct.view_of().eq(b"\"\"\"123456789\"\"01234567890123456789\"\"\"")
+    let data = b"first,middle,last"
+    let spans: Vec<FieldSpan> = []
+    let rec = OwnedRecord.new()
+    assert parse_row(data, 0, RFC, 1, mut spans)? is .Some(r) && r.fields == 3
+    assert parse_record(data, 0, RFC, 1, mut rec)? is .Some(r) && r.fields == 3
+    for o in [TSV, SEMI, Options { delimiter: '"', quote: '"' }] {
+        let a = std.bytes.Bytes.new()
+        let b = std.bytes.Bytes.new()
+        write_row(mut a, data, spans, o)
+        write_record(mut b, rec, o)
+        let want = b"first,middle,last\n".to_vec()
+        want[5] = o.delimiter
+        want[12] = o.delimiter
+        assert a.view_of().eq(want)
+        assert b.view_of().eq(want)
+    }
+    spans[2] = FieldSpan { start: 99, end: 50, quoting: .Plain }
+    let out = std.bytes.Bytes.new()
+    write_row(mut out, data, spans, RFC)
+    write_row(mut out, data, [], RFC)
+    write_row(mut out, data, spans.view_of()[2..3], RFC)
+    assert out.view_of().eq(b"first,middle,\n\n\"\"\n")
+    out.clear()
+    let left = FieldSpan { start: 0, end: 3, quoting: .Plain }
+    let right = FieldSpan { start: 4, end: 5, quoting: .Plain }
+    write_row(mut out, b"a,b,c", [left, right], RFC)
+    let bad = FieldSpan { start: 3, end: 2, quoting: .Escaped }
+    write_row(mut out, b"abc,d", [right, bad, left], RFC)
+    write_row(mut out, b"a\"b", [
+        FieldSpan { start: 0, end: 1, quoting: .Plain },
+        FieldSpan { start: 2, end: 3, quoting: .Plain },
+    ], Options { delimiter: '"' })
+    assert out.view_of().eq(b"\"a,b\",c\nd,,abc\na\"b\n")
+    out.clear()
+    write_span(mut out, b"abc", left, RFC)
+    write_span(mut out, b"a,b", FieldSpan { start: 0, end: 3, quoting: .Quoted }, RFC)
+    write_span(mut out, b"a\"\"b", FieldSpan { start: 0, end: 4, quoting: .Escaped }, RFC)
+    assert out.view_of().eq(b"abc\"a,b\"\"a\"\"b\"")
+}
+
+priv struct Table {
+    priv widths: Vec<u64> = []
+    priv cells: Vec<Vec<u8>> = []
+}
+
+priv fn random_table(mut rng: std.rand.Rng, cols: u64, size: u64) -> Table {
+    let t = Table {}
+    for i in 0..rng.below(8) {
+        let width = rng.below(cols + 1)
+        t.widths.push(width)
+        for j in 0..width {
+            let cell: Vec<u8> = []
+            let n = if width == 1 && rng.below(2) == 0 { 0 } else { rng.below(size + 1) }
+            for k in 0..n { cell.push(ALPHABET[rng.below(ALPHABET.len())]) }
+            t.cells.push(move cell)
+        }
+    }
+    move t
+}
+
+priv fn encode_table(t: Table, o: Options) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    for width in t.widths {
+        for col in 0..width {
+            if col != 0 { out.push_byte(o.delimiter) }
+            if width == 1 && t.cells[i].len() == 0 {
+                out.push_byte(o.quote)
+                out.push_byte(o.quote)
+            } else { write_field(mut out, t.cells[i], o) }
+            i += 1
+        }
+        out.push_byte('\n')
+    }
+    out.into_vec()
+}
+
+priv fn check_table(t: Table, o: Options, data: [u8]) needs { std.test.Asserts } fails { Error } {
+    assert count_rows(data, o)? == t.widths.len()
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let j: u64 = 0
+    for_each_record(data, o) { row, rec =>
+        assert row.fields == t.widths[i]
+        assert rec.len() == row.fields
+        for col in 0..row.fields {
+            assert rec.field(col).eq(t.cells[j])
+            j += 1
+        }
+        i += 1
+        write_record(mut out, rec, o)
+    }?
+    assert i == t.widths.len()
+    assert j == t.cells.len()
+    assert out.view_of().eq(data)
+    out.clear()
+    for_each_row(data, o) { _row, fields => write_row(mut out, data, fields, o) }?
+    assert out.view_of().eq(data)
+}
+
+test "Seeded binary tables round trip and rewrite identically" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for i in 0..80 {
+        let o = [RFC, STRICT, TSV, SEMI][rng.below(4)]
+        let t = random_table(mut rng, 6, 15)
+        let data = encode_table(t, o)
+        check_table(t, o, data.view_of())?
+    }
+}
+
+test "Owned streaming transcodes seeded tables between dialects" (seed: u64) {
+    let rng = std.rand.seeded(seed)
+    for i in 0..36 {
+        let source = [RFC, TSV, SEMI][i % 3]
+        let dest = [RFC, TSV, SEMI][i / 3 % 3]
+        let t = random_table(mut rng, 5, 11)
+        let data = encode_table(t, source)
+        let r = StreamReader.new(source)
+        let rec = OwnedRecord.new()
+        let out = std.bytes.Bytes.new()
+        let at: u64 = 0
+        loop {
+            if at == data.len() { r.finish() } else {
+                let end = std.num.min(at + 1 + rng.below(12), data.len())
+                r.feed(data.view_range(at, end))
+                at = end
+            }
+            while r.next_record(mut rec)? is .Row(row) {
+                assert row.fields == rec.len()
+                write_record(mut out, rec, dest)
+            }
+            if r.is_finished() { break }
+        }
+        assert r.consumed_bytes() == data.len()
+        check_table(t, dest, out.view_of())?
+    }
+}

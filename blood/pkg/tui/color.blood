@@ -1,0 +1,9 @@
+/// Conversion from `ui.tokens.PackedColor` lanes to `terminal.Style`.
+namespace tui
+
+/// Converts `(foreground, background, attributes)` into a `terminal.Style`
+/// (`attributes` holds `ui.tokens.ATTR_*` bits).
+@inline
+pub fn to_term_style(foreground: ui.tokens.PackedColor, background: ui.tokens.PackedColor, attributes: u16) -> terminal.Style {
+    terminal.Style { fg: terminal.unpack_color(foreground.raw()), bg: terminal.unpack_color(background.raw()), attr: terminal.Attr { bits: attributes } }
+}

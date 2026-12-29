@@ -1,0 +1,798 @@
+namespace cache
+
+priv fn loader(cfg: Loading.Config) -> Loading<u64, u64, u64> fails { Error } {
+    Loading.new<u64, u64, u64>(cfg)?
+}
+
+@derive(Copy, Eq, Show)
+priv enum Reply { Value(u64), Failed(u64), Cancelled }
+
+priv fn unwrap_load(move result: Result<std.sync.Shared<u64>, u64>) -> Reply {
+    match move result {
+        .Err(e) => .Failed(e),
+        .Ok(v) => {
+            let n = v.with { value => value }
+            v.release()
+            .Value(n)
+        },
+    }
+}
+
+priv fn lookup(c: Loading<u64, u64, u64>, key: u64, now: u64, value: u64) -> Reply {
+    try {
+        unwrap_load(c.get(key, now, { _k => .Ok(value) })?)
+    } catch { std.tasks.Cancelled {} => .Cancelled }
+}
+
+priv fn failure(c: Loading<u64, u64, u64>, key: u64, now: u64, code: u64 = 91) -> Reply {
+    try {
+        unwrap_load(c.get(key, now, { _k => .Err(code) })?)
+    } catch { std.tasks.Cancelled {} => .Cancelled }
+}
+
+priv fn weighted(c: Loading<u64, u64, u64>, key: u64, now: u64, weight: u64) -> Reply {
+    try {
+        unwrap_load(c.get_weighted(key, now, { _k => .Ok((key, weight)) })?)
+    } catch { std.tasks.Cancelled {} => .Cancelled }
+}
+
+priv fn balanced(c: Loading<u64, u64, u64>) -> u64 needs { std.test.Asserts } {
+    let (indexed, occupied, flights, active) = loading_slot_counts(c)
+    assert indexed == occupied
+    assert flights == active
+    assert active == 0
+    indexed
+}
+
+priv fn index_stats(c: Loading<u64, u64, u64>) -> Stats {
+    let st = loading_lock(c)
+    let stats = st.index.stats()
+    loading_unlock(c, move st)
+    stats
+}
+
+priv fn resident(c: Loading<u64, u64, u64>, key: u64) -> bool {
+    let st = loading_lock(c)
+    let found = st.index.contains(key)
+    loading_unlock(c, move st)
+    found
+}
+
+priv fn expect_empty_stats(s: Loading.Stats) needs { std.test.Asserts } {
+    assert s.hits_fresh == 0
+    assert s.hits_stale == 0
+    assert s.hits_negative == 0
+    assert s.misses == 0
+    assert s.coalesced == 0
+    assert s.loads_ok == 0
+    assert s.loads_err == 0
+    assert s.refreshes_queued == 0
+    assert s.refreshes_dropped == 0
+}
+
+test "loading defaults disable stale reads and retries" {
+    let cfg = Loading.Config { ttl_ns: 10 }
+    assert MAX_ENTRIES == 0x7fff_ffff
+    assert cfg.max_entries == 0
+    assert cfg.max_weight == 0
+    assert cfg.policy is .Lru
+    assert cfg.ttl_ns == 10
+    assert cfg.stale_ns == 0
+    assert cfg.retry_ns == 0
+    assert cfg.refresh_queue == 256
+}
+
+priv fn accepts(cfg: Loading.Config) -> bool needs { std.test.Asserts } {
+    try {
+        let c = loader(cfg)?
+        expect_empty_stats(c.stats())
+        if cfg.stale_ns == 0 || cfg.refresh_queue == 0 {
+            c.run_refresher({ => 0 }, { k => .Ok(k) })
+            assert loading_refresher_count(c) == 0
+        }
+        c.close()
+        c.close()
+        c.release()
+        true
+    } catch { Error.InvalidConfig => false }
+}
+
+test "loading validates both bounds including the largest entry count" {
+    let cfg = Loading.Config { ttl_ns: 1 }
+    assert !accepts(cfg)
+    assert !accepts(Loading.Config { max_entries: MAX_ENTRIES + 1, ..cfg })
+    assert !accepts(Loading.Config { max_entries: std.u64.MAX, max_weight: 16, ..cfg })
+    assert accepts(Loading.Config { max_entries: MAX_ENTRIES, ..cfg })
+}
+
+priv fn shareable<T: ?Discard + std.Portable + std.Shareable>() {}
+
+test "shareable loaders skip disabled and closed refreshers" {
+    shareable<Loading<str, u64, u64>>()
+    shareable<Loading<str, Payload, u64>>()
+    let cfg = Loading.Config { max_entries: 2, ttl_ns: 10, stale_ns: 20 }
+    assert accepts(Loading.Config { refresh_queue: 0, ..cfg })
+    assert accepts(Loading.Config { stale_ns: 0, ..cfg })
+    for queue in 0..2 {
+        let original = loader(Loading.Config { refresh_queue: queue, ..cfg })?
+        let clone = original.share()
+        assert lookup(original, 1, 0, 42) == .Value(42)
+        original.release()
+        assert lookup(clone, 1, 1, 99) == .Value(42)
+        assert clone.stats().hits_fresh == 1
+        assert clone.stats().loads_ok == 1
+        clone.release()
+    }
+    let c = loader(cfg)?
+    c.close()
+    c.close()
+    c.run_refresher({ => 0 }, { k => .Ok(k) })
+    assert loading_refresher_count(c) == 0
+    c.release()
+}
+
+test "a fresh load hits until the exact deadline and reloads thereafter" {
+    let c = loader(Loading.Config { max_entries: 2, ttl_ns: 100 })?
+    defer c.release()
+    for key in 0..2 {
+        assert lookup(c, key, 0, 10) == .Value(10)
+        assert lookup(c, key, 99, 11) == .Value(10)
+        assert lookup(c, key, 100 + key * 10, 12) == .Value(12)
+    }
+    let s = c.stats()
+    assert s.hits_fresh == 2
+    assert s.misses == 4
+    assert s.loads_ok == 4
+}
+
+test "zero lifetime reloads even at the same tick and the maximum timestamp" {
+    let c = loader(Loading.Config { max_entries: 1, ttl_ns: 0 })?
+    defer c.release()
+    assert lookup(c, 1, 5, 1) == .Value(1)
+    assert lookup(c, 1, 5, 2) == .Value(2)
+    assert lookup(c, 1, std.u64.MAX, 3) == .Value(3)
+    assert lookup(c, 1, std.u64.MAX, 4) == .Value(4)
+    assert c.stats().misses == 4
+    assert balanced(c) == 0
+}
+
+test "a deadline exactly at the maximum differs from an overflowing deadline" {
+    let max = std.u64.MAX
+    let cfg = Loading.Config { max_entries: 1, ttl_ns: max, stale_ns: std.u64.MAX }
+    let a = loader(cfg)?
+    defer a.release()
+    let b = loader(cfg)?
+    defer b.release()
+    let c = loader(Loading.Config { ttl_ns: 10, ..cfg })?
+    defer c.release()
+    assert lookup(a, 1, 0, 1) == .Value(1)
+    assert lookup(a, 1, max - 1, 2) == .Value(1)
+    assert lookup(a, 1, max, 3) == .Value(3)
+    assert lookup(b, 1, 10, 1) == .Value(1)
+    assert lookup(b, 1, max - 1, 2) == .Value(1)
+    assert lookup(b, 1, max, 3) == .Value(1)
+    assert lookup(c, 1, max, 4) == .Value(4)
+    assert lookup(c, 1, max, 5) == .Value(4)
+}
+
+test "zero TTL refreshes inline across clock reversals and a failed refresh" {
+    let c = loader(Loading.Config { max_entries: 2, ttl_ns: 0, stale_ns: 50 })?
+    defer c.release()
+    assert lookup(c, 1, 50, 1) == .Value(1)
+    assert lookup(c, 1, 40, 2) == .Value(2)
+    assert failure(c, 1, 60) == .Value(2)
+    assert lookup(c, 1, 45, 3) == .Value(3)
+    assert c.stats().hits_stale == 3
+    assert c.stats().loads_err == 1
+    assert c.stats().loads_ok == 3
+}
+
+test "oversized loads return their value but leave no old or new resident" {
+    let c = loader(Loading.Config { max_weight: 10, ttl_ns: 10, stale_ns: 100 })?
+    defer c.release()
+    assert weighted(c, 1, 0, 4) == .Value(1)
+    assert index_stats(c).weight == 4
+    assert unwrap_load(c.get_weighted(1, 10, { _k => .Ok((99, 20)) })?) == .Value(99)
+    assert !resident(c, 1)
+    assert unwrap_load(c.get_weighted(2, 11, { _k => .Ok((88, 50)) })?) == .Value(88)
+    assert !resident(c, 2)
+    assert balanced(c) == 0
+    assert index_stats(c).rejected_oversized == 2
+}
+
+/// Synchronize on cache transitions; the timer only bounds a missing transition.
+priv fn until(ready: () -> bool) needs { std.test.Asserts } {
+    let tick = std.sync.WaitFlag.new()
+    for _ in 0..5000 {
+        if ready() { return }
+        let _ = tick.wait_timeout(1_000_000)
+    }
+    std.test.fail_msg("expected worker transition did not occur")
+}
+
+priv struct Gate {
+    priv entered: std.sync.WaitFlag,
+    priv open: std.sync.WaitFlag,
+    priv calls: std.sync.Atomic<u64>,
+}
+
+priv fn gate() -> Gate {
+    Gate {
+        entered: std.sync.WaitFlag.new(),
+        open: std.sync.WaitFlag.new(),
+        calls: std.sync.Atomic.new<u64>(0),
+    }
+}
+
+priv fn pause(g: Gate) needs { std.test.Asserts } {
+    let _ = g.calls.fetch_add(1, .AcqRel)
+    g.entered.notify_all()
+    assert g.open.wait_timeout(5_000_000_000)
+}
+
+priv fn blocked(c: Loading<u64, u64, u64>, g: Gate, now: u64, answer: Result<u64, u64>)
+    -> Reply needs { std.test.Asserts } {
+    try {
+        let got = c.get(1, now) { _k =>
+            pause(g)
+            answer
+        }?
+        unwrap_load(move got)
+    } catch { std.tasks.Cancelled {} => .Cancelled }
+}
+
+test "fifteen simultaneous waiters share one leader and one result" {
+    let c = loader(Loading.Config { max_entries: 2, ttl_ns: 100 })?
+    defer c.release()
+    let g = gate()
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let leader = fork { blocked(c, g, 10, .Ok(42)) }
+            assert g.entered.wait_timeout(5_000_000_000)
+            let peers = Vec.with_capacity<std.tasks.Task<Reply, std.tasks.NoError>>(15)
+            for _ in 0..15 {
+                peers.push(fork { blocked(c, g, 10, .Ok(99)) })
+            }
+            until() { c.stats().coalesced == 15 }
+            g.open.notify_all()
+            assert leader.join_ok() == .Value(42)
+            for peer in move peers {
+                assert peer.join_ok() == .Value(42)
+            }
+        }
+    }
+    assert g.calls.load(.Acquire) == 1
+    assert c.stats().misses == 1
+    assert c.stats().coalesced == 15
+    assert c.stats().loads_ok == 1
+    assert balanced(c) == 1
+}
+
+priv fn rendezvous(c: Loading<u64, u64, u64>, key: u64, own: Gate, peer: Gate) -> Reply {
+    try {
+        let r = c.get(key, 0) { k =>
+            own.entered.notify_all()
+            if peer.entered.wait_timeout(5_000_000_000) { .Ok(k) } else { .Err(91) }
+        }?
+        unwrap_load(move r)
+    } catch { std.tasks.Cancelled {} => .Cancelled }
+}
+
+test "different keys can enter their loaders before either returns" {
+    let c = loader(Loading.Config { max_entries: 2, ttl_ns: 10 })?
+    defer c.release()
+    let x = gate()
+    let y = gate()
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let a = fork { rendezvous(c, 1, x, y) }
+            let b = fork { rendezvous(c, 2, y, x) }
+            assert a.join_ok() == .Value(1)
+            assert b.join_ok() == .Value(2)
+        }
+    }
+    assert c.stats().loads_ok == 2
+}
+
+test "leader and waiter share an error until retry becomes due" {
+    let cfg = Loading.Config { max_entries: 2, ttl_ns: 10, retry_ns: 50 }
+    let c = loader(cfg)?
+    defer c.release()
+    let g = gate()
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let a = fork { blocked(c, g, 100, .Err(91)) }
+            assert g.entered.wait_timeout(5_000_000_000)
+            let b = fork { lookup(c, 1, 100, 7) }
+            until() { c.stats().coalesced == 1 }
+            g.open.notify_all()
+            assert a.join_ok() == .Failed(91)
+            assert b.join_ok() == .Failed(91)
+        }
+    }
+    assert lookup(c, 1, 149, 7) == .Failed(91)
+    assert c.stats().loads_err == 1
+    assert c.stats().hits_negative == 1
+    assert lookup(c, 1, 150, 8) == .Value(8)
+    let d = loader(Loading.Config { retry_ns: 0, ..cfg })?
+    defer d.release()
+    assert failure(d, 1, 100) == .Failed(91)
+    assert balanced(d) == 0
+    assert lookup(d, 1, 100, 7) == .Value(7)
+}
+
+test "cancelling a waiter leaves the leader and later cache hits intact" {
+    let cfg = Loading.Config { max_entries: 3, ttl_ns: 10, stale_ns: 50, retry_ns: 500 }
+    let c = loader(cfg)?
+    defer c.release()
+    let g = gate()
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let leader = fork { blocked(c, g, 0, .Ok(42)) }
+            assert g.entered.wait_timeout(5_000_000_000)
+            scope {
+                let token = std.tasks.scope_token()
+                let peer = fork { lookup(c, 1, 0, 99) }
+                until() { c.stats().coalesced == 1 }
+                token.cancel()
+                assert peer.join_ok() == .Cancelled
+            }
+            g.open.notify_all()
+            assert leader.join_ok() == .Value(42)
+            assert lookup(c, 1, 1, 99) == .Value(42)
+        }
+    }
+    assert c.stats().hits_negative == 0
+    assert g.calls.load(.Acquire) == 1
+    assert balanced(c) == 1
+}
+
+test "invalidation keeps old handles valid and detaches an in-flight leader" {
+    let c = loader(Loading.Config { max_entries: 3, ttl_ns: 100 })?
+    defer c.release()
+    let held = c.get(2, 0, { _k => .Ok(10) })?
+    c.invalidate(2)
+    assert lookup(c, 2, 1, 20) == .Value(20)
+    assert unwrap_load(move held) == .Value(10)
+    let g = gate()
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let a = fork { blocked(c, g, 0, .Ok(11)) }
+            assert g.entered.wait_timeout(5_000_000_000)
+            c.invalidate(1)
+            assert lookup(c, 1, 1, 22) == .Value(22)
+            g.open.notify_all()
+            assert a.join_ok() == .Value(11)
+            assert lookup(c, 1, 2, 33) == .Value(22)
+        }
+    }
+    assert balanced(c) == 2
+}
+
+test "inline refresh serves stale peers while an expired peer joins the error" {
+    let cfg = Loading.Config { max_entries: 2, ttl_ns: 10, stale_ns: 100, retry_ns: 30 }
+    let c = loader(cfg)?
+    defer c.release()
+    assert lookup(c, 1, 0, 10) == .Value(10)
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let g = gate()
+            let a = fork { blocked(c, g, 20, .Ok(20)) }
+            assert g.entered.wait_timeout(5_000_000_000)
+            assert lookup(c, 1, 25, 90) == .Value(10)
+            let peer = fork { lookup(c, 1, 200, 99) }
+            until() { c.stats().coalesced == 1 }
+            g.open.notify_all()
+            assert a.join_ok() == .Value(20)
+            assert peer.join_ok() == .Value(20)
+        }
+        scope {
+            let g = gate()
+            let b = fork { blocked(c, g, 40, .Err(91)) }
+            assert g.entered.wait_timeout(5_000_000_000)
+            assert lookup(c, 1, 45, 90) == .Value(20)
+            g.open.notify_all()
+            assert b.join_ok() == .Value(20)
+            assert lookup(c, 1, 69, 90) == .Value(20)
+            assert lookup(c, 1, 70, 30) == .Value(30)
+            assert c.stats().loads_err == 1
+        }
+        scope {
+            let g = gate()
+            let a = fork { blocked(c, g, 90, .Err(92)) }
+            assert g.entered.wait_timeout(5_000_000_000)
+            let b = fork { lookup(c, 1, 500, 99) }
+            until() { c.stats().coalesced == 2 }
+            g.open.notify_all()
+            assert a.join_ok() == .Failed(92)
+            assert b.join_ok() == .Failed(92)
+        }
+    }
+    assert balanced(c) == 1
+}
+
+priv fn queue_config() -> Loading.Config {
+    Loading.Config { max_entries: 4, ttl_ns: 10, stale_ns: 200, retry_ns: 40, refresh_queue: 1 }
+}
+
+priv fn wait_worker(c: Loading<u64, u64, u64>) needs { std.test.Asserts } {
+    until() { loading_refresher_count(c) == 1 }
+}
+
+priv fn start_queue(c: Loading<u64, u64, u64>, g: Gate) needs { std.test.Asserts } {
+    wait_worker(c)
+    assert lookup(c, 1, 20, 99) == .Value(1)
+    assert g.entered.wait_timeout(5_000_000_000)
+    assert lookup(c, 2, 20, 99) == .Value(2)
+    assert c.stats().refreshes_queued == 2
+}
+
+priv fn seed_queue(c: Loading<u64, u64, u64>) needs { std.test.Asserts } {
+    for k in 1..4 { assert lookup(c, k, 0, k) == .Value(k) }
+}
+
+test "a full refresh queue deduplicates, drops excess work and respects failure backoff" {
+    let c = loader(queue_config())?
+    defer c.release()
+    seed_queue(c)
+    let g = gate()
+    let now = std.sync.Atomic.new<u64>(20)
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let worker = fork {
+                c.run_refresher({ => now.load(.Acquire) }) { k =>
+                    if k == 1 { pause(g) }
+                    if k == 3 && now.load(.Acquire) < 140 { .Err(91) } else { .Ok(k + 10) }
+                }
+            }
+            start_queue(c, g)
+            assert lookup(c, 2, 21, 99) == .Value(2)
+            assert lookup(c, 1, 21, 99) == .Value(1)
+            assert c.stats().refreshes_dropped == 0
+            assert lookup(c, 3, 21, 99) == .Value(3)
+            assert c.stats().refreshes_dropped == 1
+            assert c.stats().refreshes_queued == 2
+            g.open.notify_all()
+            until() { c.stats().loads_ok == 5 }
+            assert lookup(c, 1, 22, 99) == .Value(11)
+            assert lookup(c, 2, 22, 99) == .Value(12)
+            now.store(100, .Release)
+            assert lookup(c, 3, 100, 99) == .Value(3)
+            until() { c.stats().loads_err == 1 }
+            assert lookup(c, 3, 139, 99) == .Value(3)
+            assert c.stats().refreshes_queued == 3
+            now.store(140, .Release)
+            assert lookup(c, 3, 140, 99) == .Value(3)
+            assert c.stats().refreshes_queued == 4
+            until() { c.stats().loads_ok == 6 }
+            assert lookup(c, 3, 141, 99) == .Value(13)
+            c.close()
+            worker.join_ok()
+        }
+    }
+    assert loading_refresher_count(c) == 0
+    assert g.calls.load(.Acquire) == 1
+}
+
+test "an expired caller takes over a queued refresh before the worker reaches it" {
+    let c = loader(queue_config())?
+    defer c.release()
+    seed_queue(c)
+    let g = gate()
+    let second = std.sync.Atomic.new<u64>(0)
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let worker = fork {
+                c.run_refresher({ => 220 }) { k =>
+                    if k == 1 { pause(g) }
+                    if k == 2 { let _ = second.fetch_add(1, .AcqRel) }
+                    .Ok(k + 10)
+                }
+            }
+            start_queue(c, g)
+            assert lookup(c, 2, 211, 22) == .Value(22)
+            g.open.notify_all()
+            until() { c.stats().loads_ok == 5 }
+            // Enqueue a marker only after the worker has consumed the obsolete queue item.
+            until() { lookup(c, 3, 205, 99) == .Value(3) && c.stats().refreshes_queued == 3 }
+            until() { c.stats().loads_ok == 6 }
+            assert lookup(c, 2, 215, 99) == .Value(22)
+            assert g.calls.load(.Acquire) == 1
+            c.close()
+            worker.join_ok()
+        }
+    }
+    assert second.load(.Acquire) == 0
+    assert balanced(c) == 3
+}
+
+test "a weighted refresh installs its new charge and displaces the older neighbor" {
+    let cfg = Loading.Config { max_weight: 10, ..queue_config() }
+    let c = loader(cfg)?
+    defer c.release()
+    for i in 1..3 { assert weighted(c, i, 0, 5) == .Value(i) }
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let worker = fork { c.run_refresher_weighted({ => 20 }, { _k => .Ok((77, 6)) }) }
+            wait_worker(c)
+            assert lookup(c, 1, 20, 99) == .Value(1)
+            until() { c.stats().loads_ok == 3 }
+            assert lookup(c, 1, 21, 99) == .Value(77)
+            assert !resident(c, 2)
+            assert index_stats(c).weight == 6
+            c.close()
+            worker.join_ok()
+        }
+    }
+    assert balanced(c) == 1
+}
+
+test "closing drops queued work and allows the queued key to refresh inline" {
+    let c = loader(queue_config())?
+    defer c.release()
+    seed_queue(c)
+    let g = gate()
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let worker = fork {
+                c.run_refresher({ => 20 }) { k =>
+                    pause(g)
+                    .Ok(k + 10)
+                }
+            }
+            start_queue(c, g)
+            c.close()
+            assert lookup(c, 2, 21, 22) == .Value(22)
+            g.open.notify_all()
+            worker.join_ok()
+        }
+    }
+    assert g.calls.load(.Acquire) == 1
+    assert lookup(c, 2, 22, 99) == .Value(22)
+    assert loading_refresher_count(c) == 0
+    assert balanced(c) == 3
+}
+
+test "background retry starts at the failure store timestamp" {
+    let cfg = Loading.Config { stale_ns: 20, retry_ns: 50, ..queue_config() }
+    let c = loader(cfg)?
+    defer c.release()
+    assert lookup(c, 1, 0, 10) == .Value(10)
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let now = std.sync.Atomic.new<u64>(20)
+            let worker = fork {
+                c.run_refresher({ => now.load(.Acquire) }) { _k =>
+                    now.store(25, .Release)
+                    .Err(91)
+                }
+            }
+            wait_worker(c)
+            assert lookup(c, 1, 20, 99) == .Value(10)
+            until() { c.stats().loads_err == 1 }
+            assert lookup(c, 1, 74, 99) == .Failed(91)
+            assert lookup(c, 1, 75, 11) == .Value(11)
+            c.close()
+            worker.join_ok()
+        }
+    }
+}
+
+test "zero weight from a refresher costs one slot without an entry bound" {
+    let cfg = Loading.Config { max_entries: 0, max_weight: 2, ..queue_config() }
+    let c = loader(cfg)?
+    defer c.release()
+    assert weighted(c, 1, 0, 2) == .Value(1)
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let worker = fork { c.run_refresher_weighted({ => 20 }, { _k => .Ok((11, 0)) }) }
+            wait_worker(c)
+            assert lookup(c, 1, 20, 9) == .Value(1)
+            until() { c.stats().loads_ok == 2 }
+            assert index_stats(c).weight == 1
+            c.close()
+            worker.join_ok()
+        }
+    }
+    assert lookup(c, 1, 21, 9) == .Value(11)
+    assert weighted(c, 2, 21, 0) == .Value(2)
+    assert balanced(c) == 2
+    assert weighted(c, 3, 22, 0) == .Value(3)
+    assert balanced(c) == 2
+    assert !resident(c, 1)
+}
+
+priv service Double {
+    fn load(key: u64) -> Result<u64, u64>
+}
+
+priv layer Double.Test: Double {
+    fn load(key: u64) -> Result<u64, u64> {
+        if key == 3 || key == 4 { .Err(91) } else { .Ok(key * 2) }
+    }
+}
+
+test "plain, weighted and background loaders can use a service" {
+    let c = loader(queue_config())?
+    defer c.release()
+    provide { Double.Test, std.tasks.PoolTasks } {
+        assert unwrap_load(c.get(1, 0, { k => Double.load(k) })?) == .Value(2)
+        assert unwrap_load(c.get(3, 0, { k => Double.load(k) })?) == .Failed(91)
+        let keys: [u64; 2] = [2, 4]
+        for i in keys {
+            let got = c.get_weighted(i, 0) { k =>
+                match Double.load(k) {
+                    .Ok(v) => .Ok((v, 1)),
+                    .Err(e) => .Err(e),
+                }
+            }?
+            let expected: Reply = if i == 2 { .Value(4) } else { .Failed(91) }
+            assert unwrap_load(move got) == expected
+        }
+        assert c.stats().loads_err == 2
+        scope {
+            let worker = fork { c.run_refresher({ => 20 }, { k => Double.load(k + 4) }) }
+            wait_worker(c)
+            assert lookup(c, 1, 20, 0) == .Value(2)
+            until() { c.stats().loads_ok == 3 }
+            assert lookup(c, 1, 21, 0) == .Value(10)
+            c.close()
+            worker.join_ok()
+        }
+    }
+}
+
+test "shared atomic payload mutations persist until a fresh load replaces them" {
+    let cfg = Loading.Config { max_entries: 2, ttl_ns: 10 }
+    let c = Loading.new<str, Payload, u64>(cfg)?
+    defer c.release()
+    let times: [u64; 3] = [0, 9, 10]
+    for now in times {
+        let got = c.get("owned cache payload key", now, { _k => .Ok(payload()) })?
+        match move got {
+            .Err(e) => std.test.fail_msg("unexpected load failure: $e"),
+            .Ok(v) => {
+                let prior = v.with { p => p.count.fetch_add(1, .AcqRel) }
+                assert prior == (if now == 9 { 1 } else { 0 })
+                v.release()
+            },
+        }
+    }
+    assert c.stats().loads_ok == 2
+    assert c.stats().hits_fresh == 1
+}
+
+// Only native scopes report pre-cancellation through std.tasks.scope_cancelled().
+test "pre-cancelled lookups leave fresh, missing and stale keys untouched" {
+    let cfg = Loading.Config { max_entries: 3, ttl_ns: 10, stale_ns: 50, retry_ns: 500 }
+    let c = loader(cfg)?
+    let calls = std.sync.Atomic.new<u64>(0)
+    defer c.release()
+    assert lookup(c, 1, 0, 42) == .Value(42)
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let worker = fork {
+                c.run_refresher({ => 20 }) { k =>
+                    let _ = calls.fetch_add(1, .AcqRel)
+                    .Ok(k)
+                }
+            }
+            until() { loading_refresher_count(c) == 1 }
+            let before = c.stats()
+            scope {
+                std.tasks.scope_token().cancel()
+                assert lookup(c, 1, 2, 99) == .Cancelled
+                assert lookup(c, 2, 2, 99) == .Cancelled
+                assert lookup(c, 1, 20, 99) == .Cancelled
+            }
+            assert c.stats() == before
+            assert balanced(c) == 1
+            assert !resident(c, 2)
+            assert lookup(c, 1, 3, 99) == .Value(42)
+            c.close()
+            worker.join_ok()
+            assert calls.load(.Acquire) == 0
+            assert c.stats().hits_negative == 0
+        }
+    }
+}
+
+priv fn under_contention<T>(started: std.sync.Atomic<u64>, run: () -> T) -> T
+    needs { std.tasks.Tasks }
+{
+    scope {
+        std.tasks.scope_token().cancel()
+        let _ = started.fetch_add(1, .AcqRel)
+        run()
+    }
+}
+
+priv fn cancelled_call(call: LoadingCall<u64, u64>) -> Reply needs { std.tasks.Tasks } {
+    scope {
+        std.tasks.scope_token().cancel()
+        try {
+            unwrap_load(loading_wait_call(loading_share_call(call))?)
+        } catch { std.tasks.Cancelled {} => .Cancelled }
+    }
+}
+
+test "cancelled operations finish under state and publication semaphore contention" {
+    let c = loader(Loading.Config { max_entries: 2, ttl_ns: 10, stale_ns: 100 })?
+    defer c.release()
+    assert lookup(c, 1, 0, 1) == .Value(1)
+    provide { std.tasks.PoolTasks } {
+        scope {
+            let st = loading_lock(c)
+            let started = std.sync.Atomic.new<u64>(0)
+            let a = fork { under_contention(started, { => c.stats().loads_ok }) }
+            let b = fork { under_contention(started, { => c.invalidate(1) }) }
+            let d = fork { under_contention(started, { => c.close() }) }
+            let e = fork { under_contention(started, { => lookup(c, 1, 1, 9) }) }
+            until() { started.load(.Acquire) == 4 }
+            let _ = std.sync.WaitFlag.new().wait_timeout(10_000_000)
+            loading_unlock(c, move st)
+            assert a.join_ok() == 1
+            b.join_ok()
+            d.join_ok()
+            assert e.join_ok() == .Cancelled
+        }
+        scope {
+            let call = loading_new_call<u64, u64>()
+            loading_sem_acquire(call.sem)
+            call.done.with { f => f.notify_all() }
+            let peer = fork { cancelled_call(call) }
+            // The waiter takes its own call handle after cancelling its scope.
+            until() { call.sem.strong_count() == 2 }
+            let _ = std.sync.WaitFlag.new().wait_timeout(10_000_000)
+            loading_send_res(call.sem, call.tx, .Ok(std.sync.Shared.new<u64>(77)))
+            assert peer.join_ok() == .Value(77)
+            loading_release_call(move call)
+        }
+    }
+    assert balanced(c) == 0
+    let final_state = loading_lock(c)
+    assert final_state.closed
+    loading_unlock(c, move final_state)
+}
+
+test "worker cancellation drains queued flights and leaves inline loading available" {
+    let c = loader(queue_config())?
+    defer c.release()
+    seed_queue(c)
+    let g = gate()
+    provide { std.tasks.PoolTasks } {
+        scope {
+            std.tasks.scope_token().cancel()
+            c.run_refresher({ => 20 }, { k => .Ok(k) })
+        }
+        assert loading_refresher_count(c) == 0
+        scope {
+            let worker = fork { c.run_refresher({ => 20 }, { k => .Ok(k) }) }
+            wait_worker(c)
+            std.tasks.scope_token().cancel()
+            worker.join_ok()
+        }
+        assert loading_refresher_count(c) == 0
+        scope {
+            let token = std.tasks.scope_token()
+            let worker = fork {
+                c.run_refresher({ => 20 }) { k =>
+                    pause(g)
+                    .Ok(k + 10)
+                }
+            }
+            start_queue(c, g)
+            token.cancel()
+            g.open.notify_all()
+            worker.join_ok()
+        }
+    }
+    assert loading_refresher_count(c) == 0
+    assert balanced(c) == 3
+    assert g.calls.load(.Acquire) == 1
+    assert lookup(c, 2, 21, 22) == .Value(22)
+    assert lookup(c, 4, 22, 44) == .Value(44)
+    let st = loading_lock(c)
+    assert !st.closed
+    loading_unlock(c, move st)
+}

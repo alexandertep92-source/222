@@ -1,0 +1,163 @@
+namespace grpc;
+
+priv fn sg_field(fields: Vec<http.H2Field>, name: str) -> Option<str> {
+    for f in fields {
+        if f.named(name) { return .Some(std.bytes.to_str(f.value.view_of()) ?? "") }
+    }
+    .None
+}
+
+test "guard status percent codec escapes only leading and trailing spaces" {
+    assert encode_status_message("gone ") == "gone%20"
+    assert encode_status_message(" gone") == "%20gone"
+    assert encode_status_message(" gone ") == "%20gone%20"
+    assert encode_status_message(" ") == "%20"
+    assert encode_status_message("a b") == "a b"
+    assert decode_status_message(b"gone%20") == "gone "
+    assert decode_status_message(b"%20gone") == " gone"
+    let message = " gone *100%* "
+    let fields = response_trailers(Status.not_found(message), Metadata.new())
+    assert sg_field(fields, "grpc-status") == .Some("5")
+    assert sg_field(fields, "grpc-message") == .Some("%20gone *100%25*%20")
+    let parsed = parse_trailers(fields)?
+    let status = parsed.status_or_fallback(200)
+    assert status.code is .NotFound && status.message == message
+    let only = trailers_only_headers(Status.not_found(message), Metadata.new())
+    assert sg_field(only, "grpc-message") == .Some("%20gone *100%25*%20")
+    let only_parsed = parse_trailers_only(only)?
+    let assert .Err(only_err) = try only_parsed.finish()
+    assert only_err.code is .NotFound && only_err.message == " gone *100%* "
+}
+
+test "guard conflicting rich status details skip mismatched wire types and never succeed" {
+    // 08 07 10 00: field 1 code = 7, field 2 with varint wire type (unknown).
+    let conflict: [u8; 4] = [0x08u8, 0x07u8, 0x10u8, 0x00u8]
+    assert sg_rejects_details(.Ok, conflict)
+    assert sg_rejects_details(.NotFound, conflict)
+    assert sg_accepts_details(.PermissionDenied, conflict)
+
+    // Same conflict on the wire must fail trailers parsing with Internal, never Ok.
+    assert base64_unpadded(conflict) == "CAcQAA"
+    assert sg_rejects_wire_status("0", conflict)
+
+    // Mismatched wire types for fields 2 and 3 and post-code field 1 skip as unknown.
+    let bad_message_wire: [u8] = [0x08u8, 0x07u8, 0x10u8, 0x01u8]
+    let bad_details_wire: [u8] = [0x08u8, 0x07u8, 0x18u8, 0x01u8]
+    let later_bad_code_wire: [u8] = [0x08u8, 0x07u8, 0x0au8, 0x01u8, 0x00u8]
+    for wire in [bad_message_wire, bad_details_wire, later_bad_code_wire] {
+        assert sg_rejects_details(.Ok, wire)
+        assert sg_accepts_details(.PermissionDenied, wire)
+    }
+}
+
+priv fn sg_rejects_details(code: Code, bytes: [u8]) -> bool {
+    (try Status.from_code(code).with_details_bin(bytes)) is .Err(st) && st.code is .Internal
+}
+
+priv fn sg_rejects_wire_status(status: str, details: [u8]) -> bool {
+    let fields: Vec<http.H2Field> = [
+        http.H2Field.new("grpc-status", status),
+        http.H2Field.new("grpc-status-details-bin", base64_unpadded(details)),
+    ]
+    (try parse_trailers(fields)) is .Err(st) && st.code is .Internal
+}
+
+priv fn sg_accepts_details(code: Code, bytes: [u8]) -> bool {
+    let .Ok(st) = try Status.from_code(code).with_details_bin(bytes) else { return false }
+    let kept = st.details_wire() ?? []
+    st.code == code && std.bytes.eq(kept.view_of(), bytes)
+}
+
+test "guard conflicting status wire variants aliases and unknown order never succeed" {
+    // Review 5 #1: unknown length-delimited field 1 before a valid code 7.
+    let before: [u8] = [0x0au8, 0x00u8, 0x08u8, 0x07u8]
+    assert base64_unpadded(before) == "CgAIBw"
+    assert sg_rejects_details(.Ok, before)
+    assert sg_rejects_details(.NotFound, before)
+    assert sg_accepts_details(.PermissionDenied, before)
+    assert sg_rejects_wire_status("0", before)
+    assert sg_rejects_wire_status("5", before)
+    let ok_wire: Vec<http.H2Field> = [
+        http.H2Field.new("grpc-status", "7"),
+        http.H2Field.new("grpc-status-details-bin", "CgAIBw"),
+    ]
+    let ok_tr = parse_trailers(ok_wire)?
+    assert ok_tr.status_or_fallback(200).code is .PermissionDenied
+    // Padded base64 alias of the same conflict on the wire.
+    let padded: Vec<http.H2Field> = [
+        http.H2Field.new("grpc-status", "0"),
+        http.H2Field.new("grpc-status-details-bin", "CgAIBw=="),
+    ]
+    assert (try parse_trailers(padded)) is .Err(st) && st.code is .Internal
+
+    // Every wrong wire type on field 1 is an unknown field before the real code.
+    let fixed32: [u8] = [0x0du8, 1, 2, 3, 4, 0x08, 0x07]
+    let fixed64: [u8] = [0x09u8, 1, 2, 3, 4, 5, 6, 7, 8, 0x08, 0x07]
+    let group: [u8] = [0x0bu8, 0x0cu8, 0x08, 0x07]
+    let nested_group: [u8] = [0x0bu8, 0x08, 0x09, 0x0cu8, 0x08, 0x07]
+    assert sg_rejects_details(.Ok, fixed32) && sg_rejects_wire_status("0", fixed32)
+    assert sg_rejects_details(.Ok, fixed64) && sg_rejects_wire_status("0", fixed64)
+    assert sg_rejects_details(.Ok, group) && sg_rejects_wire_status("0", group)
+    assert sg_rejects_details(.Ok, nested_group) && sg_rejects_wire_status("0", nested_group)
+
+    // Unknown fields and wrong-wire fields 2/3 in any order still expose code 7.
+    let unknown_varint: [u8] = [0x20u8, 0x01, 0x08, 0x07]
+    let unknown_bytes: [u8] = [0x22u8, 0x02, 0x08, 0x07, 0x08, 0x07]
+    let unknown_fixed32: [u8] = [0x2du8, 1, 2, 3, 4, 0x08, 0x07]
+    let unknown_fixed64: [u8] = [0x31u8, 1, 2, 3, 4, 5, 6, 7, 8, 0x08, 0x07]
+    let unknown_group: [u8] = [0x3bu8, 0x08, 0x07, 0x3cu8, 0x08, 0x07]
+    let wrong_message_wire: [u8] = [0x10u8, 0x01, 0x08, 0x07]
+    let wrong_details_wire: [u8] = [0x18u8, 0x01, 0x08, 0x07]
+    let unknown_after: [u8] = [0x08u8, 0x07, 0x22, 0x02, 0x08, 0x07]
+    let message_before: [u8] = [0x0au8, 0x00, 0x12, 0x02, 'o', 'k', 0x08, 0x07]
+    for variant in [unknown_varint, unknown_bytes, unknown_fixed32, unknown_fixed64,
+        unknown_group, wrong_message_wire, wrong_details_wire, unknown_after, message_before] {
+        assert sg_rejects_details(.Ok, variant) && sg_rejects_wire_status("0", variant)
+    }
+
+    // Non-canonical varint alias for code 7 and repeated singular field 1 last-wins.
+    let overlong: [u8] = [0x08u8, 0x87, 0x00]
+    assert sg_rejects_details(.Ok, overlong) && sg_rejects_wire_status("0", overlong)
+    let last_seven: [u8] = [0x08u8, 0x00, 0x08, 0x07]
+    assert sg_rejects_details(.Ok, last_seven)
+    assert sg_accepts_details(.PermissionDenied, last_seven)
+    let last_zero: [u8] = [0x08u8, 0x07, 0x08, 0x00]
+    assert sg_accepts_details(.Ok, last_zero)
+    assert sg_rejects_details(.PermissionDenied, last_zero)
+
+    // Valid unknown-only/message-only bodies default code to 0 and mismatch errors.
+    let message_only: [u8] = [0x12u8, 0x02, 'o', 'k']
+    assert sg_accepts_details(.Ok, message_only)
+    assert sg_rejects_details(.NotFound, message_only)
+    let wrong_wire_only: [u8] = [0x0au8, 0x01, 0x00]
+    assert sg_accepts_details(.Ok, wrong_wire_only)
+    assert sg_rejects_details(.NotFound, wrong_wire_only)
+    assert sg_rejects_wire_status("5", wrong_wire_only)
+
+    // Malformed details never mask a conflict or turn Ok into success.
+    let trailing_bad: [u8] = [0x08u8, 0x07, 0xff]
+    let invalid_wire: [u8] = [0x0eu8, 0x00, 0x08, 0x07]
+    let truncated_len: [u8] = [0x0au8, 0x05, 0x00]
+    let bad_utf8: [u8] = [0x08u8, 0x00, 0x12, 0x01, 0xff]
+    let stray_end_group: [u8] = [0x0cu8, 0x08, 0x07]
+    let malformed: [u8] = [0xffu8]
+    for broken in [trailing_bad, invalid_wire, truncated_len, bad_utf8, stray_end_group, malformed] {
+        assert sg_rejects_details(.Ok, broken) && sg_rejects_wire_status("0", broken)
+    }
+    // Non-Ok statuses keep malformed bytes verbatim while staying non-Ok.
+    assert sg_accepts_details(.NotFound, malformed)
+}
+
+test "status_details_code accepts 100 nested groups and rejects 101" {
+    let ok_buf: Vec<u8> = []
+    for _ in 0..100u64 { ok_buf.push(0x3bu8) }
+    for _ in 0..100u64 { ok_buf.push(0x3cu8) }
+    ok_buf.push(0x08u8); ok_buf.push(0x07u8)
+    assert sg_accepts_details(.PermissionDenied, ok_buf.view_of())
+    assert sg_rejects_details(.Ok, ok_buf.view_of())
+
+    let deep_buf: Vec<u8> = []
+    for _ in 0..101u64 { deep_buf.push(0x3bu8) }
+    for _ in 0..101u64 { deep_buf.push(0x3cu8) }
+    assert sg_rejects_details(.Ok, deep_buf.view_of())
+}

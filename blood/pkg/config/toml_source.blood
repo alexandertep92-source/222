@@ -1,0 +1,366 @@
+/// TOML configuration source flattening into [[Snapshot]], reusing `pkg/toml`.
+///
+/// Nested tables, inline tables, arrays of tables, and arrays flatten deterministically into
+/// dotted keys (`db.host`, `servers.0.host`, `items.0`) using depth-first pre-order traversal
+/// over `toml.Value`'s insertion-ordered tables (and index-ordered arrays). When emitting a
+/// non-empty snapshot, per-entry 1-based `line:col` locations are stamped from `pkg/toml`'s
+/// lossless CST. Empty containers emit no entries. When two paths
+/// within the same TOML document flatten to the same key (for example a literal quoted key
+/// `"a.y"` colliding with a nested table entry `a.y`, or an indexed array entry `items.0`),
+/// parsing fails with a redacted [[IssueKind.DuplicateKey]] rather than letting traversal order
+/// pick a winner. Last-layer-wins still applies **between** distinct sources in [[Snapshot.merge]]
+/// and [[Loader]]; a TOML array (including `[]`) replaces earlier indexed entries at the same key
+/// rather than merging by index.
+///
+/// Scalar conversion is deterministic: strings keep their decoded text, integers use decimal via
+/// `std.text.push_i64`, booleans use `"true"` / `"false"`, floats use `std.text.push_f64_shortest`
+/// (matching `std.Show` for `f64`), and date-times keep their source spelling, inserting `:00`
+/// seconds for TOML 1.1 times that omit them.
+///
+/// Every parse, depth, duplicate-key, UTF-8, and I/O diagnostic uses [[Origin.File]] provenance
+/// and never interpolates raw TOML keys or values (which may contain secrets).
+namespace config
+
+/// Defense-in-depth cap on container nesting depth below the document root during flattening.
+priv const TOML_MAX_DEPTH: u64 = 64u64
+
+@cold
+priv fn toml_src_syntax_issue(source_name: str, line: u64, col: u64, message: str) -> Issue {
+    Issue {
+        key: "",
+        kind: IssueKind.InvalidSyntax,
+        message: message.clone(),
+        origin: .Some(Origin.file(source_name, "", Location.new(line, col))),
+        secret: false,
+    }
+}
+
+@cold
+priv fn toml_src_duplicate_issue(source_name: str) -> Issue {
+    Issue {
+        key: "",
+        kind: IssueKind.DuplicateKey,
+        message: "duplicate flattened TOML key",
+        origin: .Some(Origin.file(source_name, "", .None)),
+        secret: false,
+    }
+}
+
+@overflow(wrap)
+priv fn toml_src_count_entries(entries: Vec<toml.Entry>, depth: u64) -> Option<u64> {
+    let total: u64 = 0u64
+    for i in 0..entries.len() {
+        let .Some(c) = toml_src_count_value(entries[i].value, depth + 1u64) else { return .None }
+        total += c
+    }
+    .Some(total)
+}
+
+@overflow(wrap)
+priv fn toml_src_count_value(val: toml.Value, depth: u64) -> Option<u64> {
+    match val {
+        toml.Value.Array { items } => {
+            if depth > TOML_MAX_DEPTH { return .None }
+            let total: u64 = 1u64
+            for i in 0..items.len() {
+                let .Some(c) = toml_src_count_value(items[i], depth + 1u64) else { return .None }
+                total += c
+            }
+            .Some(total)
+        },
+        toml.Value.Table { entries } => {
+            if depth > TOML_MAX_DEPTH { return .None }
+            toml_src_count_entries(entries, depth)
+        },
+        _ => .Some(1u64),
+    }
+}
+
+@inline
+priv fn toml_src_insert(
+    mut snap: Snapshot,
+    source_name: str,
+    move key: str,
+    move val: str,
+    mut reported: Vec<str>,
+    mut err: Error,
+) {
+    if snap.contains(key) {
+        if !reported.contains(key) {
+            reported.push(move key)
+            err.push(toml_src_duplicate_issue(source_name))
+        }
+        return
+    }
+    let origin: Origin = Origin.file(source_name, key, .None)
+    snapshot_set(mut snap, move key, move val, move origin)
+}
+
+@inline
+priv fn toml_src_flatten_scalar(
+    move val: toml.Value,
+    move key: str,
+    source_name: str,
+    mut snap: Snapshot,
+    mut reported: Vec<str>,
+    mut err: Error,
+) {
+    match move val {
+        toml.Value.Str { v } => toml_src_insert(mut snap, source_name, move key, move v, mut reported, mut err),
+        toml.Value.Int { v } => { let out: str = ""; std.text.push_i64(mut out, v); toml_src_insert(mut snap, source_name, move key, move out, mut reported, mut err) },
+        toml.Value.Float { v } => { let out: str = ""; std.text.push_f64_shortest(mut out, v); toml_src_insert(mut snap, source_name, move key, move out, mut reported, mut err) },
+        toml.Value.Bool { v } => toml_src_insert(mut snap, source_name, move key, if v { "true" } else { "false" }, mut reported, mut err),
+        toml.Value.DateTime { raw, .. } => toml_src_insert(mut snap, source_name, move key, move raw, mut reported, mut err),
+        _ => (),
+    }
+}
+
+@derive(Copy, std.Eq)
+priv enum ArrayRecord {
+    Record,
+    Skip,
+}
+
+priv fn toml_src_flatten_child(
+    move val: toml.Value,
+    mut path: std.text.Builder,
+    source_name: str,
+    record: ArrayRecord,
+    mut snap: Snapshot,
+    mut reported: Vec<str>,
+    mut err: Error,
+) {
+    match move val {
+        toml.Value.Array { items } => {
+            if record is ArrayRecord.Record {
+                snapshot_insert_array(mut snap, path.to_str())
+            }
+            let idx: u64 = 0u64
+            let base_len: u64 = path.len()
+            for item in move items {
+                path.push_byte('.')
+                path.push_u64(idx)
+                toml_src_flatten_child(
+                    move item, mut path, source_name, ArrayRecord.Skip,
+                    mut snap, mut reported, mut err,
+                )
+                path.truncate(base_len)
+                idx += 1u64
+            }
+        },
+        toml.Value.Table { entries } => {
+            let base_len: u64 = path.len()
+            for entry in move entries {
+                let toml.Entry { key, value } = move entry
+                path.push_byte('.')
+                path.push_str(key)
+                toml_src_flatten_child(
+                    move value, mut path, source_name, record,
+                    mut snap, mut reported, mut err,
+                )
+                path.truncate(base_len)
+            }
+        },
+        scalar => {
+            let k: str = path.to_str()
+            toml_src_flatten_scalar(move scalar, move k, source_name, mut snap, mut reported, mut err)
+        },
+    }
+}
+
+@derive(Copy)
+priv struct TomlCursor {
+    priv at: u64,
+    priv line: u64,
+    priv col: u64,
+}
+
+/// Advances a monotonic byte cursor to `target`, counting 1-based lines and Unicode scalar
+/// columns (matching `pkg/toml`'s error coordinates) in `O(|text|)` total across a CST walk.
+@overflow(wrap)
+priv fn toml_src_loc_at(bs: [u8], mut cur: TomlCursor, target: u64) -> Option<Location> {
+    let pos: u64 = if target > bs.len { bs.len } else { target }
+    let i: u64 = cur.at
+    let line: u64 = cur.line
+    let col: u64 = cur.col
+    while i < pos {
+        let nl: u64 = std.bytes.find_byte(bs, i, pos, '\n')
+        if nl >= pos { break }
+        line += 1u64
+        col = 1u64
+        i = nl + 1u64
+    }
+    while i < pos {
+        if (bs[i] & 0xc0u8) != 0x80u8 { col += 1u64 }
+        i += 1u64
+    }
+    cur = TomlCursor { at: pos, line, col }
+    Location.new(line, col)
+}
+
+priv fn toml_src_collect_value(
+    val: toml.CstValue,
+    offset: u64,
+    bs: [u8],
+    mut cur: TomlCursor,
+    mut path: std.text.Builder,
+    mut locs: std.OrderedMap<str, Location>,
+) {
+    match val {
+        toml.CstValue.Scalar { .. } => {
+            if toml_src_loc_at(bs, mut cur, offset) is .Some(loc) {
+                locs.insert(path.to_str(), loc)
+            }
+        },
+        toml.CstValue.Array { arr } => {
+            let base_len: u64 = path.len()
+            for i in 0..arr.items.len() {
+                path.push_byte('.')
+                path.push_u64(i)
+                toml_src_collect_value(
+                    arr.items[i].value, arr.items[i].value_span.start,
+                    bs, mut cur, mut path, mut locs,
+                )
+                path.truncate(base_len)
+            }
+        },
+        toml.CstValue.InlineTable { table } => {
+            let base_len: u64 = path.len()
+            for i in 0..table.entries.len() {
+                for k in 0..table.entries[i].keys.len() {
+                    path.push_byte('.')
+                    path.push_str(table.entries[i].keys[k].name)
+                }
+                toml_src_collect_value(
+                    table.entries[i].value, table.entries[i].key_span.start,
+                    bs, mut cur, mut path, mut locs,
+                )
+                path.truncate(base_len)
+            }
+        },
+    }
+}
+
+priv fn toml_src_stamp_locations(
+    text: str,
+    source_name: str,
+    mut snap: Snapshot,
+) fails { Error } {
+    let bs: [u8] = text
+    let cst: toml.CstDoc = try {
+        toml.parse_cst_bytes_with(bs, .V1_1)?
+    } catch {
+        toml.Error { line, col, .. } => fail loader_single_issue(
+            toml_src_syntax_issue(source_name, line, col, "invalid TOML syntax"),
+        ),
+    }
+    let locs: std.OrderedMap<str, Location> =
+        std.OrderedMap.with_capacity<str, Location>(snap.len())
+    let cur: TomlCursor = TomlCursor { at: 0u64, line: 1u64, col: 1u64 }
+    let path: std.text.Builder = std.text.Builder.new()
+    for si in 0..cst.sections.len() {
+        path.clear()
+        let has_seg: bool = false
+        for ai in 0..cst.sections[si].addr.len() {
+            if has_seg { path.push_byte('.') }
+            path.push_str(cst.sections[si].addr[ai].key)
+            has_seg = true
+            if cst.sections[si].addr[ai].aot_index is .Some(idx) {
+                path.push_byte('.')
+                path.push_u64(idx)
+            }
+        }
+        let sec_len: u64 = path.len()
+        for ii in 0..cst.sections[si].items.len() {
+            if cst.sections[si].items[ii] is toml.Item.Entry { entry } {
+                let sep: bool = has_seg
+                for ki in 0..entry.keys.len() {
+                    if sep { path.push_byte('.') }
+                    path.push_str(entry.keys[ki].name)
+                    sep = true
+                }
+                toml_src_collect_value(
+                    entry.value, entry.key_span.start, bs, mut cur, mut path, mut locs,
+                )
+                path.truncate(sec_len)
+            }
+        }
+    }
+    snap.entries.for_each_mut(|k, mut st| {
+        if locs.get_cloned(k) is .Some(loc) {
+            st.origin = Origin.file(source_name, k, .Some(loc))
+        }
+    })
+}
+
+priv fn toml_src_parse_into(text: str, source_name: str, mut snap: Snapshot, emit: bool) fails { Error } {
+    if text.len() == 0u64 { return }
+    let doc: toml.Value = try {
+        toml.parse(text)?
+    } catch {
+        toml.Error { line, col, .. } => fail loader_single_issue(toml_src_syntax_issue(source_name, line, col, "invalid TOML syntax")),
+    }
+    let entries: Vec<toml.Entry> = match move doc {
+        toml.Value.Table { entries } => entries,
+        _ => fail loader_single_issue(toml_src_syntax_issue(source_name, 0u64, 0u64, "invalid TOML syntax")),
+    }
+    let .Some(item_count) = toml_src_count_entries(entries, 0u64) else {
+        fail loader_single_issue(toml_src_syntax_issue(source_name, 0u64, 0u64, "TOML document exceeds maximum nesting depth"))
+    }
+    if item_count == 0u64 { return }
+    let local: Snapshot = Snapshot.new()
+    let reported: Vec<str> = []
+    let err: Error = Error.new()
+    let record: ArrayRecord = if emit { ArrayRecord.Record } else { ArrayRecord.Skip }
+    let path: std.text.Builder = std.text.Builder.new()
+    for entry in move entries {
+        let toml.Entry { key, value } = move entry
+        if value is toml.Value.Array { .. } || value is toml.Value.Table { .. } {
+            path.push_str(key)
+            toml_src_flatten_child(
+                move value, mut path, source_name, record, mut local, mut reported, mut err,
+            )
+            path.clear()
+        } else {
+            toml_src_flatten_scalar(move value, move key, source_name, mut local, mut reported, mut err)
+        }
+    }
+    if !err.is_empty() { fail move err }
+    if emit {
+        if !local.is_empty() {
+            toml_src_stamp_locations(text, source_name, mut local)?
+        }
+        snapshot_canonicalize_arrays(mut local)
+        snapshot_merge_into(mut snap, move local)
+    }
+}
+
+/// Parses TOML `text` tagged with `source_name` and flattens it into an ordered [[Snapshot]]
+/// using deterministic depth-first pre-order traversal over `toml.Value`'s insertion-ordered
+/// tables. Rejects duplicate flattened keys within the same document with a redacted
+/// [[IssueKind.DuplicateKey]] rather than letting traversal order decide the winner. Every
+/// flattened value carries [[Origin.File]] provenance with its 1-based `line:col` (counting
+/// Unicode scalar values): the key start for assignments and inline-table entries, and the
+/// element start for scalar array items.
+///
+/// Parse failures report the 1-based `line:col` from `pkg/toml` with the fixed opaque message
+/// `"invalid TOML syntax"` so raw TOML keys or values are never echoed into errors.
+pub fn parse_toml_config(text: str, source_name: str) -> Snapshot fails { Error } {
+    let snap: Snapshot = Snapshot.new()
+    toml_src_parse_into(text, source_name, mut snap, true)?
+    snap
+}
+
+/// Reads and parses a TOML file at `path` via `std.sys.Fs.read_text` and [[parse_toml_config]],
+/// tagging every entry and diagnostic with `path` and [[Origin.File]].
+///
+/// When `optional` is `true` and the file is absent (`IoKind.NotFound`), returns an empty
+/// [[Snapshot]]. All other I/O failures (such as a directory or permission denied), invalid
+/// UTF-8, duplicate flattened keys, and TOML syntax errors still fail with an opaque [[Error]]
+/// naming `path`.
+pub fn load_toml_file(path: str, optional: bool = false) -> Snapshot needs { std.sys.Fs } fails { Error } {
+    let .Some(text) = loader_read_file(path, optional, FileFormat.Toml)? else {
+        return Snapshot.new()
+    }
+    parse_toml_config(text, path)?
+}

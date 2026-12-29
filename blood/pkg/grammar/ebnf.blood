@@ -1,0 +1,108 @@
+/// Raw GBNF/EBNF compiler (with right-recursion TCO, left-recursion elimination, and literal
+/// ChoiceTrie fusion) plus full `StructuralTag` compiler (flat `{triggers, tags}` + typed
+/// `triggered_tags` / `ebnf_grammar` / `regex` / `qwen_xml_parameter` / DeepSeek DSML).
+/// Pure safe Blood: no unchecked blocks, no implicit copies, no capabilities.
+namespace grammar;
+
+// ============================================================================
+// Builder Finalizer & Preallocated Matcher Constructor
+// ============================================================================
+
+priv fn finalize_builder(move b: Builder, entry_pc: u32) -> Option<CompiledGrammar> {
+    if b.err_code != 0i32 { return .None };
+    .Some(CompiledGrammar {
+        vocab_h: b.vocab_h,
+        dialect: b.dialect,
+        any_whitespace: b.any_whitespace,
+        has_forks: b.has_forks,
+        entry_pc,
+        insts: b.insts,
+        lits: b.lits,
+        ct_nodes: b.ct_nodes,
+        ct_edges: b.ct_edges,
+        ct_node_props: b.ct_node_props,
+        pats: b.pats,
+        tds: b.tds,
+        dfas: b.dfas,
+        dyn_objs: b.dyn_objs,
+        dyn_extras: b.dyn_extras,
+        dep_reqs: b.dep_reqs,
+        ord_stops: b.ord_stops,
+        ord_has_later_req: b.ord_has_later_req,
+    })
+}
+
+/// Construct a new `Matcher` without borrowing `VocabIndex` (only `n_tokens` is needed for
+/// override stop validation). `flags`: bit 0 = `has_override`, bit 1 = `terminate_without_stop`.
+priv fn build_new_matcher_n(
+    n_tokens: u32,
+    g: CompiledGrammar,
+    vocab_h: u64,
+    grammar_h: u64,
+    override_stops: [u32],
+    flags: u32,
+) -> Option<Matcher> {
+    if g.vocab_h != vocab_h { return .None };
+    let has_override: bool = (flags & 1u32) != 0u32;
+    let terminate_without_stop: bool = (flags & 2u32) != 0u32;
+
+    let init_st = MachineState { pc: g.entry_pc }
+
+    let arena: VmArena = new_vm_arena();
+    let init_set: Vec<MachineState> = [];
+    let cur_set: Vec<MachineState> = [];
+    if !g.has_forks {
+        if !normalize_eps_det(g, mut arena, mut init_st) || arena.limit_hit { return .None };
+        let fmark: u64 = arena.frames.len();
+        let eof0: bool = terminate_without_stop && can_eof_det(g, mut arena, init_st);
+        truncate_frames(mut arena, fmark);
+        if arena.limit_hit { return .None };
+        if eof0 { init_st.terminated = true; };
+    } else {
+        expand_eps_into(g, mut arena, init_st, mut init_set);
+        if arena.limit_hit || init_set.len() == 0u64 { return .None };
+        for i in 0..init_set.len() { cur_set.push(init_set[i]); };
+        if terminate_without_stop {
+            let fmark: u64 = arena.frames.len();
+            let any_eof: bool = for i in 0..cur_set.len() {
+                if can_eof_single(g, mut arena, cur_set[i]) { break true };
+                if arena.limit_hit { break false };
+            } else { false };
+            truncate_frames(mut arena, fmark);
+            if arena.limit_hit { return .None };
+            if any_eof { init_st.terminated = true; };
+        };
+    };
+
+    // Rollback rings, scratch buffers, and L1 memo tables default to empty and allocate lazily on
+    // first write so matcher creation and single-visit L2 hits perform zero extra heap allocations.
+    let lazy_pat_slot = Vec.filled<i32>(g.pats.len(), -1)
+    let ov_ids: Vec<u32> = []
+    let ov_is_stop: Vec<u8> = []
+    if has_override {
+        ov_is_stop = Vec.filled<u8>(n_tokens.to_u64(), 0)
+        for i in 0..override_stops.len() {
+            let sid: u32 = override_stops[i]
+            if sid < n_tokens && ov_is_stop[sid.to_u64()] == 0 {
+                ov_is_stop[sid.to_u64()] = 1
+                ov_ids.push(sid)
+            }
+        }
+    }
+
+    .Some(Matcher {
+        vocab_h,
+        grammar_h,
+        init: init_st,
+        cur: init_st,
+        init_set,
+        cur_set,
+        arena,
+        terminate_without_stop,
+        has_override_stops: has_override,
+        override_stop_ids: ov_ids,
+        override_is_stop: ov_is_stop,
+        lazy_pat_slot,
+        fb_st: init_st,
+    })
+}

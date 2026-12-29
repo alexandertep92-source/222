@@ -1,0 +1,1331 @@
+/// Leaf gen/kill fixpoint (`flow_solve_leaves`), vacancy and origin joins (`flow_join_vacancies`,
+/// `flow_join_origins_*`, `flow_join_state_leaves`), and `flow_solve_origins` for `flow.blood`.
+namespace blood.own;
+
+/// Pure word-level gen/kill fixpoint for `leaves[0..state_w]`, which is independent of `origins`,
+/// `vacancies`, and `loans.parent_words`. Uses inline 1-word (`<= 64` bits) and 2-word (`<= 128`
+/// bits) register paths and visits active blocks in ascending RPO order via `wl`.
+priv fn flow_solve_leaves(mode: ModeResult, entry_rpo: u64, fw: u64, plan: FlowBlockPlan, mut slabs: FlowSlabs, mut wl: FlowWorklist) {
+    let sw = plan.state_w
+    let rpo_len = mode.rpo.order.len()
+    let reached = flow_wl_new(rpo_len)
+    let _ = flow_bits_mark(mut reached, entry_rpo)
+    flow_wl_push(mut wl, entry_rpo)
+    let has_narrow = plan.narrow_leaf_kill.len() > 0
+    if sw == 1 {
+        while flow_wl_pop(mut wl) is .Some(rpo) {
+            let b = blood.Ordinal.index(mode.rpo.order[rpo])
+            let out0 = (slabs.block_leaves[b * fw] & ~plan.leaf_kill[b]) | plan.leaf_gen[b]
+            let e_lo = plan.edge_off[b].to_u64()
+            let succs_len = mode.rpo.succs[b].len()
+            for k in 0..succs_len {
+                let si = blood.Ordinal.index(mode.rpo.succs[b][k])
+                let nlo = flow_narrow_leaf_off(plan, has_narrow, e_lo + k)
+                let val0 = if nlo == std.u32.MAX { out0 } else { out0 & ~plan.narrow_leaf_kill[nlo.to_u64()] }
+                let at = si * fw
+                let old = slabs.block_leaves[at]
+                let next = old | val0
+                let changed = next != old
+                if changed { slabs.block_leaves[at] = next }
+                let sr = mode.rpo.rpo_index[si].to_u64()
+                if sr < rpo_len {
+                    let is_new = flow_bits_mark(mut reached, sr)
+                    if changed || is_new { flow_wl_push(mut wl, sr) }
+                }
+            }
+        }
+        return
+    }
+    if sw == 2 {
+        while flow_wl_pop(mut wl) is .Some(rpo) {
+            let b = blood.Ordinal.index(mode.rpo.order[rpo])
+            let base = b * 2
+            let lbase = b * fw
+            let out0 = (slabs.block_leaves[lbase] & ~plan.leaf_kill[base]) | plan.leaf_gen[base]
+            let out1 = (slabs.block_leaves[lbase + 1] & ~plan.leaf_kill[base + 1]) | plan.leaf_gen[base + 1]
+            let e_lo = plan.edge_off[b].to_u64()
+            let succs_len = mode.rpo.succs[b].len()
+            for k in 0..succs_len {
+                let si = blood.Ordinal.index(mode.rpo.succs[b][k])
+                let nlo = flow_narrow_leaf_off(plan, has_narrow, e_lo + k)
+                let val0 = out0
+                let val1 = out1
+                if nlo != std.u32.MAX {
+                    let nu = nlo.to_u64()
+                    val0 = val0 & ~plan.narrow_leaf_kill[nu]
+                    val1 = val1 & ~plan.narrow_leaf_kill[nu + 1]
+                }
+                let sbase = si * fw
+                let o0 = slabs.block_leaves[sbase]
+                let n0 = o0 | val0
+                let o1 = slabs.block_leaves[sbase + 1]
+                let n1 = o1 | val1
+                let changed = n0 != o0 || n1 != o1
+                if changed {
+                    slabs.block_leaves[sbase] = n0
+                    slabs.block_leaves[sbase + 1] = n1
+                }
+                let sr = mode.rpo.rpo_index[si].to_u64()
+                if sr < rpo_len {
+                    let is_new = flow_bits_mark(mut reached, sr)
+                    if changed || is_new { flow_wl_push(mut wl, sr) }
+                }
+            }
+        }
+        return
+    }
+    while flow_wl_pop(mut wl) is .Some(rpo) {
+        let b = blood.Ordinal.index(mode.rpo.order[rpo])
+        let base = b * sw
+        let lbase = b * fw
+        let e_lo = plan.edge_off[b].to_u64()
+        let succs_len = mode.rpo.succs[b].len()
+        for k in 0..succs_len {
+            let si = blood.Ordinal.index(mode.rpo.succs[b][k])
+            let nlo = flow_narrow_leaf_off(plan, has_narrow, e_lo + k)
+            let sbase = si * fw
+            let changed = false
+            if nlo == std.u32.MAX {
+                for wi in 0..sw {
+                    let out_w = (slabs.block_leaves[lbase + wi] & ~plan.leaf_kill[base + wi]) | plan.leaf_gen[base + wi]
+                    let old = slabs.block_leaves[sbase + wi]
+                    let next = old | out_w
+                    if next != old { slabs.block_leaves[sbase + wi] = next; changed = true }
+                }
+            } else {
+                let nu = nlo.to_u64()
+                for wi in 0..sw {
+                    let out_w = ((slabs.block_leaves[lbase + wi] & ~plan.leaf_kill[base + wi]) | plan.leaf_gen[base + wi]) & ~plan.narrow_leaf_kill[nu + wi]
+                    let old = slabs.block_leaves[sbase + wi]
+                    let next = old | out_w
+                    if next != old { slabs.block_leaves[sbase + wi] = next; changed = true }
+                }
+            }
+            let sr = mode.rpo.rpo_index[si].to_u64()
+            if sr < rpo_len {
+                let is_new = flow_bits_mark(mut reached, sr)
+                if changed || is_new { flow_wl_push(mut wl, sr) }
+            }
+        }
+    }
+}
+
+priv fn flow_vacancy_same(a: Vacancy, b: Vacancy) -> bool {
+    a.path == b.path && a.guard_loan == b.guard_loan && a.take_op == b.take_op && a.at == b.at
+}
+
+priv fn flow_vacancy_slot(v: Vacancy, path: OwnPathId, at: Vec<ValId>) -> bool {
+    v.path == path && v.at == at
+}
+
+/// Joins element vacancies monotonically: `(path, guard_loan, take_op, at)` records accumulate by
+/// union, while `maybe` is keyed by slot `(path, at)` and only flips `false -> true` when a
+/// reaching predecessor omits that slot or already carries a `maybe` vacancy for it.
+priv fn flow_join_vacancies(mut slabs: FlowSlabs, block: u64, src: Vec<Vacancy>, first: bool) -> bool {
+    let changed = false
+    if first {
+        for sv in src {
+            if !slabs.block_vacancies[block].any(|e| flow_vacancy_same(e, sv)) {
+                slabs.block_vacancies[block].push(sv.clone())
+                changed = true
+            }
+        }
+        return changed
+    }
+    let prior = slabs.block_vacancies[block].len()
+    for di in 0..prior {
+        if slabs.block_vacancies[block][di].maybe { continue }
+        let matched = false
+        let src_maybe = false
+        for sv in src {
+            if flow_vacancy_slot(sv, slabs.block_vacancies[block][di].path, slabs.block_vacancies[block][di].at) {
+                matched = true
+                if sv.maybe { src_maybe = true; break }
+            }
+        }
+        if !matched || src_maybe {
+            slabs.block_vacancies[block][di].maybe = true
+            changed = true
+        }
+    }
+    for sv in src {
+        if slabs.block_vacancies[block].any(|e| flow_vacancy_same(e, sv)) { continue }
+        let dst_definite = false
+        if !sv.maybe {
+            for di in 0..prior {
+                if flow_vacancy_slot(slabs.block_vacancies[block][di], sv.path, sv.at) {
+                    if slabs.block_vacancies[block][di].maybe { dst_definite = false; break }
+                    dst_definite = true
+                }
+            }
+        }
+        slabs.block_vacancies[block].push(Vacancy { path: sv.path, guard_loan: sv.guard_loan, take_op: sv.take_op, at: sv.at.clone(), maybe: sv.maybe || !dst_definite })
+        changed = true
+    }
+    changed
+}
+
+@inline
+priv fn flow_slot_narrowed(slot_kill_off: u32, narrow_slot_kill: Vec<u64>, vi: u64) -> bool {
+    slot_kill_off != std.u32.MAX && own_bit(narrow_slot_kill, slot_kill_off.to_u64(), vi)
+}
+
+/// Where a joined origin row's pooled words live: in `slabs.origin_word_pool` (`Pool`) or an
+/// `OriginScratch.words` buffer (`Scratch`).
+@derive(Copy)
+priv enum OriginWordSource { Pool, Scratch }
+/// Whether a new joined row skips an all-zero source (`Skip`, a cursor's touched slot) or keeps
+/// it (`Keep`, a copy of an already stored row).
+@derive(Copy)
+priv enum OriginEmpty { Skip, Keep }
+/// Per-touched-slot outgoing row representation for one active block when `w > 1`, reused across
+/// all of its outgoing edges.
+@derive(Copy)
+priv enum OriginOutRow { Skip, Scratch, Pool { off: u32 } }
+/// What joining one origin row did to its destination block.
+@derive(Copy)
+priv enum OriginJoinOutcome { Unchanged, SkippedEmpty, Merged, Inserted { off: u32, ordered: bool } }
+/// Whether a block-edge origin join restores ascending `slot` order immediately or defers sorting
+/// to the caller (so `flow_solve_origins` sorts each unsorted block before loading an active block
+/// and once after convergence, skipping intermediate sorts on pass-through blocks).
+@derive(Copy)
+priv enum OriginOrder { Immediate, Deferred }
+/// Outcome of joining one edge's origin rows into a destination block. `changed` reports whether
+/// any bit or row was added; `ordered` is `false` when a newly inserted or copied row broke
+/// ascending `slot` order under `OriginOrder.Deferred` (an already-unsorted destination stays
+/// unsorted even when a later join reports `ordered == true`).
+@derive(Copy)
+priv struct OriginEdgeJoin { changed: bool, ordered: bool }
+/// Where a newly allocated `w`-word row lives in `FlowSlabs.origin_word_pool`.
+@derive(Copy)
+priv enum OriginAlloc { Reused { off: u32 }, Append { off: u32 } }
+/// Holder counts, recycled-row freelist, and exact-division inverse for `w`-word rows in
+/// `FlowSlabs.origin_word_pool` (`w > 1`). Every valid `SlotOrigin.word_off` is an exact multiple
+/// `row * w < std.u32.MAX`, so `origin_row_of` computes `off / w` as `(off >> shift) *% inv` with
+/// `inv * (w >> shift) == 1 (mod 2^32)` and no runtime integer division.
+priv struct OriginRowPool {
+    priv refs: Vec<u32> = []
+    priv free: Vec<u32> = []
+    priv shift: u32 = 0u32
+    priv inv: u32 = 1u32
+}
+/// Computes `(shift, inv)` for exact `u32` division by `w` (`1 <= w <= std.u32.MAX`).
+priv fn origin_exact_div(w: u64) -> (u32, u32) {
+    assert w >= 1u64 && w <= std.u32.MAX_U64
+    let wu = w.to_u32()
+    let shift = wu.trailing_zeros()
+    let odd = wu >> shift
+    // Five Newton-Raphson steps lift `inv * odd == 1 (mod 2)` to `mod 2^32`.
+    let inv = 1u32
+    for _ in 0..5 {
+        inv = std.u32.wrapping_mul(inv, std.u32.wrapping_sub(2u32, std.u32.wrapping_mul(odd, inv)))
+    }
+    (shift, inv)
+}
+@inline
+priv fn origin_row_of(pool: OriginRowPool, off: u32) -> u64 {
+    std.u32.wrapping_mul(off >> pool.shift, pool.inv).to_u64()
+}
+/// Increments the holder count of pooled row `row`, saturating at `std.u32.MAX` so a saturated
+/// row stays permanently shared instead of wrapping back to unique.
+@inline
+priv fn origin_row_retain(mut pool: OriginRowPool, row: u64) {
+    if pool.refs[row] < std.u32.MAX { pool.refs[row] = pool.refs[row] + 1u32 }
+}
+/// Decrements the holder count of pooled row `row` unless saturated at `std.u32.MAX`, recycling
+/// the row onto `free` once its last holder releases it.
+@inline
+priv fn origin_row_release(mut pool: OriginRowPool, row: u64) {
+    let count = pool.refs[row]
+    if count < std.u32.MAX {
+        let next = count - 1u32
+        pool.refs[row] = next
+        if next == 0u32 { pool.free.push(row.to_u32()) }
+    }
+}
+/// Claims a recycled `w`-word row from `free` when available, otherwise reserves the next appended
+/// offset via `origin_pool_off`. The caller writes or pushes `w` words immediately afterward.
+@inline
+priv fn origin_row_alloc(mut pool: OriginRowPool, pool_len: u64, w: u64) -> OriginAlloc {
+    let flen = pool.free.len()
+    if flen > 0 {
+        let r = pool.free[flen - 1].to_u64()
+        pool.free.truncate(flen - 1)
+        pool.refs[r] = 1u32
+        return .Reused((r * w).to_u32())
+    }
+    let off = origin_pool_off(pool_len)
+    pool.refs.push(1u32)
+    .Append(off)
+}
+/// Narrows an `origin_word_pool` length to a `SlotOrigin.word_off`, trapping at or above
+/// `std.u32.MAX` (reserved as the inline-row sentinel) so an unrepresentable offset never wraps
+/// to an earlier row. `flow_solve_origins` and `flow_join_origins_cursor` are infallible, so
+/// this traps instead of returning `blood.Unsupported`.
+@inline
+priv fn origin_pool_off(len: u64) -> u32 {
+    assert len < std.u32.MAX_U64
+    len.to_u32()
+}
+/// Builds an `OriginRowPool` counting how many `SlotOrigin` entries across `slabs.block_origins`
+/// reference each `w`-word row `origin_word_pool[off..off + w]`, saturating at `std.u32.MAX`.
+/// Allocates nothing when `w <= 1` or the pool is empty, while still initializing `(shift, inv)`
+/// for `w > 1` so rows appended later divide cleanly.
+priv fn origin_row_pool(slabs: FlowSlabs, w: u64) -> OriginRowPool {
+    if w <= 1 { return OriginRowPool {} }
+    let (shift, inv) = origin_exact_div(w)
+    let pool_len = slabs.origin_word_pool.len()
+    if pool_len == 0 { return OriginRowPool { shift, inv } }
+    let pool = OriginRowPool { refs: Vec.filled(pool_len / w, 0u32), shift, inv }
+    for b in 0..slabs.block_origins.len() {
+        let row_count = slabs.block_origins[b].len()
+        for i in 0..row_count {
+            let row = origin_row_of(pool, slabs.block_origins[b][i].word_off)
+            origin_row_retain(mut pool, row)
+        }
+    }
+    pool
+}
+/// Compacts away zero-reference rows left in `pool.free` after `flow_solve_origins` finishes so
+/// every surviving row in `slabs.origin_word_pool` has at least one live holder (or is saturated).
+priv fn origin_pool_compact(mut slabs: FlowSlabs, w: u64, mut pool: OriginRowPool) {
+    if pool.free.len() == 0 { return }
+    let nr = pool.refs.len()
+    let remap = Vec.filled(nr, 0u32)
+    let write: u64 = 0
+    for r in 0..nr {
+        let count = pool.refs[r]
+        if count == 0u32 { continue }
+        if r != write {
+            let src = r * w
+            let dst = write * w
+            for k in 0..w {
+                let word = slabs.origin_word_pool[src + k]
+                slabs.origin_word_pool[dst + k] = word
+            }
+            pool.refs[write] = count
+        }
+        remap[r] = (write * w).to_u32()
+        write += 1
+    }
+    pool.free.truncate(0)
+    if write == nr { return }
+    pool.refs.truncate(write)
+    slabs.origin_word_pool.truncate(write * w)
+    for b in 0..slabs.block_origins.len() {
+        let blen = slabs.block_origins[b].len()
+        for i in 0..blen {
+            let r = origin_row_of(pool, slabs.block_origins[b][i].word_off)
+            slabs.block_origins[b][i].word_off = remap[r]
+        }
+    }
+}
+priv fn origin_index_fill(slabs: FlowSlabs, b: u64, mut index: Vec<u32>, prior: u64) {
+    for i in 0..prior {
+        index[blood.Ordinal.index(slabs.block_origins[b][i].slot)] = i.to_u32()
+    }
+}
+priv fn origin_index_clear(slabs: FlowSlabs, b: u64, mut index: Vec<u32>, prior: u64) {
+    for i in 0..prior { index[blood.Ordinal.index(slabs.block_origins[b][i].slot)] = std.u32.MAX }
+}
+priv fn origin_rows_sort(mut slabs: FlowSlabs, b: u64) {
+    slabs.block_origins[b].sort_unstable_by(|a: SlotOrigin, c: SlotOrigin| -> std.Ordering { a.slot.cmp(c.slot) })
+}
+@inline
+priv fn origin_rows_finish(mut slabs: FlowSlabs, b: u64, ordered: bool, order: OriginOrder) -> bool {
+    if !ordered && order is .Immediate {
+        origin_rows_sort(mut slabs, b)
+        return true
+    }
+    ordered
+}
+@inline
+priv fn origin_row_nonzero(words: [u64], off: u64, w: u64) -> bool {
+    for k in 0..w {
+        if words[off + k] != 0u64 { break true }
+    } else { false }
+}
+/// OR-merges a `w > 1` pooled row at `soff_u` into the destination row at `doff_u`. When `dst` is
+/// a strict subset of `src`, adopts `soff_u` instead of copying or mutating a duplicate row so
+/// subsequent visits hit `soff == doff` in `O(1)`. When `dst == src`, adopts `soff_u` if `src` has
+/// more other holders (breaking ties toward the smaller offset so alternating edges converge
+/// without ping-ponging) and returns `false`. Incomparable rows merge in place when unique
+/// (`refs == 1`) or detach into a recycled or freshly appended row when shared.
+priv fn origin_merge_pool_row(
+    mut slabs: FlowSlabs,
+    dst_b: u64,
+    at: u64,
+    doff_u: u32,
+    soff_u: u32,
+    w: u64,
+    mut pool: OriginRowPool,
+) -> bool {
+    if soff_u == doff_u { return false }
+    let doff = doff_u.to_u64()
+    let soff = soff_u.to_u64()
+    let src_only = 0u64
+    let dst_only = 0u64
+    {
+        let dwords = slabs.origin_word_pool.view_of()[doff..doff + w]
+        let swords = slabs.origin_word_pool.view_of()[soff..soff + w]
+        for k in 0..w {
+            let old = dwords[k]
+            let sw = swords[k]
+            src_only = src_only | (sw & ~old)
+            dst_only = dst_only | (old & ~sw)
+        }
+    }
+    if dst_only == 0u64 {
+        let srow = origin_row_of(pool, soff_u)
+        let drow = origin_row_of(pool, doff_u)
+        if src_only == 0u64 {
+            let sref = pool.refs[srow]
+            let dref = pool.refs[drow]
+            let other_d = if dref == std.u32.MAX { std.u32.MAX } else { dref - 1u32 }
+            if sref > other_d || (sref == other_d && soff_u < doff_u) {
+                origin_row_retain(mut pool, srow)
+                origin_row_release(mut pool, drow)
+                slabs.block_origins[dst_b][at].word_off = soff_u
+            }
+            return false
+        }
+        origin_row_retain(mut pool, srow)
+        origin_row_release(mut pool, drow)
+        slabs.block_origins[dst_b][at].word_off = soff_u
+        return true
+    }
+    if src_only == 0u64 { return false }
+    let drow = origin_row_of(pool, doff_u)
+    if pool.refs[drow] == 1u32 {
+        for k in 0..w {
+            let bits = slabs.origin_word_pool[doff + k] | slabs.origin_word_pool[soff + k]
+            slabs.origin_word_pool[doff + k] = bits
+        }
+        return true
+    }
+    let new_off = match origin_row_alloc(mut pool, slabs.origin_word_pool.len(), w) {
+        .Reused(off) => {
+            let base = off.to_u64()
+            for k in 0..w {
+                let bits = slabs.origin_word_pool[doff + k] | slabs.origin_word_pool[soff + k]
+                slabs.origin_word_pool[base + k] = bits
+            }
+            off
+        }
+        .Append(off) => {
+            for k in 0..w {
+                let bits = slabs.origin_word_pool[doff + k] | slabs.origin_word_pool[soff + k]
+                slabs.origin_word_pool.push(bits)
+            }
+            off
+        }
+    }
+    origin_row_release(mut pool, drow)
+    slabs.block_origins[dst_b][at].word_off = new_off
+    true
+}
+/// OR-merges a `w > 1` scratch row `words[soff..soff + w]` into the pooled destination row at
+/// `doff_u`, merging in place when unique or detaching into a recycled or freshly appended row
+/// only when shared and at least one bit changes. Returns whether any bit changed.
+priv fn origin_merge_scratch_row(
+    mut slabs: FlowSlabs,
+    dst_b: u64,
+    at: u64,
+    doff_u: u32,
+    soff: u64,
+    w: u64,
+    words: Vec<u64>,
+    mut pool: OriginRowPool,
+) -> bool {
+    let doff = doff_u.to_u64()
+    let drow = origin_row_of(pool, doff_u)
+    if pool.refs[drow] == 1u32 {
+        let changed = false
+        for k in 0..w {
+            let old = slabs.origin_word_pool[doff + k]
+            let bits = old | words[soff + k]
+            if bits != old { slabs.origin_word_pool[doff + k] = bits; changed = true }
+        }
+        return changed
+    }
+    let first = for k in 0..w {
+        let old = slabs.origin_word_pool[doff + k]
+        if (old | words[soff + k]) != old { break k }
+    } else { w }
+    if first == w { return false }
+    let new_off = match origin_row_alloc(mut pool, slabs.origin_word_pool.len(), w) {
+        .Reused(off) => {
+            let base = off.to_u64()
+            for k in 0..first {
+                let old = slabs.origin_word_pool[doff + k]
+                slabs.origin_word_pool[base + k] = old
+            }
+            for k in first..w {
+                let bits = slabs.origin_word_pool[doff + k] | words[soff + k]
+                slabs.origin_word_pool[base + k] = bits
+            }
+            off
+        }
+        .Append(off) => {
+            for k in 0..first {
+                let old = slabs.origin_word_pool[doff + k]
+                slabs.origin_word_pool.push(old)
+            }
+            for k in first..w {
+                let bits = slabs.origin_word_pool[doff + k] | words[soff + k]
+                slabs.origin_word_pool.push(bits)
+            }
+            off
+        }
+    }
+    origin_row_release(mut pool, drow)
+    slabs.block_origins[dst_b][at].word_off = new_off
+    true
+}
+/// OR-merges source row `src`'s `w` words into an existing row of `slabs.block_origins[dst_b]`
+/// (at `at`), or appends it when absent. `w >= 1` is caller-enforced.
+@inline
+priv fn origin_join_row(
+    mut slabs: FlowSlabs,
+    dst_b: u64,
+    src: SlotOrigin,
+    w: u64,
+    source: OriginWordSource,
+    words: Vec<u64>,
+    empty: OriginEmpty,
+    index: Vec<u32>,
+    prior: u64,
+    mut pool: OriginRowPool,
+) -> OriginJoinOutcome {
+    let vi = blood.Ordinal.index(src.slot)
+    let at = index[vi].to_u64()
+    if at < prior {
+        if w == 1 {
+            let old = slabs.block_origins[dst_b][at].inline_bits
+            let bits = old | src.inline_bits
+            if old == bits { return .Unchanged }
+            slabs.block_origins[dst_b][at].inline_bits = bits
+            return .Merged
+        }
+        let doff = slabs.block_origins[dst_b][at].word_off
+        let merged = match source {
+            .Pool => {
+                if src.word_off == doff { return .Unchanged }
+                origin_merge_pool_row(mut slabs, dst_b, at, doff, src.word_off, w, mut pool)
+            }
+            .Scratch => origin_merge_scratch_row(mut slabs, dst_b, at, doff, src.word_off.to_u64(), w, words, mut pool)
+        }
+        if merged { return .Merged }
+        return .Unchanged
+    }
+    let off = std.u32.MAX
+    if w == 1 {
+        if empty is .Skip && src.inline_bits == 0 { return .SkippedEmpty }
+    } else {
+        let soff = src.word_off.to_u64()
+        match source {
+            .Pool => {
+                if empty is .Skip && !origin_row_nonzero(slabs.origin_word_pool.view_of(), soff, w) { return .SkippedEmpty }
+                off = src.word_off
+                let srow = origin_row_of(pool, off)
+                origin_row_retain(mut pool, srow)
+            }
+            .Scratch => {
+                if empty is .Skip && !origin_row_nonzero(words.view_of(), soff, w) { return .SkippedEmpty }
+                off = match origin_row_alloc(mut pool, slabs.origin_word_pool.len(), w) {
+                    .Reused(roff) => {
+                        let base = roff.to_u64()
+                        for k in 0..w { slabs.origin_word_pool[base + k] = words[soff + k] }
+                        roff
+                    }
+                    .Append(aoff) => {
+                        for k in 0..w { slabs.origin_word_pool.push(words[soff + k]) }
+                        aoff
+                    }
+                }
+            }
+        }
+    }
+    let n = slabs.block_origins[dst_b].len()
+    let ordered = n == 0 || slabs.block_origins[dst_b][n - 1].slot <= src.slot
+    slabs.block_origins[dst_b].push(SlotOrigin { slot: src.slot, inline_bits: src.inline_bits, word_off: off })
+    .Inserted { off, ordered }
+}
+/// Prepares each touched slot's outgoing representation for active block `src_b` when `w > 1`:
+/// shared with its stored row when unchanged and nonzero, skipped when non-cross-block or unchanged and all-zero,
+/// otherwise copied from the scratch row.
+priv fn origin_prepare_out_rows_into(
+    cross_block: [bool],
+    slabs: FlowSlabs,
+    src_b: u64,
+    sc: OriginScratch,
+    w: u64,
+    mut out: Vec<OriginOutRow>,
+) {
+    out.truncate(0)
+    let b_len = slabs.block_origins[src_b].len()
+    for ti in 0..sc.touched.len() {
+        let slot = sc.touched[ti]
+        let vi = blood.Ordinal.index(slot)
+        if !cross_block[vi] {
+            out.push(.Skip)
+            continue
+        }
+        if ti < b_len && slabs.block_origins[src_b][ti].slot == slot {
+            let stored_off = slabs.block_origins[src_b][ti].word_off
+            let soff = sc.slot_off[vi].to_u64()
+            let any_bits = 0u64
+            let same = for k in 0..w {
+                let sw = sc.words[soff + k]
+                if sw != slabs.origin_word_pool[stored_off.to_u64() + k] { break false }
+                any_bits = any_bits | sw
+            } else { true }
+            if same {
+                let row: OriginOutRow = if any_bits == 0u64 { .Skip } else { .Pool(stored_off) }
+                out.push(row)
+                continue
+            }
+        }
+        out.push(.Scratch)
+    }
+}
+/// Joins active-block scratch origins into `slabs.block_origins[b]`, reusing `out_rows` across
+/// outgoing edges when `w > 1`. Promotes `out_rows[ti]` from `.Scratch` to `.Pool(off)` only on
+/// `.Inserted`, never on `.Merged` (a merged row holds `old | src`). Every `.Pool(off)` entry
+/// stays backed by its own slot's `SlotOrigin` in `pool.refs` (saturating at `std.u32.MAX`, after
+/// which it stays permanently shared), so another slot sharing `off` sees `refs > 1` and detaches
+/// (or releases only its own count on adoption), while the same slot short-circuits on `soff == doff`.
+priv fn flow_join_origins_cursor_shared(
+    cross_block: [bool],
+    mut slabs: FlowSlabs,
+    sc: OriginScratch,
+    b: u64,
+    slot_kill_off: u32,
+    narrow_slot_kill: Vec<u64>,
+    mut index: Vec<u32>,
+    mut pool: OriginRowPool,
+    mut out_rows: Vec<OriginOutRow>,
+    order: OriginOrder = .Immediate,
+) -> OriginEdgeJoin {
+    let w = slabs.loan_words_stride.to_u64()
+    if w == 0 || sc.touched.len() == 0 { return OriginEdgeJoin { changed: false, ordered: true } }
+    let changed = false
+    let prior = slabs.block_origins[b].len()
+    origin_index_fill(slabs, b, mut index, prior)
+    let ordered = true
+    if w == 1 {
+        for slot in sc.touched {
+            let vi = blood.Ordinal.index(slot)
+            if !cross_block[vi] || flow_slot_narrowed(slot_kill_off, narrow_slot_kill, vi) { continue }
+            let src = sc.slot_off[vi].to_u64()
+            let row = SlotOrigin { slot, inline_bits: sc.words[src], word_off: src.to_u32() }
+            match origin_join_row(mut slabs, b, row, w, .Scratch, sc.words, .Skip, index, prior, mut pool) {
+                .Merged => changed = true
+                .Inserted { ordered: row_ordered, .. } => {
+                    changed = true
+                    if !row_ordered { ordered = false }
+                }
+                .Unchanged | .SkippedEmpty => ()
+            }
+        }
+    } else {
+        let empty_words: Vec<u64> = []
+        for ti in 0..sc.touched.len() {
+            let slot = sc.touched[ti]
+            let vi = blood.Ordinal.index(slot)
+            if flow_slot_narrowed(slot_kill_off, narrow_slot_kill, vi) { continue }
+            let kind = out_rows[ti]
+            let outcome: OriginJoinOutcome = match kind {
+                .Skip => continue
+                .Pool(off) => {
+                    let row = SlotOrigin { slot, inline_bits: 0u64, word_off: off }
+                    origin_join_row(mut slabs, b, row, w, .Pool, empty_words, .Keep, index, prior, mut pool)
+                }
+                .Scratch => {
+                    let src = sc.slot_off[vi]
+                    let row = SlotOrigin { slot, inline_bits: 0u64, word_off: src }
+                    origin_join_row(mut slabs, b, row, w, .Scratch, sc.words, .Skip, index, prior, mut pool)
+                }
+            }
+            match outcome {
+                .Merged => changed = true
+                .SkippedEmpty => out_rows[ti] = .Skip
+                .Inserted { off, ordered: row_ordered } => {
+                    changed = true
+                    if !row_ordered { ordered = false }
+                    if kind is .Scratch { out_rows[ti] = .Pool(off) }
+                }
+                .Unchanged => ()
+            }
+        }
+    }
+    origin_index_clear(slabs, b, mut index, prior)
+    let kept_ordered = origin_rows_finish(mut slabs, b, ordered, order)
+    OriginEdgeJoin { changed, ordered: kept_ordered }
+}
+priv fn flow_join_origins_cursor(
+    d: BodyDomains,
+    mut slabs: FlowSlabs,
+    sc: OriginScratch,
+    b: u64,
+    slot_kill_off: u32,
+    narrow_slot_kill: Vec<u64>,
+    mut index: Vec<u32>,
+) -> bool {
+    let w = slabs.loan_words_stride.to_u64()
+    if w == 0 || sc.touched.len() == 0 { return false }
+    let pool = origin_row_pool(slabs, w)
+    let out_rows: Vec<OriginOutRow> = if w > 1 {
+        let rows: Vec<OriginOutRow> = Vec.with_capacity(sc.touched.len())
+        for ti in 0..sc.touched.len() {
+            let vi = blood.Ordinal.index(sc.touched[ti])
+            let row: OriginOutRow = if d.view_slot_cross_block[vi] { .Scratch } else { .Skip }
+            rows.push(row)
+        }
+        rows
+    } else { [] }
+    flow_join_origins_cursor_shared(d.view_slot_cross_block.view_of(), mut slabs, sc, b, slot_kill_off, narrow_slot_kill, mut index, mut pool, mut out_rows).changed
+}
+
+/// Joins `slabs.block_origins[src_b]` directly into `slabs.block_origins[dst_b]` for pass-through
+/// blocks with no active origin ops, avoiding `OriginScratch` load/clear churn.
+priv fn flow_join_origins_copy(
+    mut slabs: FlowSlabs,
+    src_b: u64,
+    dst_b: u64,
+    slot_kill_off: u32,
+    narrow_slot_kill: Vec<u64>,
+    mut index: Vec<u32>,
+    mut pool: OriginRowPool,
+    order: OriginOrder = .Immediate,
+) -> OriginEdgeJoin {
+    let w = slabs.loan_words_stride.to_u64()
+    if w == 0 || src_b == dst_b { return OriginEdgeJoin { changed: false, ordered: true } }
+    let src_len = slabs.block_origins[src_b].len()
+    if src_len == 0 { return OriginEdgeJoin { changed: false, ordered: true } }
+    let prior = slabs.block_origins[dst_b].len()
+    if prior == 0 && slot_kill_off == std.u32.MAX {
+        let rows: Vec<SlotOrigin> = Vec.with_capacity(src_len)
+        let ordered = true
+        for ri in 0..src_len {
+            let row = slabs.block_origins[src_b][ri]
+            if ri > 0 && rows[ri - 1].slot > row.slot { ordered = false }
+            rows.push(row)
+            if w > 1 {
+                let srow = origin_row_of(pool, row.word_off)
+                origin_row_retain(mut pool, srow)
+            }
+        }
+        slabs.block_origins[dst_b] = move rows
+        let kept_ordered = origin_rows_finish(mut slabs, dst_b, ordered, order)
+        return OriginEdgeJoin { changed: true, ordered: kept_ordered }
+    }
+    let changed = false
+    origin_index_fill(slabs, dst_b, mut index, prior)
+    let ordered = true
+    let empty_words: Vec<u64> = []
+    for ri in 0..src_len {
+        let row = slabs.block_origins[src_b][ri]
+        let vi = blood.Ordinal.index(row.slot)
+        if flow_slot_narrowed(slot_kill_off, narrow_slot_kill, vi) { continue }
+        match origin_join_row(mut slabs, dst_b, row, w, .Pool, empty_words, .Keep, index, prior, mut pool) {
+            .Merged => changed = true
+            .Inserted { ordered: row_ordered, .. } => {
+                changed = true
+                if !row_ordered { ordered = false }
+            }
+            .Unchanged | .SkippedEmpty => ()
+        }
+    }
+    origin_index_clear(slabs, dst_b, mut index, prior)
+    let kept_ordered = origin_rows_finish(mut slabs, dst_b, ordered, order)
+    OriginEdgeJoin { changed, ordered: kept_ordered }
+}
+
+priv fn flow_load_origin_cursor(mut cur: StateCursor, slabs: FlowSlabs, block: blood.cfg.BlockId, state_w: u64, fw: u64, w: u64) {
+    let b = blood.Ordinal.index(block)
+    if slabs.has_element_take {
+        let base = b * fw
+        for k in state_w..fw { cur.leaves[k] = slabs.block_leaves[base + k] }
+        if slabs.block_vacancies[b].len() == 0 {
+            cur.vacancies.truncate(0)
+        } else {
+            cur.vacancies = slabs.block_vacancies[b].clone()
+        }
+    }
+    if w > 0 { origin_scratch_load_block(mut cur.origins, slabs, block) }
+    cur.parent_edge_lids.truncate(0)
+    cur.parent_edge_words.truncate(0)
+    cur.parent_reads.truncate(0)
+}
+
+@inline
+priv fn flow_eval_state_leaves(plan: FlowBlockPlan, slabs: FlowSlabs, b: u64, sw: u64, fw: u64, mut out: Vec<u64>) {
+    let lbase = b * sw
+    let bbase = b * fw
+    for wi in 0..sw {
+        out[wi] = (slabs.block_leaves[bbase + wi] & ~plan.leaf_kill[lbase + wi]) | plan.leaf_gen[lbase + wi]
+    }
+}
+
+@inline
+priv fn flow_join_state_leaves(
+    plan: FlowBlockPlan,
+    has_leaf_narrow: bool,
+    ei: u64,
+    sw: u64,
+    out_leaves: Vec<u64>,
+    mut block_leaves: Vec<u64>,
+    sbase: u64,
+) -> bool {
+    if sw == 0 { return false }
+    let nlo = flow_narrow_leaf_off(plan, has_leaf_narrow, ei)
+    if sw == 1 {
+        let val0 = if nlo == std.u32.MAX { out_leaves[0] } else { out_leaves[0] & ~plan.narrow_leaf_kill[nlo.to_u64()] }
+        let old = block_leaves[sbase]
+        let next = old | val0
+        if next != old { block_leaves[sbase] = next; return true }
+        return false
+    }
+    let changed = false
+    if nlo == std.u32.MAX {
+        for wi in 0..sw {
+            let old = block_leaves[sbase + wi]
+            let next = old | out_leaves[wi]
+            if next != old { block_leaves[sbase + wi] = next; changed = true }
+        }
+    } else {
+        let nu = nlo.to_u64()
+        for wi in 0..sw {
+            let old = block_leaves[sbase + wi]
+            let next = old | (out_leaves[wi] & ~plan.narrow_leaf_kill[nu + wi])
+            if next != old { block_leaves[sbase + wi] = next; changed = true }
+        }
+    }
+    changed
+}
+
+/// Read-only body inputs and bitset dimensions shared across `flow_solve_origins`.
+@derive(Copy)
+priv struct FlowOriginCtx {
+    priv g: view blood.cfg.Cfg
+    priv domains: view BodyDomains
+    priv mode: view ModeResult
+    priv oracle: view CalleeOracle
+    priv n: u64
+    priv entry_b: u64
+    priv state_w: u64
+    priv fw: u64
+    priv w: u64
+    priv has_elem: bool
+}
+
+@derive(Copy, Eq)
+priv enum CandState { Absent, Present, Promoted }
+
+@derive(Copy, Eq)
+priv enum TlMask { Reaches, Cand }
+
+/// Non-cross-block `Root.Temp` view slots borrowed by non-`handed_out` `Mut` loans, forwarded
+/// across block edges only while an outgoing cross-block slot still reaches a loan borrowing that
+/// temporary (directly, through parent edges, or through promoted temporary chains).
+/// Late parent-edge waiters are keyed by unpromoted candidate temporary (never `(loan, block)`),
+/// gated by a single `w`-word `waiter_loans` summary, so unrelated outgoing loans never inflate
+/// watcher storage or `parent_users`.
+priv struct TempLenderCross {
+    priv cross: Vec<bool> = []
+    priv slot_cand: Vec<u32> = []
+    priv temp_cand: Vec<u32> = []
+    priv cand_off: Vec<u32> = []
+    priv cand_slots: Vec<u32> = []
+    priv cand_loans: Vec<u64> = []
+    priv reaches_cand: Vec<u64> = []
+    priv waiter_loans: Vec<u64> = []
+    priv prev_cand: Vec<u64> = []
+    priv wake_cands: Vec<u64> = []
+    priv has_wake: bool = false
+    priv cand_state: Vec<CandState> = []
+    priv seen: Vec<u64> = []
+    priv work: Vec<u32> = []
+    priv touched_cands: Vec<u32> = []
+    priv promoted_slots: Vec<u32> = []
+    /// Direct-parent entries and `parent_words` words inspected during the current block's walk.
+    priv parent_steps: u64 = 0
+    priv waiters: Vec<Vec<blood.cfg.BlockId>> = []
+    priv waiting: Set<u64>
+}
+
+@inline
+priv fn flow_tl_mut_lender_span(loans: LoanTable, meta: LoanMeta) -> (u64, u64) {
+    if !(meta.kind is blood.LoanKind.Mut) || meta.handed_out || meta.lender_len == 0 { return (0, 0) }
+    let off = meta.lender_off.to_u64()
+    let len = meta.lender_len.to_u64()
+    let pool_len = loans.lender_pool.len()
+    if off > pool_len || len > pool_len - off { return (0, 0) }
+    (off, off + len)
+}
+
+@inline
+priv fn flow_tl_path_temp(d: BodyDomains, path: OwnPathId, n_temps: u64) -> Option<u64> {
+    let pi = blood.Ordinal.index(path)
+    if pi >= d.tree.paths.len() { return .None }
+    let blood.cfg.Root.Temp { temp } = d.tree.paths[pi].root else { return .None }
+    let ti = blood.Ordinal.index(temp)
+    if ti < n_temps { .Some(ti) } else { .None }
+}
+
+@inline
+priv fn flow_tl_row_hits(words: Vec<u64>, base: u64, mask: Vec<u64>, w: u64) -> bool {
+    for k in 0..w { if (words[base + k] & mask[k]) != 0u64 { break true } } else { false }
+}
+
+priv fn flow_temp_lender_cross_new(
+    g: blood.cfg.Cfg, d: BodyDomains, loans: LoanTable, w: u64,
+) -> TempLenderCross {
+    let n_temps = g.temps.rows.len()
+    let n_slots = d.view_slots.len()
+    let n_loans = loans.metas.len()
+    if w == 0 || n_temps == 0 || n_slots == 0 { return TempLenderCross { waiting: Set.new() } }
+    let used: Vec<bool> = []
+    for meta in loans.metas {
+        let (lo, hi) = flow_tl_mut_lender_span(loans, meta)
+        for j in lo..hi {
+            let .Some(ti) = flow_tl_path_temp(d, loans.lender_pool[j], n_temps) else { continue }
+            if used.len() == 0 { used = Vec.filled(n_temps, false) }
+            used[ti] = true
+        }
+    }
+    if used.len() == 0 { return TempLenderCross { waiting: Set.new() } }
+    let temp_cand = Vec.filled(n_temps, std.u32.MAX)
+    let slot_cand = Vec.filled(n_slots, std.u32.MAX)
+    let counts: Vec<u32> = []
+    let pairs: Vec<(u32, u32)> = []
+    for vi in 0..n_slots {
+        if d.view_slot_cross_block[vi] { continue }
+        let .Some(ti) = flow_tl_path_temp(d, d.view_slots[vi], n_temps) else { continue }
+        if !used[ti] { continue }
+        let ci = if temp_cand[ti] == std.u32.MAX {
+            let next = counts.len().to_u32()
+            temp_cand[ti] = next
+            counts.push(0u32)
+            next
+        } else { temp_cand[ti] }
+        counts[ci.to_u64()] = counts[ci.to_u64()] + 1u32
+        slot_cand[vi] = ci
+        pairs.push((ci, vi.to_u32()))
+    }
+    let n_cands = counts.len()
+    if n_cands == 0 { return TempLenderCross { waiting: Set.new() } }
+    let (cand_off, cand_slots) = live_shell_pack_csr(n_cands, mut counts, pairs)
+    let cand_loans = Vec.filled(w, 0u64)
+    for li in 0..n_loans {
+        let (lo, hi) = flow_tl_mut_lender_span(loans, loans.metas[li])
+        let hits = for j in lo..hi {
+            if flow_tl_path_temp(d, loans.lender_pool[j], n_temps) is .Some(ti) && temp_cand[ti] != std.u32.MAX {
+                break true
+            }
+        } else { false }
+        if hits { own_set(mut cand_loans, 0, li) }
+    }
+    let reaches_cand = cand_loans.clone()
+    if check_parent_words_valid(n_loans, w, loans.parent_words.len()) {
+        for li in 0..n_loans {
+            if !own_bit(reaches_cand, 0, li) && flow_tl_row_hits(loans.parent_words, li * w, cand_loans, w) {
+                own_set(mut reaches_cand, 0, li)
+            }
+        }
+    }
+    TempLenderCross {
+        cross: d.view_slot_cross_block.clone(), slot_cand, temp_cand, cand_off, cand_slots,
+        cand_loans, reaches_cand, waiter_loans: Vec.filled(w, 0u64),
+        prev_cand: Vec.filled(w, 0u64), wake_cands: Vec.filled(w, 0u64), has_wake: false,
+        cand_state: Vec.filled(n_cands, .Absent), seen: Vec.filled(w, 0u64),
+        waiters: Vec.filled(n_cands, Vec.new<blood.cfg.BlockId>()), waiting: Set.new(),
+    }
+}
+
+/// Applies one parent-edge batch and records any `cand_loans` bit newly reached by `lid`. Because
+/// `parent_words` is transitively closed before each block, the last edge on any newly created path
+/// to a candidate loan `c` gives its source `c` for the first time, so `wake_cands` captures every
+/// candidate loan newly reachable anywhere after `flow_close_parents_from`.
+priv fn flow_tl_apply_parent(
+    mut tl: TempLenderCross, mut loans: LoanTable, lid: blood.cfg.LoanId,
+    bits: Vec<u64>, boff: u64, w: u64,
+) -> bool {
+    let base = blood.Ordinal.index(lid) * w
+    for k in 0..w { tl.prev_cand[k] = loans.parent_words[base + k] & tl.cand_loans[k] }
+    if !flow_parents(mut loans, lid, bits, boff) { return false }
+    for k in 0..w {
+        let gain = (loans.parent_words[base + k] & tl.cand_loans[k]) & ~tl.prev_cand[k]
+        if gain != 0u64 { tl.wake_cands[k] = tl.wake_cands[k] | gain; tl.has_wake = true }
+    }
+    true
+}
+
+priv fn flow_tl_sync_parents(mut tl: TempLenderCross, loans: LoanTable, changed: Vec<blood.cfg.LoanId>, w: u64) {
+    if !tl.has_wake { return }
+    for loan in changed {
+        let li = blood.Ordinal.index(loan)
+        if !own_bit(tl.reaches_cand, 0, li) && flow_tl_row_hits(loans.parent_words, li * w, tl.cand_loans, w) {
+            own_set(mut tl.reaches_cand, 0, li)
+        }
+    }
+}
+
+priv fn flow_tl_push_masked(mut tl: TempLenderCross, words: Vec<u64>, off: u64, which: TlMask, w: u64, n_loans: u64) {
+    for k in 0..w {
+        let mask = if which is .Cand { tl.cand_loans[k] } else { tl.reaches_cand[k] }
+        let fresh = words[off + k] & mask & ~tl.seen[k]
+        if fresh == 0u64 { continue }
+        tl.seen[k] = tl.seen[k] | fresh
+        let rem = fresh
+        while rem != 0u64 {
+            let li = (k << 6) + rem.trailing_zeros()
+            rem = rem & (rem - 1u64)
+            if li >= n_loans { break }
+            tl.work.push(li.to_u32())
+        }
+    }
+}
+
+/// Promotes non-empty candidate `Root.Temp` slots reachable from `sc`'s outgoing cross-block slots.
+/// Call `flow_tl_finish` after joining successors to record waiters for still-unpromoted candidates
+/// and reset scratch in time proportional to what this block touched.
+priv fn flow_tl_mark_outgoing(
+    mut tl: TempLenderCross, d: BodyDomains, loans: LoanTable, sc: OriginScratch, w: u64,
+) -> bool {
+    for slot in sc.touched {
+        let ci_u = tl.slot_cand[blood.Ordinal.index(slot)]
+        if ci_u == std.u32.MAX { continue }
+        let ci = ci_u.to_u64()
+        if tl.cand_state[ci] is .Absent && flow_slot_any(sc, slot) {
+            tl.cand_state[ci] = .Present
+            tl.touched_cands.push(ci_u)
+        }
+    }
+    if tl.touched_cands.len() == 0 { return false }
+    let n_loans = loans.metas.len()
+    let n_temps = tl.temp_cand.len()
+    let has_pw = check_parent_words_valid(n_loans, w, loans.parent_words.len())
+    let remaining = tl.touched_cands.len()
+    for slot in sc.touched {
+        let vi = blood.Ordinal.index(slot)
+        if !d.view_slot_cross_block[vi] { continue }
+        let raw = sc.slot_off[vi]
+        if raw != std.u32.MAX { flow_tl_push_masked(mut tl, sc.words, raw.to_u64(), .Reaches, w, n_loans) }
+    }
+    let qi: u64 = 0
+    while qi < tl.work.len() && remaining > 0 {
+        let li = tl.work[qi].to_u64()
+        qi += 1
+        if own_bit(tl.cand_loans, 0, li) {
+            let (lo, hi) = flow_tl_mut_lender_span(loans, loans.metas[li])
+            for j in lo..hi {
+                let .Some(ti) = flow_tl_path_temp(d, loans.lender_pool[j], n_temps) else { continue }
+                let ci_u = tl.temp_cand[ti]
+                if ci_u == std.u32.MAX { continue }
+                let ci = ci_u.to_u64()
+                if !(tl.cand_state[ci] is .Present) { continue }
+                tl.cand_state[ci] = .Promoted
+                remaining -= 1
+                for si in tl.cand_off[ci].to_u64()..tl.cand_off[ci + 1].to_u64() {
+                    let vi = tl.cand_slots[si].to_u64()
+                    tl.cross[vi] = true
+                    tl.promoted_slots.push(vi.to_u32())
+                    if remaining > 0 {
+                        let raw = sc.slot_off[vi]
+                        if raw != std.u32.MAX { flow_tl_push_masked(mut tl, sc.words, raw.to_u64(), .Reaches, w, n_loans) }
+                    }
+                }
+                if remaining == 0 { break }
+            }
+            if remaining == 0 { break }
+        }
+        // Take `O(min(deg, w))` per popped loan: walk sparse `meta.parents` filtered by
+        // `reaches_cand` (avoiding full `w`-word scans on joined `split_at_mut` halves), and fall
+        // back to the closed `parent_words` row only when a loan has more than `w` direct parents.
+        let parents = loans.metas[li].parents
+        if !has_pw || parents.len() <= w {
+            tl.parent_steps += parents.len()
+            for p in parents {
+                let pi = blood.Ordinal.index(p)
+                if pi < n_loans && own_bit(tl.reaches_cand, 0, pi) && !own_bit(tl.seen, 0, pi) {
+                    own_set(mut tl.seen, 0, pi)
+                    tl.work.push(pi.to_u32())
+                }
+            }
+        } else {
+            tl.parent_steps += w
+            flow_tl_push_masked(mut tl, loans.parent_words, li * w, .Cand, w, n_loans)
+        }
+    }
+    tl.promoted_slots.len() > 0
+}
+
+/// Wakes blocks waiting on a candidate temporary whose borrowing loan became newly reachable from
+/// a loan previously observed in some waiter's outgoing slots, then clears `wake_cands`.
+priv fn flow_tl_wake(
+    mut tl: TempLenderCross, d: BodyDomains, loans: LoanTable,
+    changed: Vec<blood.cfg.LoanId>, self_bid: blood.cfg.BlockId, w: u64,
+    mut queue: Vec<blood.cfg.BlockId>, mut queued: Vec<bool>,
+) {
+    if !tl.has_wake { return }
+    tl.has_wake = false
+    if tl.waiting.len() > 0 {
+        let n_loans = loans.metas.len()
+        let n_temps = tl.temp_cand.len()
+        for k in 0..w { tl.prev_cand[k] = 0u64 }
+        for loan in changed {
+            let li = blood.Ordinal.index(loan)
+            if !own_bit(tl.waiter_loans, 0, li) { continue }
+            let base = li * w
+            for k in 0..w { tl.prev_cand[k] = tl.prev_cand[k] | (loans.parent_words[base + k] & tl.wake_cands[k]) }
+        }
+        for k in 0..w {
+            let rem = tl.prev_cand[k]
+            while rem != 0u64 {
+                let li = (k << 6) + rem.trailing_zeros()
+                rem = rem & (rem - 1u64)
+                if li >= n_loans { break }
+                let (lo, hi) = flow_tl_mut_lender_span(loans, loans.metas[li])
+                for j in lo..hi {
+                    let .Some(ti) = flow_tl_path_temp(d, loans.lender_pool[j], n_temps) else { continue }
+                    let ci_u = tl.temp_cand[ti]
+                    if ci_u == std.u32.MAX { continue }
+                    let ci = ci_u.to_u64()
+                    while tl.waiters[ci].len() > 0 {
+                        let wb = tl.waiters[ci].pop() ?? break
+                        let ui = blood.Ordinal.index(wb)
+                        let _ = tl.waiting.remove((ci << 32) | ui)
+                        if wb != self_bid && !queued[ui] { queue.push(wb); queued[ui] = true }
+                    }
+                }
+            }
+        }
+    }
+    for k in 0..w { tl.wake_cands[k] = 0u64 }
+}
+
+/// Registers `bid` only for non-empty candidate temporaries left unpromoted on exit (at most one
+/// entry per `(candidate, block)`), folds its outgoing loans into `waiter_loans`, and resets
+/// per-block scratch.
+priv fn flow_tl_finish(mut tl: TempLenderCross, sc: OriginScratch, bid: blood.cfg.BlockId, w: u64) {
+    let b = blood.Ordinal.index(bid)
+    let any_wait = false
+    for ci_u in tl.touched_cands {
+        let ci = ci_u.to_u64()
+        if tl.cand_state[ci] is .Present {
+            any_wait = true
+            if tl.waiting.insert((ci << 32) | b) { tl.waiters[ci].push(bid) }
+        }
+        tl.cand_state[ci] = .Absent
+    }
+    tl.touched_cands.truncate(0)
+    if any_wait {
+        for slot in sc.touched {
+            let vi = blood.Ordinal.index(slot)
+            if !tl.cross[vi] { continue }
+            let raw = sc.slot_off[vi]
+            if raw == std.u32.MAX { continue }
+            let soff = raw.to_u64()
+            for k in 0..w { tl.waiter_loans[k] = tl.waiter_loans[k] | sc.words[soff + k] }
+        }
+    }
+    for raw in tl.work { tl.seen[raw.to_u64() >> 6] = 0u64 }
+    tl.work.truncate(0)
+    for vi in tl.promoted_slots { tl.cross[vi.to_u64()] = false }
+    tl.promoted_slots.truncate(0)
+    tl.parent_steps = 0
+}
+
+/// FIFO fixpoint folding precompiled leaf gen/kill alongside origins and vacancies so leaf-only
+/// wakeups preserve exact visit order across nonmonotone `flow_sigma` `Held`, fallback, and `direct_parent`.
+priv fn flow_solve_origins(
+    ctx: FlowOriginCtx,
+    mut loans: LoanTable,
+    plan: FlowBlockPlan,
+    mut slabs: FlowSlabs,
+    mut cur: StateCursor,
+    mut joined: Vec<u32>,
+) {
+    let n = ctx.n
+    let entry_b = ctx.entry_b
+    let state_w = ctx.state_w
+    let fw = ctx.fw
+    let w = ctx.w
+    let has_elem = ctx.has_elem
+    let queue: Vec<blood.cfg.BlockId> = [ctx.g.entry]
+    let queued = Vec.filled(n, false)
+    let reached = Vec.filled(n, false)
+    queued[entry_b] = true
+    reached[entry_b] = true
+    let parent_users: Vec<Vec<blood.cfg.BlockId>> = if w > 0 { Vec.filled(loans.metas.len(), Vec.new<blood.cfg.BlockId>()) } else { [] }
+    let changed_parents: Vec<blood.cfg.LoanId> = []
+    let has_leaf_narrow = state_w > 0 && plan.narrow_leaf_kill.len() > 0
+    let has_slot_narrow = w > 0 && plan.narrow_slot_kill.len() > 0
+    let tl = flow_temp_lender_cross_new(ctx.g, ctx.domains, loans, w)
+    let has_tl = tl.cand_slots.len() > 0
+    let pool = origin_row_pool(slabs, w)
+    let orig_dirty = if w > 0 { Vec.filled(n, false) } else { [] }
+    let unsorted = if w > 0 { Vec.filled(n, false) } else { [] }
+    // `flow_seed_entry_block` seeds `entry_b` via `flow_join_origins_cursor` (`.Immediate`), so
+    // `entry_b` starts sorted.
+    if w > 0 { orig_dirty[entry_b] = true }
+    let out_rows: Vec<OriginOutRow> = []
+    let qi: u64 = 0
+    while qi < queue.len() {
+        let bid = queue[qi]
+        qi += 1
+        let b = blood.Ordinal.index(bid)
+        queued[b] = false
+        let b_orig_dirty = if w > 0 {
+            let dirty = orig_dirty[b]
+            orig_dirty[b] = false
+            dirty
+        } else { false }
+        let a_lo = plan.act_op_off[b].to_u64()
+        let a_hi = plan.act_op_off[b + 1].to_u64()
+        let e_lo = plan.edge_off[b].to_u64()
+        let succs_len = ctx.mode.rpo.succs[b].len()
+        if a_lo == a_hi {
+            if succs_len > 0 && state_w > 0 {
+                flow_eval_state_leaves(plan, slabs, b, state_w, fw, mut cur.leaves)
+            }
+            for k in 0..succs_len {
+                let s = ctx.mode.rpo.succs[b][k]
+                let si = blood.Ordinal.index(s)
+                let sbase = si * fw
+                let changed = flow_join_state_leaves(plan, has_leaf_narrow, e_lo + k, state_w, cur.leaves, mut slabs.block_leaves, sbase)
+                if si == b {
+                    if changed && !queued[si] { queue.push(s); queued[si] = true }
+                    continue
+                }
+                let is_new = !reached[si]
+                reached[si] = true
+                // A pass-through block with unchanged entry origins already joined them into every
+                // reached successor on an earlier visit; skip the redundant copy on leaf-only
+                // wakeups while keeping FIFO queue order and vacancy propagation intact.
+                if w > 0 {
+                    if b_orig_dirty || is_new {
+                        let nso = flow_narrow_slot_off(plan, has_slot_narrow, e_lo + k)
+                        let ej = flow_join_origins_copy(mut slabs, b, si, nso, plan.narrow_slot_kill, mut joined, mut pool, .Deferred)
+                        if !ej.ordered { unsorted[si] = true }
+                        if ej.changed { changed = true; orig_dirty[si] = true }
+                    }
+                    if is_new { orig_dirty[si] = true }
+                }
+                if has_elem {
+                    let bbase = b * fw
+                    for wi in state_w..fw {
+                        let old = slabs.block_leaves[sbase + wi]
+                        let next = old | slabs.block_leaves[bbase + wi]
+                        if next != old { slabs.block_leaves[sbase + wi] = next; changed = true }
+                    }
+                    if slabs.block_vacancies[b].len() > 0 {
+                        // `si != b` (a self-edge `continue`s above) and the join reads only row `si`:
+                        // lend row `b` by swapping it out and back instead of cloning it per edge.
+                        let src = std.mem.take(mut slabs.block_vacancies[b])
+                        if flow_join_vacancies(mut slabs, si, src, is_new) { changed = true }
+                        slabs.block_vacancies[b] = move src
+                    } else if slabs.block_vacancies[si].len() > 0 {
+                        if flow_join_vacancies(mut slabs, si, [], is_new) { changed = true }
+                    }
+                }
+                if (changed || is_new) && !queued[si] { queue.push(s); queued[si] = true }
+            }
+            continue
+        }
+        // Restore ascending `slot` order before loading any active block so `flow_step` (including
+        // sequential `flow_store_paths` commits) sees the exact same `touched` order as before,
+        // while coalescing incoming edge joins and skipping sorts on pass-through blocks.
+        if w > 0 && unsorted[b] {
+            origin_rows_sort(mut slabs, b)
+            unsorted[b] = false
+        }
+        flow_load_origin_cursor(mut cur, slabs, bid, state_w, fw, w)
+        for ai in a_lo..a_hi {
+            flow_step(ctx.g, ctx.domains, ctx.mode, ctx.oracle, loans, mut cur, plan.act_ops[ai])
+        }
+        if succs_len > 0 && state_w > 0 {
+            flow_eval_state_leaves(plan, slabs, b, state_w, fw, mut cur.leaves)
+        }
+        // Apply parent edges discovered in this block before `flow_tl_mark_outgoing` so a
+        // `SplitHalf` or `handed_out` loan minted here already exposes its `Mut` temporary-lender
+        // parents; keep `parent_users` wakeups after pushing `succs` to preserve FIFO visit order.
+        changed_parents.truncate(0)
+        if w > 0 {
+            if cur.parent_reads.len() > 0 {
+                for loan in cur.parent_reads {
+                    let li = blood.Ordinal.index(loan)
+                    if !parent_users[li].contains(bid) { parent_users[li].push(bid) }
+                }
+            }
+            if cur.parent_edge_lids.len() > 0 {
+                for ei in 0..cur.parent_edge_lids.len() {
+                    let lid = cur.parent_edge_lids[ei]
+                    let grew = if has_tl {
+                        flow_tl_apply_parent(mut tl, mut loans, lid, cur.parent_edge_words, ei * w, w)
+                    } else {
+                        flow_parents(mut loans, lid, cur.parent_edge_words, ei * w)
+                    }
+                    if grew { changed_parents.push(lid) }
+                }
+                if changed_parents.len() > 0 {
+                    let closed = flow_close_parents_from(mut loans, changed_parents)
+                    for loan in closed { changed_parents.push(loan) }
+                    if has_tl { flow_tl_sync_parents(mut tl, loans, changed_parents, w) }
+                }
+            }
+        }
+        let tl_used = has_tl && succs_len > 0
+        let tl_promoted = tl_used && flow_tl_mark_outgoing(mut tl, ctx.domains, loans, cur.origins, w)
+        let cross = if tl_promoted { tl.cross.view_of() } else { ctx.domains.view_slot_cross_block.view_of() }
+        if w > 1 && succs_len > 0 {
+            origin_prepare_out_rows_into(cross, slabs, b, cur.origins, w, mut out_rows)
+        }
+        for k in 0..succs_len {
+            let s = ctx.mode.rpo.succs[b][k]
+            let si = blood.Ordinal.index(s)
+            let is_new = !reached[si]
+            reached[si] = true
+            let sbase = si * fw
+            let changed = flow_join_state_leaves(plan, has_leaf_narrow, e_lo + k, state_w, cur.leaves, mut slabs.block_leaves, sbase)
+            if w > 0 {
+                let nso = flow_narrow_slot_off(plan, has_slot_narrow, e_lo + k)
+                let ej = flow_join_origins_cursor_shared(cross, mut slabs, cur.origins, si, nso, plan.narrow_slot_kill, mut joined, mut pool, mut out_rows, .Deferred)
+                if !ej.ordered { unsorted[si] = true }
+                if ej.changed { changed = true; orig_dirty[si] = true }
+                if is_new { orig_dirty[si] = true }
+            }
+            if has_elem {
+                for wi in state_w..fw {
+                    let old = slabs.block_leaves[sbase + wi]
+                    let next = old | cur.leaves[wi]
+                    if next != old { slabs.block_leaves[sbase + wi] = next; changed = true }
+                }
+                if (cur.vacancies.len() > 0 || slabs.block_vacancies[si].len() > 0) && flow_join_vacancies(mut slabs, si, cur.vacancies, is_new) {
+                    changed = true
+                }
+            }
+            if (changed || is_new) && !queued[si] { queue.push(s); queued[si] = true }
+        }
+        if changed_parents.len() > 0 {
+            for loan in changed_parents {
+                for user in parent_users[blood.Ordinal.index(loan)] {
+                    let ui = blood.Ordinal.index(user)
+                    if !queued[ui] { queue.push(user); queued[ui] = true }
+                }
+            }
+        }
+        if has_tl && tl.has_wake { flow_tl_wake(mut tl, ctx.domains, loans, changed_parents, bid, w, mut queue, mut queued) }
+        if tl_used { flow_tl_finish(mut tl, cur.origins, bid, w) }
+    }
+    if w > 0 {
+        for b in 0..n {
+            if unsorted[b] { origin_rows_sort(mut slabs, b) }
+        }
+        if w > 1 && pool.free.len() > 0 {
+            origin_pool_compact(mut slabs, w, mut pool)
+        }
+    }
+}

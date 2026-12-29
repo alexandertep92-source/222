@@ -1,0 +1,950 @@
+/// Thread-safe Prometheus metric registry, structured `gather`, and direct Prometheus text
+/// exposition (`0.0.4`) encoder.
+namespace metrics
+
+priv enum RegisteredMetric {
+    Counter { metric: Counter },
+    FloatCounter { metric: FloatCounter },
+    Gauge { metric: Gauge },
+    FloatGauge { metric: FloatGauge },
+    Histogram { metric: Histogram },
+    CounterVec { metric: CounterVec },
+    FloatCounterVec { metric: FloatCounterVec },
+    GaugeVec { metric: GaugeVec },
+    FloatGaugeVec { metric: FloatGaugeVec },
+    HistogramVec { metric: HistogramVec },
+}
+
+priv fn registered_metric_close(move m: RegisteredMetric) {
+    match move m {
+        .Counter { metric } => metric.close(),
+        .FloatCounter { metric } => metric.close(),
+        .Gauge { metric } => metric.close(),
+        .FloatGauge { metric } => metric.close(),
+        .Histogram { metric } => metric.close(),
+        .CounterVec { metric } => metric.close(),
+        .FloatCounterVec { metric } => metric.close(),
+        .GaugeVec { metric } => metric.close(),
+        .FloatGaugeVec { metric } => metric.close(),
+        .HistogramVec { metric } => metric.close(),
+    }
+}
+
+priv const HIST_SUFFIXES: [str; 4] = ["_bucket", "_sum", "_count", "_created"]
+
+priv fn registered_metric_kind(m: RegisteredMetric) -> MetricKind {
+    match m {
+        .Counter | .FloatCounter | .CounterVec | .FloatCounterVec => .Counter,
+        .Gauge | .FloatGauge | .GaugeVec | .FloatGaugeVec => .Gauge,
+        .Histogram | .HistogramVec => .Histogram,
+    }
+}
+
+priv fn has_total_suffix(name: str) -> bool {
+    name.len() > 6 && name.ends_with("_total")
+}
+
+priv fn openmetrics_counter_names(name: str) -> (str, str) {
+    if has_total_suffix(name) {
+        (name[0..(name.len() - 6)].clone(), name.clone())
+    } else {
+        (name.clone(), name.concat("_total"))
+    }
+}
+
+/// Returns the extra OpenMetrics names reserved by a counter registered as `name`: its `_total`
+/// counterpart and its `<base>_created` series name.
+priv fn counter_extra_names(name: str) -> [str; 2] {
+    let (base, sample) = openmetrics_counter_names(name)
+    let created = base.concat("_created")
+    let other = if has_total_suffix(name) { move base } else { move sample }
+    [move other, move created]
+}
+
+priv struct RegisteredFamily {
+    name: str,
+    help: str,
+    header: str,
+    const_labels: Vec<Label>,
+    const_rendered: str,
+    metric: RegisteredMetric,
+}
+
+priv fn registered_family_close(move f: RegisteredFamily) {
+    let RegisteredFamily { metric, .. } = move f
+    registered_metric_close(move metric)
+}
+
+priv struct RegistryState {
+    prefix: str,
+    const_labels: Vec<Label>,
+    /// Reserved sample metric names (metric name plus `_bucket`/`_sum`/`_count`/`_created` for
+    /// histograms, and the OpenMetrics `_total` counterpart and `_created` names for counters)
+    /// mapped to their owning family's primary name.
+    reserved_names: std.Map<str, str>,
+    /// Families kept sorted lexicographically by `name` so scraping never needs to sort families.
+    families: Vec<RegisteredFamily>,
+    last_export_bytes: u64,
+}
+
+/// Thread-safe metric registry supporting optional metric-name prefix, constant labels, strict
+/// Prometheus name/suffix collision checks, structured [[Registry.gather]], and fast direct
+/// Prometheus text exposition (`0.0.4`). Counters reserve their registered name, their OpenMetrics
+/// `_total` counterpart, and `<base>_created`, and histograms also reserve `_created`, so
+/// Prometheus and OpenMetrics families and samples never collide.
+pub struct Registry {
+    priv inner: std.sync.Shared<std.sync.Mutex<RegistryState>>,
+}
+
+priv fn registry_from_parts(move prefix: str, move const_labels: Vec<Label>) -> Registry {
+    let st: RegistryState = RegistryState {
+        prefix: move prefix,
+        const_labels: move const_labels,
+        reserved_names: std.Map.new<str, str>(),
+        families: Vec.new<RegisteredFamily>(),
+        last_export_bytes: 512u64,
+    }
+    Registry { inner: std.sync.Shared.new_mutex<RegistryState>(move st) }
+}
+
+/// Creates a new empty `Registry`.
+pub fn Registry.new() -> Registry {
+    registry_from_parts("", Vec.new<Label>())
+}
+
+/// Creates a new `Registry` that prepends `<prefix>_` to every registered metric name.
+pub fn Registry.with_prefix(prefix: str) -> Registry fails { Error } {
+    validate_metric_name(prefix)?
+    registry_from_parts(prefix.clone(), Vec.new<Label>())
+}
+
+/// Creates a new `Registry` that attaches `const_labels` to every registered metric.
+pub fn Registry.with_const_labels(const_labels: [Label]) -> Registry fails { Error } {
+    Registry.with_config("", const_labels)?
+}
+
+/// Creates a new `Registry` with both an optional `prefix` (empty string means no prefix) and
+/// `const_labels`.
+pub fn Registry.with_config(prefix: str, const_labels: [Label]) -> Registry fails { Error } {
+    if !prefix.is_empty() {
+        validate_metric_name(prefix)?
+    }
+    let sorted = merge_const_labels([], const_labels, [], true)?
+    registry_from_parts(prefix.clone(), move sorted)
+}
+
+/// Returns another handle sharing the same underlying registry.
+@inline
+pub fn Registry.share(r: Registry) -> Registry {
+    Registry { inner: std.sync.Shared.share<std.sync.Mutex<RegistryState>>(r.inner) }
+}
+
+/// Releases this handle to the registry, closing all registered metric handles on the last
+/// reference.
+pub fn Registry.close(move r: Registry) {
+    let Registry { inner } = move r
+    std.sync.Shared.release_mutex_with<RegistryState>(move inner, |move st: RegistryState| {
+        let RegistryState { families, .. } = move st
+        for f in move families {
+            registered_family_close(move f)
+        }
+    })
+}
+
+/// Returns the number of registered metric families.
+pub fn Registry.len(r: Registry) -> u64 {
+    std.sync.Shared.with_mutex<RegistryState, u64>(r.inner, |mut st: RegistryState| -> u64 {
+        st.families.len()
+    })
+}
+
+/// Returns `true` iff a metric family with full name `name` (after applying registry prefix) is
+/// registered.
+pub fn Registry.contains(r: Registry, name: str) -> bool {
+    std.sync.Shared.with_mutex<RegistryState, bool>(r.inner) { mut st =>
+        let full = full_metric_name(st.prefix, name)
+        std.slice.any(st.families.view_of()) { f => f.name == full }
+    }
+}
+
+/// Unregisters the metric family with `name` (after applying registry prefix), returning `true`
+/// if it was present. Frees its reserved name(s) so the name may be re-registered.
+pub fn Registry.unregister(r: Registry, name: str) -> bool {
+    std.sync.Shared.with_mutex<RegistryState, bool>(r.inner) { mut st =>
+        let full = full_metric_name(st.prefix, name)
+        let found = std.slice.find_index(st.families.view_of()) { f => f.name == full }
+        let .Some(idx) = found else { return false }
+        let kind = registered_metric_kind(st.families[idx].metric)
+        let _ = st.reserved_names.remove(full.clone())
+        match kind {
+            .Histogram => for suffix in HIST_SUFFIXES {
+                let _ = st.reserved_names.remove(full.concat(suffix))
+            },
+            .Counter => for s in counter_extra_names(full) {
+                let _ = st.reserved_names.remove(s)
+            },
+            .Gauge => (),
+        }
+        match move (try st.families.remove(idx)) {
+            .Ok(removed) => registered_family_close(move removed),
+            .Err(_) => return false,
+        }
+        true
+    }
+}
+
+priv fn full_metric_name(prefix: str, name: str) -> str {
+    if prefix.is_empty() {
+        name.clone()
+    } else {
+        let b: std.text.Builder = std.text.Builder.with_capacity(prefix.len() + 1u64 + name.len())
+        b.push_str(prefix)
+        b.push_byte('_')
+        b.push_str(name)
+        b.finish()
+    }
+}
+
+priv fn push_family_header(
+    mut b: std.text.Builder,
+    name: str,
+    help: str,
+    kind: MetricKind,
+    openmetrics: bool,
+) {
+    if !help.is_empty() {
+        b.push_str("# HELP ")
+        b.push_str(name)
+        b.push_byte(' ')
+        push_escaped(mut b, help, openmetrics)
+        b.push_byte('\n')
+    }
+    b.push_str("# TYPE ")
+    b.push_str(name)
+    b.push_byte(' ')
+    b.push_show(kind)
+    b.push_byte('\n')
+}
+
+priv fn build_family_header(name: str, help: str, kind: MetricKind) -> str {
+    let b: std.text.Builder = std.text.Builder.with_capacity(name.len() * 2u64 + help.len() + 32u64)
+    push_family_header(mut b, name, help, kind, false)
+    b.finish()
+}
+
+priv fn merge_const_labels(
+    reg_labels: [Label],
+    metric_labels: [Label],
+    dynamic_names: [str],
+    allow_le: bool,
+) -> Vec<Label> fails { Error } {
+    let total: u64 = reg_labels.len + metric_labels.len
+    let out: Vec<Label> = Vec.with_capacity(total)
+    for i in 0u64..reg_labels.len {
+        let lbl: Label = reg_labels[i]
+        if !allow_le && lbl.name == "le" {
+            fail Error.ReservedLabelName
+        }
+        out.push(Label { name: lbl.name.clone(), value: lbl.value.clone() })
+    }
+    for i in 0u64..metric_labels.len {
+        let lbl: Label = metric_labels[i]
+        validate_label_name(lbl.name)?
+        if !allow_le && lbl.name == "le" {
+            fail Error.ReservedLabelName
+        }
+        out.push(Label { name: lbl.name.clone(), value: lbl.value.clone() })
+    }
+    out.sort_by_key(|l: Label| -> str { l.name.clone() })
+    for i in 1u64..out.len() {
+        if out[i - 1u64].name == out[i].name {
+            fail Error.DuplicateLabelName
+        }
+    }
+    for i in 0..out.len() {
+        let cname = out[i].name
+        if std.slice.any(dynamic_names, { d => d == cname }) {
+            fail .DuplicateLabelName
+        }
+    }
+    out
+}
+
+priv fn register_into_state(
+    mut st: RegistryState,
+    name: str,
+    help: str,
+    const_labels: [Label],
+    dynamic_names: [str],
+    move metric: RegisteredMetric,
+) fails { Error } {
+    errdefer registered_metric_close(move metric)
+    let kind = registered_metric_kind(metric)
+    let full = full_metric_name(st.prefix, name)
+    validate_metric_name(full)?
+    let merged = merge_const_labels(st.const_labels.view_of(), const_labels, dynamic_names, !(kind is .Histogram))?
+
+    // Check collisions against all existing reserved names (including histogram suffixes and
+    // counter OpenMetrics `_total` and `_created` names) before reserving anything.
+    if st.reserved_names.contains_str(full) {
+        fail .DuplicateMetric
+    }
+    match kind {
+        .Histogram => {
+            let extra: [str; 4] = [
+                full.concat(HIST_SUFFIXES[0]),
+                full.concat(HIST_SUFFIXES[1]),
+                full.concat(HIST_SUFFIXES[2]),
+                full.concat(HIST_SUFFIXES[3]),
+            ]
+            if std.slice.any(extra, { s => st.reserved_names.contains_str(s) }) {
+                fail .DuplicateMetric
+            }
+            for s in move extra {
+                let _ = st.reserved_names.put(move s, full.clone())
+            }
+        },
+        .Counter => {
+            let extra = counter_extra_names(full)
+            if std.slice.any(extra, { s => st.reserved_names.contains_str(s) }) {
+                fail .DuplicateMetric
+            }
+            for s in move extra {
+                let _ = st.reserved_names.put(move s, full.clone())
+            }
+        },
+        .Gauge => (),
+    }
+    let _ = st.reserved_names.put(full.clone(), full.clone())
+
+    let header = build_family_header(full, help, kind)
+    let const_rendered = render_const_labels(merged.view_of())
+    let fam = RegisteredFamily {
+        name: full.clone(),
+        help: help.clone(),
+        header: move header,
+        const_labels: move merged,
+        const_rendered: move const_rendered,
+        metric: move metric,
+    }
+
+    // Keep `st.families` sorted by `name` for zero-sort scraping.
+    let pos = std.slice.partition_point(st.families.view_of()) { f => std.Ord.cmp(f.name, full) is .Less }
+    st.families.push(move fam)
+    let cur = st.families.len() - 1
+    while cur > pos {
+        st.families.swap(cur - 1, cur)
+        cur -= 1
+    }
+}
+
+priv fn register_metric_inner(
+    r: Registry,
+    name: str,
+    help: str,
+    const_labels: [Label],
+    dynamic_names: [str],
+    move metric: RegisteredMetric,
+) fails { Error } {
+    if !is_valid_metric_name(name) {
+        registered_metric_close(move metric)
+        fail .InvalidMetricName
+    }
+    std.sync.Shared.with_mutex<RegistryState, Result<(), Error>>(r.inner) { mut st =>
+        try register_into_state(mut st, name, help, const_labels, dynamic_names, move metric)
+    }?
+}
+
+// ---------------------------------------------------------------------------
+// Explicit Registration APIs (existing metric handles)
+// ---------------------------------------------------------------------------
+
+/// Registers an existing [[Counter]] handle under `name` and `help`.
+pub fn Registry.register_counter(r: Registry, name: str, help: str, c: Counter) fails { Error } {
+    r.register_counter_with_labels(name, help, [], c)?
+}
+
+/// Registers an existing [[Counter]] handle with per-metric constant labels.
+pub fn Registry.register_counter_with_labels(
+    r: Registry,
+    name: str,
+    help: str,
+    const_labels: [Label],
+    c: Counter,
+) fails { Error } {
+    register_metric_inner(r, name, help, const_labels, [], RegisteredMetric.Counter { metric: c.share() })?
+}
+
+/// Registers an existing [[FloatCounter]] handle under `name` and `help`.
+pub fn Registry.register_float_counter(r: Registry, name: str, help: str, c: FloatCounter) fails { Error } {
+    r.register_float_counter_with_labels(name, help, [], c)?
+}
+
+/// Registers an existing [[FloatCounter]] handle with per-metric constant labels.
+pub fn Registry.register_float_counter_with_labels(
+    r: Registry,
+    name: str,
+    help: str,
+    const_labels: [Label],
+    c: FloatCounter,
+) fails { Error } {
+    register_metric_inner(r, name, help, const_labels, [], RegisteredMetric.FloatCounter { metric: c.share() })?
+}
+
+/// Registers an existing [[Gauge]] handle under `name` and `help`.
+pub fn Registry.register_gauge(r: Registry, name: str, help: str, g: Gauge) fails { Error } {
+    r.register_gauge_with_labels(name, help, [], g)?
+}
+
+/// Registers an existing [[Gauge]] handle with per-metric constant labels.
+pub fn Registry.register_gauge_with_labels(
+    r: Registry,
+    name: str,
+    help: str,
+    const_labels: [Label],
+    g: Gauge,
+) fails { Error } {
+    register_metric_inner(r, name, help, const_labels, [], RegisteredMetric.Gauge { metric: g.share() })?
+}
+
+/// Registers an existing [[FloatGauge]] handle under `name` and `help`.
+pub fn Registry.register_float_gauge(r: Registry, name: str, help: str, g: FloatGauge) fails { Error } {
+    r.register_float_gauge_with_labels(name, help, [], g)?
+}
+
+/// Registers an existing [[FloatGauge]] handle with per-metric constant labels.
+pub fn Registry.register_float_gauge_with_labels(
+    r: Registry,
+    name: str,
+    help: str,
+    const_labels: [Label],
+    g: FloatGauge,
+) fails { Error } {
+    register_metric_inner(r, name, help, const_labels, [], RegisteredMetric.FloatGauge { metric: g.share() })?
+}
+
+/// Registers an existing [[Histogram]] handle under `name` and `help`.
+pub fn Registry.register_histogram(r: Registry, name: str, help: str, h: Histogram) fails { Error } {
+    r.register_histogram_with_labels(name, help, [], h)?
+}
+
+/// Registers an existing [[Histogram]] handle with per-metric constant labels.
+pub fn Registry.register_histogram_with_labels(
+    r: Registry,
+    name: str,
+    help: str,
+    const_labels: [Label],
+    h: Histogram,
+) fails { Error } {
+    register_metric_inner(r, name, help, const_labels, [], RegisteredMetric.Histogram { metric: h.share() })?
+}
+
+/// Registers an existing [[CounterVec]] handle under `name` and `help`.
+pub fn Registry.register_counter_vec(r: Registry, name: str, help: str, v: CounterVec) fails { Error } {
+    r.register_counter_vec_with_labels(name, help, [], v)?
+}
+
+/// Registers an existing [[CounterVec]] handle with per-metric constant labels.
+pub fn Registry.register_counter_vec_with_labels(
+    r: Registry,
+    name: str,
+    help: str,
+    const_labels: [Label],
+    v: CounterVec,
+) fails { Error } {
+    let dnames: Vec<str> = v.label_names()
+    register_metric_inner(r, name, help, const_labels, dnames.view_of(), RegisteredMetric.CounterVec { metric: v.share() })?
+}
+
+/// Registers an existing [[FloatCounterVec]] handle under `name` and `help`.
+pub fn Registry.register_float_counter_vec(r: Registry, name: str, help: str, v: FloatCounterVec) fails { Error } {
+    r.register_float_counter_vec_with_labels(name, help, [], v)?
+}
+
+/// Registers an existing [[FloatCounterVec]] handle with per-metric constant labels.
+pub fn Registry.register_float_counter_vec_with_labels(
+    r: Registry,
+    name: str,
+    help: str,
+    const_labels: [Label],
+    v: FloatCounterVec,
+) fails { Error } {
+    let dnames: Vec<str> = v.label_names()
+    register_metric_inner(r, name, help, const_labels, dnames.view_of(), RegisteredMetric.FloatCounterVec { metric: v.share() })?
+}
+
+/// Registers an existing [[GaugeVec]] handle under `name` and `help`.
+pub fn Registry.register_gauge_vec(r: Registry, name: str, help: str, v: GaugeVec) fails { Error } {
+    r.register_gauge_vec_with_labels(name, help, [], v)?
+}
+
+/// Registers an existing [[GaugeVec]] handle with per-metric constant labels.
+pub fn Registry.register_gauge_vec_with_labels(
+    r: Registry,
+    name: str,
+    help: str,
+    const_labels: [Label],
+    v: GaugeVec,
+) fails { Error } {
+    let dnames: Vec<str> = v.label_names()
+    register_metric_inner(r, name, help, const_labels, dnames.view_of(), RegisteredMetric.GaugeVec { metric: v.share() })?
+}
+
+/// Registers an existing [[FloatGaugeVec]] handle under `name` and `help`.
+pub fn Registry.register_float_gauge_vec(r: Registry, name: str, help: str, v: FloatGaugeVec) fails { Error } {
+    r.register_float_gauge_vec_with_labels(name, help, [], v)?
+}
+
+/// Registers an existing [[FloatGaugeVec]] handle with per-metric constant labels.
+pub fn Registry.register_float_gauge_vec_with_labels(
+    r: Registry,
+    name: str,
+    help: str,
+    const_labels: [Label],
+    v: FloatGaugeVec,
+) fails { Error } {
+    let dnames: Vec<str> = v.label_names()
+    register_metric_inner(r, name, help, const_labels, dnames.view_of(), RegisteredMetric.FloatGaugeVec { metric: v.share() })?
+}
+
+/// Registers an existing [[HistogramVec]] handle under `name` and `help`.
+pub fn Registry.register_histogram_vec(r: Registry, name: str, help: str, v: HistogramVec) fails { Error } {
+    r.register_histogram_vec_with_labels(name, help, [], v)?
+}
+
+/// Registers an existing [[HistogramVec]] handle with per-metric constant labels.
+pub fn Registry.register_histogram_vec_with_labels(
+    r: Registry,
+    name: str,
+    help: str,
+    const_labels: [Label],
+    v: HistogramVec,
+) fails { Error } {
+    let dnames: Vec<str> = v.label_names()
+    register_metric_inner(r, name, help, const_labels, dnames.view_of(), RegisteredMetric.HistogramVec { metric: v.share() })?
+}
+
+// ---------------------------------------------------------------------------
+// Convenience Create-and-Register APIs
+// ---------------------------------------------------------------------------
+
+/// Creates, registers, and returns a new [[Counter]].
+pub fn Registry.counter(r: Registry, name: str, help: str) -> Counter fails { Error } {
+    let c: Counter = Counter.new()
+    errdefer c.close()
+    r.register_counter(name, help, c)?
+    move c
+}
+
+/// Creates, registers, and returns a new [[FloatCounter]].
+pub fn Registry.float_counter(r: Registry, name: str, help: str) -> FloatCounter fails { Error } {
+    let c: FloatCounter = FloatCounter.new()
+    errdefer c.close()
+    r.register_float_counter(name, help, c)?
+    move c
+}
+
+/// Creates, registers, and returns a new [[Gauge]].
+pub fn Registry.gauge(r: Registry, name: str, help: str) -> Gauge fails { Error } {
+    let g: Gauge = Gauge.new()
+    errdefer g.close()
+    r.register_gauge(name, help, g)?
+    move g
+}
+
+/// Creates, registers, and returns a new [[FloatGauge]].
+pub fn Registry.float_gauge(r: Registry, name: str, help: str) -> FloatGauge fails { Error } {
+    let g: FloatGauge = FloatGauge.new()
+    errdefer g.close()
+    r.register_float_gauge(name, help, g)?
+    move g
+}
+
+/// Creates, registers, and returns a new [[Histogram]].
+pub fn Registry.histogram(r: Registry, name: str, help: str, buckets: [f64]) -> Histogram fails { Error } {
+    let h: Histogram = Histogram.new(buckets)?
+    errdefer h.close()
+    r.register_histogram(name, help, h)?
+    move h
+}
+
+/// Creates, registers, and returns a new [[CounterVec]].
+pub fn Registry.counter_vec(r: Registry, name: str, help: str, label_names: [str]) -> CounterVec fails { Error } {
+    let v: CounterVec = CounterVec.new(label_names)?
+    errdefer v.close()
+    r.register_counter_vec(name, help, v)?
+    move v
+}
+
+/// Creates, registers, and returns a new [[FloatCounterVec]].
+pub fn Registry.float_counter_vec(r: Registry, name: str, help: str, label_names: [str]) -> FloatCounterVec fails { Error } {
+    let v: FloatCounterVec = FloatCounterVec.new(label_names)?
+    errdefer v.close()
+    r.register_float_counter_vec(name, help, v)?
+    move v
+}
+
+/// Creates, registers, and returns a new [[GaugeVec]].
+pub fn Registry.gauge_vec(r: Registry, name: str, help: str, label_names: [str]) -> GaugeVec fails { Error } {
+    let v: GaugeVec = GaugeVec.new(label_names)?
+    errdefer v.close()
+    r.register_gauge_vec(name, help, v)?
+    move v
+}
+
+/// Creates, registers, and returns a new [[FloatGaugeVec]].
+pub fn Registry.float_gauge_vec(r: Registry, name: str, help: str, label_names: [str]) -> FloatGaugeVec fails { Error } {
+    let v: FloatGaugeVec = FloatGaugeVec.new(label_names)?
+    errdefer v.close()
+    r.register_float_gauge_vec(name, help, v)?
+    move v
+}
+
+/// Creates, registers, and returns a new [[HistogramVec]].
+pub fn Registry.histogram_vec(
+    r: Registry,
+    name: str,
+    help: str,
+    label_names: [str],
+    buckets: [f64],
+) -> HistogramVec fails { Error } {
+    let v: HistogramVec = HistogramVec.new(label_names, buckets)?
+    errdefer v.close()
+    r.register_histogram_vec(name, help, v)?
+    move v
+}
+
+// ---------------------------------------------------------------------------
+// Direct Prometheus Text Exposition (0.0.4)
+// ---------------------------------------------------------------------------
+
+@derive(Copy)
+priv enum ScalarValue {
+    U64(u64),
+    I64(i64),
+    F64(f64),
+}
+
+priv fn push_scalar_line(
+    mut out: std.text.Builder,
+    name: str,
+    const_rendered: str,
+    series_rendered: str,
+    val: ScalarValue,
+) {
+    out.push_str(name)
+    let has_const = !const_rendered.is_empty()
+    let has_series = !series_rendered.is_empty()
+    if has_const || has_series {
+        out.push_byte('{')
+        if has_const {
+            out.push_str(const_rendered)
+            if has_series {
+                out.push_byte(',')
+            }
+        }
+        if has_series {
+            out.push_str(series_rendered)
+        }
+        out.push_byte('}')
+    }
+    out.push_byte(' ')
+    match val {
+        .U64(v) => out.push_u64(v),
+        .I64(v) => out.push_i64(v),
+        .F64(v) => push_prom_f64(mut out, v),
+    }
+    out.push_byte('\n')
+}
+
+@derive(Copy)
+priv enum ExportFormat {
+    Prometheus,
+    OpenMetrics,
+}
+
+@inline
+priv fn push_export_header(
+    mut out: std.text.Builder,
+    fam: RegisteredFamily,
+    header_name: str,
+    kind: MetricKind,
+    format: ExportFormat,
+) {
+    match format {
+        .OpenMetrics => push_family_header(mut out, header_name, fam.help, kind, true),
+        .Prometheus => out.push_str(fam.header),
+    }
+}
+
+@inline
+priv fn export_slot(
+    slot: MetricSlot,
+    name: str,
+    const_rendered: str,
+    series_rendered: str,
+    format: ExportFormat,
+    mut out: std.text.Builder,
+) {
+    if slot is .Histogram { core } {
+        histogram_core_export(core, name, const_rendered, series_rendered, format, mut out)
+    } else if slot_scalar(slot) is .Some(val) {
+        push_scalar_line(mut out, name, const_rendered, series_rendered, val)
+    }
+}
+
+priv fn export_vec_core(
+    core: MetricVecCore,
+    sample_name: str,
+    header_name: str,
+    fam: RegisteredFamily,
+    kind: MetricKind,
+    format: ExportFormat,
+    mut out: std.text.Builder,
+) {
+    std.sync.Mutex.with<Vec<MasterTable>, ()>(core.master) { mut box_tbl =>
+        if box_tbl[0].live_count == 0 {
+            return
+        }
+        master_ensure_sorted(mut box_tbl[0])
+        master_ensure_rendered(mut box_tbl[0])
+        if out.capacity() < out.len() + fam.header.len() + box_tbl[0].live_count * 32 {
+            let per_series = match box_tbl[0].kind {
+                .Histogram => sample_name.len() * 12 + 256,
+                _ => sample_name.len() + 40,
+            }
+            out.reserve(fam.header.len() + box_tbl[0].live_count * per_series)
+        }
+        push_export_header(mut out, fam, header_name, kind, format)
+        let sorted = box_tbl[0].sorted_slots.view_of()
+        let slots = box_tbl[0].slots.view_of()
+        if box_tbl[0].num_labels > 0 {
+            let rend = box_tbl[0].rendered.view_of()
+            for k in 0..sorted.len() {
+                let slot = sorted[k].to_u64()
+                export_slot(slots[slot], sample_name, fam.const_rendered, rend[slot], format, mut out)
+            }
+        } else {
+            for k in 0..sorted.len() {
+                let slot = sorted[k].to_u64()
+                export_slot(slots[slot], sample_name, fam.const_rendered, "", format, mut out)
+            }
+        }
+    }
+}
+
+priv fn export_scalar_family(
+    fam: RegisteredFamily,
+    kind: MetricKind,
+    val: ScalarValue,
+    format: ExportFormat,
+    mut out: std.text.Builder,
+) {
+    if format is .OpenMetrics && kind is .Counter {
+        let (base, sample) = openmetrics_counter_names(fam.name)
+        push_family_header(mut out, base, fam.help, kind, true)
+        push_scalar_line(mut out, sample, fam.const_rendered, "", val)
+        return
+    }
+    push_export_header(mut out, fam, fam.name, kind, format)
+    push_scalar_line(mut out, fam.name, fam.const_rendered, "", val)
+}
+
+priv fn export_vec_family(
+    inner: std.sync.Shared<MetricVecCore>,
+    fam: RegisteredFamily,
+    kind: MetricKind,
+    format: ExportFormat,
+    mut out: std.text.Builder,
+) {
+    std.sync.Shared.with<MetricVecCore, ()>(inner) { core =>
+        if format is .OpenMetrics && kind is .Counter {
+            let (base, sample) = openmetrics_counter_names(fam.name)
+            export_vec_core(core, sample, base, fam, kind, format, mut out)
+        } else {
+            export_vec_core(core, fam.name, fam.name, fam, kind, format, mut out)
+        }
+    }
+}
+
+priv fn export_family(fam: RegisteredFamily, format: ExportFormat, mut out: std.text.Builder) {
+    match fam.metric {
+        .Counter { metric } => export_scalar_family(fam, MetricKind.Counter, .U64(metric.get()), format, mut out),
+        .FloatCounter { metric } => export_scalar_family(fam, MetricKind.Counter, .F64(metric.get()), format, mut out),
+        .Gauge { metric } => export_scalar_family(fam, MetricKind.Gauge, .I64(metric.get()), format, mut out),
+        .FloatGauge { metric } => export_scalar_family(fam, MetricKind.Gauge, .F64(metric.get()), format, mut out),
+        .Histogram { metric } => {
+            push_export_header(mut out, fam, fam.name, .Histogram, format)
+            histogram_core_export(metric.inner, fam.name, fam.const_rendered, "", format, mut out)
+        },
+        .CounterVec { metric } => export_vec_family(metric.inner, fam, MetricKind.Counter, format, mut out),
+        .FloatCounterVec { metric } => export_vec_family(metric.inner, fam, MetricKind.Counter, format, mut out),
+        .GaugeVec { metric } => export_vec_family(metric.inner, fam, MetricKind.Gauge, format, mut out),
+        .FloatGaugeVec { metric } => export_vec_family(metric.inner, fam, MetricKind.Gauge, format, mut out),
+        .HistogramVec { metric } => export_vec_family(metric.inner, fam, MetricKind.Histogram, format, mut out),
+    }
+}
+
+/// Updates the cached exposition buffer hint so it grows on larger scrapes and shrinks back
+/// once a scrape is at most half the previous hint, avoiding churn on minor dips and permanent
+/// over-allocation after cardinality spikes.
+priv fn update_export_hint(prev: u64, written: u64) -> u64 {
+    if written > prev || written <= (prev >> 1u64) {
+        written
+    } else {
+        prev
+    }
+}
+
+priv fn export_registry_into(r: Registry, format: ExportFormat, mut out: std.text.Builder) {
+    std.sync.Shared.with_mutex<RegistryState, ()>(r.inner, |mut st: RegistryState| {
+        let start_len: u64 = out.len()
+        if st.last_export_bytes > 0u64 {
+            out.reserve(st.last_export_bytes)
+        }
+        for i in 0u64..st.families.len() {
+            export_family(st.families[i], format, mut out)
+        }
+        if format is .OpenMetrics {
+            out.push_str("# EOF\n")
+        }
+        st.last_export_bytes = update_export_hint(st.last_export_bytes, out.len() - start_len)
+    })
+}
+
+/// Appends Prometheus text exposition format `0.0.4` for all registered metrics directly into
+/// `out` without allocating an intermediate `MetricFamily` tree.
+pub fn Registry.export_prometheus_into(r: Registry, mut out: std.text.Builder) {
+    export_registry_into(r, .Prometheus, mut out)
+}
+
+/// Renders all registered metrics in Prometheus text exposition format `0.0.4`.
+pub fn Registry.export_prometheus(r: Registry) -> str {
+    let out: std.text.Builder = std.text.Builder.new()
+    export_registry_into(r, .Prometheus, mut out)
+    out.finish()
+}
+
+// ---------------------------------------------------------------------------
+// OpenMetrics 1.0.0 Text Exposition
+// ---------------------------------------------------------------------------
+
+/// Appends OpenMetrics `1.0.0` text exposition for all registered metrics directly into `out`,
+/// normalizing counter family/sample `_total` suffixes, escaping `"` in `# HELP`, and emitting
+/// the required `# EOF\n` terminator.
+pub fn Registry.export_openmetrics_into(r: Registry, mut out: std.text.Builder) {
+    export_registry_into(r, .OpenMetrics, mut out)
+}
+
+/// Renders all registered metrics in OpenMetrics `1.0.0` text exposition format. Counters
+/// reserve their base name, its `_total` counterpart, and `<base>_created` at registration
+/// (`hits` and `hits_total` reserve each other and `hits_created`; a trailing `_total` is
+/// stripped only when a non-empty base remains (`len > 6`), so literal `_total` reserves
+/// `_total_total` and `_total_created`), and histograms reserve `_created` alongside
+/// `_bucket`/`_sum`/`_count`, so Prometheus and OpenMetrics family and sample names never
+/// collide.
+pub fn Registry.export_openmetrics(r: Registry) -> str {
+    let out: std.text.Builder = std.text.Builder.new()
+    export_registry_into(r, .OpenMetrics, mut out)
+    out.finish()
+}
+
+// ---------------------------------------------------------------------------
+// Structured Gather API
+// ---------------------------------------------------------------------------
+
+priv fn combine_labels(const_labels: [Label], names: [str], values: [str]) -> Vec<Label> {
+    let out: Vec<Label> = Vec.with_capacity(const_labels.len + names.len)
+    for i in 0u64..const_labels.len {
+        out.push(Label { name: const_labels[i].name.clone(), value: const_labels[i].value.clone() })
+    }
+    for i in 0u64..names.len {
+        out.push(Label { name: names[i].clone(), value: values[i].clone() })
+    }
+    out
+}
+
+priv fn gather_vec_shared(
+    inner: std.sync.Shared<MetricVecCore>,
+    const_labels: [Label],
+    mut samples: Vec<Sample>,
+    mut histograms: Vec<HistogramSample>,
+) {
+    std.sync.Shared.with<MetricVecCore, ()>(inner) { core =>
+        std.sync.Mutex.with<Vec<MasterTable>, ()>(core.master) { mut box_tbl =>
+            if box_tbl[0].live_count == 0 {
+                return
+            }
+            master_ensure_sorted(mut box_tbl[0])
+            match box_tbl[0].kind {
+                .Histogram => histograms.reserve(box_tbl[0].live_count),
+                _ => samples.reserve(box_tbl[0].live_count),
+            }
+            let k_lbls = box_tbl[0].num_labels
+            let names = box_tbl[0].label_names.view_of()
+            let pool = box_tbl[0].label_pool.view_of()
+            for i in 0..box_tbl[0].sorted_slots.len() {
+                let slot = box_tbl[0].sorted_slots[i].to_u64()
+                let base = slot * k_lbls
+                let lbls = combine_labels(const_labels, names, pool[base..(base + k_lbls)])
+                if box_tbl[0].slots[slot] is .Histogram { core: h } {
+                    histograms.push(HistogramSample { labels: move lbls, snapshot: histogram_core_snapshot(h) })
+                } else if slot_scalar(box_tbl[0].slots[slot]) is .Some(val) {
+                    let value = match val {
+                        .U64(v) => v.to_f64(),
+                        .I64(v) => v.to_f64(),
+                        .F64(v) => v,
+                    }
+                    samples.push(Sample { labels: move lbls, value })
+                }
+            }
+        }
+    }
+}
+
+priv fn gather_family(fam: RegisteredFamily) -> Option<MetricFamily> {
+    let kind: MetricKind = registered_metric_kind(fam.metric)
+    let const_labels: [Label] = fam.const_labels.view_of()
+    let samples: Vec<Sample> = Vec.new<Sample>()
+    let histograms: Vec<HistogramSample> = Vec.new<HistogramSample>()
+
+    match fam.metric {
+        .Counter { metric } => samples.push(Sample { labels: fam.const_labels.clone(), value: metric.get().to_f64() }),
+        .FloatCounter { metric } => samples.push(Sample { labels: fam.const_labels.clone(), value: metric.get() }),
+        .Gauge { metric } => samples.push(Sample { labels: fam.const_labels.clone(), value: metric.get().to_f64() }),
+        .FloatGauge { metric } => samples.push(Sample { labels: fam.const_labels.clone(), value: metric.get() }),
+        .Histogram { metric } => histograms.push(HistogramSample {
+            labels: fam.const_labels.clone(),
+            snapshot: metric.snapshot(),
+        }),
+        .CounterVec { metric } => gather_vec_shared(metric.inner, const_labels, mut samples, mut histograms),
+        .FloatCounterVec { metric } => gather_vec_shared(metric.inner, const_labels, mut samples, mut histograms),
+        .GaugeVec { metric } => gather_vec_shared(metric.inner, const_labels, mut samples, mut histograms),
+        .FloatGaugeVec { metric } => gather_vec_shared(metric.inner, const_labels, mut samples, mut histograms),
+        .HistogramVec { metric } => gather_vec_shared(metric.inner, const_labels, mut samples, mut histograms),
+    }
+    if samples.is_empty() && histograms.is_empty() {
+        return Option<MetricFamily>.None
+    }
+
+    Option<MetricFamily>.Some(MetricFamily {
+        name: fam.name.clone(),
+        help: fam.help.clone(),
+        kind,
+        samples: move samples,
+        histograms: move histograms,
+    })
+}
+
+/// Captures a deterministic, sorted snapshot of all non-empty registered metric families.
+pub fn Registry.gather(r: Registry) -> Vec<MetricFamily> {
+    std.sync.Shared.with_mutex<RegistryState, Vec<MetricFamily>>(r.inner, |mut st: RegistryState| -> Vec<MetricFamily> {
+        let out: Vec<MetricFamily> = Vec.with_capacity(st.families.len())
+        for i in 0u64..st.families.len() {
+            if gather_family(st.families[i]) is .Some(fam) {
+                out.push(move fam)
+            }
+        }
+        out
+    })
+}

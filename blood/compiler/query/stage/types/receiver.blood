@@ -1,0 +1,769 @@
+namespace blood.query;
+
+@derive(Copy, Eq)
+priv enum ScopedScan { Unscanned, Ready, Bailed }
+
+@derive(Copy, Eq)
+priv enum QtSlotBinder {
+    Unbound
+    Let { expr: u32 }
+    ForSeq { seq: u32 }
+    Ambig
+}
+
+@derive(Copy, Eq)
+priv enum QtElemUse { Index, ForSeq }
+
+@derive(Copy, Eq)
+priv enum QtTyRef {
+    Def { at: u64 }
+    Sig { row: u64, idx: u64 }
+}
+
+/// Lazy lexical-scope fallback and cached `std.Vec` trust checks for one `QtClosure`.
+priv struct QtScopedLocals {
+    priv scan: ScopedScan = .Unscanned
+    priv has_shadowed_let: bool = false
+    priv has_for_seq: bool = false
+    priv pres: blood.PresLocalTable = blood.PresLocalTable {}
+    priv binders: Vec<QtSlotBinder> = []
+    priv checked_vec_rows: Vec<(u32, bool)> = []
+    priv pending_vec_row: Option<u32> = .None
+}
+
+@derive(Copy, Eq)
+priv enum QtType {
+    /// A peeled built-in `Slice`, `Array`, or `Buf` node in `d.types`.
+    Def { at: u64 }
+    /// A peeled built-in `Slice`, `Array`, or `Buf` node in `v.env.sig_view(row).types`.
+    Sig { row: u64, idx: u64 }
+    /// A loaded, non-`Refined` nominal (`Struct` or `Enum`) row in `v.env`, plus the single type
+    /// argument when `row` carries `STD_VEC_ORIGIN` (trust is checked before reading `elem`).
+    Row { row: u64, elem: Option<QtTyRef> }
+    Head { head: ImplHead }
+}
+
+priv fn qt_row_is_vec_origin(v: SigsView, row: u64) -> bool {
+    v.env.sig_view(row).node is .Struct { origin, ownership, .. }
+        && origin == blood.STD_VEC_ORIGIN
+        && !ownership.is_linear()
+}
+
+priv fn qt_drop_elem(ty: QtType) -> QtType {
+    match ty {
+        .Row { row, .. } => .Row { row, elem: .None }
+        .Def | .Sig | .Head => ty
+    }
+}
+
+@derive(Copy, Eq)
+priv struct QtTarget {
+    priv ty: QtType
+    priv include_open: bool
+}
+
+priv fn qt_mark_open(target: Option<QtTarget>) -> Option<QtTarget> {
+    match target {
+        .Some(t) => .Some(QtTarget { ty: t.ty, include_open: true })
+        .None => .None
+    }
+}
+
+priv fn qt_nominal_row(v: SigsView, d: blood.Def, ref: std.meta.Def) -> Option<u64> {
+    let lin = method_ref(d, ref) ?? return .None
+    let row = v.at.get_cloned(as_id(lin)) ?? return .None
+    let r = row.to_u64()
+    if r >= v.env.sig_count() { return .None }
+    // A refined value also admits its underlying type's companions.
+    let sig = v.env.sig_view(r)
+    if sig.node is .Refined || ImplHead.declaration(sig.node) is .None { return .None }
+    .Some(r)
+}
+
+priv fn qt_nominal(v: SigsView, d: blood.Def, ref: std.meta.Def) -> Option<ImplHead> {
+    let .Some(row) = qt_nominal_row(v, d, ref) else { return .None }
+    let sig = v.env.sig_view(row)
+    ImplHead.declaration(sig.node)
+}
+
+priv fn qt_peel_def_ty(d: blood.Def, start: u64) -> Option<u64> {
+    let cur = start
+    let n = d.types.len()
+    let steps: u64 = 0u64
+    while steps < 16u64 {
+        if cur >= n { return .None }
+        match d.types[cur] {
+            .View { elem } => { cur = elem.id; steps = steps + 1u64 }
+            _ => return .Some(cur)
+        }
+    }
+    .None
+}
+
+priv fn qt_peel_sig_ty(v: SigsView, row: u64, start: u64) -> Option<u64> {
+    let sig = v.env.sig_view(row)
+    let cur = start
+    let n = sig.types.nodes.len()
+    let steps: u64 = 0u64
+    while steps < 16u64 {
+        if cur >= n { return .None }
+        match sig.types.nodes[cur] {
+            .View { elem } => { cur = blood.Ordinal.index(elem); steps = steps + 1u64 }
+            _ => return .Some(cur)
+        }
+    }
+    .None
+}
+
+/// The head a written type names: its nominal origin, or the builtin head it spells. A type
+/// parameter, `Self` or an inferred type names none.
+priv fn qt_ty_head(v: SigsView, d: blood.Def, at: u64) -> Option<ImplHead> {
+    if at >= d.types.len() { return .None }
+    match d.types[at] {
+        .Named { def, .. } => qt_nominal(v, d, def)
+        t => ImplHead.written(t)
+    }
+}
+
+priv fn qt_def_target(v: SigsView, d: blood.Def, at: u64, self_type: Option<std.meta.Ty>) -> Option<QtTarget> {
+    let .Some(cur) = qt_peel_def_ty(d, at) else { return .None }
+    let peeled = cur != at
+    let ty: QtType = match d.types[cur] {
+        .SelfType => match self_type {
+            .Some(st) => {
+                let .Some(inner) = qt_def_target(v, d, st.id, .None) else { return .None }
+                return .Some(QtTarget { ty: inner.ty, include_open: peeled || inner.include_open })
+            }
+            .None => return .None
+        }
+        .Named { def, args } => match qt_nominal_row(v, d, def) {
+            .Some(row) => {
+                let elem: Option<QtTyRef> = if args.len() == 1 && qt_row_is_vec_origin(v, row) {
+                    .Some(.Def { at: args[0].id })
+                } else { .None }
+                .Row { row, elem }
+            }
+            .None => return .None
+        }
+        .Slice { .. } | .Array { .. } | .Buf { .. } => .Def { at: cur }
+        t => match ImplHead.written(t) {
+            .Some(head) => .Head { head }
+            .None => return .None
+        }
+    }
+    .Some(QtTarget { ty, include_open: peeled })
+}
+
+priv fn qt_sig_walk_named(v: SigsView, row: u64, idx: u64) -> Option<u64> {
+    let sig = v.env.sig_view(row)
+    let .Named { slot, .. } = sig.types.nodes[idx] else { return .None }
+    if slot.slots.len() == 0 { return .None }
+    body_layout_walk_path(v, row, slot, 0)
+}
+
+priv fn qt_sig_named_row(v: SigsView, row: u64, idx: u64) -> Option<u64> {
+    let .Some(cur) = qt_sig_walk_named(v, row, idx) else { return .None }
+    let cur_sig = v.env.sig_view(cur)
+    if cur_sig.node is .Refined || ImplHead.declaration(cur_sig.node) is .None { return .None }
+    .Some(cur)
+}
+
+priv fn qt_sig_target(v: SigsView, row: u64, idx: u64) -> Option<QtTarget> {
+    let .Some(cur) = qt_peel_sig_ty(v, row, idx) else { return .None }
+    let peeled = cur != idx
+    let sig = v.env.sig_view(row)
+    match sig.types.nodes[cur] {
+        .Named { .. } => ()
+        .Slice { .. } | .Array { .. } | .Buf { .. } => return .Some(QtTarget { ty: .Sig { row, idx: cur }, include_open: peeled })
+        node => match ImplHead.typed(node) {
+            .Some(head) => return .Some(QtTarget { ty: .Head { head }, include_open: peeled })
+            .None => return .None
+        }
+    }
+    match qt_sig_named_row(v, row, cur) {
+        .Some(target_row) => {
+            let elem: Option<QtTyRef> = if qt_row_is_vec_origin(v, target_row) {
+                match v.env.sig_view(row).types.nodes[cur] {
+                    .Named { args, .. } if args.len() == 1 => {
+                        .Some(.Sig { row, idx: blood.Ordinal.index(args[0]) })
+                    }
+                    _ => .None
+                }
+            } else { .None }
+            .Some(QtTarget { ty: .Row { row: target_row, elem }, include_open: peeled })
+        }
+        .None => .None
+    }
+}
+
+priv fn qt_target_head(v: SigsView, d: blood.Def, target: QtType) -> Option<ImplHead> {
+    match target {
+        .Def { at } => qt_ty_head(v, d, at)
+        .Sig { row, idx } => {
+            let sig = v.env.sig_view(row)
+            ImplHead.typed(sig.types.nodes[idx])
+        }
+        .Row { row, .. } => {
+            let sig = v.env.sig_view(row)
+            ImplHead.declaration(sig.node)
+        }
+        .Head { head } => .Some(head)
+    }
+}
+
+/// A parameter's declared target. In an impl, `Self` reads as the impl's own Self type.
+priv fn qt_binder_target(v: SigsView, d: blood.Def, p: blood.Param, self_type: Option<std.meta.Ty>) -> Option<QtTarget> {
+    let at = match p.binder {
+        .View { ty } | .Move { ty } | .Mut { ty } => ty.id
+    }
+    qt_def_target(v, d, at, self_type)
+}
+
+/// A `.Param` receiver's target. An impl's ops share one expression table, so an impl op parameter
+/// names a target only when every op that has that parameter declares the same head (degrading to
+/// `QtType.Head` when container element types can differ).
+priv fn qt_param_target(v: SigsView, d: blood.Def, index: u32) -> Option<QtTarget> {
+    match d.kind {
+        .Fn { func } => {
+            if index.to_u64() >= func.params.len() { return .None }
+            qt_binder_target(v, d, func.params[index.to_u64()], .None)
+        }
+        .Impl { ops, self_type, .. } => {
+            let found: Option<QtTarget> = .None
+            let found_head = ImplHead.Wildcard
+            for op in ops {
+                if index.to_u64() >= op.func.params.len() { continue }
+                let .Some(t) = qt_binder_target(v, d, op.func.params[index.to_u64()], .Some(self_type)) else { return .None }
+                let .Some(h) = qt_target_head(v, d, t.ty) else { return .None }
+                match found {
+                    .None => {
+                        found = .Some(t)
+                        found_head = h
+                    }
+                    .Some(prev) => {
+                        if h != found_head { return .None }
+                        let ty: QtType = if prev.ty == t.ty { prev.ty } else { .Head { head: found_head } }
+                        found = .Some(QtTarget { ty, include_open: prev.include_open || t.include_open })
+                    }
+                }
+            }
+            found
+        }
+        _ => .None
+    }
+}
+
+priv fn qt_call_row(v: SigsView, d: blood.Def, callee: std.meta.Def) -> Option<u64> {
+    let lin = method_ref(d, callee) ?? return .None
+    let row = v.at.get_cloned(as_id(lin)) ?? return .None
+    let r = row.to_u64()
+    if r >= v.env.sig_count() { return .None }
+    .Some(r)
+}
+
+priv fn qt_call_ret_idx(v: SigsView, row: u64) -> Option<u64> {
+    let sig = v.env.sig_view(row)
+    let .Fn { ret, .. } = sig.node else { return .None }
+    .Some(blood.Ordinal.index(ret))
+}
+
+/// A direct call's result target, read in place from the callee's signature (through `view`):
+/// its declared return type's nominal row (followed through the callee row's own edges) or builtin
+/// head. A generic return (`T`) names none.
+priv fn qt_call_target(v: SigsView, d: blood.Def, callee: std.meta.Def) -> Option<QtTarget> {
+    let .Some(r) = qt_call_row(v, d, callee) else { return .None }
+    let .Some(ret_idx) = qt_call_ret_idx(v, r) else { return .None }
+    qt_sig_target(v, r, ret_idx)
+}
+
+/// A direct call's `f()?` target. Shaped `?` only unwraps enums, so a non-enum return stays whole;
+/// an enum return stays whole only when a non-intrinsic callee declares a concrete failure.
+priv fn qt_propagate_target(v: SigsView, d: blood.Def, val_id: u64) -> Option<QtTarget> {
+    if val_id >= d.exprs.len() { return .None }
+    let .Call { callee, has_member: false, .. } = d.exprs[val_id] else { return .None }
+    let .Some(r) = qt_call_row(v, d, callee) else { return .None }
+    let .Some(ret_idx) = qt_call_ret_idx(v, r) else { return .None }
+    let .Some(t) = qt_sig_target(v, r, ret_idx) else { return .None }
+    let is_enum = t.ty is .Row { row, .. } && v.env.sig_view(row).node is .Enum
+    if is_enum {
+        let .Fn { fails, intrinsic, .. } = v.env.sig_view(r).node else { return .None }
+        if intrinsic is .Some(_) { return .None }
+        let has_concrete = for e in fails { if !e.forwarded { break true } } else { false }
+        if !has_concrete { return .None }
+    }
+    qt_mark_open(.Some(t))
+}
+
+priv fn qt_struct_field_idx(v: SigsView, row: u64, field: str) -> Option<u64> {
+    let sig = v.env.sig_view(row)
+    let .Struct { fields, repr, .. } = sig.node else { return .None }
+    if repr is .Union { return .None }
+    for f in fields {
+        if f.name == field { return .Some(blood.Ordinal.index(f.ty)) }
+    }
+    .None
+}
+
+priv fn qt_struct_field(v: SigsView, row: u64, field: str) -> Option<QtTarget> {
+    if row >= v.env.sig_count() { return .None }
+    // Shell summaries omit field layouts (`qt_types_start` only installs them when `open` is empty).
+    if row < v.env.shells.len() && v.env.shells[row] is .Some(_) { return .None }
+    let .Some(idx) = qt_struct_field_idx(v, row, field) else { return .None }
+    qt_sig_target(v, row, idx)
+}
+
+priv fn qt_sig_elem_idx(v: SigsView, row: u64, idx: u64) -> Option<u64> {
+    let sig = v.env.sig_view(row)
+    match sig.types.nodes[idx] {
+        .Slice { elem } | .Array { elem, .. } | .Buf { elem } => .Some(blood.Ordinal.index(elem))
+        _ => .None
+    }
+}
+
+priv fn qt_mark_expr_shadow(mut w: QtClosure, name: str) {
+    if w.locals_let.get_cloned_str(name) is .Some(prev) && prev != std.u64.MAX {
+        w.scoped_locals.has_shadowed_let = true
+    }
+    w.locals_let.insert_str_view(name, std.u64.MAX)
+}
+
+priv fn qt_shadow_local(mut w: QtClosure, name: str) {
+    if w.locals_let.get_cloned_str(name) is .Some(prev) && prev != std.u64.MAX {
+        w.locals_let.insert_str_view(name, std.u64.MAX)
+        w.scoped_locals.has_shadowed_let = true
+    }
+}
+
+priv fn qt_shadow_level(mut w: QtClosure, level: u64) {
+    qt_shadow_local(mut w, blood.codec.expr_local_name(level))
+}
+
+priv fn qt_shadow_range(mut w: QtClosure, count: u64) {
+    for i in 0u64..count {
+        qt_shadow_level(mut w, i)
+    }
+}
+
+priv fn qt_shadow_op_defaults(mut w: QtClosure, ops: Vec<blood.DefOpSig>, methods: blood.ServiceDefaults) {
+    let max_p: u64 = 0u64
+    for m in methods.bodies {
+        let k = m.op.to_u64()
+        if k < ops.len() && ops[k].params.len() > max_p { max_p = ops[k].params.len() }
+    }
+    qt_shadow_range(mut w, max_p)
+}
+
+/// Index every local binder in `d` once per `QtClosure`. Each `.Let` name maps to its expression
+/// index, or `std.u64.MAX` when shadowed by another `.Let`, parameter, postcondition result,
+/// layer binding, loop init, closure param, list comprehension binder, or pattern binder.
+/// Bails out on `Quote` / `QuoteLet`, whose bindings are not represented as plain local names.
+priv fn qt_ensure_locals(d: blood.Def, open: Vec<blood.Open>, mut w: QtClosure) {
+    if !(w.locals_scan is .Unscanned) { return }
+    w.locals_scan = .Scanned
+    let has_let = false
+    for i in 0..d.exprs.len() {
+        match d.exprs[i] {
+            .Let { name, .. } => {
+                if name.len > 0 && name.byte(0) == '@' {
+                    qt_mark_expr_shadow(mut w, name)
+                } else if w.locals_let.contains_str(name) {
+                    w.locals_let.insert_str_view(name, std.u64.MAX)
+                    w.scoped_locals.has_shadowed_let = true
+                    has_let = true
+                } else {
+                    w.locals_let.insert_str_view(name, i)
+                    has_let = true
+                }
+            }
+            .For { each } => {
+                w.locals_scan = .Extended
+                if each.source is .Seq { w.scoped_locals.has_for_seq = true }
+            }
+            .TailLoop { inits, .. } => {
+                w.locals_scan = .Extended
+                for ini in inits { qt_mark_expr_shadow(mut w, ini.name) }
+            }
+            .Closure { closure } => {
+                w.locals_scan = .Extended
+                for p in closure.params { qt_mark_expr_shadow(mut w, p.name) }
+            }
+            .List { clause, .. } => if clause is .Some(cl) { qt_mark_expr_shadow(mut w, cl.binder) }
+            .Quote | .QuoteLet => {
+                w.locals_scan = .Bailed
+                w.locals_let.clear()
+                return
+            }
+            .Lit | .Local | .Def | .Unary | .Binary | .Assign | .Block | .If | .Match | .Recur
+            | .Break | .Region | .Call | .StructInit | .EnumInit | .Field | .Index | .Tuple | .Hole
+            | .ByteSlice | .Fail | .Propagate | .Try | .StructUpdate | .ProvideItems
+            | .CallClosure | .ArrayRepeat | .Is | .Destructure | .Assert | .Scope | .All
+            | .Race | .Fork | .FailValue | .Quoted | .QuoteRead | .Unit | .Bool | .Int | .Uint
+            | .LitU64 | .LitI64 | .Str | .Param | .Buffer | .Provide | .Return | .Defer
+            | .Errdefer | .Move | .WithTimeout => ()
+        }
+    }
+    if !has_let { return }
+    for p in d.pats {
+        match p {
+            .Bind { name } => qt_shadow_local(mut w, name)
+            .Slice { rest, .. } => {
+                w.locals_scan = .Extended
+                if rest is .Some(.Bind { name }) { qt_shadow_local(mut w, name) }
+            }
+            .Wildcard | .Lit | .Variant | .Tuple | .Or | .Bool | .U64 | .I64 | .Str
+            | .Bare | .Struct | .Const | .Range => ()
+        }
+    }
+    match d.kind {
+        .Fn { func } => {
+            qt_shadow_range(mut w, func.params.len())
+            if func.post.len() > 0 { qt_shadow_level(mut w, func.params.len()) }
+        }
+        .Test { params, .. } => qt_shadow_range(mut w, params.len())
+        .Refined { .. } => qt_shadow_level(mut w, 0u64)
+        .Impl { ops, .. } => {
+            let max_p: u64 = 0u64
+            for op in ops {
+                let n = op.func.params.len()
+                if n > max_p { max_p = n }
+                if op.func.post.len() > 0 { qt_shadow_level(mut w, n) }
+            }
+            qt_shadow_range(mut w, max_p)
+        }
+        .Layer { params, steps, ops, .. } => {
+            let base = params.len()
+            let state: u64 = 0u64
+            for st in steps {
+                if st is blood.LayerStep.Let { state = state + 1u64 }
+            }
+            let max_p: u64 = 0u64
+            for op in ops {
+                let n = op.func.params.len()
+                if n > max_p { max_p = n }
+                if op.func.post.len() > 0 {
+                    qt_shadow_level(mut w, n)
+                    qt_shadow_level(mut w, base + state + n)
+                }
+            }
+            qt_shadow_range(mut w, base + state + max_p)
+        }
+        .Service { ops, defaults, .. } => if defaults is .Some(methods) { qt_shadow_op_defaults(mut w, ops, methods) }
+        .Trait { ops, defaults, .. } => if defaults is .Some(methods) { qt_shadow_op_defaults(mut w, ops, methods) }
+        .Struct | .Enum | .Const | .Bundle | .Unsupported => ()
+    }
+    for o in open {
+        if o is blood.Open.LetType { expr } {
+            let _ = w.open_let.insert(expr.to_u64())
+        }
+    }
+}
+
+/// Whether `body` ends in `Local { name }` through `Block` tails and non-shadowing `Let` or
+/// `Destructure` bodies, conservatively treating both `.Direct` and `.Nested` tail-locals as
+/// candidates (compared with `flow_tail_is_local`). Returns `true` on out-of-range indices,
+/// cycles, or deep nesting so an open `let` that may inherit an outer expected type stays
+/// unnarrowed.
+priv fn qt_tail_is_local(d: blood.Def, body: u64, name: str) -> bool {
+    let n = d.exprs.len()
+    let limit = if n < 256 { n } else { 256 }
+    let cur = body
+    let steps: u64 = 0
+    while steps < limit {
+        if cur >= n { return true }
+        match d.exprs[cur] {
+            .Local { name: got } => return got == name
+            .Block { has_tail, tail, .. } => if has_tail { cur = tail.id; steps = steps + 1 } else { return false }
+            .Let { name: inner, body: next_body, .. } => {
+                if inner == name { return false }
+                cur = next_body.id
+                steps = steps + 1
+            }
+            .Destructure { pattern, body: next_body, .. } => {
+                match blood.pat_binds_name(d.pats, pattern, name) {
+                    .Some(true) => return false
+                    .Some(false) => {
+                        cur = next_body.id
+                        steps = steps + 1
+                    }
+                    .None => return true
+                }
+            }
+            _ => return false
+        }
+    }
+    true
+}
+
+priv fn qt_put_slot_binder(mut table: Vec<QtSlotBinder>, slot: u32, b: QtSlotBinder) {
+    let si = slot.to_u64()
+    let need = si + 1u64
+    if table.len() < need {
+        table.reserve(need - table.len())
+        while table.len() < need { table.push(.Unbound) }
+    }
+    table[si] = if table[si] is .Unbound { b } else { .Ambig }
+}
+
+/// Replay lexical `vN` slots lazily through `blood.scoped_pres_locals` once a shadowed `let` or a
+/// sequence `for` binder misses the flat `locals_let` fast path.
+priv fn qt_ensure_scoped(d: blood.Def, open: Vec<blood.Open>, mut w: QtClosure) {
+    if !(w.scoped_locals.scan is .Unscanned) { return }
+    if d.exprs.len() > std.u32.MAX.to_u64() {
+        w.scoped_locals.scan = .Bailed
+        return
+    }
+    let total = d.exprs.len() + d.pats.len()
+    let steps = if total > 1_000_000u64 { 16_016_384u64 } else { total * 16u64 + 16_384u64 }
+    let .Some(tbl) = blood.scoped_pres_locals(d, 512u64, steps) else {
+        w.scoped_locals.scan = .Bailed
+        return
+    }
+    let open_for = Set.new<u32>()
+    if w.scoped_locals.has_for_seq {
+        for o in open {
+            if o is blood.Open.ForType { expr } { let _ = open_for.insert(expr) }
+        }
+    }
+    let binders: Vec<QtSlotBinder> = []
+    for i in 0..d.exprs.len() {
+        match d.exprs[i] {
+            .Let { .. } => {
+                if tbl.expr_at(i) is .Some(slot) {
+                    qt_put_slot_binder(mut binders, slot, .Let { expr: i.to_u32() })
+                }
+            }
+            .For { each } => {
+                if each.source is .Seq { seq, .. }
+                    && seq.id < d.exprs.len()
+                    && open_for.contains(i.to_u32())
+                    && each.binder.id < d.pats.len()
+                    && d.pats[each.binder.id] is .Bind
+                    && tbl.pat_at(each.binder.id) is .Some(slot)
+                {
+                    qt_put_slot_binder(mut binders, slot, .ForSeq { seq: seq.id.to_u32() })
+                }
+            }
+            _ => ()
+        }
+    }
+    w.scoped_locals.pres = tbl
+    w.scoped_locals.binders = binders
+    w.scoped_locals.scan = .Ready
+}
+
+priv fn qt_let_target(v: SigsView, d: blood.Def, open: Vec<blood.Open>, at: u64, name: str, depth: u32, mut w: QtClosure) -> Option<QtTarget> {
+    if at >= d.exprs.len() { return .None }
+    let .Let { ty, value, body, .. } = d.exprs[at] else { return .None }
+    if w.open_let.contains(at) {
+        let is_tail = qt_tail_is_local(d, body.id, name)
+        if is_tail {
+            let is_ctor = if value.id < d.exprs.len() {
+                match d.exprs[value.id] {
+                    .StructInit | .EnumInit => true
+                    _ => false
+                }
+            } else { false }
+            if !is_ctor { return .None }
+        }
+        let cand = qt_expr_target(v, d, open, value.id, depth + 1, mut w)
+        if is_tail {
+            let is_row = match cand {
+                .Some(ct) => ct.ty is .Row
+                .None => false
+            }
+            if !is_row { return .None }
+        }
+        cand
+    } else {
+        qt_def_target(v, d, ty.id, .None)
+    }
+}
+
+priv fn qt_vec_row_allowed(row: u64, mut w: QtClosure) -> bool {
+    if row > std.u32.MAX.to_u64() { return false }
+    let r = row.to_u32()
+    for entry in w.scoped_locals.checked_vec_rows {
+        if entry.0 == r { return entry.1 }
+    }
+    w.scoped_locals.pending_vec_row = .Some(r)
+    false
+}
+
+priv fn qt_elem_target(v: SigsView, d: blood.Def, ty: QtType, use_kind: QtElemUse, mut w: QtClosure) -> Option<QtTarget> {
+    match ty {
+        .Def { at: ti } => match d.types[ti] {
+            .Slice { elem } | .Array { elem, .. } => qt_mark_open(qt_def_target(v, d, elem.id, .None))
+            .Buf { elem } if use_kind is .Index => qt_mark_open(qt_def_target(v, d, elem.id, .None))
+            _ => .None
+        }
+        .Sig { row, idx } => {
+            if use_kind is .ForSeq && v.env.sig_view(row).types.nodes[idx] is .Buf { return .None }
+            match qt_sig_elem_idx(v, row, idx) {
+                .Some(ei) => qt_mark_open(qt_sig_target(v, row, ei))
+                .None => .None
+            }
+        }
+        .Row { row, elem: .Some(er) } => {
+            let got = match er {
+                .Def { at } => qt_def_target(v, d, at, .None)
+                .Sig { row: sr, idx } => qt_sig_target(v, sr, idx)
+            }
+            if got is .None || !qt_vec_row_allowed(row, mut w) { return .None }
+            qt_mark_open(got)
+        }
+        .Row | .Head => .None
+    }
+}
+
+/// A `.Local` receiver's target, from the `let` or unannotated sequence `for` binder that owns it:
+/// a `let`'s written type, or for `Open.LetType` its initializer's target when the body does not
+/// return that local (unless the initializer is an explicit non-`Refined` nominal constructor,
+/// whose head `flow_let` cannot coerce). Unshadowed names hit `locals_let` directly; canonical
+/// `vN` names that collide across sibling scopes or come from `for` fall back to
+/// `blood.scoped_pres_locals` and keep `OpenDot` open.
+priv fn qt_local_target(v: SigsView, d: blood.Def, open: Vec<blood.Open>, expr_id: u64, name: str, depth: u32, mut w: QtClosure) -> Option<QtTarget> {
+    qt_ensure_locals(d, open, mut w)
+    if w.locals_scan is .Bailed { return .None }
+    let entry = w.locals_let.get_cloned_str(name)
+    if entry is .Some(at) && at != std.u64.MAX {
+        let got = qt_let_target(v, d, open, at, name, depth, mut w)
+        return if w.locals_scan is .Extended { qt_mark_open(got) } else { got }
+    }
+    let can_let = entry is .Some(_) && w.scoped_locals.has_shadowed_let
+    if !can_let && !w.scoped_locals.has_for_seq { return .None }
+    if blood.parse_binder_level(name) is .None { return .None }
+    qt_ensure_scoped(d, open, mut w)
+    if !(w.scoped_locals.scan is .Ready) { return .None }
+    let .Some(slot) = w.scoped_locals.pres.expr_at(expr_id) else { return .None }
+    let si = slot.to_u64()
+    if si >= w.scoped_locals.binders.len() { return .None }
+    match w.scoped_locals.binders[si] {
+        .Let { expr } => qt_mark_open(qt_let_target(v, d, open, expr.to_u64(), name, depth, mut w))
+        .ForSeq { seq } => match qt_expr_target(v, d, open, seq.to_u64(), depth + 1, mut w) {
+            .Some(st) => qt_elem_target(v, d, st.ty, .ForSeq, mut w)
+            .None => .None
+        }
+        .Unbound | .Ambig => .None
+    }
+}
+
+/// The target one expression names without running the checker: a constructor's or struct update's
+/// type, a declared parameter (a function's or an impl op's), a local's `let` or unannotated
+/// sequence `for` binder, a direct call's declared result (including `?` when kept whole), a struct
+/// field, a built-in slice/array/buf or vouched `std.Vec` element, a slice expression, a `move`, or
+/// a literal's own head. Anything else, or a chain deeper than a few steps, names none.
+priv fn qt_expr_target(v: SigsView, d: blood.Def, open: Vec<blood.Open>, at: u64, depth: u32, mut w: QtClosure) -> Option<QtTarget> {
+    if depth > 8 || at >= d.exprs.len() { return .None }
+    match d.exprs[at] {
+        .StructInit { ty, .. } | .EnumInit { ty, .. } => match qt_nominal_row(v, d, ty) {
+            .Some(row) => .Some(QtTarget { ty: .Row { row, elem: .None }, include_open: false })
+            .None => .None
+        }
+        .StructUpdate { ty, base, .. } => match qt_nominal_row(v, d, ty) {
+            .Some(row) => .Some(QtTarget { ty: .Row { row, elem: .None }, include_open: true })
+            .None => if ty.id < d.refs.len() && d.refs[ty.id] is .Open {
+                match qt_expr_target(v, d, open, base.id, depth + 1, mut w) {
+                    .Some(bt) => .Some(QtTarget { ty: qt_drop_elem(bt.ty), include_open: true })
+                    .None => .None
+                }
+            } else {
+                .None
+            }
+        }
+        .Param { index } => qt_param_target(v, d, index)
+        .Local { name } => qt_local_target(v, d, open, at, name, depth, mut w)
+        .Call { callee, has_member, .. } => if has_member { .None } else { qt_call_target(v, d, callee) }
+        .Propagate { value } => if depth < 8 { qt_propagate_target(v, d, value.id) } else { .None }
+        .Field { field, base } => match qt_expr_target(v, d, open, base.id, depth + 1, mut w) {
+            .Some(t) => match t.ty {
+                .Row { row, .. } => qt_mark_open(qt_struct_field(v, row, field))
+                .Def | .Sig | .Head => .None
+            }
+            .None => .None
+        }
+        .Index { base, .. } => match qt_expr_target(v, d, open, base.id, depth + 1, mut w) {
+            .Some(t) => qt_elem_target(v, d, t.ty, .Index, mut w)
+            .None => .None
+        }
+        .ByteSlice { base, .. } => match qt_expr_target(v, d, open, base.id, depth + 1, mut w) {
+            .Some(bt) => match qt_target_head(v, d, bt.ty) {
+                .Some(.Str) => .Some(QtTarget { ty: .Head { head: .Str }, include_open: true })
+                .Some(.Slice) | .Some(.Array) => .Some(QtTarget { ty: .Head { head: .Slice }, include_open: true })
+                .Some(h) if h == ImplHead.from_origin(blood.STD_VEC_ORIGIN) => .Some(QtTarget { ty: .Head { head: .Slice }, include_open: true })
+                _ => .None
+            }
+            .None => .None
+        }
+        .Def { target, .. } => qt_const_target(v, d, target)
+        .Move { value } => qt_mark_open(qt_expr_target(v, d, open, value.id, depth + 1, mut w))
+        ex => match ImplHead.literal(ex) {
+            .Some(head) => .Some(QtTarget { ty: .Head { head }, include_open: false })
+            .None => .None
+        }
+    }
+}
+
+@derive(Copy, Eq)
+priv struct QtReceiver {
+    priv head: ImplHead
+    priv include_open: bool
+}
+
+/// A direct `const` reference's declared target, read in place from its loaded signature.
+priv fn qt_const_target(v: SigsView, d: blood.Def, target: std.meta.Def) -> Option<QtTarget> {
+    let lin = method_ref(d, target) ?? return .None
+    let row = v.at.get_cloned(as_id(lin)) ?? return .None
+    let r = row.to_u64()
+    if r >= v.env.sig_count() { return .None }
+    let .Const { ty, .. } = v.env.sig_view(r).node else { return .None }
+    qt_mark_open(qt_sig_target(v, r, blood.Ordinal.index(ty)))
+}
+
+/// Look up a loaded `ExprNode.Def` receiver and classify it with the checker's shared
+/// `blood.check.classify_static_def_dot` rule (returning `.Value` when unresolved or self).
+priv fn qt_static_def_dot(v: SigsView, d: blood.Def, expr: u32, member: str) -> blood.check.StaticDefDot {
+    if expr.to_u64() >= d.exprs.len() { return .Value }
+    let .Call { args, has_member: false, member: call_member, .. } = d.exprs[expr.to_u64()] else { return .Value }
+    if args.len() == 0 || args[0].value.id >= d.exprs.len() { return .Value }
+    let .Def { target, .. } = d.exprs[args[0].value.id] else { return .Value }
+    let .Some(lin) = method_ref(d, target) else { return .Value }
+    let .Some(row) = v.at.get_cloned(as_id(lin)) else { return .Value }
+    let r = row.to_u64()
+    if r >= v.env.sig_count() { return .Value }
+    blood.check.classify_static_def_dot(v.env.sig_view(r), call_member, member)
+}
+
+priv fn qt_receiver_info(v: SigsView, d: blood.Def, open: Vec<blood.Open>, expr: u32, mut w: QtClosure) -> Option<QtReceiver> {
+    if expr.to_u64() >= d.exprs.len() { return .None }
+    let .Call { args, has_member, .. } = d.exprs[expr.to_u64()] else { return .None }
+    if has_member || args.len() == 0 { return .None }
+    let .Some(target) = qt_expr_target(v, d, open, args[0].value.id, 0, mut w) else { return .None }
+    let .Some(head) = qt_target_head(v, d, target.ty) else { return .None }
+    .Some(QtReceiver { head, include_open: target.include_open })
+}
+
+/// Mirror `provide_row_vouched(..., .Std)` so an unvouched `STD_VEC_ORIGIN` struct (which `for`
+/// routes to `Iter`) never narrows to its type argument.
+priv fn qt_is_vouched_std_row<R: FrontReads>(mut ctx: R, v: SigsView, row: u64) -> bool fails { blood_core.ReadFault } {
+    if row >= v.env.lineages.len() { return false }
+    let .Some(lin) = qt_lineage(v.env.lineages[row]) else { return false }
+    let .Some(name) = qt_read_name(mut ctx, as_id(lin))? else { return false }
+    if name.pkg != "std" { return false }
+    let meta = FrontReads.pkg_meta(mut ctx, "std")?
+    let trust = qt_pkg_trust(meta)
+    trust is .Std && blood.resolve.privacy_target_platform_vouched(qt_pkg_id(meta, "std"), trust)
+}
+
+/// Resolve a dot-call receiver while verifying any `STD_VEC_ORIGIN` row whose element type is read.
+/// Each distinct row is checked once per `QtClosure`, keeping `qt_expr_target` non-generic.
+priv fn qt_receiver_checked<R: FrontReads>(mut ctx: R, v: SigsView, d: blood.Def, open: Vec<blood.Open>, expr: u32, mut w: QtClosure) -> Option<QtReceiver> fails { blood_core.ReadFault } {
+    for _ in 0..10 {
+        w.scoped_locals.pending_vec_row = .None
+        let got = qt_receiver_info(v, d, open, expr, mut w)
+        let .Some(row) = w.scoped_locals.pending_vec_row else { return got }
+        let ok = qt_is_vouched_std_row(mut ctx, v, row.to_u64())?
+        w.scoped_locals.checked_vec_rows.push((row, ok))
+        if !ok { return .None }
+    }
+    .None
+}

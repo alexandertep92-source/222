@@ -1,0 +1,259 @@
+namespace watch.cabi
+
+test "wire tags are one based and reject out of range values" {
+    assert wire_tag(.Event(.Create)) == 1
+    assert wire_tag(.Event(.Update)) == 2
+    assert wire_tag(.Event(.Delete)) == 3
+    assert wire_tag(.Overflow) == 4
+    assert wire_kind(0) is .None
+    assert wire_kind(1) is .Some(.Event(.Create))
+    assert wire_kind(2) is .Some(.Event(.Update))
+    assert wire_kind(3) is .Some(.Event(.Delete))
+    assert wire_kind(4) is .Some(.Overflow)
+    assert wire_kind(5) is .None
+    assert wire_kind(255) is .None
+}
+
+test "an overflow consumes eight bytes regardless of root id" {
+    assert WIRE_HDR == 8
+    let w = wire_buf_new()
+    wire_push(mut w.bytes, .Overflow, 42, b"")
+    wire_push(mut w.bytes, .Event(.Create), 5, b"a.txt")
+    let head: [u8; 8] = [0; 8]
+    assert wire_drain(mut w, mut head) == 8
+    assert head[0] == 4
+    assert std.bytes.load_u32_le(head, 4) == 42
+    let next: [u8; 13] = [0; 13]
+    assert wire_drain(mut w, mut next) == 13
+    assert next[0] == 1
+    assert std.bytes.load_u32_le(next, 4) == 5
+    assert std.bytes.eq(next[8..13], b"a.txt")
+    assert wire_drain(mut w, mut next) == 0
+}
+
+priv fn ffi_retired(h: u64) needs { std.sys.Clock, std.sys.Fs, std.test.Asserts } {
+    match ffi_share(h) {
+        .Some(s) => {
+            ffi_release(move s)
+            assert false
+        },
+        .None => (),
+    }
+}
+
+@inline
+priv fn ffi_unavailable(count: i32, next: (mut [u8]) -> i64 from { next })
+    needs { std.test.Asserts }
+{
+    let out: [u8; 64] = [0; 64]
+    assert count == -1
+    assert next(mut out) == -1
+}
+
+test "ABI version one reserves the null handle" {
+    assert c_abi_version() == 1
+    ffi_unavailable(c_count(0), { mut out => c_next(0, 0, mut out) })
+    c_close(0)
+}
+
+test "malformed root bytes cannot alias a real replacement character" {
+    let bad: [[u8]; 4] = [b"\xff", b"\xc3", b"\x80", b"\xed\xa0\x80"]
+    for suffix in bad { assert c_open(suffix, 5, b"") == 0 }
+    if !(std.os.target() is .Linux || std.os.target() is .MacOs) { return }
+    provide { std.sys.SystemFs } {
+        let tmp = std.test.TempDir.new_in("/tmp", "ffi")?
+        defer tmp.close_quiet()
+        let base = tmp.path()
+        let valid = "$base/�"
+        std.sys.Fs.create_dir(valid)?
+        for suffix in bad {
+            let raw: Vec<u8> = Vec.new()
+            raw.push_bytes("$base/")
+            raw.push_bytes(suffix)
+            assert c_open(raw.view_of(), 5, b"") == 0
+        }
+        let h = c_open(valid, 5, b"")
+        assert h != 0
+        c_close(h)
+    }
+}
+
+test "ignore lines require UTF-8 and accept CRLF and LF" {
+    let invalid: [[u8]; 4] = [
+        b"\xffbad\n", b"ok\nbad\x80", b"a\xed\xa0\x80z\n", b"build\r\n\xc3\r\n",
+    ]
+    for bytes in invalid {
+        assert c_open(".", 5, bytes) == 0
+    }
+    if !(std.os.target() is .Linux || std.os.target() is .MacOs) { return }
+    provide { std.sys.SystemFs } {
+        let tmp = std.test.TempDir.new_in("/tmp", "ffi")?
+        defer tmp.close_quiet()
+        let p = tmp.path()
+        assert c_open(p, 5, b"\xffbad\n") == 0
+        assert c_open(p, 5, b"ok\nbad\x80") == 0
+        assert c_open(p, 5, b"a\xed\xa0\x80z\n") == 0
+        assert c_open(p, 5, b"build\r\n\xc3\r\n") == 0
+        std.sys.Fs.create_dir("$p/build")?
+        std.sys.Fs.create_dir("$p/cache")?
+        let h = c_open(p, 5, b"build\r\ncache\n")
+        defer c_close(h)
+        assert h != 0
+        assert c_count(h) == 1
+    }
+}
+
+@target(os: "linux", os: "macos")
+test "a missing absolute root returns handle zero" {
+    provide { std.sys.SystemFs } {
+        let tmp = std.test.TempDir.new_in("/tmp", "ffi")?
+        defer tmp.close_quiet()
+        let missing = tmp.join("not-here")?
+        assert c_open(missing, 5, b"") == 0
+    }
+}
+
+@target(os: "linux", os: "macos")
+test "close retires a busy handle and checkin closes the borrowed watch" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.new_in("/tmp", "ffi")?
+        defer tmp.close_quiet()
+        let h = c_open(tmp.path(), 5, b"")
+        assert h != 0
+        let .Some(state) = ffi_share(h) else { assert false; return }
+        defer ffi_release(move state)
+        let .Some(held) = ffi_checkout(state) else { assert false; return }
+        ffi_unavailable(c_count(h), { mut out => c_next(h, 0, mut out) })
+        c_close(h)
+        c_close(h)
+        ffi_unavailable(c_count(h), { mut out => c_next(h, 0, mut out) })
+        ffi_retired(h)
+        assert ffi_checkin(state, move held)
+        ffi_unavailable(c_count(h), { mut out => c_next(h, 0, mut out) })
+    }
+}
+
+test "only checkin on a still-live handle restores access" {
+    let invalid: [u64; 3] = [0xf0123456789abcde, std.u64.MAX, 12345678]
+    for h in invalid {
+        ffi_unavailable(c_count(h), { mut out => c_next(h, 0, mut out) })
+        c_close(h)
+    }
+    if !(std.os.target() is .Linux || std.os.target() is .MacOs) { return }
+    provide { std.sys.SystemFs, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.new_in("/tmp", "ffi")?
+        defer tmp.close_quiet()
+        let h = c_open(tmp.path(), 5, b"")
+        assert c_count(h) == 1
+        let .Some(state) = ffi_share(h) else { assert false; return }
+        defer ffi_release(move state)
+        let .Some(held) = ffi_checkout(state) else { assert false; return }
+        ffi_unavailable(c_count(h), { mut out => c_next(h, 0, mut out) })
+        assert !ffi_checkin(state, move held)
+        assert c_count(h) == 1
+        c_close(h)
+        c_close(h)
+        ffi_unavailable(c_count(h), { mut out => c_next(h, 0, mut out) })
+    }
+}
+
+@target(os: "linux", os: "macos")
+test "concurrent close retires the handle before the waiting reader joins" {
+    provide { std.tasks.PoolTasks, std.sys.SystemFs, std.sys.Clock.Live } {
+        if std.tasks.Tasks.width() < 2 { return }
+        let tmp = std.test.TempDir.new_in("/tmp", "ffi")?
+        defer tmp.close_quiet()
+        let h = c_open(tmp.path(), 5, b"")
+        defer c_close(h)
+        let done = std.sync.Atomic.new(0u32)
+        assert c_count(h) == 1
+        scope(max_concurrency = 2) {
+            let task = fork {
+                let buf: [u8; 64] = [0; 64]
+                let n = c_next(h, 500, mut buf)
+                done.store(1, .Release)
+                n
+            }
+            let until = std.sys.Clock.now() + 2_000_000_000
+            while c_count(h) == 1 && std.sys.Clock.now() < until {
+                if done.load(.Acquire) != 0 { break }
+                ffi_backoff(64)
+            }
+            assert c_count(h) == -1
+            assert done.load(.Acquire) == 0
+            c_close(h)
+            assert c_count(h) == -1
+            ffi_retired(h)
+            assert done.load(.Acquire) == 0
+            assert !std.tasks.Task.is_finished(task)
+            let res = std.tasks.Task.join(move task)
+            assert res is .Ok(n) && n >= 0
+            ffi_retired(h)
+        }
+        ffi_unavailable(c_count(h), { mut out => c_next(h, 0, mut out) })
+    }
+}
+
+priv fn ffi_creates(src: [u8], path: str) -> bool needs { std.test.Asserts } {
+    let pos: u64 = 0
+    let found = false
+    while pos < src.len() {
+        assert pos + 8 <= src.len()
+        let tag = src[pos]
+        let n = std.bytes.load_u32_le(src, pos + 4).to_u64()
+        pos += 8
+        if tag == 4 { continue }
+        assert pos + n <= src.len()
+        if tag == 1 && std.bytes.eq(src[pos..pos + n], path) { found = true }
+        pos += n
+    }
+    found
+}
+
+@target(os: "linux", os: "macos")
+test "next reports the created file by its full path" {
+    provide { std.sys.SystemFs, std.sys.Clock.Live } {
+        let tmp = std.test.TempDir.new_in("/tmp", "ffi")?
+        defer tmp.close_quiet()
+        let h = c_open(tmp.path(), 5, b"node_modules")
+        assert h != 0
+        assert c_count(h) == 1
+        let path = tmp.join("created.txt")?
+        std.sys.Fs.write(path, std.slice.to_vec(b"test"))?
+        let out: [u8; 4096] = [0; 4096]
+        let mac = std.os.target() is .MacOs
+        let deadline = std.sys.Clock.now() + 3_000_000_000
+        let found = false
+        loop {
+            let n = c_next(h, if mac { 50 } else { 250 }, mut out)
+            assert n >= 0
+            found = ffi_creates(out[0..n.to_u64()], path)
+            if found || !mac || std.sys.Clock.now() >= deadline { break }
+        }
+        c_close(h)
+        assert found
+        assert c_count(h) == -1
+    }
+}
+
+@target(os: "linux")
+test "a short output leaves both complete creates queued in order" {
+    provide { std.sys.SystemFs } {
+        let tmp = std.test.TempDir.new_in("/tmp", "ffi")?
+        defer tmp.close_quiet()
+        let h = c_open(tmp.path(), 5, b"")
+        defer c_close(h)
+        let a = tmp.join("first")?
+        let b = tmp.join("second")?
+        std.sys.Fs.close(std.sys.Fs.open(a, .CreateNew)?)?
+        std.sys.Fs.close(std.sys.Fs.open(b, .CreateNew)?)?
+        let short: [u8; 8] = [0; 8]
+        assert c_next(h, 250, mut short) == 0
+        let out: [u8; 4096] = [0; 4096]
+        let n = c_next(h, 0, mut out)
+        let split = 8 + a.len()
+        assert n == (split + 8 + b.len()).to_i64()
+        assert ffi_creates(out[0..split], a)
+        assert ffi_creates(out[split..n.to_u64()], b)
+    }
+}

@@ -1,0 +1,63 @@
+/// Shared release version, leak-sweep, and UTF-8 file I/O helpers used by `release-check`,
+/// `release-diff`, and `ci`. Published tool metadata lives solely in `.github/release/tools.json`,
+/// and releases ship through `.github/workflows/release-tool.yml` (`docs/releasing.md`).
+namespace bdev
+
+/// Whether `version` is exactly `X.Y.Z` (ASCII digits, no leading `v`).
+pub fn release_version_valid(version: str) -> bool {
+    let b: [u8] = version
+    let dots: u64 = 0u64
+    let digits: u64 = 0u64
+    for i in 0u64..b.len {
+        let c: u8 = b[i]
+        if c == '.' {
+            if digits == 0u64 { return false }
+            dots += 1u64
+            digits = 0u64
+            if dots > 2u64 { return false }
+        } else if c >= '0' && c <= '9' {
+            digits += 1u64
+        } else {
+            return false
+        }
+    }
+    dots == 2u64 && digits > 0u64
+}
+
+/// The first leak sites (up to 10) in one text, each `rel:line: text`. Empty means clean.
+pub fn release_text_leaks(rel: str, text: str) -> Vec<str> {
+    let sites: Vec<str> = Vec.with_capacity(10u64)
+    let lines: Vec<str> = std.text.lines(text)
+    let n: u64 = 0u64
+    for line in lines {
+        n += 1u64
+        if release_private_hit(line) is .Some(_) {
+            sites.push("${rel}:${n}: ${clip_utf8_line(std.text.trim(line), 120u64)}")
+            if sites.len() == 10 { break }
+        }
+    }
+    sites
+}
+
+/// Reads a UTF-8 text file, turning every I/O or decoding failure into one message.
+pub fn release_read_text(path: str) -> Result<str, str> needs { std.sys.Fs } {
+    try {
+        .Ok(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { kind, .. } => .Err("cannot read ${path}: ${kind}"),
+        std.Malformed { .. } => .Err("${path} is not UTF-8"),
+    }
+}
+
+/// Writes UTF-8 text through `std.sys.Fs.write`.
+pub fn release_write(path: str, text: str) -> Result<(), str> needs { std.sys.Fs } {
+    let bytes: [u8] = text
+    let vec: std.bytes.Bytes = std.bytes.Bytes.with_capacity(bytes.len)
+    vec.push_bytes(bytes)
+    try {
+        std.sys.Fs.write(path, std.bytes.Bytes.into_vec(move vec))?
+        .Ok(())
+    } catch {
+        std.sys.IoError { kind, .. } => .Err("cannot write ${path}: ${kind}"),
+    }
+}

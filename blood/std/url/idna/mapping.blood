@@ -1,0 +1,166 @@
+/// Nontransitional UTS #46 mapping and NFC for one label. Canonical
+/// decomposition, mark classes, and primary composition are shared with
+/// `std/text/norm.blood`. Only the three separators handled by idna_sep_len
+/// map to a period.
+namespace std
+
+/// Stable sort for out-of-order combining-mark runs: zero-allocation insertion
+/// sort for short runs, and linear counting sort above 32 marks because DNS
+/// length checks can be disabled.
+priv fn idna_order(mut run: [u32]) {
+    if run.len() <= 32 {
+        for i in 1..run.len() {
+            let item = run[i]
+            let cls = item >> 24
+            let j = i
+            while j > 0 && (run[j - 1] >> 24) > cls {
+                run[j] = run[j - 1]
+                j -= 1
+            }
+            run[j] = item
+        }
+        return
+    }
+    let offsets: [u64; 256] = [0; 256]
+    for item in run { offsets[(item >> 24).to_u64()] += 1 }
+    let n: u64 = 0
+    for offset in mut offsets {
+        let count = offset
+        offset = n
+        n += count
+    }
+    let sorted = Vec.filled<u32>(n, 0)
+    for item in run {
+        let cls = (item >> 24).to_u64()
+        sorted[offsets[cls]] = item
+        offsets[cls] += 1
+    }
+    for i in 0..n { run[i] = sorted[i] }
+}
+
+/// Pack the canonical combining class above each scalar. A mark can have
+/// class zero, so check General_Category separately at the start of a label.
+priv fn idna_nfc(mut scalars: Vec<u32>, start: u64) -> str fails { std.Malformed } {
+    let run: u64 = 0
+    let unordered = false
+    let n = scalars.len()
+    for i in 0..n {
+        let cp = scalars[i]
+        let cls: u32 = 0
+        if cp >= 0x300 {
+            let entry = ucd_mark_entry(cp)
+            if entry != std.u32.MAX {
+                if i == 0 { fail std.Malformed { at: start } }
+                cls = entry & 0xff
+            }
+        }
+        if cls == 0 {
+            if unordered { idna_order(mut scalars.slice_mut(run, i)) }
+            run = i + 1
+            unordered = false
+        } else {
+            if i > run && cls < scalars[i - 1] >> 24 { unordered = true }
+            scalars[i] = cp | (cls << 24)
+        }
+    }
+    if unordered { idna_order(mut scalars.slice_mut(run, n)) }
+
+    // Compose in place. Consumed marks cannot block the next composition.
+    let starter: u64 = 0
+    let has_starter = false
+    let written: u64 = 0
+    let previous: u32 = 0
+    for i in 0..n {
+        let cls = scalars[i] >> 24
+        let cp = scalars[i] & 0x1fffff
+        if has_starter && (previous == 0 || previous < cls) {
+            let composite = ucd_compose_u32(scalars[starter], cp)
+            if composite != 0 {
+                scalars[starter] = composite
+                continue
+            }
+        }
+        if cls == 0 {
+            starter = written
+            has_starter = true
+        }
+        scalars[written] = cp
+        written += 1
+        previous = cls
+    }
+    let result: str = ""
+    for i in 0..written { std.text.push_scalar(mut result, scalars[i]) }
+    result
+}
+
+/// Recursively expand `cp` through `UCD_DECOMP` and append each leaf scalar,
+/// checking `limit` on every emitted scalar. Precomposed Hangul syllables stay
+/// intact: only an LV can interact with a following scalar, always a T.
+priv fn idna_push_expanded(
+    cp: u32,
+    mut prefix: str,
+    mut scalars: Vec<u32>,
+    limit: u64,
+    strict_length: bool,
+    start: u64,
+) fails { std.Malformed } {
+    if cp >= 0xc0 && (cp < 0xac00 || cp >= 0xd7a4) {
+        let (a, b) = ucd_decompose_table(cp)
+        if a != 0 {
+            idna_push_expanded(a, mut prefix, mut scalars, limit, strict_length, start)?
+            if b != 0 {
+                idna_push_expanded(b, mut prefix, mut scalars, limit, strict_length, start)?
+            }
+            return
+        }
+    }
+    // An all-ASCII result needs neither NFC nor a Punycode buffer.
+    if scalars.is_empty() {
+        if cp < 128 {
+            prefix.push_byte(cp.to_u8())
+            if strict_length && prefix.len() > limit { fail std.Malformed { at: start } }
+            return
+        }
+        if prefix.len() > limit { fail std.Malformed { at: start } }
+        for i in 0..prefix.len() { scalars.push(prefix.byte(i).to_u32()) }
+    }
+    scalars.push(cp)
+    if scalars.len() > limit { fail std.Malformed { at: start } }
+}
+
+priv fn idna_map_label(bs: [u8], start: u64, strict_length: bool) -> str fails { std.Malformed } {
+    // One NFC scalar can consume at most four decomposition scalars. Apply
+    // the actual DNS limit only to the final ASCII form.
+    let limit = if strict_length { IDNA_MAX_LABEL_LEN * 4 } else { PUNYCODE_MAX_SCALARS * 4 }
+    let prefix: str = ""
+    let scalars: Vec<u32> = []
+    let pos: u64 = 0
+    while pos < bs.len() {
+        let b = bs[pos]
+        let value: u64 = 0
+        let at: u64 = 0
+        let count: u64 = 1
+        if b < 128 {
+            value = std.text.ascii_lower(b).to_u64()
+            pos += 1
+        } else {
+            let (cp, width) = url_utf8_at(bs, pos, bs.len())
+            if width == 0 { fail std.Malformed { at: start + pos } }
+            let (mapped, offset) = ucd_lookup(IDNA_MAP, IDNA_MAP_INDEX, cp.to_u64())
+            if mapped == 0 { fail std.Malformed { at: start + pos } }
+            pos += width
+            if mapped == 1 { continue }
+            value = if mapped == std.u64.MAX { cp.to_u64() } else { mapped }
+            if value < 32 {
+                count = value
+                at = offset
+            }
+        }
+        for _ in 0..count {
+            let cp = if count == 1 { value } else { ucd_var_bytes(IDNA_MAP, mut at) }
+            idna_push_expanded(cp.to_u32(), mut prefix, mut scalars, limit, strict_length, start)?
+        }
+    }
+    if scalars.is_empty() { return prefix }
+    idna_nfc(mut scalars, start)?
+}

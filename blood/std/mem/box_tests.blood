@@ -1,0 +1,875 @@
+/// Tests for `std.Box`: one value on the heap, owned by one handle. The box is a one-item
+/// `buf`, so its allocation and free are the buffer runtime's, and these tests pin what `Box`
+/// adds on top: `new` allocates, `get`/`view` read the one value, `set` replaces it in
+/// place, `take` moves it out leaving the slot reusable, and `into_inner` consumes the box
+/// (including linear `?Discard` payloads).
+namespace std.box_tests;
+
+test "a box holds the value it was made with and allocates one heap block" {
+    let before: u64 = std.perf.heap_allocs()
+    let b: std.Box<u64> = std.Box.new(7u64)
+    assert std.perf.heap_allocs() > before
+    assert !b.is_empty()
+    assert b.get() == 7u64
+    assert b.view() == 7u64
+}
+
+test "a box moves a vector into one slot and reuses it after take" {
+    let values = Vec.new<u64>()
+    values.push(7)
+    let allocs = std.perf.heap_allocs()
+    let bytes = std.perf.heap_bytes()
+    let b = std.Box.new(move values)
+    // The vector handle and guard fit in the smallest block.
+    assert std.perf.heap_allocs() == allocs + 1
+    assert std.perf.heap_bytes() == bytes + std.rt.BUF_CACHE_MIN
+    let out = b.take()
+    b.set(move out)
+    assert std.perf.heap_allocs() == allocs + 1
+    let values_again: view Vec<u64> = b.view()
+    assert values_again[0] == 7
+}
+
+test "set replaces the boxed value without remaking the box" {
+    let b: std.Box<u64> = std.Box.new(1u64)
+    b.set(9u64)
+    assert b.get() == 9u64
+    let again: u64 = 2u64
+    b.set(again)
+    assert b.view() == 2u64 && b.get() == 2u64
+}
+
+test "two boxes over one value are independent" {
+    let a: std.Box<u64> = std.Box.new(5u64)
+    let c: std.Box<u64> = std.Box.new(5u64)
+    assert c.get() == 5u64 && a.get() == 5u64
+    c.set(8u64)
+    assert c.get() == 8u64 && a.get() == 5u64
+}
+
+test "take moves the value out and leaves the box empty" {
+    let b: std.Box<u64> = std.Box.new(42u64)
+    let got: u64 = b.take()
+    assert got == 42u64
+    assert b.is_empty()
+}
+
+test "set refills a box emptied by take" {
+    let b: std.Box<u64> = std.Box.new(42u64)
+    let got: u64 = b.take()
+    assert got == 42u64 && b.is_empty()
+    b.set(7u64)
+    assert !b.is_empty() && b.get() == 7u64
+    b.set(8u64)
+    assert b.get() == 8u64
+}
+
+test "set refills an emptied box of an owning type" {
+    let b: std.Box<str> = std.Box.new("first")
+    let out: str = b.take()
+    assert out == "first" && b.is_empty()
+    b.set("second")
+    assert b.get() == "second"
+}
+
+test "a box of an owning type copies on get and moves on take" {
+    let b: std.Box<str> = std.Box.new("boxed")
+    let first: str = b.get()
+    assert first == "boxed" && b.get() == "boxed"
+    let moved: str = b.take()
+    assert moved == "boxed" && b.is_empty()
+}
+
+test "many short-lived boxes are made and freed without a trap" {
+    let n: u64 = 4096u64
+    let i: u64 = 0u64
+    let sum: u64 = 0u64
+    while i < n {
+        let b: std.Box<u64> = std.Box.new(i)
+        sum = sum + b.get()
+        i = i + 1u64
+    }
+    assert sum == (n - 1u64) * n / 2u64
+}
+
+@derive(std.Eq, std.Ord, std.Hash, std.Show)
+pub struct BoxHolder {
+    pub n: std.Box<i64>,
+}
+
+@derive(std.Eq, std.Ord, std.Hash, std.Show)
+pub enum BoxExpr {
+    Num(i64),
+    Neg(std.Box<BoxExpr>),
+}
+
+priv fn shown<T: std.Show>(x: T) -> str {
+    let s: str = ""
+    std.Show.show(x, mut s)
+    s
+}
+
+test "Box Eq compares boxed values and keeps an empty box distinct from a populated one" {
+    let a: std.Box<u64> = std.Box.new(42u64)
+    let b: std.Box<u64> = std.Box.new(42u64)
+    let c: std.Box<u64> = std.Box.new(7u64)
+    assert a == b && std.Eq.eq(a, b)
+    assert a != c && !std.Eq.eq(a, c)
+
+    let sa: std.Box<str> = std.Box.new("alpha")
+    let sb: std.Box<str> = std.Box.new("alpha")
+    let sc: std.Box<str> = std.Box.new("beta")
+    assert sa == sb && sa != sc
+
+    let e1: std.Box<u64> = std.Box.new(1u64)
+    let e2: std.Box<u64> = std.Box.new(2u64)
+    let got1: u64 = e1.take()
+    let got2: u64 = e2.take()
+    assert got1 == 1u64 && got2 == 2u64 && e1.is_empty() && e2.is_empty()
+    assert e1 == e2 && !(e1 != e2)
+    assert e1 != a && a != e1
+
+    let se1: std.Box<str> = std.Box.new("gone")
+    let se2: std.Box<str> = std.Box.new("also-gone")
+    let sgot1: str = se1.take()
+    let sgot2: str = se2.take()
+    assert sgot1 == "gone" && sgot2 == "also-gone" && se1.is_empty() && se2.is_empty()
+    assert se1 == se2 && se1 != sa && sa != se1
+
+    let nan_a: std.Box<f64> = std.Box.new(std.f64.NAN)
+    let nan_b: std.Box<f64> = std.Box.new(std.f64.NAN)
+    assert nan_a != nan_b
+    let pzero: std.Box<f64> = std.Box.new(0.0)
+    let nzero: std.Box<f64> = std.Box.new(-0.0)
+    assert pzero == nzero
+}
+
+test "Box Ord orders empty before populated and delegates to the boxed value" {
+    let a: std.Box<u64> = std.Box.new(1u64)
+    let b: std.Box<u64> = std.Box.new(2u64)
+    let c: std.Box<u64> = std.Box.new(1u64)
+    assert std.Ord.cmp(a, b) is Ordering.Less
+    assert std.Ord.cmp(b, a) is Ordering.Greater
+    assert std.Ord.cmp(a, c) is Ordering.Equal
+    assert !std.Ord.unordered(a) && !std.Ord.unordered(b)
+
+    let sa: std.Box<str> = std.Box.new("alpha")
+    let sb: std.Box<str> = std.Box.new("beta")
+    let sa2: std.Box<str> = std.Box.new("alpha")
+    assert std.Ord.cmp(sa, sb) is Ordering.Less
+    assert std.Ord.cmp(sb, sa) is Ordering.Greater
+    assert std.Ord.cmp(sa, sa2) is Ordering.Equal
+
+    let e1: std.Box<u64> = std.Box.new(9u64)
+    let e2: std.Box<u64> = std.Box.new(9u64)
+    let got1: u64 = e1.take()
+    let got2: u64 = e2.take()
+    assert got1 == 9u64 && got2 == 9u64 && e1.is_empty() && e2.is_empty()
+    assert std.Ord.cmp(e1, e2) is Ordering.Equal
+    assert std.Ord.cmp(e1, a) is Ordering.Less
+    assert std.Ord.cmp(a, e1) is Ordering.Greater
+    assert !std.Ord.unordered(e1)
+
+    let nan: std.Box<f64> = std.Box.new(std.f64.NAN)
+    let one: std.Box<f64> = std.Box.new(1.0)
+    let nan2: std.Box<f64> = std.Box.new(std.f64.NAN)
+    assert std.Ord.unordered(nan)
+    assert !std.Ord.unordered(one)
+    assert std.Ord.cmp(nan, nan2) is Ordering.Equal
+    assert std.Ord.cmp(nan, one) is Ordering.Greater
+}
+
+test "Box Hash matches the boxed value and hashes an empty box to zero" {
+    let a: std.Box<u64> = std.Box.new(42u64)
+    let b: std.Box<u64> = std.Box.new(42u64)
+    let c: std.Box<u64> = std.Box.new(43u64)
+    assert std.Hash.hash(a) == std.Hash.hash(b)
+    assert std.Hash.hash(a) == std.Hash.hash(42u64)
+    assert std.Hash.hash(a) != std.Hash.hash(c)
+
+    let s: std.Box<str> = std.Box.new("alpha")
+    assert std.Hash.hash(s) == std.Hash.hash("alpha")
+
+    let e: std.Box<u64> = std.Box.new(7u64)
+    let got: u64 = e.take()
+    assert got == 7u64 && e.is_empty()
+    assert std.Hash.hash(e) == 0u64
+
+    let m: std.Map<std.Box<str>, u64> = std.Map.new()
+    m.insert(std.Box.new("alpha"), 1u64)
+    m.insert(std.Box.new("beta"), 2u64)
+    assert m.len() == 2u64
+    assert m.contains(std.Box.new("alpha")) && m.contains(std.Box.new("beta"))
+    assert !m.contains(std.Box.new("gamma"))
+    assert (m.get(std.Box.new("alpha")) ?? 0u64) == 1u64
+    assert (m.get(std.Box.new("beta")) ?? 0u64) == 2u64
+
+    let em: std.Map<std.Box<u64>, u64> = std.Map.new()
+    let ek: std.Box<u64> = std.Box.new(3u64)
+    let gone: u64 = ek.take()
+    assert gone == 3u64 && ek.is_empty()
+    em.insert(ek, 1u64)
+    em.insert(std.Box.new(0u64), 2u64)
+    assert (em.get(std.Box.new(0u64)) ?? 0u64) == 2u64
+    let ek2: std.Box<u64> = std.Box.new(4u64)
+    let gone2: u64 = ek2.take()
+    assert gone2 == 4u64 && ek2.is_empty()
+    assert (em.get(ek2) ?? 0u64) == 1u64
+}
+
+test "Box Show prints the boxed value and names an empty box" {
+    let a: std.Box<u64> = std.Box.new(42u64)
+    assert shown(a) == "Box(42)"
+    let s: std.Box<str> = std.Box.new("hi")
+    assert shown(s) == "Box(hi)"
+    let inner: std.Box<u64> = std.Box.new(1u64)
+    let outer: std.Box<std.Box<u64>> = std.Box.new(move inner)
+    assert shown(outer) == "Box(Box(1))"
+
+    let e: std.Box<u64> = std.Box.new(9u64)
+    let got: u64 = e.take()
+    assert got == 9u64 && e.is_empty()
+    assert shown(e) == "Box(<empty>)"
+}
+
+test "a struct field of Box<i64> derives Eq Ord Hash and Show" {
+    let a = BoxHolder { n: std.Box.new(7i64) }
+    let b = BoxHolder { n: std.Box.new(7i64) }
+    let c = BoxHolder { n: std.Box.new(9i64) }
+    assert a == b && a != c
+    assert std.Ord.cmp(a, b) is Ordering.Equal
+    assert std.Ord.cmp(a, c) is Ordering.Less
+    assert std.Hash.hash(a) == std.Hash.hash(b)
+    assert std.Hash.hash(a) != std.Hash.hash(c)
+    assert shown(a) == "BoxHolder { n: Box(7) }"
+}
+
+test "a recursive enum holding Box<Self> derives Eq Ord Hash and Show" {
+    let leaf = BoxExpr.Num(1i64)
+    let neg = BoxExpr.Neg(std.Box.new(BoxExpr.Num(1i64)))
+    let neg_same = BoxExpr.Neg(std.Box.new(BoxExpr.Num(1i64)))
+    let deep = BoxExpr.Neg(std.Box.new(BoxExpr.Neg(std.Box.new(BoxExpr.Num(2i64)))))
+    let deep_same = BoxExpr.Neg(std.Box.new(BoxExpr.Neg(std.Box.new(BoxExpr.Num(2i64)))))
+    let other = BoxExpr.Num(2i64)
+
+    assert neg == neg_same
+    assert neg != leaf && deep != other
+    assert deep == deep_same
+
+    assert std.Ord.cmp(other, neg) is Ordering.Less
+    assert std.Ord.cmp(neg, other) is Ordering.Greater
+    assert std.Ord.cmp(deep_same, deep) is Ordering.Equal
+    assert std.Ord.cmp(neg, deep) is Ordering.Less
+    assert !std.Ord.unordered(deep)
+
+    assert std.Hash.hash(deep) == std.Hash.hash(deep_same)
+    assert std.Hash.hash(neg) == std.Hash.hash(neg_same)
+    assert std.Hash.hash(deep) != std.Hash.hash(other)
+    assert std.Hash.hash(neg) != std.Hash.hash(leaf)
+
+    assert shown(neg) != shown(other)
+    assert shown(deep) == shown(deep_same)
+    assert shown(neg).contains("BoxExpr.Neg")
+    assert shown(neg).contains("Box(")
+    assert shown(deep).contains("BoxExpr.Neg")
+    assert shown(deep) != shown(neg)
+}
+pub struct BinTree {
+    pub left: Option<std.Box<BinTree>>,
+    pub right: Option<std.Box<BinTree>>,
+}
+
+pub struct TriTree {
+    pub a: Option<std.Box<TriTree>>,
+    pub b: Option<std.Box<TriTree>>,
+    pub c: Option<std.Box<TriTree>>,
+}
+
+pub struct TaggedChain {
+    pub label: str,
+    pub next: Option<std.Box<TaggedChain>>,
+}
+
+@derive(std.Copy)
+@align(64)
+pub struct Aligned64Boxed {
+    pub x: u64,
+    pub y: u64,
+}
+
+@align(4096)
+pub struct Aligned4096Boxed {
+    pub x: u64,
+    pub tag: str = "",
+}
+
+priv const BAKED_BOX_VAL: std.Box<u64> = std.Box.new(99u64);
+priv const BAKED_OPT_SOME: Option<std.Box<u64>> = Option.Some(std.Box.new(123u64));
+priv const BAKED_OPT_NONE: Option<std.Box<u64>> = Option.None;
+
+test "Box<T> and Option<Box<T>> occupy one pointer word and BinTree is 16 bytes on 64-bit" {
+    let pw = std.mem.size_of<u64>()
+    if !(std.os.target() is .Wasm) {
+        assert std.mem.size_of<std.Box<u64>>() == 8u64
+        assert std.mem.align_of<std.Box<u64>>() == 8u64
+        assert std.mem.size_of<Option<std.Box<u64>>>() == 8u64
+        assert std.mem.align_of<Option<std.Box<u64>>>() == 8u64
+        assert std.mem.size_of<Option<std.Box<BinTree>>>() == 8u64
+        assert std.mem.size_of<BinTree>() == 16u64
+        assert std.mem.align_of<BinTree>() == 8u64
+        assert pw == 8u64
+    } else {
+        assert std.mem.size_of<std.Box<u64>>() == 4u64
+        assert std.mem.align_of<std.Box<u64>>() == 4u64
+        assert std.mem.size_of<BinTree>() <= 16u64
+    }
+}
+
+test "view_of and view_of_mut expose 1-element slice when populated and empty slice after take" {
+    let b: std.Box<u64> = std.Box.new(19u64)
+    assert b.view_of().len == 1u64 && b.view_of()[0] == 19u64
+    {
+        let m = b.view_of_mut()
+        assert m.len == 1u64
+        m[0] = 55u64
+    }
+    assert b.get() == 55u64 && b.view() == 55u64
+    let taken: u64 = b.take()
+    assert taken == 55u64 && b.is_empty()
+    assert b.view_of().len == 0u64
+    assert b.view_of_mut().len == 0u64
+    b.set(88u64)
+    assert b.view_of().len == 1u64 && b.view_of()[0] == 88u64
+}
+
+test "ZST Box<()> supports new get view take set clone and Option niche" {
+    let b: std.Box<()> = std.Box.new(())
+    assert !b.is_empty()
+    let _: () = b.get()
+    let _: view () = b.view()
+    assert b.view_of().len == 1u64
+    let c: std.Box<()> = b.clone()
+    assert !c.is_empty()
+    let _: () = b.take()
+    assert b.is_empty() && b.view_of().len == 0u64
+    b.set(())
+    assert !b.is_empty()
+    let opt: Option<std.Box<()>> = Option.Some(move c)
+    assert opt is Option.Some(_)
+}
+
+test "over-aligned Box payloads up to 4096 bytes preserve alignment across new clone take and set" {
+    let b64 = std.Box.new(Aligned64Boxed { x: 11u64, y: 22u64 })
+    assert b64.view().x == 11u64 && b64.view().y == 22u64
+    let c64 = b64.clone()
+    assert c64.view().x == 11u64 && c64.view().y == 22u64
+    let old64 = b64.take()
+    assert old64.x == 11u64 && b64.is_empty()
+    b64.set(Aligned64Boxed { x: 33u64, y: 44u64 })
+    assert b64.get().x == 33u64 && b64.get().y == 44u64
+
+    let b4k = std.Box.new(Aligned4096Boxed { x: 777u64 })
+    assert b4k.view().x == 777u64
+    let c4k = b4k.clone()
+    assert c4k.get().x == 777u64
+}
+
+test "baked const Box and Option<Box> read cleanly and detach onto heap on clone" {
+    assert BAKED_BOX_VAL.view() == 99u64 && BAKED_BOX_VAL.get() == 99u64
+    let copy_box = BAKED_BOX_VAL.clone()
+    copy_box.set(105u64)
+    assert copy_box.get() == 105u64 && BAKED_BOX_VAL.get() == 99u64
+
+    assert BAKED_OPT_NONE is Option.None
+    match BAKED_OPT_SOME {
+        Option.Some(v) => assert v.view() == 123u64
+        Option.None => assert false
+    }
+}
+
+test "deep iterative binary ternary and mixed-owned Box trees drop in O(1) stack including taken children" {
+    // 1. Deep 16-byte BinTree chain (depth 20,000 > C-stack recursive limit) + right branches + taken child.
+    let cur = BinTree { left: .None, right: .None }
+    let i: u64 = 0u64
+    while i < 20000u64 {
+        let right_leaf: Option<std.Box<BinTree>> = if (i & 63u64) == 0u64 {
+            let rb = std.Box.new(BinTree { left: .None, right: .None })
+            if i == 128u64 { let _ = rb.take() }
+            .Some(move rb)
+        } else {
+            .None
+        }
+        cur = BinTree { left: .Some(std.Box.new(move cur)), right: move right_leaf }
+        i += 1u64
+    }
+    let root_box = std.Box.new(move cur)
+    assert !root_box.is_empty()
+
+    // 2. Deep 24-byte TriTree (depth 512 > 64 inline drain stack, exercising @__blood_schedule_drop spill).
+    let tri = TriTree { a: .None, b: .None, c: .None }
+    let j: u64 = 0u64
+    while j < 512u64 {
+        let leaf_b = std.Box.new(TriTree { a: .None, b: .None, c: .None })
+        if j == 17u64 { let _ = leaf_b.take() }
+        tri = TriTree {
+            a: .Some(std.Box.new(move tri)),
+            b: .Some(move leaf_b),
+            c: .Some(std.Box.new(TriTree { a: .None, b: .None, c: .None })),
+        }
+        j += 1u64
+    }
+    let tri_box = std.Box.new(move tri)
+    assert !tri_box.is_empty()
+
+    // 3. Mixed owning field + self-recursive Box chain (`other_owned` drop path).
+    let tc: Option<std.Box<TaggedChain>> = .None
+    let k: u64 = 0u64
+    while k < 256u64 {
+        tc = .Some(std.Box.new(TaggedChain { label: "heap-owned-label-exceeding-sso-24-bytes-${k}", next: move tc }))
+        k += 1u64
+    }
+    assert tc is .Some(_)
+}
+
+priv fn make_small_bin_tree(d: i32) -> std.Box<BinTree> {
+    if d <= 0i32 {
+        return std.Box.new(BinTree { left: .None, right: .None })
+    }
+    std.Box.new(BinTree {
+        left: .Some(make_small_bin_tree(d - 1i32)),
+        right: .Some(make_small_bin_tree(d - 1i32)),
+    })
+}
+
+test "cross-thread Portable Box<BinTree> trees allocate on workers and drop on main thread" {
+    if std.os.target_os() == 3u8 { return }
+    let depths: Vec<i32> = [5i32, 6i32, 5i32, 6i32, 5i32, 6i32, 5i32, 6i32]
+    let trees: Vec<std.Box<BinTree>> = provide { std.tasks.Tasks = std.tasks.PoolTasks } {
+        std.tasks.par_map(depths.view_of(), |d: i32| -> std.Box<BinTree> {
+            make_small_bin_tree(d)
+        })
+    }
+    assert trees.len() == 8u64
+    for t in trees.view_of() {
+        assert !t.is_empty()
+    }
+}
+
+priv struct OwningBoxWrap {
+    priv inner: std.Box<Vec<i64>>,
+}
+
+priv enum TaggedOwningBox {
+    Owned(std.Box<Vec<i64>>),
+    Plain(i64),
+}
+
+priv fn sum_boxed_vec_loop(iters: u64, stop_at: Option<u64>) -> i64 {
+    let total: i64 = 0
+    for i in 0..iters {
+        let v: Vec<i64> = Vec.new()
+        v.push(i.to_i64())
+        let b = std.Box.new(move v)
+        total += b.view()[0]
+        if stop_at == .Some(i) {
+            return total
+        }
+    }
+    total
+}
+
+test "zeroed Box slots in loops and early returns drop without crashing" {
+    assert sum_boxed_vec_loop(0, .None) == 0
+    assert sum_boxed_vec_loop(1, .None) == 0
+    assert sum_boxed_vec_loop(4, .None) == 6
+    assert sum_boxed_vec_loop(4, .Some(1)) == 1
+
+    for _ in 0u64..2 {
+        let v: Vec<i64> = Vec.new()
+        v.push(7)
+        let b = std.Box.new(move v)
+        let taken = b.take()
+        assert taken[0] == 7 && b.is_empty()
+    }
+
+    for n in [0u64, 2] {
+        for _ in 0..n {
+            let hs = "heap-boxed-str-"
+            hs.push("exceeding-inline-sso-width")
+            let s = std.Box.new(move hs)
+            assert s.view().len() == 41
+            let moved_src = std.Box.new(Vec.new<i64>())
+            let moved_dst = move moved_src
+            assert moved_dst.view().len() == 0
+            let w = OwningBoxWrap { inner: std.Box.new(Vec.new()) }
+            assert w.inner.view().len() == 0
+            let e = TaggedOwningBox.Plain(1)
+            assert e is .Plain(_)
+            let bt = std.Box.new(BinTree { left: .None, right: .None })
+            assert !bt.is_empty()
+            let ch = std.Box.new(TaggedChain { label: "heap-label-exceeding-inline-sso-width", next: .None })
+            assert !ch.is_empty()
+            let tri = std.Box.new(TriTree { a: .None, b: .None, c: .None })
+            assert !tri.is_empty()
+            let ex = std.Box.new(BoxExpr.Neg(std.Box.new(BoxExpr.Num(3))))
+            assert !ex.is_empty()
+            let z = std.Box.new(())
+            assert !z.is_empty()
+        }
+    }
+}
+
+priv linear struct LinToken {
+    priv id: u64,
+}
+
+priv linear struct LinOwned {
+    priv tag: str,
+    priv items: Vec<u64>,
+}
+
+priv linear struct LinBig {
+    priv a: u64,
+    priv b: u64,
+    priv c: u64,
+    priv d: u64,
+    priv e: u64,
+    priv f: u64,
+}
+
+@align(64)
+priv linear struct LinAligned64 {
+    priv x: u64,
+    priv y: u64,
+}
+
+priv linear struct LinEmpty {}
+
+@align(64)
+priv linear struct LinAligned64Empty {}
+
+priv fn unwrap_generic<T: ?Discard>(move b: std.Box<T>) -> T {
+    std.Box.into_inner(move b)
+}
+
+test "Box<Linear> and Option<Box<Linear>> keep one-word layout and support view and into_inner" {
+    let want: u64 = if std.os.target() is .Wasm { 4 } else { 8 }
+    assert std.mem.size_of<std.Box<LinToken>>() == want
+    assert std.mem.align_of<std.Box<LinToken>>() == want
+    assert std.mem.size_of<Option<std.Box<LinToken>>>() == want
+    assert std.mem.align_of<Option<std.Box<LinToken>>>() == want
+    assert std.mem.size_of<std.Box<LinBig>>() == want
+    assert std.mem.size_of<Option<std.Box<LinAligned64>>>() == want
+
+    let b = std.Box.new(LinToken { id: 73 })
+    assert !b.is_empty()
+    assert b.view().id == 73
+    assert b.view_of().len() == 1 && b.view_of()[0].id == 73
+    let LinToken { id } = b.into_inner()
+    assert id == 73
+
+    let none: Option<std.Box<LinToken>> = .None
+    assert none is .None
+    match move none {
+        .Some(x) => {
+            let LinToken { id: _ } = x.into_inner()
+            assert false
+        }
+        .None => ()
+    }
+
+    let some: Option<std.Box<LinToken>> = .Some(std.Box.new(LinToken { id: 91 }))
+    match move some {
+        .Some(x) => {
+            assert x.view().id == 91
+            let LinToken { id: got } = unwrap_generic(move x)
+            assert got == 91
+        }
+        .None => assert false
+    }
+
+    // Nested Box<Box<Linear>>
+    let nested = std.Box.new(std.Box.new(LinToken { id: 55 }))
+    assert !nested.is_empty() && !nested.view().is_empty()
+    assert nested.view().view().id == 55
+    let inner = nested.into_inner()
+    let LinToken { id: nid } = inner.into_inner()
+    assert nid == 55
+}
+
+test "Box.into_inner moves linear owning, sret, over-aligned, ZST, and Fd payloads" {
+    let items: Vec<u64> = [10, 20, 30]
+    let tag = "linear-boxed-heap-string-"
+    tag.push("past-inline-sso-width")
+    let bo = std.Box.new(LinOwned { tag: move tag, items: move items })
+    assert bo.view().items.len() == 3 && bo.view().items[2] == 30
+    assert bo.view_of().len() == 1 && bo.view_of()[0].tag.len() == 46
+    let LinOwned { tag: out_tag, items: out_items } = bo.into_inner()
+    assert out_tag == "linear-boxed-heap-string-past-inline-sso-width"
+    assert out_items.len() == 3 && out_items[0] + out_items[1] + out_items[2] == 60
+
+    let bb = std.Box.new(LinBig { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6 })
+    assert bb.view().f == 6
+    let LinBig { a, b, c, d, e, f } = bb.into_inner()
+    assert a + b + c + d + e + f == 21
+
+    let ba = std.Box.new(LinAligned64 { x: 111, y: 222 })
+    assert ba.view().x == 111 && ba.view().y == 222
+    let LinAligned64 { x, y } = ba.into_inner()
+    assert x == 111 && y == 222
+
+    let b4k = std.Box.new(Aligned4096Boxed { x: 888, tag: "aligned-4k-heap-string-past-sso-width" })
+    let out4k = b4k.into_inner()
+    assert out4k.x == 888 && out4k.tag == "aligned-4k-heap-string-past-sso-width"
+
+    // ZSTs: (), empty linear struct, and @align(64) empty linear struct.
+    let bu = std.Box.new(())
+    assert !bu.is_empty()
+    let _: () = bu.into_inner()
+
+    let be = std.Box.new(LinEmpty {})
+    assert !be.is_empty() && be.view_of().len() == 1
+    let LinEmpty {} = be.into_inner()
+
+    let bae = std.Box.new(LinAligned64Empty {})
+    assert !bae.is_empty() && bae.view_of().len() == 1
+    let LinAligned64Empty {} = bae.into_inner()
+
+    // Real std.os.Fd linear handle (round-tripped without touching OS descriptors).
+    let bfd = std.Box.new(std.os.from_raw(42))
+    assert !bfd.is_empty() && bfd.view_of().len() == 1
+    let _: view std.os.Fd = bfd.view()
+    let fd = bfd.into_inner()
+    assert std.os.into_raw(move fd) == 42
+}
+
+test "Box.into_inner moves scalars, Option, SSO and heap str, and survives repeated churn" {
+    assert std.Box.new(true).into_inner()
+    assert !std.Box.new(false).into_inner()
+    assert std.Box.new(12345u64).into_inner() == 12345
+
+    let os: Option<u64> = .Some(77)
+    let on: Option<u64> = .None
+    assert std.Box.new(os).into_inner() == .Some(77)
+    assert std.Box.new(on).into_inner() is .None
+
+    let sso = std.Box.new("short").into_inner()
+    assert sso == "short"
+    let hs = "heap-string-for-into-inner-"
+    hs.push("exceeding-23-bytes")
+    assert std.Box.new(move hs).into_inner() == "heap-string-for-into-inner-exceeding-23-bytes"
+
+    // Refilled Discard box after take still unwraps cleanly via into_inner.
+    let refilled = std.Box.new(1u64)
+    assert refilled.take() == 1 && refilled.is_empty()
+    refilled.set(99)
+    assert refilled.into_inner() == 99
+
+    // Repeated alloc/unwrap across both <=16-byte and >16-byte box free classes.
+    let n: u64 = 1024
+    let sum: u64 = 0
+    for i in 0..n {
+        let LinToken { id } = std.Box.new(LinToken { id: i }).into_inner()
+        let LinBig { a, b, c, d, e, f } = std.Box.new(LinBig { a: i, b: 1, c: 0, d: 0, e: 0, f: 0 }).into_inner()
+        let LinAligned64 { x, y } = std.Box.new(LinAligned64 { x: i, y: 2 }).into_inner()
+        sum += id + a + b + c + d + e + f + x + y
+    }
+    assert sum == 3 * ((n - 1) * n / 2) + 3 * n
+}
+
+test "Box.into_inner traps bounds_check after take empties a Discard box" {
+    provide { std.r#test.TrapChild } {
+        std.r#test.expect_trap_msg("bounds_check", { =>
+            let b = std.Box.new(7u64)
+            let _ = b.take()
+            let _ = b.into_inner()
+        })
+        std.r#test.expect_trap_msg("bounds_check", { =>
+            let s = "heap-string-taken-before-into-inner"
+            let b = std.Box.new(move s)
+            let _ = b.take()
+            let _ = b.into_inner()
+        })
+        std.r#test.expect_trap_msg("bounds_check", { =>
+            let b = std.Box.new(())
+            let _ = b.take()
+            let _ = b.into_inner()
+        })
+    }
+}
+
+priv enum RecUnary {
+    Zero,
+    Succ { next: RecUnary },
+}
+
+priv fn mk_rec_unary(n: u64) -> RecUnary {
+    let cur = RecUnary.Zero
+    for _i in 0u64..n {
+        cur = RecUnary.Succ { next: move cur }
+    }
+    cur
+}
+
+priv fn count_rec_unary(u: RecUnary) -> u64 {
+    match u {
+        RecUnary.Zero => 0,
+        RecUnary.Succ { next } => 1 + count_rec_unary(next),
+    }
+}
+
+priv enum RecTree {
+    Empty,
+    Node { left: RecTree, right: RecTree },
+}
+
+priv enum RecList {
+    Nil,
+    Cons { head: u64, tail: RecList },
+}
+
+priv enum RecWide {
+    Empty,
+    Node { a: u64, b: u64, next: RecWide },
+}
+
+priv enum RecExpr {
+    Lit { v: u64 },
+    Neg { x: RecExpr },
+    Add { l: RecExpr, r: RecExpr },
+}
+
+priv fn mk_rec_tree(depth: u64) -> RecTree {
+    if depth == 0 {
+        RecTree.Node { left: RecTree.Empty, right: RecTree.Empty }
+    } else {
+        RecTree.Node { left: mk_rec_tree(depth - 1), right: mk_rec_tree(depth - 1) }
+    }
+}
+
+priv fn count_rec_tree(t: RecTree) -> u64 {
+    match t {
+        RecTree.Empty => 0,
+        RecTree.Node { left, right } => 1 + count_rec_tree(left) + count_rec_tree(right),
+    }
+}
+
+priv fn eval_rec_expr(e: RecExpr) -> u64 {
+    match e {
+        RecExpr.Lit { v } => v,
+        RecExpr.Neg { x } => 100 - eval_rec_expr(x),
+        RecExpr.Add { l, r } => eval_rec_expr(l) + eval_rec_expr(r),
+    }
+}
+
+@budget(max_heap_allocs: 3, runtime: true)
+priv fn mk_rec_tree_budget_ok() -> RecTree {
+    mk_rec_tree(1)
+}
+
+@budget(max_heap_allocs: 2, runtime: true)
+priv fn mk_rec_tree_budget_over() -> RecTree {
+    mk_rec_tree(1)
+}
+
+test "recursive-enum cells cover <=16B, >16B, mixed variants, spill, clone, move-out, and budget" {
+    // 8-byte unary recursive cell on 64-bit non-Wasm charges a 16-byte box_alloc_16 block on both
+    // construction and clone (the host @__blood_cell_alloc path charges 8 bytes).
+    if std.os.target_os() != 3u8 && std.mem.size_of<RecUnary>() == 8u64 {
+        let b0 = std.perf.heap_bytes()
+        let u1 = RecUnary.Succ { next: RecUnary.Zero }
+        assert std.perf.heap_bytes() == b0 + 16
+        let u1_copy = u1.clone()
+        assert std.perf.heap_bytes() == b0 + 32
+        assert count_rec_unary(u1) == 1 && count_rec_unary(u1_copy) == 1
+    }
+
+    let a0 = std.perf.heap_allocs()
+    let t = mk_rec_tree_budget_ok()
+    assert std.perf.heap_allocs() == a0 + 3
+    let tc = t.clone()
+    assert std.perf.heap_allocs() == a0 + 6
+    assert count_rec_tree(t) == 3 && count_rec_tree(tc) == 3
+
+    // Move one child out of a 16-byte cell-niche node and drop the emptied parent.
+    let moved_left = match move t {
+        RecTree.Node { left, .. } => left,
+        RecTree.Empty => RecTree.Empty,
+    }
+    assert count_rec_tree(moved_left) == 1
+
+    // Left-leaning comb deeper than the 64-entry inline scratch buffer in box_drop_bin_tree_16.
+    let comb = RecTree.Empty
+    for _i in 0u64..100u64 {
+        let leaf = RecTree.Node { left: RecTree.Empty, right: RecTree.Empty }
+        comb = RecTree.Node { left: move comb, right: move leaf }
+    }
+    assert count_rec_tree(comb) == 200
+
+    // 16-byte 1-self-field list: build, clone, move-out head/tail, and drop.
+    let list = RecList.Nil
+    for i in 1u64..=10u64 {
+        list = RecList.Cons { head: i, tail: move list }
+    }
+    let list_copy = list.clone()
+    let sum: u64 = 0
+    let cur = move list_copy
+    loop {
+        match move cur {
+            RecList.Nil => break,
+            RecList.Cons { head, tail } => { sum += head; cur = move tail }
+        }
+    }
+    assert sum == 55
+
+    // 24-byte (> 16 B) cell stays paired on the host allocator.
+    let wide = RecWide.Node { a: 3, b: 4, next: RecWide.Node { a: 5, b: 6, next: RecWide.Empty } }
+    let wide_copy = wide.clone()
+    let wsum = match wide_copy {
+        RecWide.Node { a, b, .. } => a + b,
+        RecWide.Empty => 0,
+    }
+    let worig = match wide {
+        RecWide.Node { a, b, .. } => a + b,
+        RecWide.Empty => 0,
+    }
+    assert wsum == 7 && worig == 7
+
+    // Mixed-variant enum: Neg (16 B) and Add (32 B) in one tree.
+    let expr = RecExpr.Add {
+        l: RecExpr.Neg { x: RecExpr.Lit { v: 30 } },
+        r: RecExpr.Neg { x: RecExpr.Add { l: RecExpr.Lit { v: 10 }, r: RecExpr.Lit { v: 20 } } },
+    }
+    let expr_copy = expr.clone()
+    assert eval_rec_expr(expr) == 140 && eval_rec_expr(expr_copy) == 140
+
+    provide { std.r#test.TrapChild } {
+        std.r#test.expect_trap_msg("heap_budget_exceeded", { =>
+            let _ = mk_rec_tree_budget_over()
+        })
+    }
+}
+
+test "recursive-enum <=16B cells allocated on one thread drop safely on another" {
+    if std.os.target_os() == 3u8 { return }
+    provide { std.sys.Threads.Live } {
+        let from_parent = mk_rec_tree(5)
+        let u_parent = mk_rec_unary(5)
+        let h = match std.sys.Thread.spawn((move from_parent, move u_parent), { move pair =>
+            let (tree, unary) = move pair
+            let n = count_rec_tree(tree)
+            let un = count_rec_unary(unary)
+            let from_child = mk_rec_tree(5)
+            let u_child = mk_rec_unary(5)
+            (n, un, move from_child, move u_child)
+        }) {
+            .Ok(handle) => handle,
+            .Err(err) => {
+                let std.sys.Thread.SpawnError { error, .. } = move err
+                fail error
+            }
+        }
+        let (n, un, from_child, u_child) = std.sys.Thread.join(move h)
+        assert n == 63 && un == 5 && count_rec_tree(from_child) == 63 && count_rec_unary(u_child) == 5
+    }
+}
