@@ -37,3 +37,33 @@ node build-assets.mjs <Ordner>        # -> web/assets/*.js
 - **`render-foes.mjs`** zeichnet mit dem Spiel selbst die Bilder für das Gegnerbuch
   (`web/assets/foes.webp`). Nach Änderungen an den Gegnermodellen neu aufrufen; braucht
   Playwright mit Chromium.
+
+## Ton (`audio/`)
+
+Alle Geräusche und die Musik entstehen aus Skripten und kleinen Originalaufnahmen. Die Ergebnisse
+liegen fertig in `web/audio/`; neu bauen muss nur, wer etwas ändert.
+
+```bash
+cd spiel/tools/audio
+python3 packen.py geraeusche    # -> web/audio/g-*.js und liste.js, etwa 10 Sekunden
+python3 packen.py musik         # -> web/audio/m-*.js und liste.js, wenige Minuten
+python3 theorie.py              # prüft die Noten: Tonart, Reibungen, Stimmführung, Umfang
+```
+
+Nötig sind Python 3 mit numpy, scipy, soundfile und pyloudnorm (für die Spektrogramme auch Pillow),
+`ffmpeg` mit Opus und `fluidsynth` mit dem *MuseScore General SoundFont* unter
+`/usr/share/sounds/sf3/MuseScore_General_Full.sf3` (Debian/Ubuntu: Paket `musescore-general-soundfont`).
+Der SoundFont liegt nicht im Repository.
+
+- **`geraeusche.py`**: ein Rezept je Klangart. Die Zeile `@klang(...)` legt Zahl der Fassungen,
+  Ziel-Lautheit, Paket und Stimmenzahl fest.
+- **`noten.py`**: die Komposition als Notentext, **`theorie.py`** prüft sie.
+- **`instrumente.py`** und **`musik.py`** spielen die Noten, mischen die Ebenen und schneiden sie in
+  Teile zu vier Takten, die im Spiel ohne Naht aneinanderpassen.
+- **`ton.py`**: Werkzeugkasten (Filter, Hüllkurven, Hall, Begrenzer, Opus).
+- **`pruefen.py`**: misst Lautheit, Spitzen und Klangfarbe und zeichnet Spektrogramme.
+- **`quellen/`**: genau die Originaldateien, die ein Rezept benutzt; **`lizenzen/`**: ihre Lizenztexte.
+  Für eine neue Quelle `TON_DOWNLOAD` auf den Ordner mit den heruntergeladenen Klangpaketen setzen
+  (Unterordner siehe `PAKETE` in `ton.py`), die Datei wird dann nach `quellen/` kopiert. Danach
+  `web/audio/LIZENZ.txt` ergänzen.
+- **`stand.json`**: Messwerte und Quellenliste des letzten Baus (erzeugt).

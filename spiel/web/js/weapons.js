@@ -424,6 +424,7 @@ const WeaponTypes = {
       const x = p.x + Math.sin(a) * d, z = p.z + Math.cos(a) * d;
       Projectiles.list.push({ mode: 'mine', kind: 'mine', x, z, y: 0, arm: 0.6, life: 10 * st.duration, w, dmg: st.damage, r: st.area, knock: st.knockback, spin: 0 });
     }
+    Sound.attack(w);
     const mines = Projectiles.list.filter((pr) => pr.mode === 'mine' && !pr.done);
     const max = 10 + st.amount * 3;
     for (let i = 0; i < mines.length - max; i++) mines[i].life = 0;
@@ -604,6 +605,7 @@ const WeaponTypes = {
     }
     const ts = Projectiles.list.filter((pr) => pr.mode === 'turret' && pr.w === w && !pr.done);
     for (let i = 0; i < ts.length - (st.amount + 1); i++) ts[i].life = 0;
+    Sound.attack(w);
     Sound.stomp();
   },
 

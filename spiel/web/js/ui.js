@@ -182,6 +182,7 @@ const UI = {
     if (name === 'shop') this.showShop();
     if (name === 'ach') this.showAch();
     if (name === 'daily') this.showDaily();
+    if (name === 'pause') Sound.ui('fenster'); // alle anderen öffnet ein Knopf, der schon klingt
   },
   closeModal(name) {
     $(`#modal-${name}`).hidden = true;
@@ -339,7 +340,7 @@ const UI = {
     if (cost === undefined || Profile.stars < cost) return;
     Profile.stars -= cost; Profile.shop[id] = lvl + 1;
     saveProfile();
-    Sound.chest(); vibrate(30);
+    Sound.buy(); vibrate(30);
     this.showShop(); this.refreshTitle();
   },
   showAch(tab = 'ach') {
@@ -398,9 +399,22 @@ const UI = {
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
       Settings.landscape = b.dataset.l; saveSettings(); applyResolution(); this.syncSettings(); this.updateRotateHint();
     }));
-    for (const key of ['music', 'sfx', 'vibrate', 'numbers', 'autoCam']) {
+    for (const key of ['vibrate', 'numbers', 'autoCam']) {
       const el = $(`#set-${key}`);
-      el.addEventListener('change', () => { Settings[key] = el.checked; saveSettings(); Sound.applySettings(); });
+      el.addEventListener('change', () => { Settings[key] = el.checked; saveSettings(); });
+    }
+    // Musik und Geräusche: Schalter und Regler gehören zusammen. Regler ganz links = aus; nach dem
+    // Wiedereinschalten gilt die letzte Lautstärke.
+    for (const key of ['music', 'sfx']) {
+      const el = $(`#set-${key}`), vol = $(`#vol-${key}`);
+      el.addEventListener('change', () => { Settings[key] = el.checked; saveSettings(); Sound.applySettings(); this.syncVolume(key); });
+      vol.addEventListener('input', () => {
+        const v = Number(vol.value) / 100;
+        Settings[key] = v > 0;
+        if (v > 0) Settings[key + 'Vol'] = v;
+        saveSettings(); Sound.applySettings(); this.syncVolume(key);
+        if (key === 'sfx') Sound.sample();
+      });
     }
     const retro = $('#set-retro');
     retro.addEventListener('change', () => { Settings.pixel = retro.checked; saveSettings(); applyResolution(); });
@@ -413,11 +427,20 @@ const UI = {
     const sens = $('#set-sens');
     sens.addEventListener('input', () => { Settings.sensitivity = parseFloat(sens.value); saveSettings(); $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)}\u00a0%`; });
   },
+  // Alte Spielstände kennen nur Ein und Aus: dann stehen die Regler auf 80 % (so ist das Spiel abgemischt)
+  syncVolume(key) {
+    const v = Settings[key] ? Math.round((typeof Settings[key + 'Vol'] === 'number' ? Settings[key + 'Vol'] : 0.8) * 100) : 0;
+    $(`#set-${key}`).checked = v > 0;
+    $(`#vol-${key}`).value = v;
+    $(`#vol-${key}`).setAttribute('aria-valuetext', v ? `${v} %` : 'aus');
+    $(`#vol-${key}-val`).textContent = v ? `${v}\u00a0%` : 'aus';
+  },
   syncSettings() {
     $('#set-quality').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.q === Settings.quality));
     $('#q-auto').hidden = !!Settings.qualityPicked;
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.l === (Settings.landscape || 'auto')));
-    for (const key of ['music', 'sfx', 'vibrate', 'numbers', 'autoCam']) $(`#set-${key}`).checked = !!Settings[key];
+    for (const key of ['vibrate', 'numbers', 'autoCam']) $(`#set-${key}`).checked = !!Settings[key];
+    this.syncVolume('music'); this.syncVolume('sfx');
     $('#set-retro').checked = Settings.pixel === true;
     for (const key of ['pointers', 'shake']) $(`#set-${key}`).checked = Settings[key] !== false; // alte Spielstände: an
     $('#set-lefty').checked = Settings.lefty === true;
@@ -514,6 +537,7 @@ const UI = {
       if (this.bannerT <= 0) $('#banner').classList.remove('show', 'show2');
     }
     if (App.state === 'playing') Guide.update(dt);
+    Sound.frame(); // Schritte, Landung, Herzschlag
   },
   // Arschtritt-Serie: Besiegte, die weniger als 2 s Spielzeit auseinanderliegen, zählen zusammen
   updateCombo(now) {
@@ -612,6 +636,7 @@ const UI = {
       clearTimeout(this.revealTimer);
       this.revealTimer = setTimeout(() => { box.style.pointerEvents = ''; }, cardStart + choice.cards.length * cardDelay);
     } else box.style.pointerEvents = '';
+    Sound.deal(choice.cards.length, cardStart, cardDelay);
     choice.cards.forEach((c, i) => {
       const r = c.rarity >= 0 ? RARITIES[c.rarity] : null;
       const b = document.createElement('button');
@@ -641,7 +666,7 @@ const UI = {
     $('#btn-skip').textContent = 'Überspringen (+8 Gold)';
     this.openModal('choice');
   },
-  hideChoice() { this.closeModal('choice'); },
+  hideChoice() { Sound.choiceClosed = performance.now(); this.closeModal('choice'); },
   // Vorher → nachher: zeigt, was eine Karte wirklich bringt
   cardDelta(c) {
     if (c.kind === 'newWeapon') return `Platz ${G.weapons.length + 1}/${CONFIG.MAX_WEAPONS}`;

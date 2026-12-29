@@ -169,8 +169,8 @@
         </div>
       </div>
       <label class="setting"><span>Retro-Pixel-Look</span><input id="set-retro" type="checkbox" class="toggle"></label>
-      <label class="setting"><span>Musik</span><input id="set-music" type="checkbox" class="toggle"></label>
-      <label class="setting"><span>Soundeffekte</span><input id="set-sfx" type="checkbox" class="toggle"></label>
+      <div class="setting vol"><label for="set-music">Musik</label><input id="vol-music" type="range" min="0" max="100" step="5" aria-label="Lautstärke der Musik"><b id="vol-music-val">80&nbsp;%</b><input id="set-music" type="checkbox" class="toggle"></div>
+      <div class="setting vol"><label for="set-sfx">Geräusche</label><input id="vol-sfx" type="range" min="0" max="100" step="5" aria-label="Lautstärke der Geräusche"><b id="vol-sfx-val">80&nbsp;%</b><input id="set-sfx" type="checkbox" class="toggle"></div>
       <label class="setting"><span>Vibration</span><input id="set-vibrate" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Schadenszahlen</span><input id="set-numbers" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Wegweiser zu Truhen und Schreinen</span><input id="set-pointers" type="checkbox" class="toggle"></label>
@@ -247,6 +247,7 @@
           </ul>
         </div>
       </div>
+      <p class="muted small credits"><b>Ton:</b> Musik eigens für Arschhero komponiert. Geräusche mit bearbeiteten Teilen aus „Oculus Audio Pack 01“ by Oculus VR, LLC (https://developers.meta.com/vr/downloads/package/oculus-audio-pack-1/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), und von Kenney (kenney.nl, CC0). <b>3D-Figuren:</b> Kay Lousberg (CC0).</p>
       <div class="panel-foot"><button class="btn" data-close="help">Verstanden</button></div>
     </div>
   </div>
@@ -299,6 +300,8 @@
 <script src="js/save.js"></script>
 <script src="js/meta.js"></script>
 <script src="js/crowd.js"></script>
+<script src="audio/liste.js"></script>
+<script src="js/audio.js"></script>
 <script>
   // Ablauf beim Start: Schriften (höchstens 1,5 s) und 3D-Figuren (höchstens 15 s) laden, dann die Welt
   // bauen (boot) und die Shader vorab übersetzen. Erst wenn das erste Bild fertig ist, blendet der

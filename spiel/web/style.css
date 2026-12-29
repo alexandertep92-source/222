@@ -388,6 +388,9 @@ body:not(.coarse) .act { opacity: 0.8; }
 }
 .setting { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
 .setting input[type='range'] { width: 46%; accent-color: var(--bonk); }
+.setting.vol label { flex: 0 0 84px; }
+.setting.vol input[type='range'] { flex: 1 1 0; width: auto; min-width: 0; height: 28px; margin: 0; }
+.setting.vol b { flex: 0 0 46px; text-align: right; font-variant-numeric: tabular-nums; }
 .seg { display: flex; border: 2.5px solid #000; border-radius: 11px; overflow: hidden; flex-wrap: wrap; }
 .seg button { border: 0; padding: 6px 10px; background: var(--ink-2); color: var(--muted); }
 .seg button + button { border-left: 2px solid #000; }
@@ -399,6 +402,7 @@ body:not(.coarse) .act { opacity: 0.8; }
 .toggle:focus-visible { outline: 3px solid var(--xp); outline-offset: 2px; }
 .help { margin: 0; padding-left: 18px; display: grid; gap: 6px; font-size: 14px; line-height: 1.4; }
 .help-grid, .pause-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.panel .credits { font-size: 11.5px; line-height: 1.45; margin: 14px 0 8px; overflow-wrap: anywhere; }
 .statgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
 .statgrid.six { grid-template-columns: repeat(3, 1fr); margin: 8px 0 10px; }
 .statgrid div { background: rgba(255, 255, 255, 0.06); border: 1.5px solid rgba(255, 255, 255, 0.07); border-radius: 12px; padding: 6px 10px; display: flex; flex-direction: column; }
