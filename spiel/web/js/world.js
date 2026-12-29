@@ -32,6 +32,7 @@ function initWorld(canvas) {
   buildGrass();
   buildWeather();
   if (GFX.bloom) Post.init();
+  Licht.welt();
   setMap(typeof mapId === 'function' ? mapId() : 'hills');
   // Shader aller Karten vorab übersetzen (beim Kartenwechsel entsteht so kein neues Programm)
   if (typeof Warmup !== 'undefined') Warmup.add(mapProgramProbe);
@@ -55,6 +56,7 @@ function setMap(id) {
   applyLook(L);
   buildWater();
   buildDecorations();
+  Licht.karte(L); // Schattenton, Wolkenschatten und Spiegelung der Seen (light.js)
   W.baseObstacles = undefined;
   W.terrainShown = false; // im ersten Bild alle Geländestücke zeigen (hochladen), siehe updateTerrainCull
   W.mapMs = Math.round(performance.now() - t0);
@@ -232,6 +234,7 @@ class SiteBatch {
   }
   geometry() {
     if (!this.items.length) return null;
+    for (const it of this.items) it.geo = eckenAO(it.geo);
     let nv = 0, ni = 0;
     for (const it of this.items) { const g = it.geo; nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count; }
     const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3);
@@ -339,7 +342,7 @@ function moveClouds(dt) {
       if (GFX.cullReady) {
         const r = c.r * Math.max(p.sx, p.sy, p.sz);
         B[0] = p.x - r; B[1] = p.y - r; B[2] = p.z - r; B[3] = p.x + r; B[4] = p.y + r; B[5] = p.z + r;
-        if (!boxInView(B, 0, 0)) continue;
+        if (!imBlick(B, 0, 0)) continue;
       }
       d.position.set(p.x, p.y, p.z); d.rotation.set(0, p.ry, 0); d.scale.set(p.sx, p.sy, p.sz);
       d.updateMatrix();
@@ -555,7 +558,7 @@ function updateTerrainCull() {
   for (let i = 0; i < ch.length; i++) {
     const mesh = ch[i], L = mesh.userData.lod, b = L.box;
     const dx = Math.max(b[0] - cx, 0, cx - b[3]), dz = Math.max(b[2] - cz, 0, cz - b[5]), d = Math.sqrt(dx * dx + dz * dz);
-    const vis = all || (d < far && boxInView(b, 0, 1));
+    const vis = all || (d < far && imBlick(b, 0, 1));
     mesh.visible = vis;
     if (!vis) continue;
     let lv = d < near ? 0 : d < mid ? 1 : 2;
@@ -606,8 +609,10 @@ function buildWater() {
 }
 // Ein Wasser-Material für alle Karten (Farben als Uniforms, siehe MAP_LOOKS.*.water); uWat: Deckkraft am
 // Ufer und in der Tiefe, z = 1: zugefroren (Eis mit Rissen, Raureif am Ufer, ohne Wellen und Schaum)
+// Auf Mittel und Hoch mit Wellen, Spiegelbild und Schatten: seeMaterial in light.js
 function waterMaterial() {
   if (W.waterMat) return W.waterMat;
+  if (Spiegel.an) return (W.waterMat = seeMaterial(Spiegel));
   const v3 = (r, g, b) => ({ value: new THREE.Vector3(r, g, b) });
   return (W.waterMat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, fog: true,
@@ -1018,7 +1023,8 @@ function decoReach(kind) {
 }
 // lod: { geo, dist } – gröbere Fassung für Kacheln, die weiter als dist (m) von der Kamera liegen
 function decoMesh(geo, material, cap, shadow, reach, lod) {
-  const t = { geo, material, cap, shadow: shadow && GFX.shadows, items: [], count: 0, shadowMesh: null, mesh: null, far: reach || decoReach('weit'), lod: lod || null, lodMesh: null };
+  // eckenAO: Verdeckung (dunklere Unterseiten und Ansätze) in die Eckenfarben gerechnet, nicht auf Niedrig
+  const t = { geo: eckenAO(geo), material, cap, shadow: shadow && GFX.shadows, items: [], count: 0, shadowMesh: null, mesh: null, far: reach || decoReach('weit'), lod: lod ? Object.assign({}, lod, { geo: eckenAO(lod.geo) }) : null, lodMesh: null };
   Deco.types.push(t);
   return t;
 }
@@ -1211,7 +1217,7 @@ function updateDecoCull() {
       // schon da – aber vielleicht nur grob, obwohl die Kamera inzwischen nahe ist
       if (R.keep[ti]) { if (!R.full[ti] && d2 < R.lodDist * R.lodDist) R.need = true; continue; }
       if (d2 > R.far * R.far) continue;
-      if (vis < 0) vis = boxInView(box, o, 0) ? 1 : 0;
+      if (vis < 0) vis = imBlick(box, o, 0) ? 1 : 0;
       if (vis) R.need = true;
     }
   }
@@ -1246,7 +1252,7 @@ function fillDecoRange(R, cx, cz) {
     keep[ti] = 0; full[ti] = 0;
     if (box[o] > box[o + 3]) continue;
     const dx = Math.max(box[o] - cx, 0, cx - box[o + 3]), dz = Math.max(box[o + 2] - cz, 0, cz - box[o + 5]), d2 = dx * dx + dz * dz;
-    if (d2 <= far * far && boxInView(box, o, R.margin)) { keep[ti] = 1; full[ti] = d2 <= lod * lod ? 1 : 0; }
+    if (d2 <= far * far && imBlick(box, o, R.margin)) { keep[ti] = 1; full[ti] = d2 <= lod * lod ? 1 : 0; }
   }
   const d2 = R.fine ? far * far : 0;
   R.fx = cx; R.fz = cz;
@@ -1276,7 +1282,7 @@ function updateSiteCull() {
     const bb = g.boundingBox;
     B[0] = bb.min.x; B[1] = bb.min.y; B[2] = bb.min.z; B[3] = bb.max.x; B[4] = bb.max.y; B[5] = bb.max.z;
     const dx = Math.max(B[0] - cx, 0, cx - B[3]), dz = Math.max(B[2] - cz, 0, cz - B[5]);
-    let vis = dx * dx + dz * dz < FOG_END * FOG_END && boxInView(B, 0, 1);
+    let vis = dx * dx + dz * dz < FOG_END * FOG_END && imBlick(B, 0, 1);
     if (!vis && GFX.shadows) {
       const fx = Math.max(B[0] - f.x, 0, f.x - B[3]), fz = Math.max(B[2] - f.z, 0, f.z - B[5]);
       vis = fx * fx + fz * fz < 48 * 48;

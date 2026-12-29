@@ -33,6 +33,7 @@ function setupRenderer(canvas) {
   renderer.setClearColor(0x9fd6ff);
   W.renderer = renderer;
   W.maxAniso = renderer.capabilities.getMaxAnisotropy();
+  Licht.aufbau(renderer); // weiche Schatten, Spiegelung, AO (light.js): vor dem ersten Material
 }
 
 function setupLights(scene) {
@@ -52,6 +53,7 @@ function setupLights(scene) {
     sun.shadow.bias = -0.0006;
     sun.shadow.normalBias = 0.05;
     sun.shadow.radius = 3;
+    if (Sonne.an) Sonne.licht(sun);
   }
   W.sun = sun; W.hemi = hemi;
   GFX.shadowRight = new THREE.Vector3(); GFX.shadowUp = new THREE.Vector3(); GFX.shadowC = new THREE.Vector3();
@@ -97,6 +99,7 @@ function boxInView(b, o, margin) {
 function updateSun(x, z) {
   const sun = W.sun, cam = W.camera;
   updateCullView();
+  Spiegel.vorbereiten(); // Wasser im Bild? Dann zählt beim Aussieben auch das Sichtfeld des Spiegelbilds
   updateWorldCull();
   GFX.focusUniform.value.set(x, groundHeight(x, z) + 1.1, z);
   if (GFX.shadows) {
@@ -111,6 +114,7 @@ function updateSun(x, z) {
     c.set(R.x * lr + U.x * lu + GFX.sunDir.x * ld, R.y * lr + U.y * lu + GFX.sunDir.y * ld, R.z * lr + U.z * lu + GFX.sunDir.z * ld);
     sun.target.position.copy(c);
     sun.position.set(c.x + GFX.sunDir.x * 90, c.y + GFX.sunDir.y * 90, c.z + GFX.sunDir.z * 90);
+    if (Sonne.an) { Sonne.mx = lr; Sonne.my = lu; Sonne.jeBild(GFX.time); }
     updateDecoShadows(x, z);
   }
   drawDecoGlows(x, z);
@@ -525,6 +529,8 @@ const Post = {
     const r = W.renderer;
     const type = r.capabilities.isWebGL2 ? THREE.HalfFloatType : THREE.UnsignedByteType;
     this.rtScene = new THREE.WebGLRenderTarget(4, 4, { type, samples: r.capabilities.isWebGL2 ? 4 : 0 });
+    // Tiefe des Bildes für die Umgebungsverdeckung (SchirmAO in light.js)
+    if (Licht.an) this.rtScene.depthTexture = new THREE.DepthTexture(4, 4, THREE.UnsignedIntType);
     this.rtA = new THREE.WebGLRenderTarget(4, 4, { type });
     this.rtB = new THREE.WebGLRenderTarget(4, 4, { type });
     const vs = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
@@ -543,11 +549,15 @@ const Post = {
           c += texture2D(tex, vUv + dir * 3.231).rgb * 0.07; c += texture2D(tex, vUv - dir * 3.231).rgb * 0.07;
           gl_FragColor = vec4(c, 1.0); }`,
     });
+    if (Licht.an) SchirmAO.aufbau(vs);
     this.comp = new THREE.ShaderMaterial({
-      uniforms: { tex: { value: null }, bloom: { value: null }, strength: { value: 0.7 } }, vertexShader: vs, depthTest: false, depthWrite: false,
+      uniforms: Object.assign({ tex: { value: null }, bloom: { value: null }, strength: { value: 0.7 } }, SchirmAO.werte()), vertexShader: vs, depthTest: false, depthWrite: false,
       fragmentShader: `uniform sampler2D tex; uniform sampler2D bloom; uniform float strength; varying vec2 vUv;
+        ${SchirmAO.an ? AO_MISCHEN : ''}
         void main(){
-          vec3 c = texture2D(tex, vUv).rgb + texture2D(bloom, vUv).rgb * strength;
+          vec4 s = texture2D(tex, vUv);
+          ${SchirmAO.an ? 'if (uAo.z > 0.0) s.rgb *= aoTon(vUv, s.rgb, clamp(s.a - 1.0, 0.0, 1.0));' : ''}
+          vec3 c = s.rgb + texture2D(bloom, vUv).rgb * strength;
           vec2 q = vUv - 0.5; c *= 1.0 - dot(q, q) * 0.55;
           gl_FragColor = vec4(c, 1.0);
           #include <tonemapping_fragment>
@@ -566,12 +576,14 @@ const Post = {
     this.rtScene.setSize(W2, H2);
     this.rtA.setSize(Math.max(4, W2 >> 2), Math.max(4, H2 >> 2));
     this.rtB.setSize(Math.max(4, W2 >> 2), Math.max(4, H2 >> 2));
+    SchirmAO.groesse(W2, H2);
   },
   pass(m, target) { this.quad.material = m; W.renderer.setRenderTarget(target); W.renderer.render(this.qScene, this.qCam); },
   render(scene, camera) {
     const r = W.renderer;
     r.setRenderTarget(this.rtScene);
     r.render(scene, camera);
+    SchirmAO.jeBild(camera, this.rtScene.depthTexture);
     this.bright.uniforms.tex.value = this.rtScene.texture;
     this.pass(this.bright, this.rtA);
     const iw = 1 / this.rtA.width, ih = 1 / this.rtA.height;
@@ -588,6 +600,7 @@ const Post = {
 };
 
 function renderFrame() {
+  Licht.jeBild(); // Kontaktschatten und Spiegelbild der Seen
   if (GFX.bloom && Post.ready) Post.render(W.scene, W.camera);
   else W.renderer.render(W.scene, W.camera);
 }
