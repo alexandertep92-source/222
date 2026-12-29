@@ -871,8 +871,8 @@ function buildMenuScene() {
   Menu.built = true;
   const gh = groundHeight(0, 0);
   const ped = new THREE.Group();
-  part(ped, GEO.cyl12, mat({ color: 0xcfc6b3, rough: 0.9 }), 2.6, 0.3, 2.6, 0, 0.15, 0).receiveShadow = true;
-  part(ped, GEO.cyl12, mat({ color: 0xa79f8c, rough: 0.95 }), 3.1, 0.16, 3.1, 0, 0.05, 0).receiveShadow = true;
+  part(ped, GEO.cyl12, mat({ color: 0xcfc6b3, rough: 0.9, art: 'mauer' }), 2.6, 0.3, 2.6, 0, 0.15, 0).receiveShadow = true;
+  part(ped, GEO.cyl12, mat({ color: 0xa79f8c, rough: 0.95, art: 'mauer' }), 3.1, 0.16, 3.1, 0, 0.05, 0).receiveShadow = true;
   ped.position.set(0, gh - 0.05, 0);
   W.scene.add(ped);
   Menu.pedestal = ped;

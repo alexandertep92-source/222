@@ -647,8 +647,8 @@ function kayRecolor(id, map, look) {
 function kayMaterial(id, data, cfg) {
   const src = data.material, map = cfg.look ? kayRecolor(id, src.map, cfg.look) : src.map;
   const m = GFX.hq ? new THREE.MeshStandardMaterial({ map, roughness: 0.8, metalness: 0 }) : new THREE.MeshLambertMaterial({ map });
-  addRim(m, 0.18);
-  return m;
+  addRim(m, 0.18, 1);
+  return Surf.figur(m, '', Array.isArray(cfg.scale) ? cfg.scale[1] : cfg.scale);
 }
 
 // Umriss für SkinnedMesh: wie outlineMaterial (gfx.js), aber mit Skelett-Verformung
@@ -705,6 +705,7 @@ function buildKayHero(id) {
   geo.setAttribute('skinIndex', new THREE.BufferAttribute(data.si, 4));
   geo.setAttribute('skinWeight', new THREE.BufferAttribute(data.sw, 4));
   geo.setIndex(new THREE.BufferAttribute(data.idx, 1));
+  Surf.tagPalette(geo, id);
   const material = kayMaterial(id, data, cfg);
   const mesh = new THREE.SkinnedMesh(geo, material);
   mesh.name = name;
@@ -1142,7 +1143,7 @@ function hatModel(id) {
         if (o.material.emissive) col.add(o.material.emissive.clone().multiplyScalar(0.7));
         return { geo: o.geometry, color: col, pos: p.toArray(), rot: e.setFromQuaternion(q).toArray().slice(0, 3), scale: sc.toArray() };
       }));
-      return [geo, mat({ vertexColors: true, rim: true, rough: 0.5 })];
+      return [Surf.tag(geo, id), mat({ vertexColors: true, rim: true, rough: 0.5 })];
     };
     c = HAT_CACHE[id] = { main: bake(src, spin), spin: spin ? bake(spin) : null, spinPos: spin ? spin.position : null };
   }
@@ -1692,25 +1693,25 @@ function buildBossModel(model) {
   const root = new THREE.Group(), g = new THREE.Group();
   root.add(g);
   const parts = { rig: g };
-  const M = (color, o = {}) => mat(Object.assign({ color, rim: 0.25 }, o));
+  const M = (color, o = {}) => mat(Object.assign({ color, rim: 0.25, rand: 1 }, o));
   if (model === 'slimeKing') {
-    parts.body = part(g, GEO.ball3, M(0x4fc63e, { rough: 0.3 }), 4.6, 3.6, 4.6, 0, 1.75, 0);
-    part(g, GEO.ball3, M(0x3fa832, { rough: 0.4 }), 4.9, 1.0, 4.9, 0, 0.45, 0);
-    part(g, GEO.ball2, M(0xb6ff9a, { rough: 0.2 }), 1.4, 0.8, 1.2, 0.9, 3.0, 0.8);
+    parts.body = part(g, GEO.ball3, M(0x4fc63e, { rough: 0.3, art: 'gelee' }), 4.6, 3.6, 4.6, 0, 1.75, 0);
+    part(g, GEO.ball3, M(0x3fa832, { rough: 0.4, art: 'gelee' }), 4.9, 1.0, 4.9, 0, 0.45, 0);
+    part(g, GEO.ball2, M(0xb6ff9a, { rough: 0.2, art: 'gelee' }), 1.4, 0.8, 1.2, 0.9, 3.0, 0.8);
     const eyes = addEyes(g, 2.3, 2.05, 0.75, 0.75);
     parts.eyes = eyes;
     part(g, GEO.ball2, M(0x1f5a1a), 1.2, 0.35, 0.2, 0, 1.45, 2.1);
     const crown = new THREE.Group(); crown.position.set(0, 3.55, 0); g.add(crown);
     parts.crown = crown;
-    const gold = M(0xffcf4a, { metal: 0.55, rough: 0.3, emissive: 0x4a3000 });
+    const gold = M(0xffcf4a, { metal: 0.55, rough: 0.3, emissive: 0x4a3000, art: 'gold' });
     part(crown, GEO.cyl12, gold, 1.9, 0.5, 1.9, 0, 0, 0);
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * TAU;
       part(crown, GEO.cone12, gold, 0.4, 0.75, 0.4, Math.cos(a) * 0.85, 0.55, Math.sin(a) * 0.85);
-      part(crown, GEO.ball2, M(i % 2 ? 0xff3b6b : 0x46c2ff, { rough: 0.1, emissive: i % 2 ? 0x600020 : 0x003060 }), 0.18, 0.18, 0.18, Math.cos(a) * 0.95, 0.05, Math.sin(a) * 0.95);
+      part(crown, GEO.ball2, M(i % 2 ? 0xff3b6b : 0x46c2ff, { rough: 0.1, emissive: i % 2 ? 0x600020 : 0x003060, art: 'juwel' }), 0.18, 0.18, 0.18, Math.cos(a) * 0.95, 0.05, Math.sin(a) * 0.95);
     }
   } else if (model === 'golemLord') {
-    const stone = M(0x6f737c, { flat: true, rough: 0.95 }), stone2 = M(0x8a8e97, { flat: true, rough: 0.95 }), moss = M(0x5e9c46, { rough: 1 });
+    const stone = M(0x6f737c, { flat: true, rough: 0.95, art: 'fels' }), stone2 = M(0x8a8e97, { flat: true, rough: 0.95, art: 'fels' }), moss = M(0x5e9c46, { rough: 1, art: 'moos' });
     const glow = new THREE.MeshStandardMaterial({ color: 0xffb13a, emissive: 0xff7a00, emissiveIntensity: 2.2 });
     const legL = new THREE.Group(), legR = new THREE.Group();
     legL.position.set(-0.85, 1.9, 0); legR.position.set(0.85, 1.9, 0);
@@ -1735,9 +1736,9 @@ function buildBossModel(model) {
     parts.glowPts = [[-0.3, 0.6, 0.8], [0.3, 0.6, 0.8]]; // im Kopf
     Object.assign(parts, { armL, armR, legL, legR, head, glowAt: head });
   } else if (model === 'witch') {
-    const robe = M(0x3b1f5c, { rough: 0.7 }), robe2 = M(0x5a2d8a, { rough: 0.7 }), skin = M(0x9bd46a, { rough: 0.6 });
-    const hatM = M(0x1e1530, { rough: 0.6 }), band = M(0xb04ad9), gold = M(0xffcf4a, { metal: 0.5, rough: 0.3, emissive: 0x4a3000 });
-    const hair = M(0x2a2a3a, { rough: 0.95 }), wood = M(0x6a4428, { rough: 0.9 });
+    const robe = M(0x3b1f5c, { rough: 0.7, art: 'stoff' }), robe2 = M(0x5a2d8a, { rough: 0.7, art: 'stoff' }), skin = M(0x9bd46a, { rough: 0.6, art: 'haut' });
+    const hatM = M(0x1e1530, { rough: 0.6, art: 'stoff' }), band = M(0xb04ad9), gold = M(0xffcf4a, { metal: 0.5, rough: 0.3, emissive: 0x4a3000, art: 'gold' });
+    const hair = M(0x2a2a3a, { rough: 0.95, art: 'haar' }), wood = M(0x6a4428, { rough: 0.9, art: 'griff' });
     const eye = new THREE.MeshStandardMaterial({ color: 0xd9ff6a, emissive: 0xaaff33, emissiveIntensity: 2.4 });
     const orb = new THREE.MeshStandardMaterial({ color: 0xd9b8ff, emissive: 0xa050ff, emissiveIntensity: 2.6 });
     // Kleid: schwebt, unten ausgefranst
@@ -1788,8 +1789,8 @@ function buildBossModel(model) {
     parts.orbPt = [0.75, 3.6, 0.4];
     Object.assign(parts, { armL, armR, head, staff, glowAt: head });
   } else if (model === 'finalBoss') {
-    const skin = M(0x8e3b8f, { rough: 0.55 }), skin2 = M(0xa94ca8, { rough: 0.55 }), belly = M(0xe6a3c9, { rough: 0.6 }), dark = M(0x2a1a2e);
-    const horn = M(0xf6efd8, { rough: 0.4 }), gold = M(0xffcf4a, { metal: 0.55, rough: 0.3, emissive: 0x4a3000 });
+    const skin = M(0x8e3b8f, { rough: 0.55, art: 'haut' }), skin2 = M(0xa94ca8, { rough: 0.55, art: 'haut' }), belly = M(0xe6a3c9, { rough: 0.6, art: 'haut' }), dark = M(0x2a1a2e, { art: 'leder' });
+    const horn = M(0xf6efd8, { rough: 0.4, art: 'knochen' }), gold = M(0xffcf4a, { metal: 0.55, rough: 0.3, emissive: 0x4a3000, art: 'gold' });
     const eye = new THREE.MeshStandardMaterial({ color: 0xfff26b, emissive: 0xffc800, emissiveIntensity: 2.5 });
     const legL = new THREE.Group(), legR = new THREE.Group();
     legL.position.set(-1.0, 1.8, 0); legR.position.set(1.0, 1.8, 0);
@@ -1824,8 +1825,8 @@ function buildBossModel(model) {
       part(A, GEO.ball2, skin, 1.0, 1.0, 1.0, 0, -2.5, 0);
     }
     const club = new THREE.Group(); club.position.set(0, -2.6, 0.4); armR.add(club);
-    part(club, GEO.cyl12, M(0x7a4f2a), 0.45, 3.4, 0.45, 0, 0, 1.4, Math.PI / 2, 0, 0);
-    part(club, GEO.dodeca, M(0x9b6b3d, { flat: true }), 1.9, 1.9, 2.3, 0, 0, 3.4);
+    part(club, GEO.cyl12, M(0x7a4f2a, { art: 'griff' }), 0.45, 3.4, 0.45, 0, 0, 1.4, Math.PI / 2, 0, 0);
+    part(club, GEO.dodeca, M(0x9b6b3d, { flat: true, art: 'rinde' }), 1.9, 1.9, 2.3, 0, 0, 3.4);
     for (let i = 0; i < 6; i++) part(club, GEO.cone12, horn, 0.3, 0.6, 0.3, Math.cos(i) * 0.95, Math.sin(i) * 0.95, 3.4, Math.sin(i), 0, Math.cos(i));
     g.add(armL, armR);
     parts.glowPts = [[-0.55, 0.25, 1.05], [0.55, 0.25, 1.05]]; // im Kopf

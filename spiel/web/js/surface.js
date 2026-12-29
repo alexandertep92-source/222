@@ -1,0 +1,673 @@
+'use strict';
+// Arschhero – Oberflächen (Grafikstufen Mittel und Hoch): Rauschen, Relief, Rauheit, Durchlicht.
+//
+// 1) Rausch-Textur: beim Start einmal berechnet, nahtlos kachelbar, neun Lagen (Gras, Erde, Laub, Schnee, Fels,
+//    Holz, Stoff, Blech, Wolken) mit je vier Kanälen: R/G Steigung des Reliefs (daraus entsteht das Normal
+//    Mapping), B Helligkeit, A Abweichung der Rauheit bzw. Zufallswert je Blatt/Korn. Mit Mipmaps: In der Ferne
+//    mittelt sich das Relief zu „flach“ und die Helligkeit zu „neutral“ – nichts flimmert, und die Farben der
+//    Welt bleiben im Mittel genau so, wie sie die Karte vorgibt.
+// 2) Arten: Jede Ecke eines Modells trägt eine Nummer (aArt), die Tabelle SURF_ARTEN sagt, was das ist: Lage,
+//    Größe, Relief, Rauheit, Metall, Farbspiel, Durchlicht. Bestimmt wird die Art auf der CPU aus der Farbe
+//    (Requisiten) bzw. aus dem Farbfeld der Palette (Figuren) – im Bild kostet das nichts.
+// 3) Relief ohne UVs: Jedes Dreieck projiziert die Textur entlang seiner Hauptrichtung (aus den Ableitungen der
+//    Ruhelage). Requisiten rechnen in Weltkoordinaten, Figuren in der Ruhelage ihres Modells – nichts schwimmt.
+// 4) Himmel als Umgebung: Glanz spiegelt Himmelsverlauf, Horizont und Boden der Karte. Das ist eine kleine
+//    Formel statt einer Umgebungskarte (keine Textur, kein Speicher, beim Kartenwechsel nur neue Werte).
+// 5) Durchlicht (Subsurface Scattering): Licht läuft weich um die Schattenkante (je Farbkanal verschieden weit –
+//    Haut rötlich, Schnee bläulich) und scheint im Gegenlicht durch Blätter, Gras, Pilze, Kürbisse und Gelee.
+//    Der Schatten anderer Dinge dämpft es mit.
+// 6) Randlicht (Fresnel): Kanten, an denen der Blick streift, fangen Licht – kräftig auf der Seite zur Sonne und im
+//    Gegenlicht, schwach vom Himmel, in der Farbe der Karte, im Schatten gedämpft. Helden und Bosse deutlich,
+//    Gegner etwas weniger, Truhen, Beute und Requisiten dezent (ersetzt das feste Randlicht aus gfx.js).
+//
+// Auf Niedrig (oder ohne WebGL2) ist alles aus: Surf.on = false, die Materialien bleiben unverändert.
+
+const Surf = {
+  on: false,      // Mittel/Hoch mit WebGL2
+  fine: false,    // Hoch: zweiter Maßstab am Boden, Moos und Reif auf Requisiten, Relief auf den Gegnern
+  tex: null, ms: 0, ready: false,
+  init() {
+    const r = W.renderer;
+    this.on = GFX.hq && !!r && r.capabilities.isWebGL2 && r.capabilities.maxVaryings >= 15;
+    this.fine = this.on && Settings.quality === 'high';
+    if (!this.on) return;
+    this.tex = SURF_U.uRausch.value = surfTexture();
+  },
+};
+
+// ---------- Rausch-Textur ----------
+const SURF_LAGEN = ['gras', 'erde', 'laub', 'schnee', 'fels', 'holz', 'stoff', 'blech', 'wolken'];
+const SURF_N = 256; // Kantenlänge einer Lage (Zweierpotenz)
+
+// Die Textur gibt es sofort, zuerst „neutral“ (flach, mittlere Helligkeit). Das Rauschen rechnet ein
+// Hintergrund-Thread, während der Hauptthread die Welt baut; geht das nicht, wird gleich hier gerechnet.
+function surfTexture() {
+  const data = new Uint8Array(SURF_NN * 4 * SURF_LAGEN.length).fill(128);
+  const t = new THREE.DataArrayTexture(data, SURF_N, SURF_N, SURF_LAGEN.length);
+  t.format = THREE.RGBAFormat; t.type = THREE.UnsignedByteType; t.colorSpace = THREE.NoColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter; t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = Settings.quality === 'high' ? Math.min(4, W.maxAniso || 1) : 1;
+  t.needsUpdate = true;
+  const fill = (d, ms) => { if (Surf.ready) return; Surf.ready = true; Surf.ms = Math.round(ms); data.set(d); t.needsUpdate = true; };
+  const here = () => { if (Surf.ready) return; const t0 = performance.now(); const d = surfNoise(); fill(d, performance.now() - t0); };
+  try {
+    const src = `'use strict'; const TAU = Math.PI * 2, SURF_LAGEN = ${JSON.stringify(SURF_LAGEN)}, SURF_N = ${SURF_N}, SURF_M = SURF_N - 1, SURF_NN = SURF_N * SURF_N, _surfSpline = {};\n`
+      + [mulberry32, surfSpline, surfOctave, surfFbm, surfAdd, surfCells, surfChannel, surfWrite, surfBlades, surfLeaves, surfPebbles, surfNoise].join('\n')
+      + '\nconst t0 = performance.now(), d = surfNoise(); postMessage({ d, ms: performance.now() - t0 }, [d.buffer]);';
+    const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    w.onmessage = (ev) => { w.terminate(); fill(ev.data.d, ev.data.ms); };
+    w.onerror = (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); w.terminate(); here(); };
+  } catch (_) { here(); }
+  return t;
+}
+
+// Bausteine der Lagen (N × N Texel, alles läuft am Rand herum): Oktaven aus glattem Zufallsrauschen, Zellen und
+// gemalte Formen. Bewusst kleine Funktionen mit festen Feldern: Sie laufen nur einmal beim Start und müssen
+// schon beim ersten Durchgang schnell sein (zusammen rund 60–100 ms auf einem mittleren Rechner).
+const SURF_M = SURF_N - 1, SURF_NN = SURF_N * SURF_N;
+const _surfSpline = {};
+// Kubische B-Spline-Gewichte und Gitterstellen für p Zellen auf N Texel
+function surfSpline(p) {
+  if (_surfSpline[p]) return _surfSpline[p];
+  const N = SURF_N, ix = new Uint16Array(N * 4), w = new Float32Array(N * 4);
+  for (let x = 0; x < N; x++) {
+    const f = (x * p) / N, i = Math.floor(f), t = f - i, t2 = t * t, t3 = t2 * t, o = x * 4;
+    w[o] = (1 - 3 * t + 3 * t2 - t3) / 6; w[o + 1] = (4 - 6 * t2 + 3 * t3) / 6; w[o + 2] = (1 + 3 * t + 3 * t2 - 3 * t3) / 6; w[o + 3] = t3 / 6;
+    for (let k = 0; k < 4; k++) ix[o + k] = (i - 1 + k + p) % p;
+  }
+  return (_surfSpline[p] = { ix, w });
+}
+// addiert eine Oktave (px × py Zufallswerte, dazwischen glatt) mal amp auf out
+function surfOctave(out, px, py, amp, rng) {
+  const N = SURF_N, X = surfSpline(px), Y = surfSpline(py), xi = X.ix, xw = X.w, yi = Y.ix, yw = Y.w;
+  const L = new Float32Array(px * py), row = new Float32Array(px);
+  for (let i = 0; i < L.length; i++) L[i] = (rng() * 2 - 1) * amp * 2;
+  for (let y = 0; y < N; y++) {
+    const o = y * 4, a = yi[o] * px, b = yi[o + 1] * px, c = yi[o + 2] * px, d = yi[o + 3] * px;
+    const wa = yw[o], wb = yw[o + 1], wc = yw[o + 2], wd = yw[o + 3], q = y * N;
+    for (let i = 0; i < px; i++) row[i] = L[a + i] * wa + L[b + i] * wb + L[c + i] * wc + L[d + i] * wd;
+    for (let x = 0, k = 0; x < N; x++, k += 4) out[q + x] += row[xi[k]] * xw[k] + row[xi[k + 1]] * xw[k + 1] + row[xi[k + 2]] * xw[k + 2] + row[xi[k + 3]] * xw[k + 3];
+  }
+}
+function surfFbm(p0, n, gain, rng) {
+  const f = new Float32Array(SURF_NN);
+  for (let i = 0, p = p0, a = 1; i < n; i++, p *= 2, a *= gain) surfOctave(f, p, p, a, rng);
+  return f;
+}
+// addiert ein fertiges Feld verschoben (und auf Wunsch gestürzt) – so liefern drei Grundfelder viele verschiedene
+function surfAdd(out, f, amp, ox, oy, flip) {
+  const N = SURF_N, M = SURF_M;
+  for (let y = 0; y < N; y++) {
+    const r = y * N, v = (y + oy) & M;
+    if (flip) for (let x = 0; x < N; x++) out[r + x] += f[((x + ox) & M) * N + v] * amp;
+    else { const q = v * N; for (let x = 0; x < N; x++) out[r + x] += f[q + ((x + ox) & M)] * amp; }
+  }
+}
+// c × c Zellen mit je einem Zufallspunkt: f1 Abstand zum nächsten, f2 zum zweitnächsten (in Zellen), id Nummer
+function surfCells(c, jitter, rng, f1, f2, id) {
+  const N = SURF_N, k = c / N, px = new Float32Array(c * c), py = new Float32Array(c * c), qx = new Float32Array(9), qy = new Float32Array(9), qi = new Uint16Array(9);
+  for (let i = 0; i < c * c; i++) { px[i] = 0.5 + (rng() - 0.5) * jitter; py[i] = 0.5 + (rng() - 0.5) * jitter; }
+  for (let cy = 0; cy < c; cy++) {
+    const y0 = Math.ceil(cy / k), y1 = Math.min(N, Math.ceil((cy + 1) / k));
+    for (let cx = 0; cx < c; cx++) {
+      const x0 = Math.ceil(cx / k), x1 = Math.min(N, Math.ceil((cx + 1) / k));
+      for (let j = 0, n = 0; j < 3; j++) for (let i = 0; i < 3; i++, n++) { const g = ((cy + j - 1 + c) % c) * c + ((cx + i - 1 + c) % c); qx[n] = cx + i - 1 + px[g]; qy[n] = cy + j - 1 + py[g]; qi[n] = g; }
+      for (let y = y0; y < y1; y++) {
+        const v = y * k;
+        for (let x = x0, o = y * N + x0; x < x1; x++, o++) {
+          const u = x * k;
+          let d1 = 9, d2 = 9, b = 0;
+          for (let n = 0; n < 9; n++) { const dx = qx[n] - u, dy = qy[n] - v, d = dx * dx + dy * dy; if (d < d1) { d2 = d1; d1 = d; b = n; } else if (d < d2) d2 = d; }
+          f1[o] = Math.sqrt(d1); f2[o] = Math.sqrt(d2); id[o] = qi[b];
+        }
+      }
+    }
+  }
+}
+// Feld auf Mittelwert m und Streuung s bringen und als Bytes in Kanal ch der Lage schreiben
+function surfChannel(data, lage, ch, f, m, s) {
+  let a = 0, q = 0;
+  for (let i = 0; i < SURF_NN; i++) { const v = f[i]; a += v; q += v * v; }
+  a /= SURF_NN;
+  const k = (s / Math.max(1e-6, Math.sqrt(Math.max(0, q / SURF_NN - a * a)))) * 255, z = m * 255 + 0.5 - a * k;
+  for (let i = 0, o = lage * SURF_NN * 4 + ch; i < SURF_NN; i++, o += 4) { const v = f[i] * k + z; data[o] = v < 0 ? 0 : v > 255 ? 255 : v; }
+}
+// Lage schreiben: Steigung der Höhe H (mittlere Steilheit 0,2), Helligkeit B, Zusatz A (sA = 0: A steht schon auf 0…1)
+function surfWrite(data, lage, H, B, sB, A, sA) {
+  const N = SURF_N, M = SURF_M;
+  let q = 0;
+  for (let y = 0; y < N; y += 2) { const u = ((y - 1) & M) * N, d = ((y + 1) & M) * N, r = y * N; for (let x = 0; x < N; x += 2) { const gx = H[r + ((x + 1) & M)] - H[r + ((x - 1) & M)], gy = H[d + x] - H[u + x]; q += gx * gx + gy * gy; } }
+  const k = (0.1 / Math.max(1e-6, Math.sqrt(q / (SURF_NN / 4) / 2))) * 255;
+  for (let y = 0, o = lage * SURF_NN * 4; y < N; y++) {
+    const u = ((y - 1) & M) * N, d = ((y + 1) & M) * N, r = y * N;
+    for (let x = 0; x < N; x++, o += 4) {
+      const gx = (H[r + ((x + 1) & M)] - H[r + ((x - 1) & M)]) * k + 128, gy = (H[d + x] - H[u + x]) * k + 128;
+      data[o] = gx < 0 ? 0 : gx > 255 ? 255 : gx; data[o + 1] = gy < 0 ? 0 : gy > 255 ? 255 : gy;
+    }
+  }
+  surfChannel(data, lage, 2, B, 0.5, sB);
+  if (sA) surfChannel(data, lage, 3, A, 0.5, sA); else for (let i = 0, o = lage * SURF_NN * 4 + 3; i < SURF_NN; i++, o += 4) data[o] = A[i] * 255;
+}
+// Büschel aus aufgefächerten Halmen: unten dunkel, Spitzen hell; spätere liegen oben
+function surfBlades(H, B, tufts, rng) {
+  const N = SURF_N, M = SURF_M;
+  for (let i = 0; i < tufts; i++) {
+    const bx = rng() * N, by = rng() * N, n = 4 + ((rng() * 4) | 0), t = rng() * 0.35;
+    for (let k = 0; k < n; k++) {
+      const a = (rng() - 0.5) * 2.3, len = 12 + rng() * 14, wd = 1.5 + rng() * 1.1, sx = Math.sin(a), sy = Math.cos(a), bend = (rng() - 0.5) * 0.4 / len;
+      const ox = bx + (rng() - 0.5) * 5 + 512, oy = by + (rng() - 0.5) * 4 + 512, lift = 0.3 + rng() * 0.3;
+      for (let s = 0; s < len; s += 0.8) {
+        const f = s / len, w = wd * (1 - f * 0.85), cx = ox + sx * s + sy * bend * s * s, cy = oy + sy * s - sx * bend * s * s, h = lift * (0.3 + f), b = 0.85 * f + t - 0.3;
+        for (let e = -w; e <= w; e += 0.8) {
+          const o = (((cy - sx * e) & M) * N) + ((cx + sy * e) & M), r = 1 - (e * e) / (w * w);
+          H[o] = h + 0.22 * r; B[o] = b + 0.1 * r;
+        }
+      }
+    }
+  }
+}
+// Blätter mit Mittelrippe: Die Form kommt aus einer kleinen Vorlage (u längs, v quer), jedes Blatt liegt anders,
+// ist etwas gekippt und verschieden hell. A: Zufallswert je Blatt
+function surfLeaves(H, B, A, count, rng) {
+  const N = SURF_N, M = SURF_M, Q = 40, tH = new Float32Array(Q * Q), tB = new Float32Array(Q * Q), tM = new Uint8Array(Q * Q);
+  for (let j = 0; j < Q; j++) {
+    for (let i = 0; i < Q; i++) {
+      const u = ((i + 0.5) / Q) * 2 - 1, v = ((j + 0.5) / Q) * 2 - 1, e = Math.abs(v) / (Math.pow(1 - u * u, 0.62) * (1 - 0.28 * u));
+      if (e > 1) continue;
+      const rib = Math.exp(-v * v * 160), side = Math.abs(Math.sin((u * 3.2 + Math.abs(v) * 1.6) * Math.PI)) < 0.2 ? 0.04 : 0, o = j * Q + i;
+      tM[o] = 1; tH[o] = 0.32 * (1 - e * e) - rib * 0.16 - side; tB[o] = 0.15 - e * e * 0.3 - rib * 0.25 - side * 2;
+    }
+  }
+  for (let i = 0; i < count; i++) {
+    const cx = (rng() * N) | 0, cy = (rng() * N) | 0, a = rng() * TAU, L = 10 + rng() * 8, w = L * (0.42 + rng() * 0.16), ca = Math.cos(a), sa = Math.sin(a);
+    const tx = (rng() - 0.5) * 0.05, ty = (rng() - 0.5) * 0.05, t = rng(), base = i * 0.0022, r = Math.ceil(L), hq = Q / 2;
+    const ux = (ca / L) * hq, uy = (sa / L) * hq, vx = (-sa / w) * hq, vy = (ca / w) * hq;
+    for (let y = -r; y <= r; y++) {
+      const oy = ((cy + y) & M) * N;
+      for (let x = -r; x <= r; x++) {
+        const u = x * ux + y * uy + hq, v = x * vx + y * vy + hq;
+        if (u < 0 || v < 0 || u >= Q || v >= Q) continue;
+        const k = (v | 0) * Q + (u | 0);
+        if (!tM[k]) continue;
+        const o = oy + ((cx + x) & M);
+        H[o] = base + x * tx + y * ty + tH[k]; B[o] = (t - 0.5) * 0.9 + tB[k]; A[o] = t * 0.96 + 0.02;
+      }
+    }
+  }
+}
+// Kiesel (gewölbte Scheiben mit dunklem Rand); A: glatter als die Erde ringsum
+function surfPebbles(H, B, A, count, r0, r1, rng) {
+  const N = SURF_N, M = SURF_M;
+  for (let i = 0; i < count; i++) {
+    const cx = (rng() * N) | 0, cy = (rng() * N) | 0, R = r0 + rng() * rng() * (r1 - r0), sq = 0.75 + rng() * 0.5, t = rng(), r = Math.ceil(R * 1.4) + 1, h = 0.1 * R;
+    for (let y = -r; y <= r; y++) {
+      const oy = ((cy + y) & M) * N;
+      for (let x = -r; x <= r; x++) {
+        const q = (x * x * sq + (y * y) / sq) / (R * R);
+        if (q > 1.5) continue;
+        const o = oy + ((cx + x) & M);
+        if (q < 1) { H[o] = 0.1 + h * Math.sqrt(1 - q) + H[o] * 0.25; B[o] = 0.25 + t * 0.55 - q * 0.2; A[o] -= 0.5; } else B[o] -= 0.18;
+      }
+    }
+  }
+}
+
+function surfNoise() {
+  const N = SURF_N, M = SURF_M, NN = SURF_NN, data = new Uint8Array(NN * 4 * SURF_LAGEN.length), rng = mulberry32(2718);
+  const H = new Float32Array(NN), B = new Float32Array(NN), A = new Float32Array(NN), F1 = new Float32Array(NN), F2 = new Float32Array(NN), ID = new Uint16Array(NN);
+  const clear = () => { H.fill(0); B.fill(0); A.fill(0); };
+  // drei Grundfelder; alle weichen Anteile der Lagen sind verschobene oder gestürzte Kopien davon
+  const P = surfFbm(3, 6, 0.58, rng), Q = surfFbm(4, 5, 0.55, rng), R = surfFbm(5, 5, 0.56, rng), K = new Float32Array(NN);
+  surfOctave(K, 128, 128, 1, rng); // feines Korn
+  const sine = new Float32Array(1025); for (let i = 0; i <= 1024; i++) sine[i] = Math.sin((i / 1024) * TAU);
+
+  // 0 Gras und Nadeln
+  surfAdd(H, Q, 0.2, 0, 0); surfAdd(B, Q, 0.2, 90, 31); surfAdd(A, P, 1, 17, 80, true);
+  for (let i = 0; i < NN; i++) B[i] -= 0.25;
+  surfBlades(H, B, 520, rng);
+  surfWrite(data, 0, H, B, 0.16, A, 0.15); clear();
+
+  // 1 Erde: Klumpen, Krümel und einzelne Kiesel
+  surfAdd(H, R, 0.6, 0, 0); surfAdd(H, K, 0.12, 0, 0); surfAdd(B, R, 0.33, 0, 0); surfAdd(A, P, 1, 120, 40);
+  surfPebbles(H, B, A, 330, 2.2, 5, rng); surfPebbles(H, B, A, 46, 5, 10, rng);
+  surfWrite(data, 1, H, B, 0.15, A, 0.17); clear();
+
+  // 2 Laub
+  surfAdd(H, Q, 0.15, 60, 0); for (let i = 0; i < NN; i++) { B[i] = -0.6; A[i] = 0.5; }
+  surfLeaves(H, B, A, 430, rng);
+  surfWrite(data, 2, H, B, 0.17, A, 0); clear();
+
+  // 3 Schnee: weiche Wehen, Windrippel, Körnung; A: Zufallswert je Korn (Glitzern)
+  for (let y = 0, o = 0; y < N; y++) for (let x = 0; x < N; x++, o++) H[o] = P[o] * 1.5 + sine[((y * 28 + x * 8 + P[o] * 900) & 1023)] * 0.22;
+  surfAdd(H, R, 0.3, 70, 20, true); surfAdd(H, K, 0.08, 0, 0);
+  for (let i = 0; i < NN; i++) { B[i] = H[i]; A[i] = rng() * 0.998; }
+  surfWrite(data, 3, H, B, 0.12, A, 0); clear();
+
+  // 4 Fels: grobe, gekippte Bruchflächen, einzelne Risse, feines Korn
+  surfCells(6, 0.95, rng, F1, F2, ID);
+  {
+    const kx = [], ky = [];
+    for (let i = 0; i < 36; i++) { const a = rng() * TAU, g = 0.25 + rng() * 0.55; kx.push(Math.cos(a) * g * 5); ky.push(Math.sin(a) * g * 5); }
+    for (let y = 0, o = 0; y < N; y++) {
+      for (let x = 0; x < N; x++, o++) {
+        const id = ID[o], e = Math.min(1, (F2[o] - F1[o]) * 8) - 1;
+        let dx = x / N - ((id % 6) + 0.5) / 6, dy = y / N - (((id / 6) | 0) + 0.5) / 6;
+        if (dx > 0.5) dx -= 1; else if (dx < -0.5) dx += 1;
+        if (dy > 0.5) dy -= 1; else if (dy < -0.5) dy += 1;
+        const c = Math.max(0, 1 - Math.abs(R[o]) * 9) * Math.min(1, Math.max(0, Q[o] * 2)); // Risse, stellenweise
+        H[o] = dx * kx[id] + dy * ky[id] + P[o] * 0.35 + e * 0.28 - c * 0.4 + K[o] * 0.07;
+        B[o] = P[o] * 0.5 + e * 0.45 + ((id * 7) % 5) * 0.09 - c * 0.5 + K[o] * 0.12;
+      }
+    }
+  }
+  surfAdd(A, Q, 1, 33, 99, true);
+  surfWrite(data, 4, H, B, 0.15, A, 0.17); clear();
+
+  // 5 Holz und Rinde: Fasern entlang v, breite Furchen, ein paar Astlöcher
+  surfOctave(A, 3, 2, 0.8, rng); surfOctave(A, 6, 3, 0.3, rng);
+  for (let i = 0; i < 5; i++) { // Astlöcher drücken die Fasern zur Seite
+    const cx = (rng() * N) | 0, cy = (rng() * N) | 0, r = 9 + rng() * 8;
+    for (let y = -38; y <= 38; y++) for (let x = -20; x <= 20; x++) { const d = (x * x + y * y * 0.25) / (r * r); if (d < 5) A[(((cy + y) & M) * N) + ((cx + x) & M)] += Math.exp(-d * 0.7) * 1.1; }
+  }
+  surfOctave(B, 64, 5, 0.5, rng); surfOctave(B, 32, 3, 0.4, rng); surfOctave(B, 128, 12, 0.35, rng);
+  for (let y = 0, o = 0; y < N; y++) for (let x = 0; x < N; x++, o++) { const w = 0.5 * Math.sqrt(Math.abs(sine[((x * 36 + A[o] * 900) & 1023)])), b = B[o]; H[o] = w + b * 0.5; B[o] = w * 0.9 + b * 0.6; }
+  A.fill(0); surfAdd(A, Q, 0.8, 150, 10); surfAdd(A, B, -0.5, 0, 0);
+  surfWrite(data, 5, H, B, 0.16, A, 0.15); clear();
+
+  // 6 Stoff: grobes Gewebe (Fäden zu je 16 Texeln, abwechselnd oben und unten) mit weichen Falten
+  {
+    const W2 = new Float32Array(1024);
+    for (let y = 0; y < 32; y++) {
+      for (let x = 0; x < 32; x++) {
+        const iu = x >> 4, iv = y >> 4, su = Math.sqrt(Math.sin((((x & 15) + 0.5) / 16) * Math.PI)), sv = Math.sqrt(Math.sin((((y & 15) + 0.5) / 16) * Math.PI));
+        const over = (iu + iv) & 1, arc = (t) => Math.sin(((t & 15) + 0.5) / 16 * Math.PI);
+        W2[y * 32 + x] = over ? Math.max(su * (0.55 + 0.45 * arc(y)), sv * 0.45) : Math.max(sv * (0.55 + 0.45 * arc(x)), su * 0.45);
+      }
+    }
+    for (let y = 0, o = 0; y < N; y++) for (let x = 0; x < N; x++, o++) { const h = W2[((y & 31) << 5) + (x & 31)]; H[o] = h * 0.6 + P[o] * 1.2; B[o] = h * 0.6 + P[o] * 0.22; }
+  }
+  surfAdd(A, R, 1, 5, 190);
+  surfWrite(data, 6, H, B, 0.13, A, 0.13); clear();
+
+  // 7 Blech und Leder: flache Dellen, feine Kratzer
+  surfCells(9, 0.85, rng, F1, F2, ID);
+  surfAdd(A, P, 1, 200, 60, true);
+  for (let i = 0; i < NN; i++) { const e = Math.min(1, (F2[i] - F1[i]) * 2.2), f = F1[i]; H[i] = -(1 - f * f * 1.5) * 0.5 * e + Q[i] * 0.25; B[i] = (1 - e) * 0.5 + Q[i] * 0.25; }
+  for (let i = 0; i < 90; i++) {
+    const a = (rng() - 0.5) * 1.6 + (rng() < 0.3 ? 1.5 : 0), l = 14 + rng() * 46, ox = rng() * N + 512, oy = rng() * N + 512, d = 0.05 + rng() * 0.08, ca = Math.cos(a) * 0.8, sa = Math.sin(a) * 0.8;
+    for (let s = 0; s < l; s++) { const o = (((oy + sa * s) & M) * N) + ((ox + ca * s) & M); H[o] -= d; B[o] += d * 2.5; A[o] += 0.5; }
+  }
+  surfWrite(data, 7, H, B, 0.13, A, 0.17); clear();
+
+  // 8 Wolken: vier Felder für große Flecken, Ränder und Übergänge
+  surfCells(8, 0.9, rng, F1, F2, ID);
+  for (let i = 0; i < NN; i++) { B[i] = -Math.abs(Q[i]); A[i] = -F1[i] + R[i] * 0.15; }
+  surfChannel(data, 8, 0, P, 0.5, 0.19); surfChannel(data, 8, 1, R, 0.5, 0.19); surfChannel(data, 8, 2, B, 0.5, 0.19); surfChannel(data, 8, 3, A, 0.5, 0.19);
+  return data;
+}
+
+// ---------- Arten ----------
+// Was ist das für ein Material? [Lage, Kacheln je Meter, Relief, Rauheit, Metall (0…1) oder Durchlicht (< 0)]
+// Metall über 1: leuchtet selbst (Wert minus 1 mal Eigenfarbe, geht als totalEmissiveRadiance ins Bild; uGlut
+// verstärkt alles Leuchtende gemeinsam).
+// Rauheit -1: so lassen, wie es das Material vorgibt. Die Nummer (Reihenfolge) steht je Ecke in aArt; fehlt
+// das Attribut, liest der Shader 0 = neutral.
+// Durchlicht 0,55–1: Laub (leuchtet in der Laubfarbe der Karte, uDurch), sonst in der eigenen Farbe.
+const SURF_ARTEN = {
+  neutral:  ['wolken', 1, 0, -1, 0],
+  // Requisiten (Kacheln je Meter in der Welt)
+  nadeln:   ['gras', 0.55, 1.5, 0.75, -0.6],
+  blaetter: ['laub', 0.6, 1.3, 0.62, -0.75],
+  halm:     ['holz', 0.5, 0.4, 0.55, -0.8],
+  fels:     ['fels', 0.36, 1.5, 0.82, 0],
+  mauer:    ['fels', 0.6, 1.2, 0.8, 0],
+  rinde:    ['holz', 0.75, 1.5, 0.85, 0],
+  brett:    ['holz', 1.0, 0.8, 0.7, 0],
+  eisen:    ['blech', 1.6, 0.8, 0.5, 0.5],
+  gold:     ['blech', 1.2, 0.3, 0.3, 0.65],
+  dach:     ['holz', 1.3, 1.1, 0.75, 0],
+  kuerbis:  ['blech', 0.5, 0.35, 0.42, -0.5],
+  pilz:     ['blech', 0.6, 0.3, 0.45, -0.5],
+  knochen:  ['blech', 1.2, 0.5, 0.55, -0.3],
+  schnee:   ['schnee', 0.5, 1.0, 0.7, -0.35],
+  // Figuren (Kacheln je Meter in der Ruhelage)
+  haut:     ['blech', 1.2, 0.12, 0.5, -0.4],
+  haar:     ['holz', 1.6, 0.7, 0.6, -0.12],
+  stoff:    ['stoff', 2.4, 0.9, 0.9, -0.15],
+  leder:    ['blech', 2.2, 0.7, 0.5, 0],
+  stahl:    ['blech', 1.0, 0.26, 0.3, 0.55],
+  griff:    ['holz', 2.2, 0.7, 0.6, 0],
+  juwel:    ['wolken', 1, 0, 0.12, -0.5],
+  auge:     ['wolken', 1, 0, 0.15, 0],
+  fell:     ['holz', 1.8, 0.8, 0.8, -0.1],
+  panzer:   ['blech', 1.4, 0.5, 0.32, -0.12],
+  moos:     ['gras', 1.2, 1.2, 0.9, -0.4],
+  glut:     ['wolken', 1, 0, 0.6, 1.9],
+  leuchtpilz: ['wolken', 1, 0, 0.45, 1.55],
+  // Gelee: Durchlicht über 1 heißt, dass Licht im Inneren weiterläuft und die Schattenseite leuchtet
+  gelee:    ['wolken', 1, 0, 0.12, -1.9],
+  geist:    ['wolken', 1, 0, 0.5, -1.7],
+};
+const SURF_NR = {}; // Name → Nummer
+Object.keys(SURF_ARTEN).forEach((k, i) => { SURF_NR[k] = i; });
+
+// ---------- Gemeinsame Werte ----------
+// Ein Satz für alle Materialien; Surf.look stellt sie auf die Karte ein
+const SURF_U = {
+  uRausch: { value: null },
+  // Lage und Kacheln je Meter stecken zusammen in x (ganze Zahl = Lage, Nachkommateil = Kacheln / 8)
+  uArten: { value: Object.values(SURF_ARTEN).map((a) => new THREE.Vector4(SURF_LAGEN.indexOf(a[0]) + a[1] / 8, a[2], a[3], a[4])) },
+  uHimmel: { value: [new THREE.Color(0x3f8fe0), new THREE.Color(0xcbe8fb), new THREE.Color(0x3a4a28)] }, // oben, Horizont, Boden
+  uDurch: { value: new THREE.Vector4(0.5, 0.6, 0.1, 1) }, // Farbe durchleuchteter Blätter und Stärke
+  // Boden: Grundlage (Gras oder Schnee), Erde, Laub bzw. Torf, Fels – je (Lage + Kacheln / 8, Relief, Rauheit, Fleckigkeit)
+  uLagen: { value: [new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4(), new THREE.Vector4()] },
+  uFarben: { value: [new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()] }, // Laub/Torf dunkel, hell; Erde dunkel, hell; Fels
+  uPfad: { value: new THREE.Vector4() }, uPfadC: { value: new THREE.Vector2() }, // Trampelpfade (PATH) und halbe Kartengröße
+  uWiese: { value: [0, 1, 2, 3, 4, 5].map(() => new THREE.Color()) }, uWieseLicht: { value: new THREE.Vector3(1, 1, 1) }, // Wiesenfarben und Licht darauf (Gras)
+  uSonne: { value: GFX.sunDir }, // Richtung zur Sonne (Welt)
+  uRand: { value: new THREE.Vector4(1, 1, 1, 0.3) }, // Randlicht: Farbe (bezogen auf das Sonnenlicht), w: Anteil vom Himmel
+  uGlut: { value: 1 }, // Verstärkung für alles, was selbst leuchtet (Arten glut, leuchtpilz)
+  uNass: { value: new THREE.Vector3() }, // Nässe am Ufer, Pfützen auf den Wegen, Schnee (Glitzern, bläulicher Schatten)
+};
+
+// ---------- Bausteine der Shader ----------
+// Himmel als Umgebung: Spiegelrichtung r (Bildraum) → Farbe; je rauer, desto weicher der Horizont
+const SURF_HIMMEL = `
+uniform vec3 uHimmel[3];
+vec3 surfHimmel(vec3 r, float rauh) {
+  float y = dot(r, viewMatrix[1].xyz), w = 0.05 + rauh * 0.7;
+  return mix(uHimmel[2], mix(uHimmel[1], uHimmel[0], smoothstep(0.0, 0.7, y)), smoothstep(-w, w, y));
+}`;
+// Zwischenwerte: Durchlicht (Weite, Farbe, Stärke) und Randlicht (Stärke mal Fresnel)
+const SURF_WERTE = '\nuniform vec4 uRand;\nvec3 surfW = vec3(0.0), surfT = vec3(0.0); float surfD = 0.0, surfR = 0.0;\n';
+// Licht der Sonne (nach dem Schatten, vor bzw. nach dem normalen Licht): Es läuft um die Schattenkante
+// (surfW: wie weit, je Farbkanal) und scheint von hinten durch (surfD: wie stark, surfT: Farbe). surfD > 1: Gelee
+const SURF_DURCH = `
+    {
+      float nl = dot(geometryNormal, directLight.direction);
+      vec3 rand = max(nl + surfW, 0.0) / (1.0 + surfW) - max(nl, 0.0);
+      float gegen = saturate(dot(geometryViewDir, -normalize(directLight.direction + geometryNormal * 0.45)));
+      float hinten = saturate(-dot(geometryViewDir, directLight.direction));
+      reflectedLight.directSpecular += directLight.color * uRand.rgb * (surfR * saturate(dot(nonPerturbedNormal, directLight.direction) * 0.65 + 0.35) * (0.6 + 1.6 * hinten * hinten));
+      float innen = 0.5 - 0.5 * nl, gel = max(surfD - 1.0, 0.0);
+      reflectedLight.directDiffuse += directLight.color * RECIPROCAL_PI * (rand * material.diffuseColor + surfT * (min(surfD, 1.0) * (0.1 * innen + gegen * gegen * gegen * (1.0 - 0.6 * gel)) + gel * innen * innen * 0.7));
+    }`;
+// Licht-Baustein von three mit dem Durchlicht hinter der (einen) Sonne. Der Text kommt erst beim Übersetzen aus
+// THREE.ShaderChunk – Änderungen am Schatten (light.js) bleiben so erhalten.
+function surfLicht() {
+  const t = THREE.ShaderChunk.lights_fragment_begin, d = t.indexOf('NUM_DIR_LIGHTS > 0'), r = t.indexOf('RE_Direct(', d), e = t.indexOf(';', r) + 1;
+  return d < 0 || r < 0 ? t : t.slice(0, e) + SURF_DURCH + t.slice(e);
+}
+const surfPut = (src, mark, code) => src.replace('#include <' + mark + '>', '#include <' + mark + '>\n' + code);
+function surfUse(sh, names) { for (const n of names) sh.uniforms[n] = SURF_U[n]; }
+// Neue Shader-Änderung an ein Material hängen (vorhandene bleiben) und den Schlüssel ergänzen
+function surfHook(m, key, fn) {
+  const prev = m.onBeforeCompile, k0 = Object.prototype.hasOwnProperty.call(m, 'customProgramCacheKey') ? m.customProgramCacheKey() : '';
+  m.onBeforeCompile = (sh, r) => { if (prev) prev.call(m, sh, r); fn(sh, r); };
+  m.customProgramCacheKey = () => k0 + '|' + key;
+}
+
+// ---------- Boden ----------
+// Die Karte liefert je Ecke die Wiesenfarbe (color) und vier Gewichte (aGrund): Erde/Weg, Fels, Laub bzw. Torf,
+// Nässe. Das Rauschen macht aus den weichen Verläufen klare, unregelmäßige Ränder; je Punkt gilt dann genau
+// eine Lage (ein Zugriff auf die Textur statt vier).
+Surf.terrain = function (m) {
+  if (!this.on) return;
+  const fine = this.fine;
+  surfHook(m, 'boden' + (fine ? '2' : ''), (sh) => {
+    surfUse(sh, ['uRausch', 'uHimmel', 'uRand', 'uLagen', 'uFarben', 'uNass', 'uPfad', 'uPfadC']);
+    sh.vertexShader = 'attribute vec4 aGrund;\nvarying vec4 vGrund;\n' + surfPut(sh.vertexShader, 'begin_vertex', 'vGrund = aGrund;');
+    let f = 'uniform sampler2DArray uRausch;\nuniform vec4 uLagen[4];\nuniform vec3 uFarben[5];\nuniform vec3 uNass;\nuniform vec4 uPfad;\nuniform vec2 uPfadC;\nvarying vec4 vGrund;\n'
+      + SURF_HIMMEL + SURF_WERTE + sh.fragmentShader;
+    f = surfPut(f, 'normal_fragment_maps', `
+      {
+        vec2 p = vGPos.xz;
+        vec4 M = texture(uRausch, vec3(vec2(p.x * 0.83 + p.y * 0.56, p.y * 0.83 - p.x * 0.56) * 0.037, 8.0));
+        // Wege punktgenau (dieselbe Formel wie in groundColor; über das grobe Gitter gäbe es Zacken)
+        float weg = min(abs(sin(p.x * uPfad.x) * uPfad.y - p.y), abs(cos(p.y * uPfad.z) * uPfad.w + uPfadC.x - p.x));
+        weg = (1.0 - smoothstep(0.9, 2.6, weg)) * (1.0 - vGrund.w) * step(max(abs(p.x), abs(p.y)), uPfadC.y);
+        vec3 w = vec3(max(vGrund.x, weg), vGrund.yz);
+        w = smoothstep(0.42, 0.58, w + ((M.r - 0.5) * 0.9 + (M.a - 0.5) * 0.45) * min(w * 4.0, 1.0));
+        vec4 L = uLagen[0];
+        if (max(w.x, vGrund.w) > 0.5) L = uLagen[1];
+        if (w.z > 0.5) L = uLagen[2];
+        if (w.y > 0.5) L = uLagen[3];
+        float lage = floor(L.x), k = fract(L.x) * 8.0;
+        vec2 q = p + (M.gb - 0.5) * 1.4;
+        vec4 D = texture(uRausch, vec3(q * k, lage));
+        ${fine ? `vec4 E = texture(uRausch, vec3(vec2(q.x * 0.6 - q.y * 0.8, q.y * 0.6 + q.x * 0.8) * k * 0.31, lage));
+        D.b = D.b * 0.65 + E.b * 0.35; D.rg = D.rg * 0.75 + (vec2(E.r * 0.6 + E.g * 0.8, E.g * 0.6 - E.r * 0.8) + vec2(-0.2, 0.6)) * 0.45 - 0.1;` : ''}
+        // Farbe: große Flecken (heller/dunkler, wärmer/kühler), dann Laub, Erde, Fels
+        vec3 c = diffuseColor.rgb * (0.8 + M.g * 0.4) * mix(vec3(1.1, 1.0, 0.8), vec3(0.9, 1.0, 1.2), M.r);
+        c = mix(c, mix(uFarben[0], uFarben[1], D.a), w.z);
+        c = mix(c, mix(uFarben[2], uFarben[3], M.g), w.x);
+        c = mix(c, uFarben[4] * (0.75 + M.g * 0.5), w.y);
+        c *= 1.0 + (D.b - 0.5) * L.w;
+        // Nässe: Ufer und Pfützen dunkler, glatt, fast ohne Relief
+        float nass = smoothstep(0.55, 0.95, vGrund.w) * uNass.x + w.x * (1.0 - w.y) * smoothstep(0.5, 0.6, M.a) * uNass.y;
+        c *= 1.0 - 0.45 * nass;
+        diffuseColor.rgb = c;
+        roughnessFactor = mix(clamp(L.z + (D.a - 0.5) * 0.3, 0.1, 1.0), 0.14, nass);
+        vec2 g = (D.rg - 0.5) * L.y * (1.0 - nass * 0.9);
+        normal = normalize(normal - viewMatrix[0].xyz * g.x - viewMatrix[2].xyz * g.y);
+        surfW = uNass.z * vec3(0.12, 0.25, 0.5);
+      }`);
+    f = f.replace('#include <lights_fragment_begin>', surfLicht());
+    f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; radiance += surfHimmel(reflect(-geometryViewDir, normal), material.roughness) * gl * gl * 1.4; }`);
+    sh.fragmentShader = f;
+  });
+};
+
+// ---------- Gras ----------
+// Halme (instanziert, unbeleuchtet) bekommen am Fuß die Farbe des Bodens unter ihnen – dieselben Wellen und
+// Flecken wie dort – und leuchten zur Spitze hin, wenn die Sonne dahinter steht. Alles je Ecke gerechnet.
+// Die Zeilen mit mvPosition und tonemapping_fragment bleiben stehen: Daran hängt light.js den Schatten.
+Surf.gras = function (m) {
+  if (!this.on) return;
+  const u = m.uniforms, vs = 'vec4 mvPosition = viewMatrix * vec4(world, 1.0);', fs = 'vec3 base = mix(uBase0, uBase1, vTint);';
+  if (!m.vertexShader.includes(vs) || !m.fragmentShader.includes(fs)) return;
+  surfUse(m, ['uRausch', 'uDurch', 'uWiese', 'uWieseLicht', 'uSonne']);
+  m.vertexShader = `uniform sampler2DArray uRausch; uniform vec4 uDurch; uniform vec3 uWiese[6]; uniform vec3 uWieseLicht; uniform vec3 uSonne;
+      varying vec3 vFuss; varying vec4 vGlut;
+      ` + m.vertexShader.replace(vs, `{
+          // Wiesenfarbe wie groundColor in world.js
+          float n1 = sin(wp.x * 0.07 + cos(wp.y * 0.05) * 2.2) * 0.5 + 0.5, n2 = sin(wp.y * 0.13 - wp.x * 0.04 + sin(wp.x * 0.09)) * 0.5 + 0.5;
+          float n3 = sin(wp.x * 0.29 + sin(wp.y * 0.21) * 1.7) * sin(wp.y * 0.26 + cos(wp.x * 0.17) * 1.4);
+          vec3 g = mix(mix(uWiese[0], uWiese[1], n1), uWiese[2], smoothstep(0.5, 4.5, gh) * 0.65 + n2 * 0.15);
+          g = n3 > 0.0 ? mix(g, uWiese[3], smoothstep(0.25, 0.85, n3) * 0.4) : mix(g, uWiese[4], smoothstep(0.35, 0.9, -n3) * 0.35);
+          vec4 M = textureLod(uRausch, vec3(vec2(wp.x * 0.83 + wp.y * 0.56, wp.y * 0.83 - wp.x * 0.56) * 0.037, 8.0), 0.0);
+          vFuss = g * uWieseLicht * (0.8 + M.g * 0.4) * mix(vec3(1.1, 1.0, 0.8), vec3(0.9, 1.0, 1.2), M.r);
+          // Gegenlicht: Blick zur Sonne, stärker zur Spitze hin; seitliche Halme fangen verschieden viel Licht
+          vec3 v = normalize(world - cameraPosition);
+          float gegen = clamp(dot(v, uSonne) * 0.75 + 0.35, 0.0, 1.0), seite = abs(dot(vec2(-s, c), normalize(uSonne.xz)));
+          vGlut = vec4(uDurch.rgb * (gegen * gegen * uDurch.w), 0.86 + 0.28 * seite);
+        }
+        ` + vs);
+  m.fragmentShader = 'varying vec3 vFuss; varying vec4 vGlut;\n' + m.fragmentShader.replace(fs, `vec3 base = mix(vFuss * 0.8, mix(uBase0, uBase1, vTint), 0.25);`)
+    .replace('* uLight * vShade;', `* uLight * vShade * vGlut.w + vGlut.rgb * (vH * vH * 0.55);`);
+};
+
+// ---------- Requisiten und Figuren ----------
+// Hauptrichtung des Dreiecks (aus den Ableitungen der Ruhelage), ein Zugriff auf die Textur, dann Relief,
+// Farbe und Rauheit. welt: Ruhelage = Weltlage (Requisiten), sonst Lage im Modell (Figuren).
+const surfArtFrag = (welt) => `
+      {
+        ${welt ? '#define vRuhe vWPos' : ''}
+        float lage = floor(vArt.x), k = fract(vArt.x) * 8.0;
+        vec3 fn = abs(cross(dFdx(vRuhe), dFdy(vRuhe)));
+        ${welt ? 'vec3 U = viewMatrix[0].xyz, V = viewMatrix[1].xyz;' : ''}
+        vec2 q = vRuhe.xy;
+        if (fn.y >= max(fn.x, fn.z)) { q = vRuhe.xz; ${welt ? 'V = viewMatrix[2].xyz;' : ''} } else if (fn.x > fn.z) { q = vRuhe.zy; ${welt ? 'U = viewMatrix[2].xyz;' : ''} }
+        q *= k;
+        vec4 D = texture(uRausch, vec3(q, lage));
+        vec2 g = (D.rg - 0.5) * vArt.y;
+        ${welt ? 'normal = normalize(normal - U * g.x - V * g.y);' : `{
+          vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition), a = cross(q1, normal), b = cross(normal, q0);
+          vec2 s0 = dFdx(q), s1 = dFdy(q);
+          vec3 T = a * s0.x + b * s1.x, B = a * s0.y + b * s1.y;
+          float det = max(dot(T, T), dot(B, B));
+          if (det > 0.0) normal = normalize(normal - (T * g.x + B * g.y) * (faceDirection * inversesqrt(det)));
+        }`}
+        diffuseColor.rgb *= 1.0 + (D.b - 0.5) * min(vArt.y, 1.0) * 0.75;
+        if (vArt.z >= 0.0) { roughnessFactor = clamp(vArt.z + (D.a - 0.5) * 0.3 * min(vArt.y + 0.2, 1.0), 0.05, 1.0); metalnessFactor = vArt.w > 1.0 ? 0.0 : max(vArt.w, 0.0); }
+        totalEmissiveRadiance += diffuseColor.rgb * (max(vArt.w - 1.0, 0.0) * uGlut);
+        float fres = 1.0 - saturate(dot(nonPerturbedNormal, normalize(vViewPosition)));
+        surfR = fres * fres * fres * ${welt ? '0.22' : 'uFigur.z'};
+        diffuseColor.rgb *= 1.0 + 0.7 * metalnessFactor; // Metall spiegelt mehr, als die Farbpalette hergibt: gleich hell wie vorher
+        surfD = max(-vArt.w, 0.0);
+        surfW = min(surfD, 1.0) * 0.7 * diffuseColor.rgb / (max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) + 0.05);
+        surfT = diffuseColor.rgb;
+        if (surfD > 0.55 && surfD <= 1.0) surfT = surfT * 1.1 + uDurch.rgb * uDurch.w * dot(surfT, vec3(0.3, 0.5, 0.2));
+      }`;
+const SURF_ART_PARS = 'uniform sampler2DArray uRausch;\nuniform vec4 uDurch;\nuniform float uGlut;\nflat varying vec4 vArt;\n' + SURF_HIMMEL + SURF_WERTE;
+function surfArt(sh, welt) {
+  surfUse(sh, ['uRausch', 'uHimmel', 'uRand', 'uArten', 'uDurch', 'uGlut']);
+  sh.vertexShader = `attribute float aArt;\nuniform vec4 uArten[${SURF_U.uArten.value.length}];\nflat varying vec4 vArt;\n${welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n'}`
+    + surfPut(sh.vertexShader, 'project_vertex', welt ? 'vArt = uArten[int(aArt + 0.5)];' : `vArt = uArten[int(aArt + uFigur.x + 0.5)];
+      vRuhe = position * (uFigur.y > 0.0 ? vec3(uFigur.y) : vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz)));`);
+  let f = SURF_ART_PARS + (welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt));
+  f = f.replace('#include <lights_fragment_begin>', surfLicht());
+  f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; radiance += surfHimmel(reflect(-geometryViewDir, normal), material.roughness) * gl * (0.4 + 1.2 * metalnessFactor);
+    reflectedLight.indirectSpecular += uHimmel[1] * (uRand.w * surfR * saturate(dot(nonPerturbedNormal, viewMatrix[1].xyz) * 0.6 + 0.5)); }`);
+  sh.fragmentShader = f;
+}
+// Requisiten: feste Dinge in der Welt. Hängt an addWind (gfx.js); vWPos ist dort die Lage vor dem Wiegen
+Surf.props = function (m) {
+  if (this.on) surfHook(m, 'art', (sh) => surfArt(sh, true));
+  return m;
+};
+// Figuren und lose Teile (hängt an mat() in gfx.js): Das Muster klebt am Modell, auch wenn es sich bewegt.
+// art: Art für das ganze Material (Teile ohne aArt); groesse: Maßstab des Modells, 0 = aus der Skalierung des Teils.
+// Randlicht: m.userData.rand (addRim in gfx.js), ohne Angabe dezent
+Surf.figur = function (m, art, groesse) {
+  if (!this.on || !m.isMeshStandardMaterial) return m;
+  const v = new THREE.Vector3(SURF_NR[art] || 0, groesse || 0, m.userData.rand === undefined ? 0.4 : m.userData.rand);
+  surfHook(m, 'figur', (sh) => { surfArt(sh, false); sh.uniforms.uFigur = { value: v }; });
+  return m;
+};
+
+// ---------- Arten bestimmen ----------
+// Requisiten: Grün ist Laub, Braun Holz, Grau Stein – mit Ausnahmen je Requisit (Schlüssel in Props bzw.
+// MAP_SHAPES). gruen/braun/grau/gelb: Art für diese Farbe; alles: für das ganze Stück; satt: kräftige Farben
+const SURF_KEYS = {
+  pine: { gruen: 'nadeln', braun: 'rinde' }, pineRound: { gruen: 'nadeln', braun: 'rinde' },
+  pineAutumn: { satt: 'nadeln', gruen: 'nadeln', braun: 'rinde', grau: 'rinde' }, pineAutumnY: { satt: 'nadeln', gruen: 'nadeln', braun: 'rinde', grau: 'rinde' },
+  deadTree: { alles: 'rinde' }, deadTreeB: { alles: 'rinde' }, deadTreeS: { alles: 'rinde' }, stump: { alles: 'rinde' }, lumber: { alles: 'rinde' },
+  reed: { alles: 'halm' }, lily: { alles: 'halm' }, blume: { alles: 'halm' }, pilz: { alles: 'pilz' },
+  rockA: { grau: 'fels' }, rockB: { grau: 'fels' }, rockC: { grau: 'fels' },
+  fence: { alles: 'eisen' }, fenceBroken: { alles: 'eisen' }, fencePost: { alles: 'mauer' }, cross: { alles: 'brett' },
+  lantern: { grau: 'eisen', braun: 'brett', satt: 'glut' }, torch: { grau: 'eisen', satt: 'glut', braun: 'brett' }, campfire: { satt: 'glut', grau: 'mauer' }, leuchtpilz: { alles: 'leuchtpilz' },
+  pumpkin: { satt: 'kuerbis', braun: 'rinde', grau: 'rinde' }, jack: { satt: 'kuerbis', braun: 'kuerbis', grau: 'neutral' },
+  candles: { grau: 'pilz', braun: 'neutral' }, skull: { alles: 'knochen' }, sack: { alles: 'stoff' },
+  chest: { satt: 'gold', braun: 'brett', grau: 'eisen' }, chestFar: { satt: 'gold', braun: 'brett', grau: 'eisen' },
+  barrel: { satt: 'brett', braun: 'brett', grau: 'eisen' }, crate: { satt: 'brett', braun: 'brett', grau: 'eisen' },
+  house: { satt: 'dach', grau: 'mauer' }, windmill: { satt: 'brett', braun: 'dach', grau: 'mauer' }, well: { satt: 'brett', braun: 'dach', grau: 'mauer' },
+  crypt: { satt: 'dach', braun: 'dach' }, fenceWood: { satt: 'brett', braun: 'brett' },
+};
+// Gegner aus Grundformen, Geschosse und Hüte: hex = Art für genau diese Farbe, alles = der Rest
+Object.assign(SURF_KEYS, {
+  slime: { alles: 'gelee' }, bigSlime: { alles: 'gelee' }, ghost: { alles: 'geist' }, bat: { alles: 'fell', hex: { ff3b3b: 'glut' } }, bomber: { alles: 'pilz' }, spitter: { alles: 'halm' },
+  lavaSlime: { alles: 'glut', hex: { '3a2622': 'fels', '2a1a18': 'fels' } },
+  boar: { alles: 'fell', hex: { d99a86: 'haut' } }, hedgehog: { alles: 'fell', hex: { c9a07a: 'haut' } }, spider: { alles: 'panzer', hex: { ff3b3b: 'glut', ff6a5a: 'glut' } },
+  golem: { alles: 'glut', hex: { '7c7f86': 'fels', '6c6f76': 'fels', '8e9199': 'fels', '9a9da5': 'fels', '5e9c46': 'moos' } },
+  shaman: { alles: 'leder', hex: { '6fb44f': 'haut', '7cc35a': 'haut', '8fd46a': 'haut', e9e4d4: 'knochen', '7a5a3a': 'griff' } },
+  kobold: { alles: 'haut', hex: { dfe6ee: 'stahl', '6a4428': 'griff', ffd166: 'gold', ffe14a: 'glut' } },
+  troll: { alles: 'haut', hex: { '8a8478': 'fels', '7a4f2a': 'griff', f4f0e2: 'knochen', '3a4a2a': 'haar' } },
+  mimic: { alles: 'brett', hex: { ffcf4a: 'gold', fff6e0: 'knochen', ff7aa8: 'haut', '5a0a1a': 'haut' } },
+  treasure: { alles: 'stoff', hex: { ffcf33: 'gold', '86cc4e': 'haut', '5f9a38': 'haut', '6a3d22': 'leder', '7a4a26': 'leder' } },
+  waffe: { waffe: true }, thorn: { alles: 'halm' }, falcon: { alles: 'fell' },
+  skeleton: { alles: 'neutral' }, darkKnight: { alles: 'neutral' }, shieldBearer: { alles: 'neutral' }, frost: { alles: 'neutral' },
+  crown: { waffe: true }, halo: { alles: 'neutral' }, propeller: { waffe: true }, mushroom: { alles: 'pilz' }, flowers: { alles: 'halm' }, tophat: { alles: 'stoff' }, witch: { alles: 'stoff' }, party: { alles: 'stoff' }, devil: { alles: 'leder' },
+});
+if (typeof ENEMIES !== 'undefined') for (const k in ENEMIES) if (SURF_KEYS[k]) SURF_KEYS[k].augen = true;
+for (const k of ['pillar', 'pillarBroken', 'arch', 'column', 'gravestone', 'grave', 'graveB', 'crypt']) SURF_KEYS[k] = Object.assign({ grau: 'mauer' }, SURF_KEYS[k]);
+const _surfC = new THREE.Color(), _surfHsl = { h: 0, s: 0, l: 0 };
+// Art einer Farbe nach der Tabelle K (siehe oben)
+function surfKind(r, g, b, K) {
+  const q = _surfC.setRGB(r, g, b).getHSL(_surfHsl, THREE.SRGBColorSpace), ex = K.hex && K.hex[_surfC.getHexString()];
+  if (ex) return ex;
+  if (K.augen && (r + g + b > 2.97 || r + g + b < 0.045)) return 'auge'; // reines Weiß und Schwarz
+  if (K.alles) return K.alles;
+  if (K.waffe) {
+    if (q.s < 0.3 || (q.h > 0.5 && q.h < 0.72 && q.s < 0.55)) return 'stahl';
+    if (q.h > 0.08 && q.h < 0.17 && q.l > 0.42 && q.s > 0.5) return 'gold';
+    return q.h < 0.12 && q.s < 0.6 && q.l < 0.62 ? 'griff' : 'neutral';
+  }
+  if (q.h > 0.17 && q.h < 0.52 && q.s > 0.18) return K.gruen || 'blaetter';
+  if (q.s < 0.2) return K.grau || 'fels';
+  if (q.h > 0.15 && q.h < 0.93) return 'neutral';
+  return K.satt && q.s > 0.42 ? K.satt : K.braun || (q.s < 0.7 && q.l < 0.62 ? 'rinde' : 'neutral');
+}
+// Hängt jeder Ecke die Nummer ihrer Art an (einmal je Geometrie; clone() nimmt sie mit)
+Surf.tag = function (geo, key) {
+  if (!this.on || !geo || geo.attributes.aArt || !geo.attributes.color) return geo;
+  const c = geo.attributes.color, art = new Float32Array(c.count), K = SURF_KEYS[key] || {};
+  for (let i = 0, lr = -1, lg = -1, lb = -1, n = 0; i < c.count; i++) {
+    const r = c.getX(i), g = c.getY(i), b = c.getZ(i);
+    if (r !== lr || g !== lg || b !== lb) { n = SURF_NR[surfKind(r, g, b, K)]; lr = r; lg = g; lb = b; } // meist dieselbe wie eben
+    art[i] = n;
+  }
+  geo.setAttribute('aArt', new THREE.BufferAttribute(art, 1));
+  return geo;
+};
+// Figuren mit Farbpalette (KayKit, 8 × 4 Felder): Jedes Feld ist eine Sache. Ein Buchstabe je Feld, zeilenweise
+const SURF_ZEICHEN = { h: 'haut', r: 'haar', a: 'auge', s: 'stoff', l: 'leder', m: 'stahl', g: 'griff', j: 'juwel', k: 'knochen', f: 'fell', o: 'gold' };
+const SURF_PALETTE = {
+  knight: 'hramlllm' + 'smmmmggl' + '........' + '........',
+  archer: 'hramlll.' + 'ssmmgggl' + 's..lllss' + '........',
+  mage:   'hrammllm' + 'sssmmggs' + 'jljlllgh' + '........',
+  dwarf:  'hramlllf' + 'sssmmggf' + 'mmmllllf' + '.gllllll',
+  skel:   'hramms.l' + 'kkkmmkkk' + 'jjssllll' + 'mmmmmmmm',
+};
+SURF_PALETTE.ninja = SURF_PALETTE.archer;
+Surf.tagPalette = function (geo, key) {
+  const P = SURF_PALETTE[key];
+  if (!this.on || !P || !geo.attributes.uv || geo.attributes.aArt) return geo;
+  const uv = geo.attributes.uv, n = uv.count, art = new Float32Array(n), I = geo.index, feld = new Int8Array(n).fill(-1);
+  // Feld aus der Mitte des Dreiecks: Ecken liegen oft genau auf der Grenze zum Nachbarfeld
+  for (let t = 0, c = I ? I.count : n; t < c; t += 3) {
+    const a = I ? I.getX(t) : t, b = I ? I.getX(t + 1) : t + 1, d = I ? I.getX(t + 2) : t + 2;
+    const u = (uv.getX(a) + uv.getX(b) + uv.getX(d)) / 3, v = (uv.getY(a) + uv.getY(b) + uv.getY(d)) / 3;
+    const k = clamp(Math.floor((u - Math.floor(u)) * 8), 0, 7) + clamp(Math.floor((v - Math.floor(v)) * 4), 0, 3) * 8;
+    if (feld[a] < 0) feld[a] = k;
+    if (feld[b] < 0) feld[b] = k;
+    if (feld[d] < 0) feld[d] = k;
+  }
+  for (let i = 0; i < n; i++) {
+    if (feld[i] < 0) feld[i] = clamp(Math.floor(uv.getX(i) * 8), 0, 7) + clamp(Math.floor(uv.getY(i) * 4), 0, 3) * 8;
+    art[i] = SURF_NR[SURF_ZEICHEN[P[feld[i]]]] || 0;
+  }
+  geo.setAttribute('aArt', new THREE.BufferAttribute(art, 1));
+  return geo;
+};
+
+// ---------- Karte ----------
+// Werte der Karte (applyLook): Umgebungshimmel, Farbe des Durchlichts, Lagen und Farben des Bodens
+Surf.look = function (L) {
+  if (!this.on) return;
+  const U = SURF_U, c = L.colors, H = U.uHimmel.value, F = U.uFarben.value, G = U.uLagen.value, ex = c.extra, s = L.surf || {};
+  // Himmel als Umgebung: etwas blasser als am Himmel selbst, unten der beleuchtete Boden
+  const grau = (q, k) => { const l = q.r * 0.25 + q.g * 0.6 + q.b * 0.15; q.r += (l - q.r) * k; q.g += (l - q.g) * k; q.b += (l - q.b) * k; };
+  H[0].set(L.sky.mid).lerp(_surfC.set(L.sky.top), 0.4); grau(H[0], 0.35); H[1].set(L.sky.bottom); H[2].set(c.grassMid).multiplyScalar(0.7); grau(H[2], 0.4);
+  const lage = (name, k) => SURF_LAGEN.indexOf(name) + k / 8;
+  if (ex === 'frost') G[0].set(lage('schnee', 0.22), 0.9, 0.72, 0.3); else G[0].set(lage('gras', 0.27), 0.9, 0.92, 0.75);
+  G[1].set(lage('erde', 0.3), 1.0, 0.88, 0.8);
+  if (ex === 'moor') G[2].set(lage('erde', 0.3), 0.7, 0.5, 0.6); else G[2].set(lage('laub', 0.42), 1.0, 0.72, 1.0);
+  G[3].set(lage('fels', 0.2), 1.3, 0.82, 0.8);
+  F[0].set(ex === 'moor' ? c.bog : c.leafA || c.dirtDark); F[1].set(ex === 'moor' ? c.bog : c.leafB || c.dirt);
+  F[2].set(c.dirtDark); F[3].set(c.dirt); F[4].set(c.rock);
+  U.uPfad.value.set(PATH[0], PATH[1], PATH[2], PATH[3]); U.uPfadC.value.set(PATH[4], CONFIG.MAP_HALF);
+  U.uNass.value.set(ex === 'frost' ? 0 : 1, ex === 'moor' ? 1 : 0, ex === 'frost' ? 1 : 0);
+  const wi = U.uWiese.value;
+  [c.grassDeep, c.grassMid, c.grassLight, c.grassShade, c.grassSun, c.meadow].forEach((h, i) => wi[i].set(h));
+  // Licht auf ebenem Boden (Sonne und Himmel), damit die unbeleuchteten Halme dazu passen
+  const sc = _surfC.set(L.sun.color).multiplyScalar(L.sun.power * GFX.sunDir.y), wl = U.uWieseLicht.value.set(sc.r, sc.g, sc.b), hc = _surfC.set(L.hemi.sky);
+  wl.set(wl.x + hc.r * L.hemi.power, wl.y + hc.g * L.hemi.power, wl.z + hc.b * L.hemi.power).multiplyScalar(1 / Math.PI);
+  // Randlicht: Zielfarbe der Karte geteilt durch das Sonnenlicht (im Shader kommt das Licht samt Schatten wieder dazu)
+  const rf = s.rand || [1.0, 0.92, 0.76, 1.5, 0.35], sl = _surfC.set(L.sun.color).multiplyScalar(L.sun.power);
+  U.uRand.value.set((rf[0] * rf[3]) / sl.r, (rf[1] * rf[3]) / sl.g, (rf[2] * rf[3]) / sl.b, rf[4]);
+  const d = s.durch || [0.55, 0.62, 0.08, 1];
+  U.uDurch.value.set(d[0], d[1], d[2], d[3]);
+};

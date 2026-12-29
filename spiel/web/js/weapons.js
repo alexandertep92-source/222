@@ -128,6 +128,8 @@ function initWeaponVisuals() {
       { geo: GEO.rbox, color: 0xd9a04a, pos: [0, 0.48, 0], scale: [0.22, 0.24, 0.24] },
     ], std, 50),
   };
+  // Klingen und Kugeln aus Stahl, Beschläge aus Gold, Schäfte aus Holz (nach der Farbe, siehe surface.js)
+  for (const k in Projectiles.inst) Surf.tag(Projectiles.inst[k].mesh.geometry, SURF_KEYS[k] ? k : 'waffe');
   EnemyShots.inst = new Instancer(GEO.ball1, new THREE.MeshBasicMaterial({ color: 0xffffff }), 400, true);
 }
 
