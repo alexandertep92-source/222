@@ -604,23 +604,24 @@ function buildWater() {
   const WL = CONFIG.WATER_LEVEL, H = CONFIG.MAP_HALF + 6, cell = Spiegel.an ? 0.8 : 1.6;
   const n = Math.ceil((H * 2) / cell);
   const pos = [], depth = [], idx = [];
-  const vid = new Map();
+  // Höhe jeder Gitterecke nur einmal berechnen
+  const m = n + 1, hoehe = new Float64Array(m * m), vid = new Int32Array(m * m).fill(-1);
+  for (let i = 0, k = 0; i < m; i++) for (let j = 0; j < m; j++, k++) hoehe[k] = groundHeight(-H + i * cell, -H + j * cell);
   // Zugefrorene Teiche sind nur wenige Zentimeter tief (man läuft auf dem Eis, siehe GROUND.lake); ihre
   // Färbung folgt trotzdem der Tiefe, die sie als Wasser hätten
   const dk = 0.3 / GROUND.lake;
   const vert = (i, j) => {
-    const k = i * (n + 1) + j;
-    if (vid.has(k)) return vid.get(k);
-    const x = -H + i * cell, z = -H + j * cell;
-    pos.push(x, WL, z); depth.push((WL - groundHeight(x, z)) * dk);
-    vid.set(k, pos.length / 3 - 1);
-    return pos.length / 3 - 1;
+    const k = i * m + j;
+    if (vid[k] < 0) {
+      vid[k] = depth.length;
+      pos.push(-H + i * cell, WL, -H + j * cell); depth.push((WL - hoehe[k]) * dk);
+    }
+    return vid[k];
   };
   for (let i = 0; i < n; i++) {
     for (let j = 0; j < n; j++) {
-      const x = -H + i * cell, z = -H + j * cell;
-      const lo = Math.min(groundHeight(x, z), groundHeight(x + cell, z), groundHeight(x, z + cell), groundHeight(x + cell, z + cell));
-      if (lo > WL + 0.05) continue;
+      const k = i * m + j;
+      if (Math.min(hoehe[k], hoehe[k + m], hoehe[k + 1], hoehe[k + m + 1]) > WL + 0.05) continue;
       const a = vert(i, j), b = vert(i + 1, j), c = vert(i, j + 1), d = vert(i + 1, j + 1);
       idx.push(a, c, b, b, c, d);
     }
