@@ -90,7 +90,7 @@ const MAP_LOOKS = {
     sun: { dir: [0.5, 0.72, 0.48], color: 0xa8b4ff, power: 2.3 },
     hemi: { sky: 0x8b95e0, ground: 0x3a3352, power: 1.45 },
     exposure: 1.18, clear: 0x262a5c,
-    water: { shallow: [0.05, 0.1, 0.12], deep: [0.008, 0.015, 0.04], sky: [0.2, 0.2, 0.42], spec: [0.85, 0.9, 1.0], foam: [0.45, 0.5, 0.7], alpha: [0.75, 0.95], ice: 0, mirror: [0.55, 0.6, 0.8], caustics: [0.07, 0.1, 0.19] },
+    water: { shallow: [0.05, 0.1, 0.12], deep: [0.008, 0.015, 0.04], sky: [0.2, 0.2, 0.42], spec: [0.85, 0.9, 1.0], foam: [0.45, 0.5, 0.7], alpha: [0.75, 0.95], ice: 0, mirror: [0.55, 0.6, 0.8, 0.55], caustics: [0.07, 0.1, 0.19] },
     clouds: { color: 0x5a5a88, emissive: 0x2c2c58, glow: 0.6 }, cloudShade: 0,
     blob: [0.02, 0.02, 0.06],
     dust: [0.42, 0.42, 0.58], ring: 0x8f8fc0,
