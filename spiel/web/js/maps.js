@@ -12,9 +12,10 @@
 // haze: Bodennebel (nur Mittel und Hoch, siehe Dunst in atmos.js). density: Dichte auf Höhe der Seen (1/m), fall:
 // Abfall nach oben (1/m), max: höchster Anteil; Schwaden: scale (1/m), patch Stärke, wind Tempo; sun: Farbe zur Sonne
 // (im Moor zum Mond) hin (lineares RGB) und Stärke, focus Bündelung; horizon: bis zu welcher Höhe der Himmel dunstig ist.
-// Nur Hoch: rays: Lichtstrahlen im Dunst (color lineares RGB, power Stärke, density 1/m, fall Abfall nach oben, sun
-// Streuung zur Sonne hin, base in alle Richtungen); bloom: from ab dieser Helligkeit, knee weicher Übergang, power
-// Stärke; grade: contrast, sat Sättigung, edge Randabdunklung, low/high Farbstich in Schatten und Lichtern.
+// rays (nur Hoch): Lichtstrahlen im Dunst (color lineares RGB, power Stärke, density 1/m, fall Abfall nach oben, sun
+// Streuung zur Sonne hin, base in alle Richtungen). bloom: from ab dieser Helligkeit, knee weicher Übergang, power
+// Stärke (alles nur Hoch); cover: wie stark ein Schein den Untergrund abdeckt – auf hellem Schnee nötig, damit er
+// Farbe behält. grade: contrast, sat Sättigung, low/high Farbstich in Schatten und Lichtern, edge Randabdunklung (Hoch).
 // deco: Baumarten mit Gewicht (w), Haine, verstreute Bäume, Waldrand; Orte (sites) mit Anzahl; hero: Ort, der im
 // Titelbild hinter den Helden steht (mit freier Sicht dorthin).
 
@@ -31,7 +32,7 @@ const MAP_LOOKS = {
     sky: { top: 0x1f6fd6, mid: 0x6db8f2, bottom: 0xcbe8fb, sun: [1.0, 0.93, 0.75], sunGlow: 1, moon: null, moonGlow: 0, stars: 0 },
     fog: { color: 0xd2e5ef, near: 55, far: 185 },
     haze: { density: 0.015, fall: 0.3, max: 0.6, scale: 0.11, patch: 0.55, wind: 0.07, sun: [1.0, 0.9, 0.7, 0.6], focus: 5, horizon: 0.24 },
-    rays: { color: [1.0, 0.86, 0.6], power: 2.4, density: 0.02, fall: 0.12, sun: 1.6, base: 0.45 }, bloom: { from: 1.15, knee: 0.5, power: 0.55 },
+    rays: { color: [1.0, 0.86, 0.6], power: 2.4, density: 0.02, fall: 0.12, sun: 1.6, base: 0.45 }, bloom: { from: 1.15, knee: 0.5, power: 0.55, cover: 0.45 },
     grade: { contrast: 1.05, sat: 1.08, edge: 0.5, low: [0.97, 0.99, 1.05], high: [1.02, 1.0, 0.97] },
     sun: { dir: [0.55, 0.75, 0.36], color: 0xffdcaa, power: 3.7 },
     hemi: { sky: 0xb8d6ff, ground: 0x62513a, power: 1.05 },
@@ -60,7 +61,7 @@ const MAP_LOOKS = {
     sky: { top: 0x4a74b8, mid: 0x96b4d6, bottom: 0xf3d3a0, sun: [1.0, 0.66, 0.36], sunGlow: 1.3, moon: null, moonGlow: 0, stars: 0 },
     fog: { color: 0xeed2a2, near: 48, far: 180 },
     haze: { density: 0.024, fall: 0.28, max: 0.7, scale: 0.12, patch: 0.6, wind: 0.05, sun: [1.0, 0.6, 0.26, 0.85], focus: 4, horizon: 0.26 },
-    rays: { color: [1.0, 0.68, 0.36], power: 2.4, density: 0.024, fall: 0.1, sun: 1.8, base: 0.45 }, bloom: { from: 1.15, knee: 0.5, power: 0.6 },
+    rays: { color: [1.0, 0.68, 0.36], power: 2.4, density: 0.024, fall: 0.1, sun: 1.8, base: 0.45 }, bloom: { from: 1.15, knee: 0.5, power: 0.6, cover: 0.45 },
     grade: { contrast: 1.05, sat: 1.05, edge: 0.55, low: [0.97, 0.97, 1.06], high: [1.03, 1.0, 0.95] },
     sun: { dir: [0.66, 0.42, 0.62], color: 0xffbf7a, power: 3.5 },
     hemi: { sky: 0xc4cde0, ground: 0x6e4a2a, power: 1.05 },
@@ -104,7 +105,7 @@ const MAP_LOOKS = {
     sky: { top: 0x0b0d2b, mid: 0x262a5c, bottom: 0x4b4a80, sun: [0.6, 0.65, 1.0], sunGlow: 0, moon: [0.3, 0.13, -0.945], moonGlow: 1, stars: 1 },
     fog: { color: 0x3b3b6c, near: 28, far: 165 },
     haze: { density: 0.06, fall: 0.4, max: 0.75, scale: 0.13, patch: 0.75, wind: 0.09, sun: [0.3, 0.33, 0.62, 0.7], focus: 6, horizon: 0.26 },
-    rays: { color: [0.34, 0.42, 0.85], power: 1.6, density: 0.03, fall: 0.14, sun: 1.4, base: 0.4 }, bloom: { from: 0.85, knee: 0.45, power: 0.85 },
+    rays: { color: [0.34, 0.42, 0.85], power: 1.35, density: 0.03, fall: 0.14, sun: 1.4, base: 0.4 }, bloom: { from: 0.85, knee: 0.45, power: 0.85, cover: 0.15 },
     grade: { contrast: 1.06, sat: 1.1, edge: 0.7, low: [0.95, 0.97, 1.08], high: [1.02, 1.01, 0.98] },
     sun: { dir: [0.5, 0.72, 0.48], color: 0xa8b4ff, power: 2.3 },
     hemi: { sky: 0x8b95e0, ground: 0x3a3352, power: 1.45 },
@@ -147,13 +148,13 @@ const MAP_LOOKS = {
     grass: { base: [[0.42, 0.48, 0.56], [0.5, 0.56, 0.62]], tip: [[0.36, 0.3, 0.16], [0.46, 0.4, 0.22]], light: 0.95, density: 0.35 },
     sky: { top: 0x3e74bd, mid: 0x93bce4, bottom: 0xdfeaf5, sun: [1.0, 0.96, 0.88], sunGlow: 0.9, moon: null, moonGlow: 0, stars: 0 },
     fog: { color: 0xdbe5ef, near: 50, far: 185 },
-    haze: { density: 0.018, fall: 0.22, max: 0.65, scale: 0.1, patch: 0.6, wind: 0.12, sun: [1.0, 0.96, 0.88, 0.55], focus: 6, horizon: 0.26 },
-    rays: { color: [0.86, 0.93, 1.0], power: 2.0, density: 0.02, fall: 0.12, sun: 1.6, base: 0.4 }, bloom: { from: 1.35, knee: 0.5, power: 0.5 },
-    grade: { contrast: 1.07, sat: 1.06, edge: 0.45, low: [0.95, 0.99, 1.07], high: [1.02, 1.01, 0.98] },
-    sun: { dir: [0.5, 0.62, 0.6], color: 0xfff1e0, power: 3.1 },
-    hemi: { sky: 0xcfe0ff, ground: 0x7d8ea6, power: 1.15 },
+    haze: { density: 0.014, fall: 0.22, max: 0.65, scale: 0.1, patch: 0.6, wind: 0.12, sun: [0.95, 0.97, 1.0, 0.35], focus: 6, horizon: 0.26 },
+    rays: { color: [0.86, 0.93, 1.0], power: 1.7, density: 0.02, fall: 0.12, sun: 1.6, base: 0.4 }, bloom: { from: 1.35, knee: 0.5, power: 0.5, cover: 0.8 },
+    grade: { contrast: 1.14, sat: 1.13, edge: 0.45, low: [0.92, 0.98, 1.08], high: [0.99, 1.0, 1.02] },
+    sun: { dir: [0.5, 0.62, 0.6], color: 0xffefd8, power: 3.7 },
+    hemi: { sky: 0xaac6ff, ground: 0x7d8ea6, power: 1.0 },
     surf: { durch: [0.4, 0.62, 0.45, 0.8], rand: [0.72, 0.9, 1.0, 1.4, 0.35] },
-    exposure: 0.95, clear: 0xc8dcf0,
+    exposure: 1.14, clear: 0xc8dcf0,
     water: { shallow: [0.5, 0.68, 0.8], deep: [0.18, 0.34, 0.52], sky: [0.75, 0.85, 0.95], spec: [1.0, 0.98, 0.92], foam: [0.92, 0.95, 1.0], alpha: [0.92, 0.97], ice: 1, mirror: [0.26, 0.6, 0.5], caustics: null },
     clouds: { color: 0xf3f6fa, emissive: 0xc9d4e2, glow: 0.55 }, cloudShade: 0.36,
     blob: [0.1, 0.14, 0.24],

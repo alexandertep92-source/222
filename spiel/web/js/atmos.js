@@ -5,7 +5,7 @@
 //   Dunst     Nebel, der in den Senken liegt, in Schwaden zieht und zur Sonne hin leuchtet (Mittel und Hoch)
 //   Strahlen  Lichtstrahlen im Dunst: Die Schatten der Bäume und Wolken schneiden durch die Luft (nur Hoch)
 //   Leuchten  Bloom aus fünf Stufen: Was selbst leuchtet, bekommt einen weichen Schein (nur Hoch)
-//   Bildton   ACES-Filmkurve (Belichtung je Karte) mit Kontrast, Sättigung und Wärme je Karte (nur Hoch)
+//   Bildton   ACES-Filmkurve (Belichtung je Karte) mit Kontrast, Sättigung und Wärme je Karte (Mittel und Hoch)
 //
 // Es entstehen keine Programme während einer Runde: Alles Schaltbare sind Uniforms oder ganze Durchläufe.
 
@@ -16,9 +16,10 @@
 // uDunst: [0] Grundhöhe, Abfall nach oben (1/m), Dichte am Grund (1/m), höchster Anteil
 //         [1] Schwaden: Maßstab (1/m), Stärke, Versatz x/z · [2] Richtung zur Sonne, Stärke des Sonnenscheins
 //         [3] Farbe des Dunsts zur Sonne hin, Bündelung · [4] Wasserhöhe, Zeit, Dunsthöhe am Himmel
+//         [5] Kontrast, Sättigung, –, wie stark ein Schein den Untergrund abdeckt · [6], [7] Farbstich Schatten/Lichter
 const Dunst = {
   an: false,
-  w: new Float32Array(20),
+  w: new Float32Array(32),
   farbe: new THREE.Color(), sonne: new THREE.Color(),
   // Aus setupRenderer, vor dem ersten Material. Passt ein Anker nicht (andere Fassung von three.js), bleibt es beim
   // einfachen Nebel.
@@ -27,11 +28,12 @@ const Dunst = {
     if (!GFX.hq || !renderer.capabilities.isWebGL2) return;
     const a = 'varying float vFogDepth;', b = 'vFogDepth = - mvPosition.z;', c = 'gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );';
     if (!C.fog_pars_vertex.includes(a) || !C.fog_pars_fragment.includes(a) || !C.fog_vertex.includes(b) || !C.fog_fragment.includes(c)) return;
-    C.fog_pars_vertex = C.fog_pars_vertex.replace(a, a + '\n  varying vec2 vDunst;\n  uniform vec4 uDunst[ 5 ];' + DUNST_KERN);
+    C.fog_pars_vertex = C.fog_pars_vertex.replace(a, a + '\n  varying vec2 vDunst;\n  uniform vec4 uDunst[ 8 ];' + DUNST_KERN);
     C.fog_vertex = C.fog_vertex.replace(b, b + '\n  vDunst = dunst( mvPosition.xyz * mat3( viewMatrix ) );');
-    C.fog_pars_fragment = C.fog_pars_fragment.replace(a, a + '\n  varying vec2 vDunst;\n  uniform vec4 uDunst[ 5 ];');
+    C.fog_pars_fragment = C.fog_pars_fragment.replace(a, a + '\n  varying vec2 vDunst;\n  uniform vec4 uDunst[ 8 ];' + (GFX.bloom ? '' : BILDTON_MITTEL));
     C.fog_fragment = C.fog_fragment.replace(c, `fogFactor = 1.0 - ( 1.0 - fogFactor ) * ( 1.0 - vDunst.x );
       gl_FragColor.rgb = mix( gl_FragColor.rgb, mix( fogColor, uDunst[ 3 ].rgb, vDunst.y ), fogFactor );
+      ${GFX.bloom ? '' : 'gl_FragColor.rgb = bildton( gl_FragColor.rgb );'}
       ${GFX.bloom ? `#ifdef OPAQUE
         gl_FragColor.a += fogFactor; // so viel Nebel liegt davor: den dunkelt die Umgebungsverdeckung nicht ab (Post.comp)
       #endif` : ''}`);
@@ -55,6 +57,8 @@ const Dunst = {
     if (!GFX.bloom) this.sonne.convertLinearToSRGB();
     w[12] = this.sonne.r; w[13] = this.sonne.g; w[14] = this.sonne.b; w[15] = h.focus;
     w[16] = CONFIG.WATER_LEVEL; w[18] = h.horizon;
+    const g = L.grade; w[20] = g.contrast; w[21] = g.sat; w[23] = L.bloom.cover;
+    for (let i = 0; i < 3; i++) { w[24 + i] = g.low[i]; w[28 + i] = g.high[i]; }
     this.zug = h.wind;
   },
   zug: 0,
@@ -116,7 +120,7 @@ const Strahlen = {
       uniforms: Object.assign({ tTiefe: this.tTiefe, uP: this.uP, uZ: this.uZ, uKam: this.uKam, uStrahl: this.uStrahl, uZug: this.uZug, uDunst: { value: Dunst.w } }, Sonne.werte(true)),
       vertexShader: vs, depthTest: false, depthWrite: false,
       fragmentShader: `uniform highp sampler2D tTiefe; uniform vec4 uP; uniform vec4 uZ; uniform mat4 uKam; uniform vec4 uStrahl; uniform vec4 uZug;
-        uniform mat4 uSonneM; uniform vec4 uDunst[5]; varying vec2 vUv;
+        uniform mat4 uSonneM; uniform vec4 uDunst[8]; varying vec2 vUv;
         ${SONNE_WOLKEN}
         ${SONNE_KERN}
         const int N = 16;
@@ -279,10 +283,11 @@ const Leuchten = {
   },
 };
 
-// ---------- Bildton: ACES und Farbstimmung (nur Hoch) ----------
-// Die Filmkurve (ACES) läuft auf allen Stufen, mit der Belichtung der Karte. Auf Hoch kommt danach die Farbstimmung
-// dazu: Kontrast, Sättigung und je ein Farbstich für Schatten und Lichter, wie bei einem Film – alles je Karte
-// (MAP_LOOKS.grade). Ein Hauch Rauschen verhindert Farbstufen in Himmel und Nebel.
+// ---------- Bildton: ACES und Farbstimmung (Mittel und Hoch) ----------
+// Die Filmkurve (ACES) läuft auf allen Stufen, mit der Belichtung der Karte. Danach kommt die Farbstimmung dazu:
+// Kontrast, Sättigung und je ein Farbstich für Schatten und Lichter, wie bei einem Film – alles je Karte
+// (MAP_LOOKS.grade). Auf Hoch läuft sie einmal über das fertige Bild, auf Mittel gleich im Material nach dem Nebel und
+// im Himmel (BILDTON_MITTEL). Ein Hauch Rauschen verhindert Farbstufen im Himmel.
 const Bildton = {
   uTon: { value: new THREE.Vector4(1, 1, 0.55, 0) }, // Kontrast, Sättigung, Randabdunklung, frei
   uTief: { value: new THREE.Vector3(1, 1, 1) }, uHoch: { value: new THREE.Vector3(1, 1, 1) },
@@ -305,7 +310,24 @@ const BILDTON = `
   }
 `;
 
+const BILDTON_MITTEL = `
+  vec3 bildton( vec3 c ) {
+    float l = dot( c, vec3( 0.299, 0.587, 0.114 ) );
+    c *= mix( uDunst[ 6 ].rgb, uDunst[ 7 ].rgb, smoothstep( 0.05, 0.75, l ) );
+    return ( mix( vec3( l ), c, uDunst[ 5 ].y ) - 0.42 ) * uDunst[ 5 ].x + 0.42;
+  }`;
+
 // ---------- Weiche Teilchen und Lichter (Mittel und Hoch) ----------
+// Schein mischen: Farbe dazu und den Untergrund je Karte etwas abdecken (MAP_LOOKS.bloom.cover) – rein additiv würde
+// jeder Schein auf hellem Schnee weiß. SCHEIN_ENDE kommt nach Filmkurve und Farbraum; im Nebel verblasst der Schein.
+const SCHEIN_MISCHUNG = { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
+const SCHEIN_ENDE = `
+  #ifdef USE_FOG
+    gl_FragColor.a *= ( 1.0 - smoothstep( fogNear, fogFar, vFogDepth ) ) * ( 1.0 - vDunst.x * 0.7 );
+    gl_FragColor = vec4( gl_FragColor.rgb * gl_FragColor.a, gl_FragColor.a * uDunst[ 5 ].w );
+  #else
+    gl_FragColor = vec4( gl_FragColor.rgb * gl_FragColor.a, 0.0 );
+  #endif`;
 // Bausteine für Rauch, Staub, Nebelschwaden und Schein (PointCloud in gfx.js). Rauch und Schwaden laufen am Boden
 // weich aus, statt mit einer harten Kante im Hügel zu stecken: Die Ecke kennt Höhe und Gefälle des Bodens, der
 // Bildpunkt rechnet daraus seinen Abstand. Große Schwaden bekommen dazu ein ziehendes Muster.
@@ -327,8 +349,9 @@ const WEICH_FRAG = `
 // Lichtsäule über Truhen: unten hell, nach oben und zu den Rändern weich auslaufend, mit langsam ziehenden Schlieren.
 // opacity stellt das Spiel ein (Puls, geöffnet = 0); im Nebel verblasst sie, statt zum hellen Rechteck zu werden.
 function saeulenMaterial(farbe) {
-  const m = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, blending: THREE.AdditiveBlending, fog: true,
+  const schein = Dunst.an;
+  const m = new THREE.ShaderMaterial(Object.assign({
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true, fog: true,
     uniforms: Object.assign({}, THREE.UniformsLib.fog, { farbe: { value: new THREE.Color(farbe).multiplyScalar(GFX.bloom ? 1.5 : 1) }, uTime: GFX.timeUniform }),
     vertexShader: `varying vec2 vUv; varying vec3 vN; varying vec3 vV;
       #include <fog_pars_vertex>
@@ -344,22 +367,19 @@ function saeulenMaterial(farbe) {
       void main(){
         float k = abs(dot(normalize(vN), normalize(vV))), h = 1.0 - vUv.y;
         float s = 0.78 + 0.22 * sin(vUv.x * 37.699 + sin(vUv.y * 6.0 - uTime * 1.3) * 1.4 + uTime * 0.5);
-        float a = k * k * h * h * s * opacity * 3.0;
-        #ifdef USE_FOG
-          a *= 1.0 - smoothstep(fogNear, fogFar, vFogDepth) * 0.9;
-        #endif
-        gl_FragColor = vec4(farbe * (1.0 + h * h * 0.6), a);
+        gl_FragColor = vec4(farbe * (1.0 + h * h * 0.6), k * k * h * h * s * opacity * 3.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        ${schein ? SCHEIN_ENDE : '#include <fog_fragment>'}
       }`,
-  });
+  }, schein ? SCHEIN_MISCHUNG : { blending: THREE.AdditiveBlending }));
   m.uniforms.opacity = { get value() { return m.opacity; } };
   return m;
 }
 // Lichtkreis unter Fackeln und Laternen: schmiegt sich an den Boden, flackert leicht, in der Mitte am hellsten
 function kreisMaterial(staerke, weit) {
-  return new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, fog: true, blending: THREE.AdditiveBlending,
+  return new THREE.ShaderMaterial(Object.assign({
+    transparent: true, depthWrite: false, fog: true,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
     uniforms: Object.assign({}, THREE.UniformsLib.fog, groundUniforms(), {
       uAmount: { value: staerke }, uFade: { value: new THREE.Vector2(weit - 14, weit - 2) }, uColor: { value: new THREE.Vector3() }, uTime: GFX.timeUniform,
@@ -380,13 +400,11 @@ function kreisMaterial(staerke, weit) {
     fragmentShader: `uniform float uAmount; uniform vec3 uColor; varying vec2 vUv; varying float vA;
       #include <fog_pars_fragment>
       void main(){
-        float d = max(1.0 - length(vUv), 0.0), a = d * d * (0.55 + 0.45 * d) * vA * uAmount;
-        #ifdef USE_FOG
-          a *= 1.0 - smoothstep(fogNear, fogFar, vFogDepth);
-        #endif
-        gl_FragColor = vec4(uColor, a);
+        float d = max(1.0 - length(vUv), 0.0);
+        gl_FragColor = vec4(uColor, d * d * (0.55 + 0.45 * d) * vA * uAmount);
+        ${SCHEIN_ENDE}
       }`,
-  });
+  }, SCHEIN_MISCHUNG));
 }
 
 // ---------- Zusammenspiel ----------

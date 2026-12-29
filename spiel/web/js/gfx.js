@@ -424,7 +424,7 @@ function buildSkyDome(scene) {
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
     fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 fogC; varying vec3 vDir;
       uniform vec3 sunC; uniform vec3 moonDir; uniform vec4 extra; uniform float uTime;
-      ${Dunst.an ? 'uniform vec4 uDunst[5];' : ''}
+      ${Dunst.an ? 'uniform vec4 uDunst[8];' + (GFX.bloom ? '' : BILDTON_MITTEL) : ''}
       void main(){
         float y = vDir.y;
         vec3 dir = normalize(vDir);
@@ -460,6 +460,7 @@ function buildSkyDome(scene) {
         ${Dunst.an ? `// zur Sonne hin leuchtet der Dunst (wie dunstSonne in atmos.js); feines Rauschen gegen Farbstufen
         vec3 dunstC = mix(fogC, uDunst[3].rgb, pow(max(dot(dir, uDunst[2].xyz), 0.0), uDunst[3].w) * uDunst[2].w);
         gl_FragColor.rgb = mix(dunstC, gl_FragColor.rgb, smoothstep(-0.03, uDunst[4].z, y));
+        ${GFX.bloom ? '' : 'gl_FragColor.rgb = bildton(gl_FragColor.rgb);'}
         gl_FragColor.rgb += (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5) / 255.0;`
           : 'gl_FragColor.rgb = mix(fogC, gl_FragColor.rgb, smoothstep(-0.03, 0.22, y));'}
         // der Mond scheint durch den Dunst am Horizont
@@ -485,11 +486,10 @@ class PointCloud {
     g.setAttribute('color', new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('size', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
     this.uniforms = { map: { value: GFX.dotTex }, scale: { value: 300 } };
-    const weich = !additive && Sonne.an; // Rauch und Nebelschwaden laufen am Boden weich aus (atmos.js)
-    const m = new THREE.ShaderMaterial({
+    const weich = !additive && Sonne.an, schein = additive && Dunst.an; // Rauch läuft am Boden weich aus, Schein behält seine Farbe (atmos.js)
+    const m = new THREE.ShaderMaterial(Object.assign({
       uniforms: Object.assign({}, THREE.UniformsLib.fog, this.uniforms, weich ? Object.assign({ uTime: GFX.timeUniform, uWolkeTex: { value: Sonne.wolkeTex } }, groundUniforms()) : {}),
       transparent: true, depthWrite: false, fog: true,
-      blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       vertexShader: `attribute float size; attribute vec4 color; varying vec4 vCol; uniform float scale;
         #include <fog_pars_vertex>
         ${weich ? GLSL_GROUND + WEICH_VERT : ''}
@@ -509,12 +509,13 @@ class PointCloud {
           ${weich ? 't.a *= weich();' : ''}
           gl_FragColor = vec4(vCol.rgb, vCol.a * t.a);
           ${additive && GFX.bloom ? `// Auf Hoch wird im Licht gemischt, nicht im fertigen Bild: kräftigere Farbe, heller Kern, weicher Rand
-          gl_FragColor = vec4(vCol.rgb * (0.4 + 0.6 * vCol.rgb) * (1.2 + 1.6 * t.a), vCol.a * t.a * t.a * 1.25);` : ''}
+          float k = t.a * t.a;
+          gl_FragColor = vec4(mix(vCol.rgb * (0.7 + 0.3 * vCol.rgb), vec3(1.0, 0.93, 0.8), k * 0.35) * (1.0 + 1.9 * k), vCol.a * k * 1.15);` : ''}
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
-          #include <fog_fragment>
+          ${schein ? SCHEIN_ENDE : '#include <fog_fragment>'}
         }`,
-    });
+    }, schein ? SCHEIN_MISCHUNG : { blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending }));
     m.uniforms.map = this.uniforms.map; m.uniforms.scale = this.uniforms.scale;
     this.points = new THREE.Points(g, m);
     this.points.frustumCulled = false;

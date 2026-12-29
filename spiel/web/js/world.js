@@ -908,7 +908,7 @@ function buildWeather() {
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
-    fragmentShader: `uniform sampler2D map; varying vec4 vCol; varying vec2 vRot;
+    fragmentShader: `uniform sampler2D map; varying vec4 vCol; varying vec2 vRot; uniform float uKind;
       #include <fog_pars_fragment>
       void main(){
         vec2 uv = gl_PointCoord - 0.5;
@@ -917,13 +917,21 @@ function buildWeather() {
         uv.x /= max(abs(vRot.y), 0.18); // Blatt kippt: wird schmaler
         vec4 t = texture2D(map, uv + 0.5);
         float a = vCol.a * t.a;
+        ${Dunst.an ? `bool gluht = uKind > 1.5 && uKind < 2.5; // Glühwürmchen: kleiner heller Kern in weichem Schein
+        float d = length(gl_PointCoord - 0.5) * 2.0, k = max(1.0 - d, 0.0), kern = smoothstep(0.3, 0.1, d);
+        if (gluht) a = vCol.a * (k * k * 0.5 + kern);` : ''}
         if (a < 0.02) discard;
         gl_FragColor = vec4(vCol.rgb * (0.78 + 0.22 * abs(vRot.y)), a);
+        ${Dunst.an ? `if (gluht) gl_FragColor.rgb = mix(vCol.rgb, vec3(1.0, 1.0, 0.82), kern * 0.6) * (1.0 + kern * ${GFX.bloom ? '1.6' : '0.3'});` : ''}
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
+        ${Dunst.an ? 'vec3 licht = gl_FragColor.rgb;' : ''}
         #include <fog_fragment>
+        ${Dunst.an ? `if (gluht) gl_FragColor.rgb = licht * (1.0 - fogFactor);
+        gl_FragColor = vec4(gl_FragColor.rgb * a, gluht ? 0.0 : a);` : ''}
       }`,
   });
+  if (Dunst.an) Object.assign(m, SCHEIN_MISCHUNG);
   const pts = Weather.points = new THREE.Points(g, m);
   pts.frustumCulled = false;
   pts.renderOrder = 4;
@@ -939,8 +947,8 @@ function setupWeather(w) {
   u.uKind.value = w.kind; u.uSize.value = w.size;
   u.uC0.value.set(w.colors[0]); u.uC1.value.set(w.colors[1]); u.uC2.value.set(w.colors[2]);
   u.map.value = w.kind === 1 ? GFX.leafTex : GFX.dotTex;
-  // Glühwürmchen leuchten (additiv); dieselbe Programm-Fassung, nur eine andere Mischung
-  m.blending = w.kind === 2 ? THREE.AdditiveBlending : THREE.NormalBlending;
+  // Glühwürmchen leuchten (additiv); dieselbe Programm-Fassung, nur eine andere Mischung (mit Dunst mischt der Shader)
+  if (!Dunst.an) m.blending = w.kind === 2 ? THREE.AdditiveBlending : THREE.NormalBlending;
   P.geometry.setDrawRange(0, Math.min(Weather.max, Math.round(w.count * (GFX.hq ? 1 : 0.55))));
 }
 // Je Bild (aus updateSun): Bodennebel im Moor, Licht um die Spielfigur, Windmühlenflügel
@@ -1199,10 +1207,10 @@ function blobShader(amount, fade, additive) {
 // Kontaktschatten verschwinden weich vor der Reichweite von Büschen und Felsen (sonst lägen weit weg
 // dunkle Flecken ohne Busch); unter Bäumen fällt das im Nebel nicht auf.
 function blobMaterial() { return Deco.blobMat || (Deco.blobMat = blobShader(GFX.shadows ? 0.42 : 0.6, decoReach('mittel'), false)); }
-function poolMaterial() { return Deco.poolMat || (Deco.poolMat = GFX.hq ? kreisMaterial(1, 96) : blobShader(0.55, 96, true)); }
+function poolMaterial() { return Deco.poolMat || (Deco.poolMat = Dunst.an ? kreisMaterial(1, 96) : blobShader(0.55, 96, true)); }
 function buildBlobs() {
   if (Deco.blobs.length) Deco.blobMesh = blobMesh(Deco.blobs, blobMaterial(), 0.07, 1);
-  if (Deco.pools.length) Deco.poolMesh = blobMesh(Deco.pools, poolMaterial(), 0.1, 2, GFX.hq ? 8 : 1);
+  if (Deco.pools.length) Deco.poolMesh = blobMesh(Deco.pools, poolMaterial(), 0.1, 2, Dunst.an ? 8 : 1);
 }
 // Flecken [x, z, Radius, Stärke, …] flach auf den Boden legen (nach der Hangneigung gekippt)
 // teile: Unterteilung, damit sich große Flecken an den Boden schmiegen (kreisMaterial in atmos.js)
