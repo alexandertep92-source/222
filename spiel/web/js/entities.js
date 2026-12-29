@@ -1406,6 +1406,7 @@ function killEnemy(e, w, dx, dz) {
   if (e.def.fuse) EnemyShots.blasts.push({ x: e.x, z: e.z, r: e.def.fuse.r * e.scale, dmg: e.maxHp * 1.2 });
   // Rumms: besiegte Gegner fliegen im hohen Bogen davon und kegeln andere um
   e.dying = true; e.dyingT = DYING_TIME; e.bumps = 0;
+  e.flash = 0; // läuft bei Besiegten nicht mehr ab: Sonst flögen sie ganz in Weiß davon
   e.vy = 7.5 + Math.random() * 4.5; e.yOff = e.ay;
   const l = Math.hypot(dx || 0, dz || 0) || 1, fling = 11 / Math.sqrt(Math.max(1, e.mass));
   e.kvx = ((dx || 0) / l) * fling + rand(-2.5, 2.5); e.kvz = ((dz || 0) / l) * fling + rand(-2.5, 2.5);
