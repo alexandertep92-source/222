@@ -573,7 +573,8 @@ function updateTerrainCull() {
 
 // ---------- Teiche ----------
 function buildWater() {
-  const WL = CONFIG.WATER_LEVEL, H = CONFIG.MAP_HALF + 6, cell = 1.6;
+  // Mit Spiegelbild (Mittel, Hoch) ein feineres Netz: glattere Ufer für Schaum und Raureif
+  const WL = CONFIG.WATER_LEVEL, H = CONFIG.MAP_HALF + 6, cell = Spiegel.an ? 0.8 : 1.6;
   const n = Math.ceil((H * 2) / cell);
   const pos = [], depth = [], idx = [];
   const vid = new Map();

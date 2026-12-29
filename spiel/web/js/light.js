@@ -25,6 +25,7 @@ const Sonne = {
   halb: 0.075,            // Sonnengröße: Breite des Halbschattens je Meter Abstand zum Schattenwerfer
   wolke: new Float32Array(4),  // erste Wolkenlage: Maßstab, Versatz x/y, Stärke
   wolke2: new Float32Array(4), // zweite, feinere Lage: Maßstab, Versatz x/y
+  tonGras: { value: new THREE.Vector3() }, // … für das Gras (hat keine Eigenfarbe im Schatten, darum weniger blau)
   bilder: 0,              // gezeichnete Bilder (vor dem ersten gibt es noch keine Schattenkarte)
   mx: 0, my: 0,           // Mitte der Schattenkarte im Lichtraum (m), siehe updateSun
   ton: { value: new THREE.Vector3(0.2, 0.3, 0.5) }, // so viel Licht bleibt im Schatten (Himmelslicht zu allem Licht)
@@ -80,7 +81,7 @@ const Sonne = {
     const a = 'vec4 mvPosition = viewMatrix * vec4(world, 1.0);', b = '#include <tonemapping_fragment>';
     if (!this.an || !m || m.userData.sonne || !m.vertexShader.includes(a) || !m.fragmentShader.includes(b)) return;
     m.userData.sonne = true;
-    Object.assign(m.uniforms, this.werte(true), { uSchattenTon: this.ton });
+    Object.assign(m.uniforms, this.werte(true), { uSchattenTon: this.tonGras });
     m.vertexShader = 'uniform mat4 uSonneM; uniform vec3 uSchattenTon; varying vec3 vGrasLicht;\n' + SONNE_WOLKEN + SONNE_KERN + m.vertexShader.replace(a, `{
           vec4 sp = uSonneM * vec4(world, 1.0);
           float sl = 1.0, rand = sonneRand(sp.xy);
@@ -256,6 +257,11 @@ const Spiegel = {
     if (t.minFilter !== mf) { t.minFilter = mf; t.generateMipmaps = this.eis; this.rt.dispose(); }
     const m = L.water.mirror || [0.3, 0.6, 1];
     this.uSp.value[1] = m[0]; this.uSp.value[2] = m[1]; this.uSp.value[3] = m[2];
+    // Eis kommt vor den Figuren und dem Leuchtring des Helden (der liegt sonst darunter), zählt also zu den festen
+    // Dingen und bekommt AO; Wasser liegt über allem und bekommt keine
+    const wm = waterMaterial();
+    wm.uniforms.uNetz.value = m[3] === undefined ? 0.7 : m[3];
+    wm.transparent = !this.eis; wm.blendSrcAlpha = this.eis ? THREE.ZeroFactor : THREE.OneFactor;
     const g = W.water && W.water.geometry, B = [];
     if (g) {
       const P = g.attributes.position, D = g.attributes.depth, S = 14, map = new Map(), y = CONFIG.WATER_LEVEL;
@@ -428,7 +434,7 @@ function seeMaterial(Sp) {
       uTime: GFX.timeUniform, sunDir: { value: GFX.sunDir },
       uShallow: v3(0.12, 0.62, 0.62), uDeep: v3(0.02, 0.17, 0.34), uSkyC: v3(0.42, 0.66, 0.9),
       uSpec: v3(1.0, 0.92, 0.75), uFoam: v3(0.95, 0.98, 1.0), uWat: v3(0.55, 0.9, 0),
-      uWelle: { value: Sp.welle }, uSpTex: Sp.uTex, uSpM: Sp.uM, uSp: Sp.uSp, uSpR: Sp.uSpR, uSpG: Sp.uSpG,
+      uTon: Sonne.ton, uNetz: { value: 1 }, uWelle: { value: Sp.welle }, uSpTex: Sp.uTex, uSpM: Sp.uM, uSp: Sp.uSp, uSpR: Sp.uSpR, uSpG: Sp.uSpG,
     }),
     vertexShader: `attribute float depth; varying float vDepth; varying vec3 vWorld; varying vec4 vSp; varying vec4 vSonne;
       uniform mat4 uSpM; uniform mat4 uSonneM;
@@ -440,7 +446,7 @@ function seeMaterial(Sp) {
         #include <fog_vertex>
       }`,
     fragmentShader: `uniform float uTime; uniform vec3 sunDir; varying float vDepth; varying vec3 vWorld; varying vec4 vSp; varying vec4 vSonne;
-      uniform vec3 uShallow; uniform vec3 uDeep; uniform vec3 uSkyC; uniform vec3 uSpec; uniform vec3 uFoam; uniform vec3 uWat;
+      uniform vec3 uShallow; uniform vec3 uDeep; uniform vec3 uSkyC; uniform vec3 uSpec; uniform vec3 uFoam; uniform vec3 uWat; uniform vec3 uTon; uniform float uNetz;
       uniform sampler2D uWelle; uniform sampler2D uSpTex; uniform vec4 uSp; uniform vec4 uSpR; uniform vec2 uSpG;
       ${SONNE_KERN}
       #include <fog_pars_fragment>
@@ -469,7 +475,7 @@ function seeMaterial(Sp) {
         vec2 neig;  // Neigung der Oberfläche (verzerrt das Spiegelbild)
         if (uWat.z > 0.5) {
           // Eis: glatte Fläche mit trüben Einschlüssen, Risse an der Oberfläche und (versetzt) in der Tiefe,
-          // verwehter Raureif und dichter Reif am Ufer
+          // verwehter Raureif. Zum Ufer hin geht es über dichten Reif weich in den Schnee über
           vec2 qt = q - v.xz / max(v.y, 0.2) * 0.3;
           float n = texture2D(uWelle, q * 0.031).b, n2 = texture2D(uWelle, q * 0.137 + 0.31).b;
           float tr = texture2D(uWelle, qt * 0.071 + 0.17).b;
@@ -482,45 +488,47 @@ function seeMaterial(Sp) {
           c = mix(c, uFoam, smoothstep(0.05, 0.0, ct) * 0.2 * smoothstep(0.1, 0.6, d));
           float reif = smoothstep(0.5, 0.78, n * 0.62 + n2 * 0.38);
           c = mix(c, uFoam, max(riss, reif * 0.42));
-          c *= mix(vec3(0.5, 0.56, 0.66), vec3(1.0), sonne);
+          vec3 ton = mix(uTon, vec3(1.0), sonne);
+          c *= ton;
           float fres = pow(1.0 - max(v.y, 0.0), 3.0);
           c = mix(c, uSkyC, fres * 0.45 * (1.0 - uSp.x));
           float spec = pow(max(dot(reflect(-sunDir, normalize(vec3((n2 - 0.5) * 0.12, 1.0, (tr - 0.5) * 0.12))), v), 0.0), 60.0);
           c += uSpec * spec * 0.6 * sonne * (1.0 - reif * 0.6);
           float glit = sin(q.x * 9.3) * sin(q.y * 8.1) * sin((q.x - q.y) * 5.7);
           c += uSpec * smoothstep(0.9, 0.99, glit) * 0.6 * sonne;
-          float rime = smoothstep(0.3, 0.02, d);
-          c = mix(c, uFoam * mix(vec3(0.55, 0.6, 0.7), vec3(1.0), sonne), rime * 0.85);
-          a = mix(uWat.x, uWat.y, smoothstep(0.0, 0.5, d));
-          a = max(a, rime) * smoothstep(-0.02, 0.04, d);
+          float du = d + (n2 - 0.5) * 0.22 + (tr - 0.5) * 0.14; // ausgefranstes Ufer
+          float rime = smoothstep(0.46, 0.1, du);
+          c = mix(c, uFoam * ton, rime * 0.85);
+          a = max(mix(uWat.x, uWat.y, smoothstep(0.0, 0.5, d)), rime) * smoothstep(0.02, 0.3, du);
           k = (uSp.y + uSp.z * fres) * (1.0 - rime * 0.9) * (1.0 - riss * 0.8) * (1.0 - reif * 0.55);
           neig = vec2(n2 - 0.5, tr - 0.5) * 0.25;
         } else {
-          c = mix(uShallow, uDeep, smoothstep(0.0, 1.3, d));
-          c *= mix(0.62, 1.0, sonne);
           // zwei Wellenlagen ziehen in verschiedene Richtungen; in der Ferne glätten sie sich (kleinere Stufen)
           vec3 l1 = texture2D(uWelle, q * 0.083 + uTime * vec2(0.021, 0.014)).rgb - 0.5;
           vec3 l2 = texture2D(uWelle, q * 0.231 + uTime * vec2(-0.034, 0.027)).rgb - 0.5;
           neig = l1.xy + l2.xy * 0.75;
           float kamm = l1.z + l2.z * 0.7; // Höhe der Wellen
           vec3 n = normalize(vec3(-neig.x * 0.42, 1.0, -neig.y * 0.42));
-          float nv = max(dot(n, v), 0.0), fres = pow(1.0 - nv, 4.0);
+          float nv = max(dot(n, v), 0.0), fres = pow(1.0 - nv, 4.0), flach = smoothstep(0.75, 0.1, d);
+          c = mix(uShallow, uDeep, smoothstep(0.02, 1.15, d + kamm * 0.12));
+          c *= mix(uTon, vec3(1.0), sonne);
           c = mix(c, uSkyC, fres * 0.55 * (1.0 - uSp.x));
           // Wellenkämme etwas heller
           c += (uShallow * 0.3 + 0.02) * smoothstep(0.12, 0.62, kamm) * mix(0.5, 1.0, sonne);
           float spec = pow(max(dot(reflect(-sunDir, n), v), 0.0), 160.0);
-          c += uSpec * spec * 2.6 * sonne;
           float glit = smoothstep(0.2, 0.34, l1.z * l2.z * 4.0 * step(0.0, l1.z)) * smoothstep(0.35, 0.9, fract(l2.x * 7.0 + l1.y * 5.0 + uTime * 0.6));
-          c += (uSpec * 0.5 + 0.5) * glit * (0.3 + fres) * sonne;
-          // Schaum: dichter Saum direkt am Ufer und eine zweite, wandernde Linie dahinter
-          float wob = sin(uTime * 2.2 + q.x * 2.1 + q.y * 1.4);
-          float foam = smoothstep(0.16, 0.0, d) * (0.7 + 0.3 * wob);
-          float band = fract(d * 2.6 - uTime * 0.35);
-          foam = max(foam, smoothstep(0.1, 0.0, abs(band - 0.5) - 0.06) * smoothstep(0.55, 0.12, d) * (0.45 + 0.2 * wob));
-          c = mix(c, uFoam * mix(0.7, 1.0, sonne), foam * 0.85);
-          a = mix(uWat.x, uWat.y, smoothstep(0.0, 0.9, d));
-          k = min((uSp.y + uSp.z * fres) * smoothstep(-0.02, 0.35, d), 0.92) * (1.0 - foam * 0.8) * (1.0 - min(spec * 2.0 + glit * 0.5, 0.85));
-          a = max(max(a, foam), k * uSp.x) * smoothstep(-0.02, 0.04, d);
+          // Lichtnetz am Grund, solange das Wasser flach ist
+          float netz = pow(max(1.0 - abs(l1.z - l2.z * 0.8) * 3.6, 0.0), 8.0) * flach * smoothstep(0.0, 0.12, d) * sonne * uNetz;
+          // Schaum: schmaler, ausgefranster Saum am Ufer und dünne Linien, die zum Ufer wandern
+          float wob = sin(uTime * 1.9 + q.x * 0.9 + q.y * 0.7), saum = d + kamm * 0.07 - wob * 0.012;
+          float foam = smoothstep(0.1, 0.035, saum) * (0.8 + 0.2 * wob);
+          float band = abs(fract(d * 3.4 - uTime * 0.2 + kamm * 0.35) - 0.5);
+          foam = max(foam, smoothstep(0.1, 0.03, band) * smoothstep(0.62, 0.2, d) * smoothstep(-0.12, 0.3, l2.z + l1.z * 0.6) * 0.55);
+          c += uSpec * spec * 2.6 * sonne + (uSpec * 0.5 + 0.5) * glit * (0.3 + fres) * sonne + (uSpec * 0.6 + uShallow) * netz * 0.7;
+          c = mix(c, uFoam * mix(uTon * 0.5 + 0.5, vec3(1.0), sonne), foam * 0.9);
+          a = mix(uWat.x * 0.66, uWat.y, smoothstep(0.0, 0.6, d));
+          k = min((uSp.y + uSp.z * fres) * smoothstep(-0.02, 0.16, d), 0.94) * (1.0 - foam * 0.85) * (1.0 - min(spec * 2.0 + glit * 0.5, 0.85));
+          a = max(max(max(a, foam), netz * 0.5), k * uSp.x) * smoothstep(-0.02, 0.04, d);
         }
         gl_FragColor = vec4(c, a);
         #include <tonemapping_fragment>
@@ -536,8 +544,7 @@ function seeMaterial(Sp) {
         #include <fog_fragment>
       }`,
   });
-  // Hoch: Die Deckkraft sammelt sich im Alpha des Zwischenbilds – dort verdunkelt die AO nicht (siehe SchirmAO)
-  if (GFX.bloom) Licht.deckung(m);
+  Licht.deckung(m);
   return m;
 }
 
@@ -558,18 +565,22 @@ const SchirmAO = {
     this.rtB = new THREE.WebGLRenderTarget(4, 4, o);
     this.m = new THREE.ShaderMaterial({
       uniforms: { tTiefe: this.tTiefe, uP: this.uP, uZ: this.uZ, uG: this.uG }, vertexShader: vs, depthTest: false, depthWrite: false,
-      fragmentShader: `uniform highp sampler2D tTiefe; uniform vec4 uP; uniform vec4 uZ; uniform vec4 uG; varying vec2 vUv;
+      fragmentShader: `uniform highp sampler2D tTiefe; uniform vec4 uP; uniform vec4 uZ; uniform vec4 uG;
         ${AO_TIEFE}
-        float weite(float d) { return uZ.x / (uZ.y - d); }
-        vec3 ort(vec2 uv) { float z = weite(textureLod(tTiefe, uv, 0.0).x); return vec3((uv * 2.0 - 1.0 + uP.zw) * uP.xy * z, -z); }
+        // Ort im Kameraraum eines Bildpunkts (ganze Zahlen: sonst gäbe es auf flachen Hängen Streifen)
+        vec3 ort(ivec2 p) {
+          p = clamp(p, ivec2(0), ivec2(uG.xy) - 1);
+          float z = uZ.x / (uZ.y - texelFetch(tTiefe, p, 0).x);
+          return vec3(((vec2(p) + 0.5) * uG.zw * 2.0 - 1.0 + uP.zw) * uP.xy * z, -z);
+        }
         void main(){
-          vec3 P = ort(vUv);
-          float z0 = -P.z;
-          vec2 rs = 0.5 * uZ.w / (uP.xy * z0); // Umkreis in Bildkoordinaten
-          if (z0 > uZ.z || rs.y < uG.y * 2.0) { gl_FragColor = vec4(1.0, aoPack(z0), 1.0); return; }
-          rs *= min(1.0, 0.16 / rs.y);
+          ivec2 p0 = ivec2(gl_FragCoord.xy) * 2; // jeder zweite Bildpunkt
+          vec3 P = ort(p0);
+          float z0 = -P.z, rs = 0.5 * uZ.w / (uP.y * z0) * uG.y; // Umkreis in Bildpunkten
+          if (z0 > uZ.z || rs < 2.5) { gl_FragColor = vec4(1.0, aoPack(z0), 1.0); return; }
+          rs = min(rs, uG.y * 0.16);
           // Normale aus den Nachbarn, die auf derselben Fläche liegen
-          vec3 l = P - ort(vUv - vec2(uG.z, 0.0)), r = ort(vUv + vec2(uG.z, 0.0)) - P, u = P - ort(vUv - vec2(0.0, uG.w)), o = ort(vUv + vec2(0.0, uG.w)) - P;
+          vec3 l = P - ort(p0 - ivec2(1, 0)), r = ort(p0 + ivec2(1, 0)) - P, u = P - ort(p0 - ivec2(0, 1)), o = ort(p0 + ivec2(0, 1)) - P;
           vec3 N = normalize(cross(abs(l.z) < abs(r.z) ? l : r, abs(u.z) < abs(o.z) ? u : o)), V = normalize(-P);
           float r1 = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
           float r2 = fract(52.9829189 * fract(dot(gl_FragCoord.yx + 17.3, vec2(0.06711056, 0.00583715))));
@@ -583,11 +594,12 @@ const SchirmAO = {
             float t0 = cos(n + 1.5707963), t1 = cos(n - 1.5707963), c0 = t0, c1 = t1;
             for (int i = 0; i < 3; i++) {
               float t = (float(i) + r2) / 3.0;
-              vec2 q = w * (rs * (t * t * 0.85 + 0.02 + t * 0.13)) + w * uG.xy;
-              vec3 a = ort(vUv + q) - P, b = ort(vUv - q) - P;
+              ivec2 q = ivec2(round(w * (rs * (t * t * 0.8 + t * 0.2) + 1.6)));
+              vec3 a = ort(p0 + q) - P, b = ort(p0 - q) - P;
               float la = dot(a, a), lb = dot(b, b);
-              c0 = max(c0, mix(t0, dot(a, V) / sqrt(la), clamp(1.3 - 1.3 * la / R2, 0.0, 1.0)));
-              c1 = max(c1, mix(t1, dot(b, V) / sqrt(lb), clamp(1.3 - 1.3 * lb / R2, 0.0, 1.0)));
+              // kleiner Vorhalt (0,04): leicht gewölbter Boden verdeckt sich nicht selbst
+              c0 = max(c0, mix(t0, dot(a, V) / sqrt(la) - 0.04, clamp(1.3 - 1.3 * la / R2, 0.0, 1.0)));
+              c1 = max(c1, mix(t1, dot(b, V) / sqrt(lb) - 0.04, clamp(1.3 - 1.3 * lb / R2, 0.0, 1.0)));
             }
             float h0 = n + max(-acos(clamp(c1, -1.0, 1.0)) - n, -1.5707963), h1 = n + min(acos(clamp(c0, -1.0, 1.0)) - n, 1.5707963);
             sicht += ln * 0.25 * (2.0 * cn + 2.0 * (h0 + h1) * sn - cos(2.0 * h0 - n) - cos(2.0 * h1 - n));
@@ -616,13 +628,13 @@ const SchirmAO = {
     if (!this.an) return;
     this.rtA.setSize(Math.max(4, (w + 1) >> 1), Math.max(4, (h + 1) >> 1));
     this.rtB.setSize(this.rtA.width, this.rtA.height);
-    this.uG.value.set(1 / this.rtA.width, 1 / this.rtA.height, 1 / w, 1 / h);
+    this.uG.value.set(w, h, 1 / w, 1 / h);
   },
   // Aus Post.render, nach dem Bild und vor dem Zusammensetzen
   jeBild(cam, tiefe) {
     if (!this.an) return;
     const P = cam.projectionMatrix.elements, f = W.scene.fog;
-    this.uAo.value.set(1 / this.rtA.width, 1 / this.rtA.height, Licht.ohneAO ? 0 : this.staerke, 0);
+    this.uAo.value.set(this.rtA.width, this.rtA.height, Licht.ohneAO ? 0 : this.staerke, 0);
     if (Licht.ohneAO) return;
     this.uP.value.set(1 / P[0], 1 / P[5], P[8], P[9]);
     this.uZ.value.set(-P[14] / 2, (1 - P[10]) / 2, Math.min(90, f.near + (f.far - f.near) * 0.6), 1.15); // Umkreis 1,15 m
@@ -645,12 +657,13 @@ const AO_TIEFE = `
 const AO_MISCHEN = `
   uniform sampler2D tAo; uniform highp sampler2D tTiefe; uniform vec4 uAo; uniform vec4 uZ;
   ${AO_TIEFE}
-  vec3 aoTon(vec2 uv, vec3 c, float deck) {
-    float z = uZ.x / (uZ.y - textureLod(tTiefe, uv, 0.0).x);
+  vec3 aoTon(vec3 c, float deck) {
+    ivec2 p = ivec2(gl_FragCoord.xy), b = p / 2, e = min(b + 1, ivec2(uAo.xy) - 1);
+    float z = uZ.x / (uZ.y - texelFetch(tTiefe, p, 0).x);
     if (z > uZ.z || deck > 0.99) return vec3(1.0);
-    vec2 g = uv / uAo.xy - 0.5, f = fract(g), b = (floor(g) + 0.5) * uAo.xy;
-    vec3 a0 = textureLod(tAo, b, 0.0).xyz, a1 = textureLod(tAo, b + vec2(uAo.x, 0.0), 0.0).xyz;
-    vec3 a2 = textureLod(tAo, b + vec2(0.0, uAo.y), 0.0).xyz, a3 = textureLod(tAo, b + uAo.xy, 0.0).xyz;
+    vec2 f = vec2(p - b * 2) * 0.5; // die AO gilt für jeden zweiten Bildpunkt, dazwischen wird gemischt
+    vec3 a0 = texelFetch(tAo, b, 0).xyz, a1 = texelFetch(tAo, ivec2(e.x, b.y), 0).xyz;
+    vec3 a2 = texelFetch(tAo, ivec2(b.x, e.y), 0).xyz, a3 = texelFetch(tAo, e, 0).xyz;
     vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
     vec4 dz = abs(vec4(aoWeite(a0.yz), aoWeite(a1.yz), aoWeite(a2.yz), aoWeite(a3.yz)) - z);
     w = (w + 0.01) * max(vec4(0.002), 1.0 - dz / (0.12 + z * 0.025));
@@ -861,6 +874,8 @@ const Licht = {
     if (!this.an) return;
     const s = W.sun.color, h = W.hemi.color, a = W.sun.intensity * GFX.sunDir.y, b = W.hemi.intensity;
     Sonne.ton.value.set((h.r * b) / (h.r * b + s.r * a), (h.g * b) / (h.g * b + s.g * a), (h.b * b) / (h.b * b + s.b * a));
+    const t = Sonne.ton.value, m = t.x * 0.3 + t.y * 0.55 + t.z * 0.15;
+    Sonne.tonGras.value.set(t.x + (m - t.x) * 0.5, t.y + (m - t.y) * 0.5, t.z + (m - t.z) * 0.65);
     Sonne.wolke[3] = L.cloudShade || 0;
     if (this.himmel) this.himmel.copyLinearToSRGB(W.scene.fog.color);
     Sonne.boden(W.terrainMat);

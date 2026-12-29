@@ -556,7 +556,7 @@ const Post = {
         ${SchirmAO.an ? AO_MISCHEN : ''}
         void main(){
           vec4 s = texture2D(tex, vUv);
-          ${SchirmAO.an ? 'if (uAo.z > 0.0) s.rgb *= aoTon(vUv, s.rgb, clamp(s.a - 1.0, 0.0, 1.0));' : ''}
+          ${SchirmAO.an ? 'if (uAo.z > 0.0) s.rgb *= aoTon(s.rgb, clamp(s.a - 1.0, 0.0, 1.0));' : ''}
           vec3 c = s.rgb + texture2D(bloom, vUv).rgb * strength;
           vec2 q = vUv - 0.5; c *= 1.0 - dot(q, q) * 0.55;
           gl_FragColor = vec4(c, 1.0);
