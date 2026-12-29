@@ -69,6 +69,10 @@ function dropGeo(g) { if (g && !g.userData.keep) g.dispose(); }
 function clearMap() {
   if (!W.map) return;
   clearDeco();
+  // three.js lädt die Puffer einer Geometrie höchstens einmal je Bildnummer hoch, und der Schattendurchlauf des
+  // letzten Bildes trägt schon die Nummer des nächsten. Requisiten, die auch die neue Karte benutzt, blieben sonst
+  // ohne Puffer und damit unsichtbar, sobald vor der Schattenkarte gezeichnet wird (Spiegelbild): weiterzählen.
+  if (W.renderer) W.renderer.info.render.frame++;
   if (W.water) { W.scene.remove(W.water); W.water.geometry.dispose(); W.water = null; }
 }
 function clearDeco() {
