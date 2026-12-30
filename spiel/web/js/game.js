@@ -1578,6 +1578,15 @@ function boot() {
     if (Sound.ctx) Sound.ctx.resume();
     if (G) requestWakeLock(); // der Browser gibt die Sperre beim Verstecken frei
   });
+  // Android darf dem Spiel im Hintergrund den Grafikspeicher wegnehmen. Dann ruht die Runde; three.js baut nach der
+  // Rückgabe alles neu auf. Bleibt sie aus, hilft nur ein Neustart (die Runde ist gesichert und geht danach weiter).
+  let warten = 0;
+  const pruefen = () => {
+    clearTimeout(warten);
+    if (App.ohneBild) warten = setTimeout(() => { if (document.hidden) pruefen(); else UI.restart('grafik'); }, 4000);
+  };
+  canvas.addEventListener('webglcontextlost', () => { App.ohneBild = true; pauseGame(); pruefen(); });
+  canvas.addEventListener('webglcontextrestored', () => { App.ohneBild = false; App.redraw = true; clearTimeout(warten); });
   UI.init();
   showPreview();
   App.state = 'title';

@@ -277,6 +277,7 @@
       <img class="ld-logo" src="logo.svg" alt="" width="943" height="187">
       <div class="ld-bar" aria-hidden="true"><i id="ld-fill"></i></div>
       <p id="ld-text" class="ld-text">Lade …</p>
+      <button id="ld-retry" class="btn" onclick="location.reload()" hidden>Noch einmal</button>
     </div>
     <p id="ld-tip" class="ld-tip"></p>
   </div>
@@ -346,7 +347,15 @@
     function fail(e) {
       failed = true;
       el.classList.add('error');
-      txt.textContent = 'Das Spiel konnte nicht starten: ' + (e && e.message ? e.message : e);
+      var m = String(e && e.message ? e.message : e);
+      // boot fehlt: Die Skripte sind für diese Browser-Technik zu neu
+      txt.textContent = typeof boot === 'undefined'
+        ? 'Dein Handy zeigt das Spiel mit veralteter Technik. Bitte aktualisiere im Play Store \u201eAndroid System WebView\u201c und \u201eChrome\u201c und versuche es dann noch einmal.'
+        : /webgl|context/i.test(m)
+          ? 'Die 3D-Grafik lässt sich gerade nicht starten. Schließe andere Apps oder starte dein Handy neu und versuche es dann noch einmal.'
+          : 'Das Spiel konnte nicht starten (' + m + ').';
+      document.getElementById('ld-tip').hidden = true;
+      document.getElementById('ld-retry').hidden = false;
     }
     function hide() {
       if (failed) return;

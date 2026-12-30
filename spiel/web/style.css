@@ -495,7 +495,7 @@ body:not(.coarse) .act { opacity: 0.8; }
 .ld-text { margin: 0; min-height: 1.25em; font-family: var(--display); font-size: 20px; color: var(--bonk); text-shadow: 0 2px 0 var(--ink); }
 .ld-tip { position: absolute; left: 50%; bottom: calc(16px + var(--sb)); transform: translateX(-50%); width: min(560px, 88cqw); margin: 0; font-size: 14px; line-height: 1.4; color: var(--muted); }
 .loading.error .ld-bar { display: none; }
-.loading.error .ld-text { font-family: var(--ui); font-size: 16px; color: var(--danger); max-width: 40ch; }
+.loading.error .ld-text { font-family: var(--ui); font-size: 16px; line-height: 1.45; color: var(--cream); max-width: 44ch; }
 
 /* ---------- Kleine Spielflächen ---------- */
 @container app (max-height: 450px) {
