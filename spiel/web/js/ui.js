@@ -174,7 +174,7 @@ const UI = {
     if (this.entered) return; // wird zur Sicherheit zweimal gerufen (index.html und startLoop)
     this.entered = true;
     const s = RunSave.load();
-    if (s && s.neustart) this.askResume(true);
+    if (s && s.neustart) this.askResume(s.neustart);
   },
 
   showScreen(name) {
@@ -226,12 +226,14 @@ const UI = {
   },
 
   // ---------- Unterbrochene Runde (save.js) ----------
-  // Liegt eine vor, fragen, ob es weitergehen soll. neustart: gleich nach „Jetzt neu starten“
+  // Liegt eine vor, fragen, ob es weitergehen soll. neustart: gleich nach „Jetzt neu starten“ (true) oder nach
+  // einem Grafikverlust ('grafik', siehe boot)
   askResume(neustart) {
     const s = RunSave.load();
     if (!s) return false;
     this.resumeLater = !!neustart;
-    $('#resume-text').textContent = neustart ? `Die Grafik steht jetzt auf „${this.qualityName()}“. Deine Runde wartet auf dich.` : 'Deine letzte Runde wurde unterbrochen.';
+    $('#resume-text').textContent = neustart === 'grafik' ? 'Dein Handy hat die 3D-Grafik kurz abgeschaltet. Deine Runde wartet auf dich.'
+      : neustart ? `Die Grafik steht jetzt auf „${this.qualityName()}“. Deine Runde wartet auf dich.` : 'Deine letzte Runde wurde unterbrochen.';
     $('#btn-discard').textContent = neustart ? 'Später' : 'Neue Runde';
     const c = CHARACTERS.find((x) => x.id === s.char);
     $('#resume-body').innerHTML = `<div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">${s.daily ? 'Tagesaufgabe' : esc(MAPS[s.map].name)}${s.lvl === 'normal' ? '' : ` · ${esc(DIFFICULTY[s.lvl].name)}`}</span>`
@@ -485,13 +487,13 @@ const UI = {
     box.hidden = !on;
     if (on) $('#q-restart-text').innerHTML = `<b>„${this.qualityName()}“ gilt nach einem Neustart.</b>${G ? 'Deine Runde wird gesichert und geht danach weiter.' : 'Das dauert nur ein paar Sekunden.'}`;
   },
-  restart() {
+  restart(grund) {
     saveSettings();
     if (G) {
-      RunSave.neustart = true; // gilt auch für das Sichern beim Verlassen der Seite
+      RunSave.neustart = grund || true; // gilt auch für das Sichern beim Verlassen der Seite
       RunSave.save();
       const s = RunSave.load();
-      if (!s || !s.neustart) { // Gerät voll oder Speicher gesperrt: lieber nicht neu starten als die Runde verlieren
+      if ((!s || !s.neustart) && !grund) { // Gerät voll oder Speicher gesperrt: lieber nicht neu starten als die Runde verlieren
         RunSave.neustart = false;
         $('#q-restart-text').innerHTML = '<b>Deine Runde lässt sich gerade nicht sichern.</b>Spiel sie erst zu Ende und starte dann neu.';
         return;

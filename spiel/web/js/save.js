@@ -31,7 +31,7 @@ const RunSave = {
     s.coins = r(Pickups.coins.reduce((n, q) => n + q.v, 0));
     s.items = Pickups.items.map((q) => [q.kind, r(q.x), r(q.z), Math.ceil(q.life)]);
     s.elites = G.enemies.filter((e) => e.alive && e.elite).map((e) => [e.type, r(e.x), r(e.z), r(e.hp / e.maxHp)]);
-    if (this.neustart) s.neustart = true;
+    if (this.neustart) s.neustart = this.neustart;
     Store.set(RUN_KEY, s);
     this.t = 0;
   },
