@@ -21,6 +21,11 @@ const SKEL_CLIPS = [
   '1H_Melee_Attack_Chop', '1H_Melee_Attack_Slice_Diagonal', 'Dualwield_Melee_Attack_Slice', '2H_Melee_Attack_Chop', 'Unarmed_Melee_Attack_Punch_A',
   'Throw', 'Blocking', 'Block_Hit', 'Spellcast_Shoot', 'Spellcast_Raise', 'Cheer',
 ];
+// Bosse: schwere Hiebe mit der Zweihandwaffe, Fäuste, große Zauber (js/bosskoerper.js)
+const BOSS_CLIPS = [
+  'Idle_B', 'Idle_Combat', '2H_Melee_Idle', 'Unarmed_Idle', 'Walking_A', 'Walking_C', 'Running_A', 'Running_B', '2H_Melee_Attack_Spin', '2H_Melee_Attack_Spinning', '2H_Melee_Attack_Slice', '2H_Melee_Attack_Chop', '2H_Melee_Attack_Stab', '1H_Melee_Attack_Jump_Chop',
+  'Unarmed_Melee_Attack_Punch_B', 'Unarmed_Melee_Attack_Kick', 'Jump_Start', 'Jump_Idle', 'Jump_Land', 'Throw', 'Taunt', 'Taunt_Longer', 'Spellcast_Long', 'Spellcast_Summon', 'Spellcast_Raise', 'Spellcast_Shoot', 'Spellcasting', 'Cheer', 'Hit_A', 'Hit_B', 'Death_A', 'Death_B',
+];
 // Welt-Requisiten (statisch, ohne Animation) – alle in einem Paket, Palettenfarben als Vertex-Farben
 const HEX = 'KayKit-Medieval-Hexagon-Pack-1.0/addons/kaykit_medieval_hexagon_pack/Assets/gltf/decoration/nature/';
 const HAL = 'KayKit-Halloween-Bits-1.0/addons/kaykit_halloween_bits/Assets/gltf/';
@@ -59,6 +64,7 @@ export const MODELS = {
   // Animationen: ein Paket für alle Helden, eins für die Skelett-Gegner
   anim_held: { src: ADV + 'Knight.glb', clips: HERO_CLIPS },
   anim_skel: { src: SKEL + 'Skeleton_Minion.glb', clips: SKEL_CLIPS },
+  anim_boss: { src: SKEL + 'Skeleton_Minion.glb', clips: BOSS_CLIPS },
 
   props_world: { props: WORLD_PROPS, credit: 'KayKit Medieval Hexagon, Halloween Bits und Dungeon Remastered von Kay Lousberg (www.kaylousberg.com), CC0' },
 };

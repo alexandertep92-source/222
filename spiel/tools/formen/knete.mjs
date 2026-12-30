@@ -355,7 +355,7 @@ export function vernetzen(S, h, figur) {
       if (t.farbe2) { const u = t.t(x, y, z); c = [0, 1, 2].map((q) => mix(t.farbe[q], t.farbe2[q], u)); }
       sum += w; r += c[0] * w; gg += c[1] * w; b += c[2] * w;
       const v = Math.exp(-d / gk); ws += v; wj[t.gi] = (wj[t.gi] || 0) + v;
-      if (haut) { const k = typeof t.kn === 'function' ? t.kn(x, y, z) : { [t.kn]: 1 }, a = anteil[i] || (anteil[i] = {}); for (const q in k) a[q] = (a[q] || 0) + k[q] * v; }
+      if (haut) { const k = typeof t.kn === 'function' ? t.kn(x, y, z) : typeof t.kn === 'object' ? t.kn : { [t.kn]: 1 }, a = anteil[i] || (anteil[i] = {}); for (const q in k) a[q] = (a[q] || 0) + k[q] * v; }
     }
     let c = [r / sum, gg / sum, b / sum];
     for (const m of S.minus) if (m.farbe) { const q = m.hart ? (m.kante.seite < 0 ? 1 : 0) : 1 - stufe(0.0, m.k * 0.8 + 0.01, Math.abs(m.d(x, y, z))); c = c.map((v, k) => mix(v, m.farbe[k], q)); }
@@ -433,8 +433,8 @@ export class Auge {
     for (let j = 1; j <= ringe; j++) for (let i = 0; i < ecken; i++) dazu((i / ecken) * TAU + (j & 1) * (Math.PI / ecken), j / ringe);
     for (let i = 0; i < ecken; i++) I.push(0, 1 + i, 1 + ((i + 1) % ecken));
     for (let j = 1; j < ringe; j++) for (let i = 0; i < ecken; i++) { const a = 1 + (j - 1) * ecken, b = a + ecken, i2 = (i + 1) % ecken; if (j & 1) I.push(a + i, b + i, a + i2, a + i2, b + i, b + i2); else I.push(a + i, b + i, b + i2, a + i, b + i2, a + i2); }
-    const n = P.length / 3;
-    return { P: Float32Array.from(P), N: Float32Array.from(N), C: Float32Array.from(F), U: Float32Array.from(U), G: new Int32Array(n).fill(o.gelenk ? 1 : 0), W: new Float32Array(n).fill(o.gelenk ? 1 : 0), I: Uint32Array.from(I), gelenke: [null, o.gelenk], art: 'auge', knochen: [o.knochen || 'head'], K: new Float32Array(n).fill(1), teil: o.teil };
+    const n = P.length / 3, kn = typeof o.knochen === 'object' ? Object.entries(o.knochen).filter((e) => e[1] > 0.02) : [[o.knochen || 'head', 1]]; // ein Knochen oder { Knochen: Gewicht }
+    return { P: Float32Array.from(P), N: Float32Array.from(N), C: Float32Array.from(F), U: Float32Array.from(U), G: new Int32Array(n).fill(o.gelenk ? 1 : 0), W: new Float32Array(n).fill(o.gelenk ? 1 : 0), I: Uint32Array.from(I), gelenke: [null, o.gelenk], art: 'auge', knochen: kn.map((e) => e[0]), K: Float32Array.from({ length: n * kn.length }, (_, i) => kn[i % kn.length][1]), teil: o.teil };
   }
 }
 

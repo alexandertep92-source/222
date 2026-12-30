@@ -698,4 +698,6 @@ export const ALLE = {
   },
 };
 export const HORDE = { hills: HUEGEL, autumn: HERBST, moor: MOOR, frost: FROST, alle: ALLE };
+// Bausteine, die auch die Bosse benutzen (bosse.mjs)
+export { amKopf, KNOCHENFARBE, ROST, EISEN, PATINA, BEIN, BEIN2, SPUK, REIF, rostig, morsch, zufall, zaehne, klauenfuss, krallenhand, wickel, goblinkopf, riemen, knochenkette, orkHaut, orkleib, orkkopf, orkschurz, kolossleib, trollkopf, rinde, rindeX, kranz, buschPaar, laub, gebein, gerippe, klinge, heft, robe, reifpelz };
 export const EINZELN = Object.assign({}, ...Object.values(HORDE));
