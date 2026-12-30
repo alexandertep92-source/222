@@ -152,14 +152,14 @@ function buildToyHero(id) {
 // ---------- Helden mit Skelett ----------
 // Die Figuren sind geknetet (tools/formen/helden.mjs, js/formen.js) und hängen am Skelett der KayKit-Animationen (CC0, Kay
 // Lousberg). Körper, Waffen und Kopfbedeckung sind EIN SkinnedMesh: ein Material, ein Draw-Call, ein Schatten-Draw-Call.
-//   scale: Größe (Figur ≈ 2 hoch, wie das Formen-Modell) · hat: [Scheitelhöhe, Kopfbreite, Versatz nach vorn] für Hüte, im
-//   Raum des Kopfknochens · rig: zusätzliche Knochen · shoot: eigene Schussgeste statt der Armbrust-Bewegung
+//   scale: Größe · mitte: Körpermitte (Drehpunkt beim Salto) · hat: [Scheitelhöhe, Kopfbreite, Versatz nach vorn] für Hüte,
+//   im Raum des Kopfknochens · rig: zusätzliche Knochen · shoot: eigene Schussgeste statt der Armbrust-Bewegung
 const HERO_KAY = {
-  knight: { scale: 0.86, hat: [0.93, 1.05, -0.03] },
-  archer: { scale: 0.86, hat: [0.93, 1.05, -0.03], rig: bowRig, shoot: bowShoot },
-  mage: { scale: 0.86, hat: [0.9, 1.04, -0.02] },
-  ninja: { scale: 0.86, hat: [0.93, 1.06, -0.02] },
-  dwarf: { scale: [0.9, 0.79, 0.9], hat: [0.93, 1.04, -0.03] },
+  knight: { scale: 0.94, mitte: 1.05, hat: [0.53, 0.43, -0.02] },
+  archer: { scale: 0.92, mitte: 1.02, hat: [0.51, 0.41, -0.02], rig: bowRig, shoot: bowShoot },
+  mage: { scale: 0.94, mitte: 1.05, hat: [0.52, 0.41, -0.01] },
+  ninja: { scale: 0.92, mitte: 1.02, hat: [0.52, 0.42, -0.01] },
+  dwarf: { scale: 0.98, mitte: 0.78, hat: [0.55, 0.46, -0.01] },
 };
 
 function heroKayReady(id) { return !!HERO_KAY[id] && Formen.da('hero_' + id) && typeof Assets !== 'undefined' && !!Assets.clips.anim_held; }
@@ -179,7 +179,7 @@ function buildHero(id) {
 const HELD_DATEN = {};
 function heldDaten(id, f) {
   if (HELD_DATEN[id]) return HELD_DATEN[id];
-  const g = Formen.geo('hero_' + id), K = Formen.kopf('hero_' + id), A = g.attributes, J = A.skinIndex.array, G = A.skinWeight.array;
+  const { geo: g, kopf: K } = Formen.verbinden('hero_' + id, 'waffe_' + id + '0'), A = g.attributes, J = A.skinIndex.array, G = A.skinWeight.array;
   // Nachschwingen: Punkte weich auf die Glieder ihrer Kette verteilen (schwung.js)
   const nr = new Map(f.liste.map((b, i) => [b.name, i])), gl = [], v = new THREE.Vector3();
   for (const kette of f.schwung) for (const [t, v0, vn] of K.t) {
@@ -194,7 +194,7 @@ function heldDaten(id, f) {
     }
   }
   // Umriss: ohne Sehne und Pfeil (zu dünn, die Hülle wäre dicker als sie selbst) und ohne Augen (zöge Kreise aufs Gesicht)
-  const I = g.index.array, um = [], auge = (v) => v >= K.ea && v < K.ea + K.e;
+  const I = g.index.array, um = [], auge = (v) => K.e.some(([a, m]) => v >= a && v < a + m);
   let vorn = 0, helm = I.length, umVorn = 0, umHelm = 0;
   for (const [t, , , i0, n] of K.t) {
     if (/^Helm/.test(t)) { if (helm === I.length) { helm = i0; umHelm = um.length; } }
@@ -211,7 +211,7 @@ function heldDaten(id, f) {
 // Bogenraum: x entlang des Bogens (oben +), y in Schussrichtung, z zur Seite; Ursprung am Griff.
 // Drei Zusatzknochen: bow (Bogen in der linken Hand), bowstring (Punkt der Sehne, an dem gezogen
 // wird), bowarrow (Pfeil, wird zum Verstecken auf fast null verkleinert).
-const BOW = { rest: 0.2, nock: 0.06, draw: 0.38 }; // die Maße des Modells: tools/formen/helden.mjs, bogen()
+const BOW = { rest: 0.24, nock: 0.06, draw: 0.4 }; // die Maße des Modells: tools/formen/helden-neu.mjs, WAFFEN.archer0
 function bowRig(f) {
   const slot = f.bones.handslotl;
   if (!slot) throw new Error('Handknochen fehlt');
@@ -231,11 +231,13 @@ const BOW_CARRY = {
   Running_A: [[0.3, 0.55, 0.78], [0.55, -0.6, 0.5], [0.08, 0.05, 0.1]],
   Jump_Idle: [[0.3, 0.55, 0.78], [0.55, -0.6, 0.5], [0.08, 0.05, 0.1]], Jump_Land: [[0.3, 0.55, 0.78], [0.55, -0.6, 0.5], [0.08, 0.05, 0.1]],
 };
+// So hoch hält sie die linke Hand beim Ziehen [an der Sehne, voll ausgezogen], je Körperbau
+const BOW_HAND = { '': [[-0.17, 0.93, 0.5], [-0.22, 0.98, 0.64]], frau: [[-0.15, 1.3, 0.5], [-0.2, 1.38, 0.66]] };
 let _bowShoot = null;
-function bowShoot() {
+function bowShoot(bau) {
   if (_bowShoot) return _bowShoot;
   const rel = 0.34, dur = 0.74, STEP = 0.02;
-  const f = Object.assign(Formen.skelett(), { clips: Assets.clips.anim_held }), B = f.bones, V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
+  const f = Object.assign(Formen.skelett(bau), { clips: Formen.bewegungen('anim_held', bau) }), H = BOW_HAND[bau], B = f.bones, V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
   bowRig(f);
   const names = ['spine', 'chest', 'head', 'upperarml', 'lowerarml', 'wristl', 'upperarmr', 'lowerarmr', 'wristr', 'bow'];
   const rest = {};
@@ -277,7 +279,7 @@ function bowShoot() {
     turn('chest', Y, yaw * 0.55 - 0.06 * kick);
     turn('head', Y, -yaw * 0.95); turn('head', Z, 0.07 * k);
     f.root.updateMatrixWorld(true);
-    reach('l', V().set(0, 0.09, 0), V().set(lerp(-0.17, -0.22, k), lerp(0.93, 0.98, k) - 0.02 * kick, lerp(0.5, 0.64, k) + 0.02 * kick), V().set(0.7, -1, -0.1));
+    reach('l', V().set(0, 0.09, 0), V().set(lerp(H[0][0], H[1][0], k), lerp(H[0][1], H[1][1], k) - 0.02 * kick, lerp(H[0][2], H[1][2], k) + 0.02 * kick), V().set(0.7, -1, -0.1));
     const slot = B.handslotl;
     B.bow.quaternion.copy(slot.getWorldQuaternion(Q()).invert().multiply(bowQ));
     slot.updateMatrixWorld(true);
@@ -343,8 +345,11 @@ function heldMaterial(iris) {
     Object.assign(sh.uniforms, { uLid: lid, uIris: { value: new THREE.Color(iris) }, uBoden: CROWD_BODEN });
     sh.vertexShader = 'attribute vec3 aAuge;\nuniform float uLid;\nvarying vec4 vAuge;\n' + sh.vertexShader
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAuge = vec4(aAuge, aAuge.z > 0.001 ? uLid : 0.25 * clamp(1.0 - position.y * 2.2, 0.0, 1.0));');
-    sh.fragmentShader = '#define AUGE_IRIS uIris\nuniform vec3 uIris; uniform vec3 uBoden; varying vec4 vAuge;\nvec3 augeGlut = vec3(0.0);\n' + sh.fragmentShader
-      .replace('#include <color_fragment>', '#include <color_fragment>\n' + AUGEN_FRAG + FUSS_FRAG);
+    sh.fragmentShader = '#define AUGE_IRIS uIris\n#define AUGE_GLUT uIris\nuniform vec3 uIris; uniform vec3 uBoden; varying vec4 vAuge;\nvec3 augeGlut = vec3(0.0);\n' + sh.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + AUGEN_FRAG + FUSS_FRAG)
+      // Zieht ein Knie die Robe weit nach vorn, passen die mitgedrehten Normalen nicht mehr zur Fläche: dann zählt die Fläche
+      .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n{ vec3 fl = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); normal = normalize(mix(normal, fl, smoothstep(0.6, 0.1, dot(normal, fl)))); nonPerturbedNormal = normal; }')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += augeGlut * 0.9 + diffuseColor.rgb * 0.085;'); // etwas Eigenlicht: Von hinten bleibt der Held lesbar
   });
 }
 
@@ -354,7 +359,7 @@ function heroOutlineMaterial() {
   if (_heroOutline) return _heroOutline;
   return (_heroOutline = new THREE.ShaderMaterial({
     side: THREE.BackSide, fog: true,
-    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { width: { value: 0.024 } }]),
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { width: { value: 0.017 } }]),
     vertexShader: `uniform float width;
       attribute vec3 color;
       varying vec3 vTon;
@@ -386,7 +391,7 @@ function heroOutlineMaterial() {
 
 // Aufbau: root (Position/Blickrichtung) → tilt (Neigen, Stauchen) → flip (Salto) → fig (Skelett und Netz, skaliert)
 function buildKayHero(id) {
-  const cfg = HERO_KAY[id], f = Object.assign(Formen.skelett(), { clips: Assets.clips.anim_held });
+  const cfg = HERO_KAY[id], bau = Formen.bau('hero_' + id), f = Object.assign(Formen.skelett(bau), { clips: Formen.bewegungen('anim_held', bau), bau });
   if (cfg.rig) f.liste.push(...cfg.rig(f));
   f.liste.push(...Schwung.knochen(id, f)); // die Figur steht noch in der Ruhepose
   const data = heldDaten(id, f), skel = new THREE.Skeleton(f.liste), material = heldMaterial(data.iris), fig = f.root;
@@ -400,15 +405,14 @@ function buildKayHero(id) {
   const mesh = netz(0, material), outline = GFX.outline ? netz(1, heroOutlineMaterial()) : null;
   mesh.name = 'hero_' + id; mesh.castShadow = GFX.shadows;
   if (outline) outline.userData.outline = true;
-  const S = Array.isArray(cfg.scale) ? cfg.scale : [cfg.scale, cfg.scale, cfg.scale];
-  fig.scale.set(S[0], S[1], S[2]);
+  fig.scale.setScalar(cfg.scale);
   const root = new THREE.Group(), tilt = new THREE.Group(), flip = new THREE.Group();
-  const pivot = 0.95 * S[1];
+  const pivot = cfg.mitte * cfg.scale;
   flip.position.y = pivot; fig.position.y = -pivot;
   root.add(tilt); tilt.add(flip); flip.add(fig);
   const kay = {
-    id, cfg, mesh, outline, tilt, flip, fig, scale: S[1],
-    schwung: f.schwung, head: f.bones.head, anim: new HeroAnim(f, 'anim_held', S[2], cfg.shoot && cfg.shoot()),
+    id, cfg, mesh, outline, tilt, flip, fig, scale: cfg.scale,
+    schwung: f.schwung, head: f.bones.head, anim: new HeroAnim(f, 'anim_held', cfg.scale * Formen.bein(bau), cfg.shoot && cfg.shoot(bau)),
     // eigene Kopfbedeckung ein-/ausblenden (Hut sitzt)
     headgear(on) { const D = on ? data.mit : data.ohne; mesh.geometry = D[0]; if (outline) outline.geometry = D[1]; },
   };
@@ -434,7 +438,7 @@ function disposeHero(model) {
 const KAY_UPPER = new Set(['spine', 'chest', 'head', 'upperarml', 'lowerarml', 'wristl', 'handl', 'handslotl', 'upperarmr', 'lowerarmr', 'wristr', 'handr', 'handslotr']);
 const KAY_CLIPS = {};
 function kayClips(pack, clips, bones) {
-  if (KAY_CLIPS[pack]) return KAY_CLIPS[pack];
+  if (KAY_CLIPS[pack]) return KAY_CLIPS[pack]; // je Paket und Körperbau
   const out = {};
   const restOf = (bone, prop) => (prop === 'position' ? bones[bone].position.toArray() : prop === 'scale' ? [1, 1, 1] : bones[bone].quaternion.toArray());
   const isRest = (t, r) => {
@@ -512,7 +516,7 @@ function kayCadence(sp) {
 // weich(h) meldet ihn an, h ist die Halbwertszeit in Sekunden.
 // stride: Maßstab der Figur in Laufrichtung (für die Schrittlänge) · shoot: eigene Schussgeste (Bogen)
 function HeroAnim(f, pack, stride, shoot) {
-  this.C = kayClips(pack, f.clips, f.bones);
+  this.C = kayClips(pack + ':' + (f.bau || ''), f.clips, f.bones);
   if (shoot) this.C = shoot.carry(this.C);
   for (const n of ['Idle', 'Walking_A', 'Running_A', 'Jump_Start']) if (!this.C[n]) throw new Error('Animation fehlt: ' + n);
   this.mixer = new THREE.AnimationMixer(f.root); this.acts = [];
@@ -858,12 +862,12 @@ function attachHat(model, charId, hatId) {
   const h = hatModel(hatId);
   if (u.kay) {
     const [top, w, z] = u.kay.cfg.hat, [drop, sx, sy] = HAT_KAY[hatId] || [0.2, 1.4, 1.4];
-    h.position.set(0, top - drop, z); h.scale.set(sx * w, sy, sx * w);
+    h.position.set(0, top - drop * w, z); h.scale.set(sx * w, sy * w, sx * w);
   } else h.position.y = HAT_Y[charId] || 0.45;
   u.head.add(h);
   u.hat = h;
   model.updateMatrixWorld(true);
-  addOutline(h, 0.035);
+  addOutline(h, 0.02);
 }
 
 // ---------- Gegner (zusammengesetzte Geometrien für InstancedMesh) ----------

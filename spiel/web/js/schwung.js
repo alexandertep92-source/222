@@ -122,27 +122,33 @@ const Schwung = {
 // in der Ruhepose der Figur (relativ: vom Knochen aus) · achse/ab: So weit entlang der Achse [von, bis] geht ein Punkt vom Glied
 // davor in dieses über.
 const SCHWUNG_UMHANG = (p, ab, was) => ({ teile: /^Umhang$/, an: 'chest', p, achse: [0, -1, 0], ab, was: Object.assign({ k: 58, luft: 1.5, reib: 3, fall: 7, flattern: 1, enge: 0.06, max: [1.25, 0.6, 0.6] }, was) });
-const SCHWUNG_LANG = SCHWUNG_UMHANG([[0, 1.12, -0.19], [0, 0.78, -0.38], [0, 0.47, -0.4], [0, 0.14, -0.38]], [[-1.2, -0.98], [-0.9, -0.66], [-0.58, -0.34]]);
+const SCHWUNG_LANG = SCHWUNG_UMHANG([[0, 1.42, -0.2], [0, 1.04, -0.26], [0, 0.62, -0.28], [0, 0.18, -0.28]], [[-1.5, -1.24], [-1.14, -0.86], [-0.74, -0.44]]);
 const SCHWUNG_WAFFE = (teile, an, laenge) => ({
   teile, an, p: [[0, 0, 0], [0, 0, laenge]], relativ: true, achse: [0, 0, 1], ab: [[-9, -8]],
   was: { k: 620, luft: 0.6, reib: 17, fall: 0, max: [0.3] },
 });
+// Bart und Zopf hängen vorn herab: Sie dürfen nicht nach hinten in den Körper schwingen (vorn)
+const SCHWUNG_BART = (teile, p, ab, was) => ({ teile, an: 'head', p, achse: [0, -1, 0], ab, vorn: true, was: Object.assign({ k: 95, luft: 0.9, reib: 5, fall: 9, enge: 0.12, max: [0.7, 0.6, 0.5] }, was) });
 const SCHWUNG_HELD = {
-  knight: [SCHWUNG_LANG, SCHWUNG_WAFFE(/^Waffe$/, 'handslotr', 1.4)],
-  // Lyra: Über dem oberen Teil des Umhangs sitzt der Köcher, dort bleibt er fest
-  archer: [SCHWUNG_UMHANG([[0, 0.8, -0.37], [0, 0.5, -0.4], [0, 0.14, -0.39]], [[-0.92, -0.7], [-0.62, -0.38]], { max: [0.9, 0.6] })],
-  mage: [SCHWUNG_LANG, SCHWUNG_WAFFE(/^Waffe$/, 'handslotr', 1.25), { // Hutspitze: kippt nach hinten über und wippt
-    teile: /^HelmSpitze$/, an: 'head', p: [[0, 2.24, -0.06], [0.02, 2.58, -0.22], [0.08, 2.66, -0.7]], achse: [0, 1, -0.35], ab: [[2.3, 2.52], [2.62, 2.84]],
-    was: { k: 110, luft: 1.6, reib: 4.2, fall: 0, max: [0.5, 0.7] },
+  knight: [SCHWUNG_LANG, SCHWUNG_WAFFE(/^Waffe$/, 'handslotr', 1.4), { // Rosshaar am Helm
+    teile: /^HelmBusch$/, an: 'head', p: [[0, 2.139, -0.209], [0, 1.913, -0.339], [0, 1.67, -0.357], [0, 1.426, -0.339]], achse: [0, -1, -1], ab: [[-2.02, -1.72], [-1.68, -1.44], [-1.4, -1.22]],
+    was: { k: 70, luft: 1.5, reib: 3.4, fall: 5, flattern: 0.7, enge: 0.1, max: [0.7, 0.6, 0.6] },
   }],
+  // Lyra: Über dem oberen Teil des Umhangs sitzt der Köcher, dort bleibt er fest. Der Zopf liegt über der Schulter
+  archer: [SCHWUNG_UMHANG([[0, 0.95, -0.27], [0, 0.6, -0.28], [0, 0.24, -0.28]], [[-1.03, -0.84], [-0.72, -0.48]], { max: [0.9, 0.6] }),
+    SCHWUNG_BART(/^Zopf$/, [[0.113, 1.635, 0.131], [0.152, 1.443, 0.213], [0.139, 1.252, 0.222], [0.135, 1.052, 0.204]], [[-1.63, -1.5], [-1.5, -1.36], [-1.31, -1.17]])],
+  mage: [SCHWUNG_LANG, SCHWUNG_WAFFE(/^Waffe$/, 'handslotr', 1.25), { // Hutspitze: kippt nach hinten über und wippt
+    teile: /^HelmSpitze$/, an: 'head', p: [[0, 2.134, -0.04], [0.027, 2.401, -0.178], [0.076, 2.321, -0.445]], achse: [0, 1, -0.9], ab: [[2.2, 2.44], [2.54, 2.68]],
+    was: { k: 110, luft: 1.6, reib: 4.2, fall: 0, max: [0.4, 0.7] },
+  }, SCHWUNG_BART(/^Bart$/, [[0, 1.671, 0.134], [0, 1.44, 0.187], [0, 1.155, 0.142]], [[-1.68, -1.52], [-1.47, -1.3]])],
   // Kenji: Schalenden, beide Klingen und die zwei Zipfel des Stirnbands
-  ninja: [SCHWUNG_UMHANG([[0, 1.19, -0.34], [0, 0.87, -0.36], [0, 0.54, -0.385], [0, 0.21, -0.37]], [[-1.22, -1.04], [-0.97, -0.77], [-0.64, -0.44]], { k: 40, luft: 1.8, flattern: 1.3 }),
+  ninja: [SCHWUNG_UMHANG([[0, 1.44, -0.2], [0, 1.1, -0.26], [0, 0.8, -0.25], [0, 0.45, -0.24]], [[-1.47, -1.24], [-1.18, -0.96], [-0.88, -0.66]], { k: 40, luft: 1.8, flattern: 1.3 }),
     SCHWUNG_WAFFE(/^Waffe$/, 'handslotr', 0.9), SCHWUNG_WAFFE(/^Waffe2$/, 'handslotl', 0.9),
     ...[1, -1].map((s) => ({
-      teile: s > 0 ? /^HelmZipfel1$/ : /^HelmZipfel2$/, an: 'head', p: [[s * 0.03, 1.88, -0.5], [s * 0.1, 1.6, -0.56], [s * 0.16, 1.3, -0.6]], achse: [0, -1, 0], ab: [[-1.9, -1.78], [-1.68, -1.5]],
+      teile: s > 0 ? /^HelmZipfel1$/ : /^HelmZipfel2$/, an: 'head', p: [[s * 0.043, 1.901, -0.224], [s * 0.043, 1.729, -0.249], [s * 0.043, 1.531, -0.267]], achse: [0, -1, 0], ab: [[-1.92, -1.82], [-1.78, -1.66]],
       was: { k: 34, luft: 1.9, reib: 2, fall: 5, flattern: 1.3, enge: 0.02, max: [1.5, 0.9] },
     }))],
-  dwarf: [SCHWUNG_WAFFE(/^Waffe$/, 'handslotr', 1)],
+  dwarf: [SCHWUNG_WAFFE(/^Waffe$/, 'handslotr', 1), SCHWUNG_BART(/^Bart$/, [[0, 1.21, 0.12], [0, 1.0, 0.22], [0, 0.81, 0.2]], [[-1.22, -1.08], [-1.04, -0.9]], { k: 150, reib: 6, max: [0.45, 0.4] })],
 };
 
 // Legt die Zusatzknochen an (die Figur steht in der Ruhepose). Rückgabe: neue Knochen.
@@ -159,7 +165,7 @@ Schwung.knochen = function (id, f) {
     const K = this.kette(c.was, welt.map((q) => q.clone().applyMatrix4(_sm)));
     K.an = an; K.c = c; K.namen = []; K.knochen = [];
     _sm.copy(an.matrixWorld).invert().decompose(_sv, _sq, _sw);
-    K.rueck = new THREE.Vector3(0, 0, -1).applyQuaternion(_sq); // „hinten“ im Raum des Trägers
+    K.rueck = new THREE.Vector3(0, 0, c.vorn ? 1 : -1).applyQuaternion(_sq); // weg vom Körper, im Raum des Trägers
     for (let j = 0, par = an; j < K.n; j++) {
       const b = new THREE.Bone();
       b.name = 'schwung_' + f.schwung.length + '_' + j;
@@ -194,7 +200,7 @@ Schwung.held = function (k, modell, dt) {
   if (B.footl && B.footr) { _fuss[0].setFromMatrixPosition(B.footl.matrixWorld); _fuss[1].setFromMatrixPosition(B.footr.matrixWorld); _fuss[0].r = _fuss[1].r = 0.2 * k.scale; }
   for (const K of k.schwung) {
     if (K.enge !== undefined) K.hinten.copy(K.rueck).transformDirection(K.an.matrixWorld);
-    this.rechnen(K, dt, K.an.matrixWorld, _fuss);
+    this.rechnen(K, dt, K.an.matrixWorld, K.c.vorn ? null : _fuss);
     for (let j = 0; j < K.n; j++) {
       const q = K.knochen[j].quaternion.copy(K.Q[j]);
       if (j) q.premultiply(_sq.copy(K.Q[j - 1]).invert());

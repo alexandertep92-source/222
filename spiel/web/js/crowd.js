@@ -175,21 +175,21 @@ const CROWD_BODEN = { value: new THREE.Color(0x5f8a3a) };
 // ---------- Gemeinsame Materialien ----------
 const Crowd = {
   ok: false,            // Skelett-Backen möglich (WebGL2)
-  anim: null,           // gebackene Bewegungen (alle Skelett-Gegner teilen sie) { tex, clips, ruhe, pose, hand }
+  anim: {},             // gebackene Bewegungen je Körperbau (alle Skelett-Gegner mit ihm teilen sie) { tex, clips, ruhe, pose, hand }
   types: {},            // Gegnertyp -> fertiger Typ { geo, fern, height, tip } und die Bewegungen
   init() { this.ok = !!(W.renderer && W.renderer.capabilities.isWebGL2 && typeof Assets !== 'undefined'); },
 
   // ---------- Animationen backen ----------
   // Spielt die Bewegungen einmal ab und schreibt je Bild und Knochen zwei Texel: Drehung (gegen die Ruhepose) und Lage des
   // Gelenks. clips: Name -> { erste Zeile, Bilder, Dauer, Schrittlänge }.
-  backen(bewegungen) {
-    const spieler = (clip) => {
-      const f = Formen.skelett(), mixer = new THREE.AnimationMixer(f.root), a = mixer.clipAction(clip);
+  backen(bau) {
+    const bewegungen = Formen.bewegungen('anim_skel', bau), spieler = (clip) => {
+      const f = Formen.skelett(bau), mixer = new THREE.AnimationMixer(f.root), a = mixer.clipAction(clip);
       a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play();
       f.bei = (u) => mixer.setTime(u * clip.duration * 0.99999);
       return f;
     };
-    const R = Formen.skelett(), J = R.liste.length, nr = (n) => R.liste.indexOf(R.bones[n]), hand = nr('handslotr'), fuss = nr('footl'), plan = [];
+    const R = Formen.skelett(bau), J = R.liste.length, nr = (n) => R.liste.indexOf(R.bones[n]), hand = nr('handslotr'), fuss = nr('footl'), plan = [];
     if (J !== CROWD_KNOCHEN) throw new Error('Skelett passt nicht');
     let zeilen = 0;
     for (const name of CROWD_CLIPS.concat(Object.keys(CROWD_LAYERED))) {
@@ -239,7 +239,7 @@ const Crowd = {
     if (!this.ok || !Assets.clips.anim_skel || !Formen.da('skel_' + id)) return null;
     if (this.types[id]) return this.types[id];
     try {
-      const A = this.anim || (this.anim = this.backen(Assets.clips.anim_skel)), geo = this.knochenGeo(Formen.geo('skel_' + id)), K = Formen.kopf('skel_' + id), clips = {};
+      const bau = Formen.bau('skel_' + id), A = this.anim[bau] || (this.anim[bau] = this.backen(bau)), geo = this.knochenGeo(Formen.geo('skel_' + id)), K = Formen.kopf('skel_' + id), clips = {};
       for (const n in A.clips) clips[n] = Object.assign({}, A.clips[n]); // eigene Einträge: vat() trägt die Zeilen der fernen Fassung ein
       return (this.types[id] = Object.assign({}, A, { geo, fern: this.knochenGeo(Formen.geo('skel_' + id, 1)), clips, height: geo.boundingBox.max.y, tip: K.spitze || null, glut: new THREE.Color(K.glut || (id === 'shieldBearer' ? 0xffdd70 : 0xff855f)) }));
     } catch (err) {

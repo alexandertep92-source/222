@@ -174,30 +174,54 @@ export const K = {
     });
   },
 };
+// dick: wie dünn ein Körper ist. Danach richtet sich das Gitter (Stueck.gitter), damit Platten, Ringe und Federn nicht zerfransen
+for (const [n, f] of Object.entries({ ei: (c, r) => 2 * Math.min(...r), kap: (a, b, r, r2 = r) => 2 * Math.max(r, r2), kette: (P, R) => 2 * Math.max(...R), kasten: (c, h) => 2 * Math.min(...h), ring: (c, R, r) => 2 * r, platte: (c, P, d) => d, blatt: (c, m) => 1.7 * m[2] })) { const g = K[n]; K[n] = (...a) => Object.assign(g(...a), { dick: f(...a) }); }
 const smin = (a, b, k) => { if (k <= 0) return Math.min(a, b); const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
+
+// ---------- Versetzter Raum ----------
+// { v: Ursprung, s: Maßstab }: So passt ein fertig gebauter Kopf auf einen anderen Körper (Figur.in). Innen gelten die
+// Maße, in denen er entworfen ist.
+const hinaus = (R, p) => (R ? p.map((x, i) => x * R.s + R.v[i]) : p), hinein = (R, p) => (R ? p.map((x, i) => (x - R.v[i]) / R.s) : p);
+function versetzt(k, R) {
+  if (!R) return k;
+  const [a, b, c] = R.v, s = R.s, f = (g, m) => g && ((x, y, z) => g((x - a) / s, (y - b) / s, (z - c) / s) * m);
+  return { d: f(k.d, s), t: f(k.t, 1), dick: k.dick && k.dick * s, box: k.box && [...hinaus(R, k.box.slice(0, 3)), ...hinaus(R, k.box.slice(3, 6))] };
+}
+const gelenkIn = (g, R) => (g && R ? [...hinaus(R, g.slice(0, 3)), ...g.slice(3)] : g);
 
 // ---------- Stück ----------
 // art: Name in SURF_ARTEN (surface.js), k: wie weich die Körper ineinanderfließen (Meter), mischung: Breite der
 // Farbübergänge, wichtig: Anteil an der Gesamtzahl (Gewicht), fein: Gitterweite, nah / fern: nur in dieser Stufe
 export class Stueck {
-  constructor(o = {}) { this.o = Object.assign({ art: 'haut', k: 0.08, mischung: 0.05, gelenkWeich: 0.09, wichtig: 1, ao: 1 }, o); this.T = []; this.minus = []; this.schnitt = []; }
+  constructor(o = {}) {
+    const q = this.o = Object.assign({ art: 'haut', k: 0.08, mischung: 0.05, gelenkWeich: 0.09, wichtig: 1, ao: 1 }, o), R = this.R = o.raum || null; this.T = []; this.minus = []; this.schnitt = [];
+    if (!R) return;
+    const { malen, gewicht, rauh } = q; q.k *= R.s; q.mischung *= R.s; q.gelenk = gelenkIn(q.gelenk, R); q.knochen = this.knochenIn(q.knochen);
+    if (malen) { q.malen = (p, n, c) => malen(hinein(R, p), n, c); if (malen.kanten) q.malen.kanten = malen.kanten.map((k) => ({ wert: (p) => k.wert(hinein(R, p)) * R.s, nurSchnitt: k.nurSchnitt, art: k.art, set seite(v) { k.seite = v; } })); }
+    if (gewicht) q.gewicht = (p) => gewicht(hinein(R, p));
+    if (rauh) q.rauh = (x, y, z) => rauh(...hinein(R, [x, y, z])) * R.s;
+  }
+  knochenIn(kn) { const R = this.R; return R && typeof kn === 'function' ? (x, y, z) => kn(...hinein(R, [x, y, z])) : kn; }
   // Körper dazu: farbe, gelenk (siehe gelenk()), k (eigener Übergang), farbe2 (Verlauf auf einer Kette)
   dazu(koerper, o = {}) {
-    this.T.push({ d: koerper.d, t: koerper.t, box: koerper.box, farbe: lin(o.farbe !== undefined ? o.farbe : this.o.farbe), farbe2: o.farbe2 !== undefined ? lin(o.farbe2) : null, g: o.gelenk || this.o.gelenk || null, k: o.k !== undefined ? o.k : this.o.k, vor: o.vor || 0, kn: o.knochen || this.o.knochen || null });
+    const R = this.R; koerper = versetzt(koerper, R);
+    this.T.push({ d: koerper.d, t: koerper.t, box: koerper.box, dick: koerper.dick || 1, farbe: lin(o.farbe !== undefined ? o.farbe : this.o.farbe), farbe2: o.farbe2 !== undefined ? lin(o.farbe2) : null, g: o.gelenk ? gelenkIn(o.gelenk, R) : this.o.gelenk || null, k: o.k !== undefined ? o.k * (R ? R.s : 1) : this.o.k, vor: o.vor || 0, kn: o.knochen ? this.knochenIn(o.knochen) : this.o.knochen || null });
     return this;
   }
   // links und rechts gleich (gespiegelt an x = 0); gelenk darf eine Funktion der Seite (-1 / 1) sein, der Stern in einem
   // Knochennamen („upperarm*“) wird zu l oder r
   paar(koerper, o = {}) {
     for (const s of [1, -1]) {
-      const kk = s > 0 ? koerper : { d: (x, y, z) => koerper.d(-x, y, z), t: koerper.t && ((x, y, z) => koerper.t(-x, y, z)), box: spiegelBox(koerper.box) };
+      const kk = s > 0 ? koerper : { d: (x, y, z) => koerper.d(-x, y, z), t: koerper.t && ((x, y, z) => koerper.t(-x, y, z)), dick: koerper.dick, box: spiegelBox(koerper.box) };
       const kn = o.knochen || this.o.knochen;
-      this.dazu(kk, Object.assign({}, o, { gelenk: typeof o.gelenk === 'function' ? o.gelenk(s) : o.gelenk, knochen: typeof kn === 'string' ? kn.replace('*', s > 0 ? 'l' : 'r') : kn }));
+      this.dazu(kk, Object.assign({}, o, { gelenk: typeof o.gelenk === 'function' ? o.gelenk(s) : o.gelenk, knochen: typeof kn === 'string' ? kn.replace('*', s > 0 ? 'l' : 'r') : o.knochen }));
     }
     return this;
   }
-  weg(koerper, k = 0.04, farbe) { this.minus.push({ d: koerper.d, k, farbe: farbe !== undefined ? lin(farbe) : null }); return this; }
-  nur(koerper, k = 0.03) { this.schnitt.push({ d: koerper.d, k }); return this; } // Schnittmenge
+  // farbe: so ist die Schnittfläche bemalt; hart: wie weit über den Rand hinaus (0: weicher Übergang)
+  weg(koerper, k = 0.04, farbe, hart) { this.minus.push({ d: versetzt(koerper, this.R).d, k: k * (this.R ? this.R.s : 1), farbe: farbe !== undefined ? lin(farbe) : null, hart: (hart === undefined ? k * 0.3 + 0.004 : hart) * (this.R ? this.R.s : 1) }); return this; }
+  wegPaar(koerper, k, farbe, hart) { return this.weg(koerper, k, farbe, hart).weg({ d: (x, y, z) => koerper.d(-x, y, z) }, k, farbe, hart); }
+  nur(koerper, k = 0.03) { this.schnitt.push({ d: versetzt(koerper, this.R).d, k: k * (this.R ? this.R.s : 1) }); return this; } // Schnittmenge
   wert(x, y, z) {
     let d = 1e9;
     for (const t of this.T) d = d > 1e8 ? t.d(x, y, z) : smin(d, t.d(x, y, z), t.k);
@@ -206,6 +230,8 @@ export class Stueck {
     if (this.o.rauh) d += this.o.rauh(x, y, z);
     return d;
   }
+  // Gitterweite: höchstens h, bei dünnen Körpern feiner
+  gitter(h) { return this.o.fein || Math.max(h * 0.42, Math.min(h, ...this.T.map((t) => t.dick * 0.62))); }
   kastenGrenze() {
     const b = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9];
     for (const t of this.T) for (let i = 0; i < 3; i++) { b[i] = Math.min(b[i], t.box[i]); b[i + 3] = Math.max(b[i + 3], t.box[i + 3]); }
@@ -215,10 +241,11 @@ export class Stueck {
 
 // Punkt auf der Oberfläche eines Stücks: von außen (p) in Richtung r gehen, bis man sie trifft. Liefert { p, n }
 export function treffer(S, p, r, tief = 0) {
+  const R = S.R; p = hinaus(R, p); if (R) tief *= R.s;
   const l = Math.hypot(...r), d = r.map((v) => v / l); let t = 0;
   for (let i = 0; i < 90; i++) { const v = S.wert(p[0] + d[0] * t, p[1] + d[1] * t, p[2] + d[2] * t); if (v < 0.0005) break; t += v * 0.8; }
   const q = [0, 1, 2].map((i) => p[i] + d[i] * t), g = grad(S, q[0], q[1], q[2], 0.01);
-  return { p: q.map((v, i) => v - g[i] * tief), n: [g[0], g[1], g[2]] };
+  return { p: hinein(R, q.map((v, i) => v - g[i] * tief)), n: [g[0], g[1], g[2]] };
 }
 
 // ---------- Netz ----------
@@ -255,9 +282,50 @@ export function netz(S, h) {
 }
 const grad = (S, x, y, z, e) => { const a = S.wert(x + e, y, z) - S.wert(x - e, y, z), b = S.wert(x, y + e, z) - S.wert(x, y - e, z), c = S.wert(x, y, z + e) - S.wert(x, y, z - e), l = Math.hypot(a, b, c) || 1; return [a / l, b / l, c / l, l / (2 * e)]; };
 
+// Scharfe Farbkanten: Wo eine Bemalung hart endet (kante und linie in mensch.mjs, ausgeschnittene Farbe), wird das Netz genau
+// entlang der Linie wert(p) = 0 aufgetrennt. Beide Seiten bekommen eigene Ecken an derselben Stelle, so bleibt die Kante
+// scharf, egal wie grob das Netz am Ende wird. Liefert { P, I, M: je Ecke ein Bit je Kante, 1 = innen (wert < 0) }
+function auftrennen({ P, I }, kanten) {
+  const Q = Array.from(P), fest = new Set(), wo = (i) => [Q[i * 3], Q[i * 3 + 1], Q[i * 3 + 2]]; let T = [];
+  for (let i = 0; i < I.length; i += 3) T.push([I[i], I[i + 1], I[i + 2], 0]);
+  kanten.forEach((kn, nr) => {
+    const v = []; for (let i = 0; i < Q.length / 3; i++) { const w = kn.wert(wo(i)); v.push(Math.abs(w) < 1e-6 ? 0 : w); }
+    // Ecken dicht an der Linie auf die Linie schieben, damit keine Splitter entstehen
+    const linie = new Set();
+    for (const t of T) for (let e = 0; e < 3; e++) {
+      const a = t[e], b = t[(e + 1) % 3]; if (!(v[a] * v[b] < 0)) continue;
+      const u = v[a] / (v[a] - v[b]), i = u < 0.24 && !fest.has(a) ? a : u > 0.76 && !fest.has(b) ? b : -1; if (i < 0) continue;
+      for (let c = 0; c < 3; c++) Q[i * 3 + c] = Q[a * 3 + c] + (Q[b * 3 + c] - Q[a * 3 + c]) * u;
+      v[i] = 0; linie.add(i);
+    }
+    const neu = new Map(), schnitt = (a, b) => {
+      if (a > b) [a, b] = [b, a]; const s = a * 4194304 + b; let i = neu.get(s);
+      if (i === undefined) { const u = v[a] / (v[a] - v[b]); i = Q.length / 3; for (let c = 0; c < 3; c++) Q.push(Q[a * 3 + c] + (Q[b * 3 + c] - Q[a * 3 + c]) * u); v.push(0); linie.add(i); neu.set(s, i); }
+      return i;
+    }, bit = 1 << nr, N = [], dazu = (a, b, c, m, w) => N.push([a, b, c, w < 0 ? m | bit : m]);
+    for (const [a, b, c, m] of T) {
+      const s = [a, b, c].map((i) => Math.sign(v[i])), plus = s.includes(1), minus = s.includes(-1), E = [a, b, c];
+      if (!(plus && minus)) { dazu(a, b, c, m, plus ? 1 : minus ? -1 : kn.wert([0, 1, 2].map((k) => (Q[a * 3 + k] + Q[b * 3 + k] + Q[c * 3 + k]) / 3))); continue; }
+      const z = s.indexOf(0), l = z >= 0 ? z : s.findIndex((q, i) => q !== s[(i + 1) % 3] && q !== s[(i + 2) % 3]), x = E[l], y = E[(l + 1) % 3], w = E[(l + 2) % 3];
+      if (z >= 0) { const q = schnitt(y, w); dazu(x, y, q, m, v[y]); dazu(x, q, w, m, v[w]); continue; }
+      const q = schnitt(x, y), r = schnitt(x, w); dazu(x, q, r, m, v[x]); dazu(q, y, w, m, v[y]); dazu(q, w, r, m, v[y]);
+    }
+    T = N; for (const i of linie) fest.add(i);
+  });
+  let maske = 0; kanten.forEach((k, i) => { if (!k.nurSchnitt) maske |= 1 << i; });
+  const ecke = new Map(), P2 = [], M = [], I2 = [];
+  for (const [a, b, c, m] of T) for (const i of [a, b, c]) { const s = i + ':' + (m & maske); let j = ecke.get(s); if (j === undefined) { j = M.length; ecke.set(s, j); M.push(m & maske); P2.push(Q[i * 3], Q[i * 3 + 1], Q[i * 3 + 2]); } I2.push(j); }
+  return { P: Float32Array.from(P2), I: Uint32Array.from(I2), M };
+}
+
 // Stück → Ecken mit Lage, Normale, Farbe, Gelenk, Gewicht. figur: alle Stücke (für die Verdeckung)
 export function vernetzen(S, h, figur) {
-  const { P, I } = netz(S, h), n = P.length / 3, N = new Float32Array(n * 3), C = new Float32Array(n * 3), G = new Int32Array(n), W = new Float32Array(n), eps = S.o.weich || h * 0.8;
+  let roh = netz(S, h); const kanten = ((S.o.malen && S.o.malen.kanten) || []).concat(S.minus.filter((m) => m.farbe && m.hart).map((m) => (m.kante = { wert: (p) => Math.abs(m.d(...p)) - m.hart, seite: 0 }))), arten = [S.o.art];
+  if (kanten.length) {
+    const Q = roh.P; for (let i = 0; i < Q.length; i += 3) for (let q = 0; q < 2; q++) { const g = grad(S, Q[i], Q[i + 1], Q[i + 2], h * 0.3), d = clamp(S.wert(Q[i], Q[i + 1], Q[i + 2]) / Math.max(0.3, g[3]), -h * 0.7, h * 0.7); for (let k = 0; k < 3; k++) Q[i + k] -= g[k] * d; }
+    roh = auftrennen(roh, kanten);
+  }
+  const { P, I } = roh, n = P.length / 3, R = new Uint8Array(n), N = new Float32Array(n * 3), C = new Float32Array(n * 3), G = new Int32Array(n), W = new Float32Array(n), eps = S.o.weich || h * 0.8;
   const gelenke = [null], nr = (g) => { if (!g) return 0; const s = g.join(); let i = gelenke.findIndex((q) => q && q.join() === s); if (i < 0) { i = gelenke.length; gelenke.push(g); } return i; };
   for (const t of S.T) t.gi = nr(t.g);
   const mk = S.o.mischung, gk = S.o.gelenkWeich, wj = [], haut = !!(figur && figur.haut), anteil = [], kl = [];
@@ -265,6 +333,7 @@ export function vernetzen(S, h, figur) {
     let x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2];
     for (let q = 0; q < 3; q++) { const g = grad(S, x, y, z, h * 0.3), d = clamp(S.wert(x, y, z) / Math.max(0.3, g[3]), -h * 0.7, h * 0.7); x -= g[0] * d; y -= g[1] * d; z -= g[2] * d; }
     P[i * 3] = x; P[i * 3 + 1] = y; P[i * 3 + 2] = z;
+    kanten.forEach((k, b) => { const innen = (roh.M[i] >> b) & 1; k.seite = innen ? -1 : 1; if (innen && k.art) { if (!arten.includes(k.art)) arten.push(k.art); R[i] = arten.indexOf(k.art); } });
     const g = grad(S, x, y, z, eps); N[i * 3] = g[0]; N[i * 3 + 1] = g[1]; N[i * 3 + 2] = g[2];
     let sum = 0, r = 0, gg = 0, b = 0, ws = 0; wj.length = 0;
     for (const t of S.T) {
@@ -276,7 +345,7 @@ export function vernetzen(S, h, figur) {
       if (haut) { const k = typeof t.kn === 'function' ? t.kn(x, y, z) : { [t.kn]: 1 }, a = anteil[i] || (anteil[i] = {}); for (const q in k) a[q] = (a[q] || 0) + k[q] * v; }
     }
     let c = [r / sum, gg / sum, b / sum];
-    for (const m of S.minus) if (m.farbe) { const q = 1 - stufe(0.0, m.k * 0.8 + 0.01, Math.abs(m.d(x, y, z))); c = c.map((v, k) => mix(v, m.farbe[k], q)); }
+    for (const m of S.minus) if (m.farbe) { const q = m.hart ? (m.kante.seite < 0 ? 1 : 0) : 1 - stufe(0.0, m.k * 0.8 + 0.01, Math.abs(m.d(x, y, z))); c = c.map((v, k) => mix(v, m.farbe[k], q)); }
     let best = 0, bw = 0; for (let j = 1; j < wj.length; j++) if ((wj[j] || 0) > bw) { bw = wj[j]; best = j; }
     G[i] = best; W[i] = best ? (S.o.gewicht ? clamp(S.o.gewicht([x, y, z]), 0, 1) : clamp((bw / ws - 0.04) / 0.9, 0, 1)) : 0;
     if (S.o.malen) c = S.o.malen([x, y, z], g, c) || c;
@@ -297,7 +366,8 @@ export function vernetzen(S, h, figur) {
     const m = Math.max(c[0], c[1], c[2], 1e-4), sat = (1 - ao) * 0.35;
     for (let q = 0; q < 3; q++) C[i * 3 + q] = clamp(c[q] * ao * (1 - sat + sat * (c[q] / m)), 0, 1);
   }
-  const M = { P, N, C, G, W, I, gelenke, art: S.o.art, S };
+  for (const k of kanten) k.seite = 0;
+  const M = { P, N, C, G, W, I, R, arten, gelenke, art: S.o.art, S };
   if (haut) { // eine Spalte je Knochen: So kann das Vereinfachen die Gewichte wie eine Farbe behandeln
     for (const a of anteil) for (const q in a) if (a[q] > 1e-4 && !kl.includes(q)) kl.push(q);
     M.knochen = kl; M.K = new Float32Array(n * kl.length);
@@ -319,7 +389,7 @@ export function vereinfachen(M, fehler, mindest = 10) {
   // nur benutzte Ecken behalten
   const neu = new Int32Array(n).fill(-1), alt = []; const J = Uint32Array.from(I, (v) => { if (neu[v] < 0) { neu[v] = alt.length; alt.push(v); } return neu[v]; });
   const nimm = (F, s) => { const o = new F.constructor(alt.length * s); alt.forEach((v, i) => { for (let c = 0; c < s; c++) o[i * s + c] = F[v * s + c]; }); return o; };
-  return Object.assign({}, M, { P: nimm(M.P, 3), N: nimm(M.N, 3), C: nimm(M.C, 3), G: nimm(M.G, 1), W: nimm(M.W, 1), U: M.U ? nimm(M.U, 3) : null, K: M.K ? nimm(M.K, M.knochen.length) : null, I: J });
+  return Object.assign({}, M, { P: nimm(M.P, 3), N: nimm(M.N, 3), C: nimm(M.C, 3), G: nimm(M.G, 1), W: nimm(M.W, 1), R: M.R ? nimm(M.R, 1) : null, U: M.U ? nimm(M.U, 3) : null, K: M.K ? nimm(M.K, M.knochen.length) : null, I: J });
 }
 // Mehrere Stücke zusammen auf eine Zahl Dreiecke bringen: gesucht wird der gemeinsame Fehler
 export function aufMenge(teile, ziel, mindest) {
@@ -351,17 +421,20 @@ export class Auge {
     for (let i = 0; i < ecken; i++) I.push(0, 1 + i, 1 + ((i + 1) % ecken));
     for (let j = 1; j < ringe; j++) for (let i = 0; i < ecken; i++) { const a = 1 + (j - 1) * ecken, b = a + ecken, i2 = (i + 1) % ecken; if (j & 1) I.push(a + i, b + i, a + i2, a + i2, b + i, b + i2); else I.push(a + i, b + i, b + i2, a + i, b + i2, a + i2); }
     const n = P.length / 3;
-    return { P: Float32Array.from(P), N: Float32Array.from(N), C: Float32Array.from(F), U: Float32Array.from(U), G: new Int32Array(n).fill(o.gelenk ? 1 : 0), W: new Float32Array(n).fill(o.gelenk ? 1 : 0), I: Uint32Array.from(I), gelenke: [null, o.gelenk], art: 'auge', knochen: [o.knochen || 'head'], K: new Float32Array(n).fill(1) };
+    return { P: Float32Array.from(P), N: Float32Array.from(N), C: Float32Array.from(F), U: Float32Array.from(U), G: new Int32Array(n).fill(o.gelenk ? 1 : 0), W: new Float32Array(n).fill(o.gelenk ? 1 : 0), I: Uint32Array.from(I), gelenke: [null, o.gelenk], art: 'auge', knochen: [o.knochen || 'head'], K: new Float32Array(n).fill(1), teil: o.teil };
   }
 }
 
 // ---------- Figur ----------
 export class Figur {
   constructor(id, o = {}) { this.id = id; this.stuecke = []; this.augen = []; this.fest = []; Object.assign(this, o); }
-  stueck(o) { const s = new Stueck(o); this.stuecke.push(s); return s; }
-  auge(c, r, o) { this.augen.push(new Auge(c, r, o)); return this; }
+  stueck(o) { const s = new Stueck(this.raum ? Object.assign({ raum: this.raum }, o) : o); this.stuecke.push(s); return s; }
+  auge(c, r, o) { const R = this.raum; this.augen.push(new Auge(hinaus(R, c), R ? r.map((v) => v * R.s) : r, R && o.gelenk ? Object.assign({}, o, { gelenk: gelenkIn(o.gelenk, R) }) : o)); return this; }
+  // Was fn baut, liegt im Raum { v, s } (siehe oben)
+  in(v, s, fn) { const alt = this.raum; this.raum = { v: hinaus(alt, v), s: s * (alt ? alt.s : 1) }; const e = fn(); this.raum = alt; return e; }
   // Schlauch aus festen Ringen, für alles, was zum Kneten zu dünn ist (Bogensehne). P: [x, y, z, Halbmesser], o.knochen: je Ring einer
   schlauch(P, seiten, o) {
+    if (this.raum) P = P.map((p) => [...hinaus(this.raum, p.slice(0, 3)), p[3] * this.raum.s]);
     const n = P.length, Q = [], N = [], I = [], kn = [...new Set(o.knochen)], W = new Float32Array(n * seiten * kn.length), C = lin(o.farbe);
     for (let j = 0; j < n; j++) {
       const a = P[Math.max(0, j - 1)], b = P[Math.min(n - 1, j + 1)], t = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...t), h = Math.abs(t[1]) > l * 0.9 ? [1, 0, 0] : [0, 1, 0];
@@ -378,7 +451,7 @@ export class Figur {
   }
   // stufen: [{ dreiecke, augen: [Ringe, Ecken], klein: Stücke unter dieser Wichtigkeit weglassen }]
   bauen(stufen, h = 0.02) {
-    const roh = this.stuecke.map((S) => vernetzen(S, S.o.fein || h, this));
+    const roh = this.stuecke.map((S) => vernetzen(S, S.gitter(h), this));
     return stufen.map((st) => {
       const augen = this.augen.map((a) => a.netz(...(st.augen || [3, 14]))).concat(this.fest), rest = st.dreiecke - augen.reduce((s, a) => s + a.I.length / 3, 0);
       const L = aufMenge(roh.filter((m) => m.S.o.wichtig >= (st.klein || 0) && !(st.klein ? m.S.o.nah : m.S.o.fern)), rest, st.klein ? 6 : 10), Z = zusammen(L.concat(augen));
@@ -396,7 +469,7 @@ export function zusammen(L) {
   for (const m of L) {
     const n = m.P.length / 3, map = m.gelenke.map((g) => { if (!g) return 0; const s = g.join(); let k = O.gelenke.findIndex((q) => q.join() === s); if (k < 0) { k = O.gelenke.length; O.gelenke.push(g); } return k; });
     O.P.set(m.P, v * 3); O.N.set(m.N, v * 3); O.C.set(m.C, v * 3); if (m.U) O.U.set(m.U, v * 3); O.W.set(m.W, v);
-    for (let q = 0; q < n; q++) { O.G[v + q] = map[m.G[q]]; O.A.push(m.art); O.T.push(m.teil || (m.S && m.S.o.teil) || ''); }
+    for (let q = 0; q < n; q++) { O.G[v + q] = map[m.G[q]]; O.A.push(m.R ? m.arten[m.R[q]] : m.art); O.T.push(m.teil || (m.S && m.S.o.teil) || ''); }
     if (m.K) { // die drei stärksten Knochen je Ecke
       const nk = m.knochen.length, kn = m.knochen.map((k) => { let j = O.knochen.indexOf(k); if (j < 0) { j = O.knochen.length; O.knochen.push(k); } return j; });
       for (let q = 0; q < n; q++) {

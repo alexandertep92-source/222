@@ -13,12 +13,13 @@ const HERO_CLIPS = [
   'Cheer', 'Spellcast_Shoot', '1H_Melee_Attack_Slice_Horizontal', '2H_Melee_Attack_Spin', '2H_Ranged_Shoot', 'Throw',
   '1H_Melee_Attack_Stab', '2H_Melee_Attack_Chop', 'Spellcast_Raise',
 ];
-// Skelette: Laufen, Auftauchen, Angriff, Treffer, Tod, Jubel (wenn der Held fällt);
-// dazu Schild-Haltung und -Treffer (Schildträger) und ein zweiter Hieb (Schattenritter).
+// Gegner mit Skelett (Goblins, Orks, Untote, Golems …): Gehen und Rennen, Auftauchen, Treffer, Tod (Lebende fallen um, Skelette
+// zerfallen), Jubel, wenn der Held fällt, und die Angriffe: Hiebe, beidhändiger Schlag, Faust, Wurf, Zauber, Schild.
 // Werden in js/crowd.js beim Start in eine Knochen-Textur gebacken.
 const SKEL_CLIPS = [
-  'Idle', 'Walking_D_Skeletons', 'Walking_A', 'Running_C', 'Hit_A', 'Death_C_Skeletons', 'Spawn_Ground_Skeletons',
-  '1H_Melee_Attack_Chop', '1H_Melee_Attack_Slice_Diagonal', 'Blocking', 'Block_Hit', 'Spellcast_Shoot', 'Cheer',
+  'Idle', 'Walking_D_Skeletons', 'Walking_A', 'Running_A', 'Running_C', 'Hit_A', 'Death_A', 'Death_C_Skeletons', 'Spawn_Ground_Skeletons',
+  '1H_Melee_Attack_Chop', '1H_Melee_Attack_Slice_Diagonal', 'Dualwield_Melee_Attack_Slice', '2H_Melee_Attack_Chop', 'Unarmed_Melee_Attack_Punch_A',
+  'Throw', 'Blocking', 'Block_Hit', 'Spellcast_Shoot', 'Spellcast_Raise', 'Cheer',
 ];
 // Welt-Requisiten (statisch, ohne Animation) – alle in einem Paket, Palettenfarben als Vertex-Farben
 const HEX = 'KayKit-Medieval-Hexagon-Pack-1.0/addons/kaykit_medieval_hexagon_pack/Assets/gltf/decoration/nature/';

@@ -188,11 +188,22 @@ function createPlayer(charDef) {
 const HERO_RING = { geo: null, edge: null, mats: null }, HERO_ORDER = 32;
 function heroMarker() {
   if (!HERO_RING.geo) {
-    HERO_RING.geo = new THREE.RingGeometry(0.75, 0.95, 44); HERO_RING.edge = new THREE.RingGeometry(0.69, 1.01, 44);
-    HERO_RING.geo.rotateX(-Math.PI / 2); HERO_RING.edge.rotateX(-Math.PI / 2);
+    // Vier schmale Bögen mit Rauten dazwischen; vorn sitzt eine Spitze in Blickrichtung. p: so viel breiter (dunkler Rand)
+    const bauen = (p) => {
+      const P = [], fl = (a, b, c) => P.push(a[0], 0, a[1], b[0], 0, b[1], c[0], 0, c[1]), r0 = 0.83 - p, r1 = 0.895 + p, pk = (r, w) => [Math.sin(w) * r, Math.cos(w) * r];
+      for (let k = 0; k < 4; k++) {
+        const m = k * Math.PI / 2, gross = k ? 0.05 : 0.1;
+        for (let i = 0; i < 12; i++) { const a = m + Math.PI / 4 + (i / 12 - 0.5) * (1.28 + p * 2), b = a + (1.28 + p * 2) / 12; fl(pk(r0, a), pk(r1, a), pk(r1, b)); fl(pk(r0, a), pk(r1, b), pk(r0, b)); }
+        const u = pk(1, m), v = [u[1], -u[0]], q = (x, y) => [u[0] * x + v[0] * y, u[1] * x + v[1] * y], d = p * 1.4;
+        fl(q(0.8 - d, 0), q(0.865, 0.06 + d), q(0.915 + gross + d, 0)); fl(q(0.8 - d, 0), q(0.915 + gross + d, 0), q(0.865, -0.06 - d));
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); return g;
+    };
+    HERO_RING.geo = bauen(0); HERO_RING.edge = bauen(0.028);
     const rm = (color, opacity) => new THREE.MeshBasicMaterial({ color, opacity, depthTest: false, depthWrite: false,
       blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
-    HERO_RING.mats = [rm(0x1b1530, 0.6), rm(0xffe25a, 0.92)];
+    HERO_RING.mats = [rm(0x140f1c, 0.5), rm(0xffd98a, 0.85)];
+    for (const m of HERO_RING.mats) m.side = THREE.DoubleSide;
   }
   const g = new THREE.Group();
   [HERO_RING.edge, HERO_RING.geo].forEach((geo, i) => {
