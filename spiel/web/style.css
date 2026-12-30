@@ -170,6 +170,9 @@ span.portrait { display: grid; place-items: center; font-size: 28px; }
 .toast { display: flex; align-items: center; gap: 9px; margin-top: 7px; max-width: min(56cqw, 430px); padding: 5px 14px 5px 8px; border: 2px solid var(--ink); border-radius: 14px; background: rgba(27, 21, 48, 0.86); box-shadow: 0 3px 0 rgba(0, 0, 0, 0.3); opacity: 0; transform: translateY(-8px) scale(0.94); transition: opacity 0.2s, transform 0.25s cubic-bezier(.2, 1.4, .4, 1); }
 .toast.on { opacity: 1; transform: none; }
 #app:has(.modal:not([hidden])) .toast, #app:has(.modal:not([hidden])) #ghost-touch { opacity: 0; }
+/* Uhr, Serie und Spielknöpfe weichen den Dialogen – sonst schimmern sie hinter Titel und Knöpfen durch */
+#hud .hud-center, #hud .act, #hud .combo { transition: opacity 0.15s, transform 70ms ease; }
+#app:has(.modal:not([hidden])) #hud :is(.hud-center, .act, .combo) { opacity: 0; }
 .toast-icon { flex: 0 0 auto; display: grid; place-items: center; }
 .toast-icon .ico { width: 30px; height: 30px; }
 .toast.foe { padding: 2px 14px 2px 4px; border-color: #7a2b3c; }
@@ -437,7 +440,9 @@ body:not(.coarse) .act { opacity: 0.8; }
 
 /* Kartenwahl */
 .modal.choice { background: radial-gradient(ellipse at center, rgba(14, 10, 28, 0.45), rgba(14, 10, 28, 0.88)); }
-.choice-box { width: min(780px, 100%); max-height: 100%; overflow-y: auto; text-align: center; padding: 6px; box-sizing: border-box; }
+/* Rand links und rechts, damit das Leuchten der Karten nicht abgeschnitten wird */
+.choice-box { width: calc(100% + 28px); max-width: 960px; margin: 0 -14px; max-height: 100%; overflow-y: auto; text-align: center; padding: 6px 20px 14px; box-sizing: border-box; scrollbar-width: none; }
+.choice-box::-webkit-scrollbar { display: none; }
 .choice-box h2 { font-size: clamp(32px, 8cqmin, 48px); background: linear-gradient(180deg, #fff3b0, var(--bonk) 50%, #f39a12); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-stroke: 2px #000; filter: drop-shadow(0 4px 0 #000); animation: titleIn 0.4s cubic-bezier(.2, 1.6, .4, 1); }
 @keyframes titleIn { from { transform: scale(0.4); opacity: 0; } }
 .choice-box > p { margin: 0 0 12px; }
@@ -460,27 +465,44 @@ body:not(.coarse) .act { opacity: 0.8; }
 @keyframes raysIn { from { opacity: 0; scale: 0.3; } }
 @keyframes revealFlash { 0% { opacity: 0; } 15% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes cardReveal { 0% { opacity: 0; transform: scale(0.2) rotate(-10deg); } 60% { opacity: 1; transform: scale(1.12) rotate(2deg); } 100% { transform: none; } }
-.cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+.cards { --n: 3; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 270px)); justify-content: center; gap: 16px; padding-top: 14px; }
 .card {
   --rar: var(--bonk);
-  position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 24px 10px 14px;
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 20px 12px 12px;
   background: linear-gradient(180deg, color-mix(in srgb, var(--rar) 22%, #2f2458) 0%, var(--ink) 75%); border: 3px solid #000; border-radius: 20px;
   box-shadow: 0 0 0 3px var(--rar), 0 0 26px -2px var(--rar), inset 0 2px 0 rgba(255, 255, 255, 0.12), 0 7px 0 rgba(0, 0, 0, 0.5);
   animation: cardIn 0.42s cubic-bezier(.2, 1.4, .4, 1) both;
   transition: transform 110ms ease;
 }
 .card:hover { transform: translateY(-3px); }
-.card:active { transform: scale(0.95); }
+.card:active { transform: scale(0.95); filter: brightness(1.12); }
 @keyframes cardIn { from { opacity: 0; transform: translateY(40px) rotateX(55deg) scale(0.85); } }
-.card.shiny::before { content: ''; position: absolute; inset: -50%; background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, 0.35) 50%, transparent 60%); animation: shine 2.4s ease-in-out infinite; pointer-events: none; }
+/* Glanz ab „Episch“ (eigene Fläche: Die Karte selbst schneidet nichts ab, damit das Schild auf dem Rand sitzt) */
+.card-glanz { position: absolute; inset: 0; overflow: hidden; border-radius: 17px; pointer-events: none; }
+.card-glanz::before { content: ''; position: absolute; inset: -50%; background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, 0.35) 50%, transparent 60%); animation: shine 2.4s ease-in-out infinite; }
 @keyframes shine { from { transform: translateX(-60%); } to { transform: translateX(60%); } }
-.card-rar { position: absolute; top: 7px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; padding: 2px 10px; border-radius: 99px; background: var(--rar); color: var(--ink); border: 2px solid #000; }
-.card-icon { width: 58px; height: 58px; margin: 10px 0 4px; display: block; filter: drop-shadow(0 0 14px color-mix(in srgb, var(--rar) 55%, transparent)); }
-.card-title { font-family: var(--display); font-size: 19px; font-weight: 400; line-height: 1.1; }
-.card-sub { font-size: 12px; color: var(--muted); }
-.card-desc { margin-top: 6px; font-size: 15px; color: var(--rar); font-weight: 900; line-height: 1.25; }
-.card.new .card-desc { color: var(--cream); font-size: 13px; font-weight: 800; }
-.card-delta { margin-top: 3px; font-size: 13px; font-weight: 900; color: var(--cream); background: rgba(0, 0, 0, 0.28); border-radius: 8px; padding: 1px 8px; font-variant-numeric: tabular-nums; }
+.card-rar { position: absolute; top: -14px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 12px; line-height: 1.3; font-weight: 900; text-transform: uppercase; letter-spacing: 0.08em; padding: 3px 12px; border-radius: 99px; background: var(--rar); color: var(--ink); border: 2.5px solid #000; box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.4); }
+.card-icon { width: 62px; height: 62px; margin-bottom: 2px; display: block; flex: 0 0 auto; filter: drop-shadow(0 0 14px color-mix(in srgb, var(--rar) 55%, transparent)); }
+.card-title { font-family: var(--display); font-size: 20px; font-weight: 400; line-height: 1.1; }
+.card-sub { font-size: 13px; line-height: 1.25; color: var(--muted); }
+/* Neue Waffe: Schaden und Tempo */
+.card-facts { display: flex; flex-wrap: wrap; justify-content: center; gap: 3px 10px; font-size: 13.5px; line-height: 1.2; font-weight: 900; color: var(--rar); font-variant-numeric: tabular-nums; }
+.card-facts > span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.card-facts .ico { width: 17px; height: 17px; flex: 0 0 auto; }
+.card-desc { margin-top: 4px; font-size: 16px; color: var(--rar); font-weight: 900; line-height: 1.25; }
+.card.new .card-desc { color: var(--cream); font-size: 13.5px; font-weight: 800; }
+/* Fuß: steht bei allen Karten auf gleicher Höhe */
+.card-foot { margin-top: auto; padding-top: 4px; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.card-delta { font-size: 13.5px; font-weight: 900; color: var(--cream); background: rgba(0, 0, 0, 0.32); border-radius: 9px; padding: 2px 10px; font-variant-numeric: tabular-nums; }
+.card-tip { display: flex; align-items: center; gap: 5px; font-size: 12.5px; line-height: 1.2; font-weight: 900; color: #ffe27a; text-align: left; }
+.card-tip .ico { width: 18px; height: 18px; flex: 0 0 auto; }
+/* vier Karten nebeneinander: schmaler und kleiner gesetzt */
+.cards.eng { gap: 13px; grid-template-columns: repeat(var(--n), minmax(0, 220px)); }
+.cards.eng .card { padding-left: 7px; padding-right: 7px; }
+.cards.eng .card-title { font-size: 17px; }
+.cards.eng .card-rar { font-size: 10.5px; padding: 2px 8px; letter-spacing: 0.04em; }
+.cards.eng .card-desc { font-size: 14px; }
+.cards.eng .card.new .card-desc, .cards.eng .card-sub, .cards.eng .card-facts, .cards.eng .card-delta { font-size: 12.5px; }
 /* Sonderkarten (z. B. Meisterwaffe): goldener Doppelrahmen */
 .card.evo { --rar: #ffd84a; background: linear-gradient(180deg, #6a4a10 0%, #2f2458 55%, var(--ink) 100%); box-shadow: 0 0 0 3px #ffd84a, 0 0 0 6px #8a5a00, 0 0 34px 2px rgba(255, 216, 74, 0.75), inset 0 2px 0 rgba(255, 255, 255, 0.2), 0 7px 0 rgba(0, 0, 0, 0.5); }
 .card.evo .card-title { color: #ffe27a; }
@@ -526,9 +548,16 @@ body:not(.coarse) .act { opacity: 0.8; }
   .jump { width: 84px; height: 84px; bottom: calc(16px + var(--sb)); }
   .dash { width: 62px; height: 62px; right: calc(118px + var(--sr)); bottom: calc(28px + var(--sb)); }
   .lefty .dash { left: calc(118px + var(--sl)); }
-  .card { padding: 22px 8px 10px; }
-  .card-icon { width: 44px; height: 44px; margin: 6px 0 2px; }
-  .choice-box h2 { font-size: 32px; }
+  .choice-box { padding-top: 2px; padding-bottom: 12px; }
+  .choice-box h2 { font-size: 30px; line-height: 1.1; margin: 0; }
+  .choice-box > p { margin-bottom: 6px; }
+  .cards { gap: 14px; }
+  .card { padding: 16px 9px 9px; gap: 3px; }
+  .card-icon { width: 46px; height: 46px; margin-bottom: 0; }
+  .card-title { font-size: 19px; }
+  .card-desc { margin-top: 2px; font-size: 15px; }
+  .card.new .card-desc { font-size: 13px; line-height: 1.22; }
+  .choice-foot { margin-top: 15px; }
   .hd-weapons small { display: none; }
   .hd-weapons { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 6px 0 2px; }
   .hd-weapons li { grid-template-columns: 1fr; justify-items: center; text-align: center; gap: 2px; font-size: 11px; line-height: 1.1; hyphens: auto; overflow-wrap: anywhere; }
@@ -576,6 +605,18 @@ body:not(.coarse) .act { opacity: 0.8; }
   #over-sub { margin-bottom: 4px; }
 }
 @container app (max-height: 375px) {
+  /* Titel und Unterzeile nebeneinander: schafft den Karten Platz */
+  .choice-box h2 { display: inline-block; font-size: 27px; margin-right: 12px; }
+  .choice-box > p { display: inline-block; font-size: 14px; margin-bottom: 2px; }
+  .card-facts { gap: 1px 7px; font-size: 13px; }
+  .card-facts .ico { width: 15px; height: 15px; }
+  .card { padding: 15px 7px 7px; gap: 2px; }
+  .card-icon { width: 40px; height: 40px; }
+  .card-title { font-size: 17.5px; }
+  .card-foot { padding-top: 2px; gap: 3px; }
+  .cards.eng .card { padding-left: 5px; padding-right: 5px; }
+  .cards.eng .card-icon { width: 36px; height: 36px; }
+  .cards.eng .card-title { font-size: 15.5px; }
   .sel-panel { gap: 7px; }
   #btn-start { font-size: 23px; padding: 6px 20px; }
   .hero-detail { padding-top: 5px; padding-bottom: 5px; }
@@ -589,6 +630,19 @@ body:not(.coarse) .act { opacity: 0.8; }
   .hd-extra .seg button { padding: 5px 11px; }
   .lvl-info { margin: 1px 0 2px; font-size: 12px; line-height: 1.2; }
   .hero-chip-name { font-size: 14px; }
+}
+/* Tablets: Karten größer */
+@container app (min-width: 900px) and (min-height: 600px) {
+  .choice-box { max-width: 1040px; }
+  .choice-box > p { font-size: 18px; margin-bottom: 18px; }
+  .cards:not(.eng) { grid-template-columns: repeat(var(--n), minmax(0, 310px)); gap: 20px; }
+  .cards:not(.eng) .card { padding: 26px 16px 18px; gap: 7px; }
+  .card-icon { width: 84px; height: 84px; }
+  .card-title { font-size: 25px; }
+  .card-rar { font-size: 14px; top: -16px; }
+  .card-sub, .card-delta, .card-tip, .card-facts, .card.new .card-desc { font-size: 16px; }
+  .card-desc { font-size: 19px; }
+  .choice-foot { margin-top: 26px; }
 }
 /* Sehr kleine Handys quer (640 × 360): schmaler Kasten, Heldenreihe nur mit Bild und Namen */
 @container app (max-width: 720px) and (orientation: landscape) {
@@ -607,11 +661,15 @@ body:not(.coarse) .act { opacity: 0.8; }
 }
 @container app (max-width: 640px) and (orientation: portrait) {
   #scr-select { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 28cqh 1fr auto; grid-template-areas: "head" "stage" "panel" "list"; }
-  .cards { grid-template-columns: 1fr; gap: 12px; }
-  .card { display: grid; grid-template-columns: 54px 1fr; text-align: left; align-items: center; justify-items: start; column-gap: 12px; padding: 26px 12px 10px; }
-  .card-icon { grid-row: 1 / span 4; width: 50px; height: 50px; margin: 0; }
-  .card-desc { margin-top: 2px; }
-  .card-rar { left: 78px; transform: none; }
+  .cards, .cards.eng { grid-template-columns: minmax(0, 1fr); gap: 21px; }
+  .cards .card { display: grid; grid-template-columns: 58px minmax(0, 1fr); text-align: left; align-items: center; justify-items: start; gap: 2px 12px; padding: 17px 12px 10px; }
+  .cards .card-icon { grid-row: 1 / span 4; width: 56px; height: 56px; margin: 0; }
+  .card-facts { justify-content: flex-start; }
+  .card-desc { margin-top: 1px; }
+  .card-foot { padding-top: 3px; flex-direction: row; flex-wrap: wrap; justify-content: flex-start; margin-top: 0; }
+  .card-rar { left: 76px; transform: none; }
+  .choice-foot { gap: 10px; }
+  .choice-foot .btn { flex: 1 1 auto; font-size: 15.5px; padding: 9px 8px; }
   #banner { top: calc(182px + var(--st)); }
   .help-grid, .pause-grid { grid-template-columns: 1fr; }
   .statgrid.six { grid-template-columns: repeat(2, 1fr); }
@@ -645,7 +703,7 @@ body:not(.coarse) .act { opacity: 0.8; }
   .combo.bump b, .combo.bump2 b, #hud.low::before { animation: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .logo, .timer.final, .hpbar.low #hp-fill, .card.shiny::before { animation: none; }
+  .logo, .timer.final, .hpbar.low #hp-fill, .card-glanz::before { animation: none; }
   .card, .panel, .choice-box h2 { animation: none; }
   .modal.choice.reveal::before, .modal.choice.reveal::after, .modal.choice.reveal .card, .counter.bump, .counter.bump2 { animation: none; }
   #wipe.go::before, #wipe.go2::before { animation-duration: 0.01s; }

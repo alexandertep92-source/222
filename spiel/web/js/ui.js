@@ -681,21 +681,23 @@ const UI = {
       this.revealTimer = setTimeout(() => { box.style.pointerEvents = ''; }, cardStart + choice.cards.length * cardDelay);
     } else box.style.pointerEvents = '';
     Sound.deal(choice.cards.length, cardStart, cardDelay);
+    box.style.setProperty('--n', choice.cards.length);
+    box.classList.toggle('eng', choice.cards.length > 3);
     choice.cards.forEach((c, i) => {
       const r = c.rarity >= 0 ? RARITIES[c.rarity] : null;
       const b = document.createElement('button');
       // unbekannte Kartenarten (z. B. Meisterwaffe) bekommen den goldenen Sonderrahmen
-      const known = KNOWN_CARDS.includes(c.kind);
-      b.className = 'card' + (c.kind === 'newWeapon' ? ' new' : '') + (c.rarity >= 3 ? ' shiny' : '') + (known ? '' : ' evo');
+      const known = KNOWN_CARDS.includes(c.kind), shiny = c.rarity >= 3;
+      b.className = 'card' + (c.kind === 'newWeapon' ? ' new' : '') + (known ? '' : ' evo');
       b.style.setProperty('--rar', r ? r.color : '#ffcf33');
-      const delta = known ? this.cardDelta(c) : '';
-      b.innerHTML = `
-        <span class="card-rar">${r ? esc(r.name) : 'Neue Waffe'}</span>
+      const delta = known ? this.cardDelta(c) : '', T = this.cardText(c);
+      b.innerHTML = `${shiny ? '<span class="card-glanz"></span>' : ''}
+        <span class="card-rar">${c.kind === 'evolve' ? 'Meisterwaffe' : r ? esc(r.name) : 'Neue Waffe'}</span>
         <span class="card-icon">${Icons.card(c)}</span>
         <span class="card-title">${esc(c.title)}</span>
-        <span class="card-sub">${esc(c.sub)}</span>
-        <span class="card-desc">${esc(c.desc)}</span>${delta ? `
-        <span class="card-delta">${esc(delta)}</span>` : ''}`;
+        ${T.sub}
+        <span class="card-desc">${esc(c.desc)}</span>
+        <span class="card-foot">${delta ? `<span class="card-delta">${esc(delta)}</span>` : ''}${T.tip ? `<span class="card-tip">${Icons.misc('star')}<span>${esc(T.tip)}</span></span>` : ''}</span>`;
       b.style.animationDelay = `${cardStart + i * cardDelay}ms`;
       b.addEventListener('click', () => chooseCard(i));
       box.appendChild(b);
@@ -710,10 +712,32 @@ const UI = {
     $('#btn-skip').textContent = 'Überspringen (+8 Gold)';
     this.openModal('choice');
   },
+  // Zeile unter dem Namen. Hinweise auf Meisterwaffen (hinter „ · “ im Text der Karte) stehen für sich unten.
+  cardText(c) {
+    let [sub, ...tip] = String(c.sub || '').split(' · ');
+    if (c.kind === 'newWeapon') return { sub: this.weaponFacts(c.id) };
+    if (c.kind === 'evolve') { const w = G.weapons.find((x) => x.id === c.id); if (w) sub = `Bisher: ${w.def.name}`; }
+    if (c.kind === 'blessing') sub = 'gilt für die ganze Runde';
+    tip = tip.join(' · ');
+    return { sub: `<span class="card-sub">${esc(sub)}</span>`, tip: tip && tip[0].toUpperCase() + tip.slice(1) };
+  },
+  // Neue Waffe: Schaden je Treffer und wie oft sie zuschlägt – mit den jetzigen Werten des Helden
+  weaponFacts(id) {
+    const w = newWeapon(id, 0), type = w.def.type;
+    computeWeaponStats(w);
+    const st = w.st, d = st.duration;
+    // Flächen am Boden: so oft trifft es einen Gegner, der bis zum Ende darin steht (Takte wie in weapons.js,
+    // das Schwarze Loch knallt am Ende mit dreifachem Schaden)
+    const hits = { aura: 1, nova: 1, rain: Math.round(4 * d), root: Math.round(5 * d), vortex: Math.floor((2.6 * d) / 0.3) + 3, smoke: Math.ceil((3.6 * d) / 0.5) }[type] || st.amount;
+    const tempo = type === 'orbit' ? 'kreist ständig' : type === 'pet' ? 'jagt ständig'
+      : `alle ${numShort(type === 'turret' ? 0.55 / G.stats.attackSpeed : st.cooldown)} s`;
+    const dmg = st.damage < 10 && st.damage % 1 ? numDe(st.damage, 1) : fmtNum(st.damage);
+    return `<span class="card-facts"><span>${Icons.misc('power')}${hits > 1 ? `${hits}× ` : ''}${dmg} Schaden</span><span>${Icons.misc('clock')}${tempo}</span></span>`;
+  },
   hideChoice() { Sound.choiceClosed = performance.now(); this.closeModal('choice'); },
   // Vorher → nachher: zeigt, was eine Karte wirklich bringt
   cardDelta(c) {
-    if (c.kind === 'newWeapon') return `Platz ${G.weapons.length + 1}/${CONFIG.MAX_WEAPONS}`;
+    if (c.kind === 'newWeapon') return `Waffe ${G.weapons.length + 1} von ${CONFIG.MAX_WEAPONS}`;
     if (c.kind === 'weaponUp') {
       const w = G.weapons.find((x) => x.id === c.id);
       if (!w || !(c.stat in w.mods)) return '';
@@ -823,7 +847,8 @@ const COMBO_TEXT = ['Das hat gesessen!', 'Tritt auf Tritt!', 'Nicht zu bremsen!'
 // Kartenarten, die die Vorher-nachher-Zeile kennen; alle anderen gelten als Sonderkarte
 const KNOWN_CARDS = ['newWeapon', 'weaponUp', 'tome', 'blessing', 'gold', 'heal'];
 const numDe = (v, d) => v.toFixed(d).replace('.', ',');
-const pctDe = (v) => `${Math.round(v * 100)} %`;
+const numShort = (v) => String(Math.round(v * 100) / 100).replace('.', ','); // höchstens zwei Stellen: 3 · 1,25
+const pctDe = (v) => `${Math.round(v * 100)}\u00a0%`;
 // Schlüssel mit dem größten Wert (z. B. meistbesiegter Gegner)
 function topEntryKey(obj) {
   let best = null;
