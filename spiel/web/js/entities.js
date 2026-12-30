@@ -733,7 +733,7 @@ function newEnemy() {
     spawnT: 0, shootT: 0, phase: 0,
     fuseT: 0, warn: null, mode: 0, modeT: 0, cdx: 0, cdz: 1,
     chargeCd: 0, hop: 0, sx: 0, sz: 0, tx: 0, tz: 0, trailT: 0, awake: true,
-    healT: 0, rootT: 0, confT: 0, confA: 0,
+    healT: 0, rootT: 0, confT: 0, confA: 0, stau: 0, umT: 0, umS: 1, umAt: -9,
     hitT: new Float32Array(4), evoBurn: null, evoChill: null,
     // nur Darstellung (siehe animate/render)
     vrot: 0, pvrot: 0, gait: 0,
@@ -864,6 +864,7 @@ const Enemies = {
     e.mass = def.mass * (elite ? 3 : 1);
     e.elite = elite; e.boss = false; e.alive = true; e.dying = false; e.dyingT = 0; e.dead = false;
     e.rot = 0; e.flash = 0; e.slowT = 0; e.slow = 0; e.spin = 0; e.hitAt = -9; e.landAt = -9; e.hopCd = 0; e.crowdHop = false; e.bumps = 0;
+    e.stau = 0; e.umT = 0; e.umAt = -9;
     e.spawnT = opts.instant ? 0 : 0.5;
     e.shootT = def.ranged ? rand(1, def.ranged.cd) : def.spikes ? rand(1, def.spikes.cd) : def.lob ? rand(1.5, def.lob.cd) : 0;
     e.phase = Math.random() * TAU;
@@ -1101,6 +1102,7 @@ const Enemies = {
         if (e.modeT <= 0 || e.rootT > 0) { e.mode = 0; e.chargeCd = def.charge.cd * rand(0.8, 1.2); }
       } else {
         const k = Math.min(1, dt * 7);
+        if (e.umT > 0) { e.umT -= dt; const s = 0.97 * e.umS, x = mx; mx = x * 0.26 - mz * s; mz = x * s + mz * 0.26; } // um ein Hindernis herum
         e.vx += (mx * sp - e.vx) * k; e.vz += (mz * sp - e.vz) * k;
         e.rot += angleDiff(e.rot, face) * Math.min(1, dt * (e.mode === 1 ? 12 : 7));
       }
@@ -1156,7 +1158,8 @@ const Enemies = {
     for (let i = 0; i < list.length; i++) {
       const e = list[i];
       if (!e.alive) continue;
-      if (!e.def.phase) pushOutOfObstacles(e, e.r * 0.8, e.ay);
+      // Flieger und Springende (blocked) kommen über Zäune und Steine hinweg
+      if (!e.def.phase && pushOutOfObstacles(e, e.r * 0.8, e.crowdHop ? Math.max(2.2, e.ay) : e.ay + (e.def.fly || 0))) this.blocked(e, p, dt);
       e.x = clamp(e.x, -H, H); e.z = clamp(e.z, -H, H);
       const gh = groundHeight(e.x, e.z);
       e.y = gh + e.ay + e.hop + (e.def.fly ? e.def.fly + Math.sin(t * 3 + e.phase) * 0.3 : 0);
@@ -1174,6 +1177,23 @@ const Enemies = {
       }
     }
     this.animate(dt);
+  },
+  // Steckt ein Gegner vor einem Hindernis fest (W.hit), springt er über Zaun oder Stein und läuft um Haus oder Baum herum
+  blocked(e, p, dt) {
+    const dx = p.x - e.x, dz = p.z - e.z, d = Math.hypot(dx, dz) || 1, o = W.hit, t = G.time;
+    if (d < 3 || e.mode !== 0 || e.ay > 0 || e.umT > 0 || e.rootT > 0 || e.confT > 0 || e.spawnT > 0 || e.fuseT > 0 || !e.awake || e.def.loot) return;
+    if (((e.x - e.px) * dx + (e.z - e.pz) * dz) / d > 0.3 * e.speed * dt) { e.stau = Math.max(0, e.stau - dt); return; }
+    if ((e.stau += dt) < 0.3) return;
+    e.stau = 0;
+    if (o.h < 2.2 && !e.def.fly) {
+      const v = Math.sqrt(64 * (o.h + 0.3)), w = clamp((o.r + e.r) * 3 * (16 / v), 3, 8); // so hoch und weit, dass er drüben landet
+      e.crowdHop = true; e.ay = 0.001; e.avy = v; e.kvx = (dx / d) * w; e.kvz = (dz / d) * w;
+      return;
+    }
+    // Seite, auf der es kürzer ist; hilft das nicht gleich, dieselbe Seite länger
+    const again = t - e.umAt < 2.5;
+    if (!again) e.umS = (o.x - e.x) * dz - (o.z - e.z) * dx > 0 ? 1 : -1;
+    e.umT = again ? 1.8 : 0.8; e.umAt = t;
   },
   removeDead() {
     const list = G.enemies;
