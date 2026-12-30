@@ -163,6 +163,7 @@ function createPlayer(charDef) {
   const ring = heroMarker();
   model.add(ring); // hängt am Modell: wird mit ihm aus der Szene entfernt
   const ghost = model.userData.kay ? heroGhost(model.userData.kay) : null;
+  ohneSpielzufall(() => Nachbild.bauen(model.userData.kay));
   const y = groundHeight(0, 0);
   return {
     x: 0, z: 0, y, px: 0, pz: 0, py: y, vx: 0, vz: 0, vy: 0,
@@ -170,6 +171,8 @@ function createPlayer(charDef) {
     hp: 100, iframes: 0, dashT: 0, dashCd: 0, dashX: 0, dashZ: 1,
     moving: false, flash: 0, swingT: 0, landK: 0, wet: false, splashT: 0, slowT: 0, slowAmt: 0,
     animT: 0, blinkT: 2, airArm: 0, lean: 0,
+    // Stauchen/Strecken als Feder (feder, federV), Zurückweichen beim Treffer (Richtung in der Welt, 1 → 0), Sprint (0…1)
+    feder: 0, federV: 0, stossX: 0, stossZ: 0, stossK: 0, dashK: 0,
     // Darstellung: Blickrichtung als Winkelfeder (yaw, yawV), Laufrichtung, Neigung, Ziel der Angriffsgeste
     yaw: 0, yawV: 0, moveYaw: 0, bank: 0, spd: 0, acc: 0, aimYaw: 0, aimT: 0, bowLook: 0, hitN: 0, hitSeen: 0, flipT: 0, lastJumps: 0, realT: 0,
     model, shadow, ring, ghost, cover: 0,
@@ -212,6 +215,57 @@ function heroGhost(k) {
   k.mesh.parent.add(g);
   return g;
 }
+// Nachbilder im Sprint: eingefrorene Kopien der Figur, die hinter ihr verblassen. Gleiche Geometrie, aber ein
+// eigenes Skelett, das die Haltung vom Moment der Aufnahme behält. Sie stehen fest in der Welt.
+const Nachbild = {
+  ZEIT: 0.36, ABSTAND: 0.95, liste: [], mats: [], i: 0, n: 0, x: 0, z: 0,
+  material(i) {
+    return this.mats[i] || (this.mats[i] = new THREE.MeshBasicMaterial({ color: 0x3fbcff, opacity: 0, fog: false, depthWrite: false, // nie vor dem Helden: er wird danach gezeichnet
+      blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor }));
+  },
+  bauen(k) {
+    this.weg();
+    if (!k) return;
+    for (let i = 0, n = Settings.quality === 'low' ? 2 : 4; i < n; i++) {
+      const sk = new THREE.Skeleton(k.mesh.skeleton.bones, k.mesh.skeleton.boneInverses);
+      sk.computeBoneTexture();
+      sk.update = () => {}; // läuft nicht mit
+      const m = new THREE.SkinnedMesh(k.mesh.geometry, this.material(i));
+      m.bind(sk, k.mesh.bindMatrix);
+      m.matrixAutoUpdate = false; m.frustumCulled = false; m.visible = false; m.renderOrder = HERO_ORDER - 1.5;
+      W.scene.add(m);
+      this.liste.push({ m, sk, life: 0 });
+    }
+    this.n = this.i = 0;
+  },
+  // Aufnahme: Haltung und Ort des zuletzt gezeichneten Bildes
+  neu(k) {
+    const b = this.liste[this.i++ % this.liste.length];
+    b.sk.boneMatrices.set(k.mesh.skeleton.boneMatrices);
+    b.sk.boneTexture.needsUpdate = true;
+    b.m.matrix.copy(k.mesh.matrixWorld);
+    b.m.matrixWorldNeedsUpdate = true;
+    b.life = this.ZEIT; b.m.visible = true;
+  },
+  jeBild(p, dt, dashing) {
+    if (!this.liste.length) return;
+    if (!dashing) this.n = 0;
+    else if (this.n < this.liste.length && (this.n === 0 || Math.hypot(p.x - this.x, p.z - this.z) > this.ABSTAND * (this.liste.length < 3 ? 1.6 : 1))) {
+      this.n++; this.x = p.x; this.z = p.z; this.neu(p.model.userData.kay);
+    }
+    for (const b of this.liste) {
+      if (!b.m.visible) continue;
+      b.life -= dt;
+      if (b.life <= 0) { b.m.visible = false; continue; }
+      const k = b.life / this.ZEIT;
+      b.m.material.opacity = 0.5 * k * (2 - k);
+    }
+  },
+  weg() {
+    for (const b of this.liste) { W.scene.remove(b.m); b.sk.dispose(); }
+    this.liste.length = 0;
+  },
+};
 // Wie stark verdecken Gegner den Helden gerade? 0 = gar nicht, ab etwa 1 = ganz
 let _covK = 0, _covX = 0, _covZ = 0, _covT = 0, _covP = null;
 function _coverBy(e) {
@@ -288,7 +342,10 @@ function updatePlayer(dt) {
     vx = p.dashX * speed * mult; vz = p.dashZ * speed * mult;
     p.dashT -= dt;
     if (p.dashT <= 0) { p.vx = p.dashX * speed * 1.15; p.vz = p.dashZ * speed * 1.15; }
-    if (Math.random() < 0.7) spawnSpark(p.x - p.dashX * 0.3, p.y + rand(0.3, 1.3), p.z - p.dashZ * 0.3, -p.dashX * 3, 0, -p.dashZ * 3, 0.25, 0.35, 0xbfe9ff, 0);
+    if (Math.random() < 0.7) { // Luftschlieren längs der Laufrichtung
+      const q = (fxZufall() - 0.5) * 1.5;
+      spawnSpark(p.x - p.dashX * 0.8 + p.dashZ * q, p.y + rand(0.3, 1.3), p.z - p.dashZ * 0.8 - p.dashX * q, -p.dashX * 13, 0, -p.dashZ * 13, 0.2, 0.3, 0xbfe9ff, 0);
+    }
   }
 
   // Springen mit Pufferzeit, Koyote-Zeit und variabler Höhe (kurz tippen = kleiner Hüpfer)
@@ -297,10 +354,11 @@ function updatePlayer(dt) {
   if (p.jumpBuffer > 0) {
     if (p.grounded || p.coyote > 0) {
       p.vy = 10.2; p.grounded = false; p.coyote = 0; p.jumpBuffer = 0; p.jumpsLeft = s.jumps - 1;
+      p.federV += 7;
       Sound.jump();
       if (p.wet) splash(p.x, p.z, 8); else smokeBurst(p.x, p.y + 0.1, p.z, 4, 0xe9dcbc, 0.6, 1.5);
     } else if (p.jumpsLeft > 0) {
-      p.vy = 9.4; p.jumpsLeft--; p.jumpBuffer = 0;
+      p.vy = 9.4; p.jumpsLeft--; p.jumpBuffer = 0; p.federV += 5;
       Sound.jump();
       sparkBurst(p.x, p.y + 0.2, p.z, 10, 0xffffff, 3, 0.35);
     }
@@ -319,6 +377,7 @@ function updatePlayer(dt) {
   if (p.y <= gh) {
     if (!p.grounded) {
       p.landK = clamp(-vyBefore / 16, 0.25, 1);
+      p.federV -= 3 + 8 * p.landK;
       if (vyBefore < -8) { if (p.wet) splash(p.x, p.z, 10); else smokeBurst(p.x, gh + 0.1, p.z, 7, 0xe9dcbc, 1.0, 2.2); }
     }
     p.y = gh; p.vy = 0; p.grounded = true; p.jumpsLeft = s.jumps - 1;
@@ -427,12 +486,22 @@ function renderKayHero(p, k, dt, ending, rdt, dashing) {
   p.lastJumps = p.jumpsLeft;
   if (p.flipT > 0) { p.flipT += dt / 0.48; if (p.flipT >= 1) p.flipT = 0; }
   k.flip.rotation.x = p.flipT > 0 ? (1 - Math.pow(1 - p.flipT, 3)) * TAU : 0;
-  // Landen: leicht stauchen; Absprung: leicht strecken
-  p.landK *= Math.exp(-dt * 9);
-  let sy = 1 - p.landK * 0.1, sxz = 1 + p.landK * 0.06;
-  if (!p.grounded && p.vy > 3) { sy *= 1.04; sxz *= 0.98; }
-  k.tilt.scale.set(sxz, sy, sxz);
-  k.tilt.rotation.set(p.lean, 0, p.bank);
+  // Stauchen und Strecken: Absprung, Landung und Treffer geben der Feder einen Stoß; sie schwingt kurz nach.
+  // In der Luft streckt ihn das Tempo, im Sprint wird er lang und flach.
+  const fdt = ending ? rdt : dt;
+  if (p.feder !== 0 || p.federV !== 0) {
+    const n = Math.max(1, Math.ceil(fdt / 0.008)), h = fdt / n;
+    for (let i = 0; i < n; i++) { p.federV += (-680 * p.feder - 19 * p.federV) * h; p.feder += p.federV * h; }
+    if (Math.abs(p.feder) < 0.0005 && Math.abs(p.federV) < 0.01) p.feder = p.federV = 0;
+  }
+  const f = clamp(p.feder, -0.3, 0.26) + (p.grounded || ending ? 0 : Math.min(0.08, Math.abs(p.vy) * 0.006));
+  p.dashK += ((dashing && !ending ? 1 : 0) - p.dashK) * (1 - Math.exp(-fdt * (dashing ? 34 : 11)));
+  k.tilt.scale.set((1 - f * 0.55) * (1 - p.dashK * 0.07), (1 + f) * (1 - p.dashK * 0.08), (1 - f * 0.55) * (1 + p.dashK * 0.17));
+  // Treffer: mit dem Stoß zurückweichen
+  p.stossK *= Math.exp(-fdt * 8.5);
+  const ss = Math.sin(p.yaw), sc = Math.cos(p.yaw), sk = p.stossK * 0.42;
+  k.tilt.rotation.set(p.lean + (p.stossX * ss + p.stossZ * sc) * sk, 0, p.bank - (p.stossX * sc - p.stossZ * ss) * sk);
+  Nachbild.jeBild(p, dt, dashing && !ending);
 }
 
 // Lyra spannt den Bogen schon vor dem Schuss, damit sie die Sehne genau dann loslässt, wenn der Pfeil
@@ -1949,6 +2018,15 @@ function initParticles() {
   if (GFX.puffTex) FX.soft.uniforms.map.value = GFX.puffTex;
 }
 const _pc = new THREE.Color();
+// Eigener Zufall für Effekte: Math.random gehört der Spiellogik (gleiche Zufallszahlen → gleiche Runde)
+const fxZufall = mulberry32(20261229);
+function fxRand(a, b) { return a + (b - a) * fxZufall(); }
+// three.js zieht für die Kennung jedes neuen Objekts Math.random – was Effekte anlegen, würfelt hier mit dem eigenen Zufall
+function ohneSpielzufall(f) {
+  const r = Math.random;
+  Math.random = fxZufall;
+  try { return f(); } finally { Math.random = r; }
+}
 // Ein Teilchen aus dem Vorrat holen (alle Arten haben dieselben Felder – gleichförmige Objekte)
 function _particle() {
   return Particles.pool.pop() || { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 1, r: 1, g: 1, b: 1, grav: 0, rx: 0, ry: 0, flash: false };

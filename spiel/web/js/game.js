@@ -221,7 +221,7 @@ function recalcStats() {
 function cleanupRun() {
   if (!G) return;
   clearWeaponVisuals();
-  if (G.player) { W.scene.remove(G.player.model, G.player.shadow); }
+  if (G.player) { W.scene.remove(G.player.model, G.player.shadow); Nachbild.weg(); }
   for (const b of G.bosses) W.scene.remove(b.mesh);
   for (const c of G.chests) W.scene.remove(c.mesh);
   for (const s of G.shrines) W.scene.remove(s.mesh);
@@ -274,7 +274,7 @@ function startRun(charId, daily, saved) {
   if (saved) RunSave.restore(saved);
   placeChestsAndShrines(saved);
   G.camT.set(G.player.x, G.player.y + 1.4, G.player.z);
-  App.acc = 0;
+  App.acc = 0; Wucht.neu();
   App.resT = 0; App.lowN = 0; App.highN = 0; // Ladehänger am Rundenstart nicht mitzählen
   Input.reset();
   UI.wipe();
@@ -796,6 +796,40 @@ function quitToMenu() {
   showPreview();
 }
 
+// ---------- Wucht ----------
+// Schwere Treffer: Die Welt steht ein paar Hundertstel still, und die Kamera bekommt einen Stoß in Schlagrichtung.
+// Beides ist nur Darstellung – die Spielschritte bleiben dieselben, sie kommen nur etwas später, und Sprung und
+// Sprint werden im Stillstand gemerkt (Input.jumpPressed/dashPressed). Dank Mindestabstand ruckelt auch
+// Dauerfeuer nicht. Einstellung „Bildschirm-Wackeln“ aus: kein Stoß.
+const Wucht = {
+  halt: 0, ruhe: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+  neu() { this.halt = this.ruhe = this.x = this.y = this.z = this.vx = this.vy = this.vz = 0; },
+  // dx/dz: Richtung in der Welt, k: Stärke (1 = kräftig, gut 20 cm), hoch: dazu nach oben (+) oder unten (−)
+  stoss(dx, dz, k, hoch = 0) {
+    const l = Math.hypot(dx, dz), v = 9 * k;
+    if (l > 1e-4) { this.vx += (dx / l) * v; this.vz += (dz / l) * v; }
+    this.vy += hoch * v;
+    const s = Math.hypot(this.vx, this.vy, this.vz);
+    if (s > 16) { const c = 16 / s; this.vx *= c; this.vy *= c; this.vz *= c; }
+  },
+  // s: Sekunden Stillstand (echte Zeit), abstand: so lange danach kein weiterer
+  anhalten(s, abstand) {
+    if (this.ruhe > 0 || G.timeScale !== 1) return;
+    this.halt = s; this.ruhe = s + abstand;
+  },
+  jeBild(dt) {
+    this.ruhe -= dt;
+    if (this.x === 0 && this.y === 0 && this.z === 0 && this.vx === 0 && this.vy === 0 && this.vz === 0) return;
+    // gedämpfte Feder: schnell hin, einmal leicht nachschwingen, Ruhe nach gut einer Viertelsekunde
+    const n = Math.max(1, Math.ceil(dt / 0.008)), h = dt / n;
+    for (let i = 0; i < n; i++) {
+      this.vx += (-620 * this.x - 24 * this.vx) * h; this.vy += (-620 * this.y - 24 * this.vy) * h; this.vz += (-620 * this.z - 24 * this.vz) * h;
+      this.x += this.vx * h; this.y += this.vy * h; this.z += this.vz * h;
+    }
+    if (Math.abs(this.x) + Math.abs(this.y) + Math.abs(this.z) < 0.001 && Math.abs(this.vx) + Math.abs(this.vy) + Math.abs(this.vz) < 0.02) this.x = this.y = this.z = this.vx = this.vy = this.vz = 0;
+  },
+};
+
 // ---------- Kamera ----------
 // Gefedert: folgt dem Spieler mit leichtem Vorausblick, Drehung und Neigung werden geglättet.
 function updateCamera(dt, a) {
@@ -843,12 +877,15 @@ function updateCamera(dt, a) {
     cy += (Math.sin(t * 31.7) + Math.sin(t * 19.1)) * 0.5 * s;
     cz += (Math.sin(t * 29.3) + Math.sin(t * 41.9)) * 0.5 * s;
   }
+  Wucht.jeBild(dt);
+  let sx = 0, sy = 0, sz = 0;
+  if (Settings.shake !== false) { sx = Wucht.x; sy = Wucht.y; sz = Wucht.z; }
   G.camKick = Math.max(0, G.camKick - dt * 3);
   const fovT = (portrait ? 68 : 58) + (p.dashT > 0 ? 8 : 0) + G.camKick * 4;
   G.camFov += (fovT - G.camFov) * (1 - Math.exp(-dt * 8));
   cam.fov = G.camFov;
-  cam.position.set(cx, cy, cz);
-  cam.lookAt(T.x, T.y + 0.5, T.z);
+  cam.position.set(cx + sx, cy + sy, cz + sz);
+  cam.lookAt(T.x + sx, T.y + 0.5 + sy, T.z + sz);
 }
 // Ein Schritt einer kritisch gedämpften Feder: Wert X[k] (Geschwindigkeit V[k]) folgt dem Ziel, das
 // während des Schritts gleichmäßig von goal[k] nach g1 wandert.
@@ -1096,7 +1133,10 @@ function loop(now) {
     // Bosswucht: kurze Zeitlupe, wenn ein Boss erscheint oder fällt (G.slowMo in echten Sekunden)
     if (G.slowMo > 0) G.slowMo -= dt;
     const scale = App.state === 'ending' ? 0.3 : G.timeScale * (G.slowMo > 0 ? 0.35 : 1);
-    vdt = dt * scale;
+    // schwerer Treffer: ein paar Hundertstel Stillstand (Wucht)
+    const halt = Math.min(Math.max(0, Wucht.halt), dt);
+    Wucht.halt -= halt;
+    vdt = (dt - halt) * scale;
     App.acc += vdt;
     const maxSteps = Math.ceil(6 * Math.max(1, scale));
     let n = 0;
@@ -1616,9 +1656,9 @@ Warmup.add(() => buildChest(false));
 Warmup.add(() => buildChest(true));
 Warmup.add(() => buildShrine());
 Warmup.add(() => heroMarker());
-Warmup.add(() => { // Silhouette des Helden (siehe heroGhost)
+Warmup.add(() => { // Silhouette und Nachbilder des Helden (siehe heroGhost, Nachbild)
   const h = buildHero(CHARACTERS[0].id), k = h.userData.kay;
-  if (k) heroGhost(k).visible = true;
+  if (k) { heroGhost(k).visible = true; const n = new THREE.SkinnedMesh(k.mesh.geometry, Nachbild.material(0)); n.bind(k.mesh.skeleton, k.mesh.bindMatrix); h.add(n); }
   return h;
 });
 Warmup.add(() => {
