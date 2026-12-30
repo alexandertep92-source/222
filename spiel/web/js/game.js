@@ -1031,7 +1031,8 @@ function menuCamera(dt, select, y, spots, r, lo, hi, yaw, sway) {
   const [x0, y0, x1, y1] = M.cur, W2 = Math.max(1, View.w), H2 = Math.max(1, View.h);
   cam.fov = View.portrait ? 54 : 38;
   const tan = Math.tan((cam.fov * Math.PI) / 360), tw = ((x1 - x0) * tan * W2) / H2, th = (y1 - y0) * tan;
-  const pitch = select ? 0.13 : 0.17, sp = Math.sin(pitch), cp = Math.cos(pitch);
+  // Tief stehende Kamera: Die Helden ragen vor Bergen und Himmel auf. Hochkant steht sie weiter weg und darum höher
+  const pitch = (select ? 0.07 : 0.09) + (View.portrait ? 0.05 : 0), sp = Math.sin(pitch), cp = Math.cos(pitch);
   let dist = 4.5;
   for (let j = -1; j < 2; j++) {
     const sn = Math.sin(j * sway), cs = Math.cos(j * sway);

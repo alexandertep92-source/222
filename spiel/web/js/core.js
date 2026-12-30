@@ -54,10 +54,10 @@ function mulberry32(seed) {
 // Sanfte Hügel, flache Lichtung in der Mitte, Gebirge am Rand.
 // Bodenform der Karte; setMap (world.js) setzt sie aus MAP_LOOKS (maps.js). Ohne eigene Wellen (own) sind
 // es die Grünen Hügel. own: 19 Zahlen (vier Wellen und eine Grundhöhe, siehe unten), rim: Höhe des
-// Randwalls, peak: Gipfel auf dem Randwall, lake: wie tief Teiche werden (Anteil; Frostgipfel fast 0, dort
+// Randwalls, wave: wie stark seine Höhe schwankt, peak: Gipfel auf dem Randwall, lake: wie tief Teiche werden (Anteil; Frostgipfel fast 0, dort
 // läuft man auf dem Eis). Um die Mitte (Podest, Menü, Start) ist der Boden auf jeder Karte genau wie auf den
 // Grünen Hügeln.
-const GROUND = { own: null, rim: 20, peak: 0, lake: 0.3 };
+const GROUND = { own: null, rim: 20, wave: 0, peak: 0, lake: 0.3 };
 function groundHeight(x, z) {
   let h = Math.sin(x * 0.045) * Math.cos(z * 0.05) * 2.4
     + Math.sin(x * 0.11 + 1.3) * Math.sin(z * 0.09 + 0.7) * 1.1
@@ -76,10 +76,14 @@ function groundHeight(x, z) {
   const e = Math.max(Math.abs(x), Math.abs(z));
   const rim = smoothstep(CONFIG.MAP_HALF - 2, CONFIG.MAP_HALF + 30, e);
   h += rim * GROUND.rim;
-  // Gipfel: zackige Kämme auf dem Randwall (nur Karten mit peak)
+  // Kuppen und Sättel, damit der Randwall nicht wie eine Mauer aussieht (in Reichweite der Spielfigur unter 5 cm,
+  // darum fehlt das in groundH für die Grafikkarte)
+  if (GROUND.wave !== 0 && rim > 0) h += rim * rim * GROUND.wave * (Math.sin(x * 0.043 + Math.sin(z * 0.027) * 1.9) + Math.sin(z * 0.039 + Math.sin(x * 0.031 + 0.8) * 1.7)) * 0.5;
+  // Gipfel: scharfe Grate auf dem Randwall (nur Karten mit peak), dazwischen weiche Sättel
   if (GROUND.peak !== 0 && rim > 0) {
-    const k = Math.abs(Math.sin(x * 0.083 + Math.sin(z * 0.05) * 2.1)) * Math.abs(Math.sin(z * 0.091 + Math.sin(x * 0.043) * 1.7));
-    h += rim * rim * GROUND.peak * (0.35 + 0.65 * Math.sqrt(k));
+    const a = 1 - Math.abs(Math.sin(x * 0.058 + Math.sin(z * 0.05) * 1.3)), b = 1 - Math.abs(Math.sin(z * 0.053 + Math.sin(x * 0.043) * 1.3));
+    const k = Math.max(a, b);
+    h += rim * rim * GROUND.peak * (0.1 + 0.45 * a * b + 0.6 * k * k);
   }
   // Teiche flach halten, damit man hindurchwaten kann
   const wl = CONFIG.WATER_LEVEL;

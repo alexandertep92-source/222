@@ -431,7 +431,8 @@ Surf.terrain = function (m) {
         float weg = a.x * a.y * inversesqrt(dot(a, a) + 0.01); // der nähere Weg, an Kreuzungen rund
         weg = (1.0 - smoothstep(0.6, 2.9, weg)) * (1.0 - vGrund.w) * step(max(abs(p.x), abs(p.y)), uPfadC.y);
         vec3 w = vec3(max(vGrund.x, weg), vGrund.yz), s = vec3(-1.0);
-        w += ((M.r - 0.5) * 0.7 + (M.a - 0.5) * 1.3) * min(w * 4.0, 1.0);
+        // Fels bleibt in großen, ruhigen Flächen beisammen, sonst wirken die Berge gescheckt
+        w += ((M.r - 0.5) * vec3(0.7, 0.8, 0.7) + (M.a - 0.5) * vec3(1.3, 0.35, 1.3)) * min(w * 4.0, 1.0);
         vec4 L = uLagen[0];
         if (max(w.x, vGrund.w) > 0.5) { L = uLagen[1]; s.x = 1.0; }
         if (w.z > 0.5) { L = uLagen[2]; s = vec3(-1.0, -1.0, 1.0); }
@@ -445,7 +446,7 @@ Surf.terrain = function (m) {
         vec3 c = diffuseColor.rgb * (0.8 + M.g * 0.4) * mix(vec3(1.1, 1.0, 0.8), vec3(0.9, 1.0, 1.2), M.r);
         c = mix(c, mix(uFarben[2], uFarben[3], M.g), w.x);
         c = mix(c, mix(uFarben[0], uFarben[1], D.a), w.z);
-        c = mix(c, uFarben[4] * (0.75 + M.g * 0.5), w.y);
+        c = mix(c, uFarben[4] * (0.75 + M.g * 0.5) * (0.88 + 0.24 * smoothstep(0.3, 0.7, abs(fract(vGPos.y * 0.16 + M.r * 0.9) * 2.0 - 1.0))), w.y); // Gesteinsschichten
         c *= 1.0 + (D.b - 0.5) * L.w;
         // Nässe: Ufer und Pfützen dunkler, glatt, fast ohne Relief
         float nass = smoothstep(0.55, 0.95, vGrund.w) * uNass.x + w.x * (1.0 - max(w.y, w.z)) * smoothstep(0.6, 0.68, M.a) * uNass.y;

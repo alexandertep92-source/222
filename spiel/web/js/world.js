@@ -94,7 +94,7 @@ function clearDeco() {
 // Bodenform und -farben der Karte (groundHeight in core.js, groundColor, Gras-Shader)
 function applyGround(L) {
   const g = L.ground;
-  GROUND.own = g.own; GROUND.rim = g.rim; GROUND.peak = g.peak; GROUND.lake = g.lake || 0.3;
+  GROUND.own = g.own; GROUND.rim = g.rim; GROUND.wave = g.wave || 0; GROUND.peak = g.peak; GROUND.lake = g.lake || 0.3;
   for (const k in L.colors) if (TC[k] && TC[k].isColor) TC[k].set(L.colors[k]);
   TC.snowY = L.colors.snowY; TC.extra = L.colors.extra;
   PATH.length = 0; PATH.push(...g.path);
@@ -123,6 +123,8 @@ function applyLook(L) {
   su.top.value.set(sk.top); su.mid.value.set(sk.mid); su.bottom.value.set(sk.bottom); su.sunC.value.fromArray(sk.sun);
   su.extra.value.set(sk.sunGlow, sk.moonGlow, sk.stars, 0);
   if (sk.moon) su.moonDir.value.fromArray(sk.moon).normalize();
+  const be = L.berge;
+  su.uBerg.value.set(be.hoch, be.zack, be.schnee, 0); su.bergA.value.set(be.fern); su.bergB.value.set(be.nah);
   const cm = W.cloudMat;
   cm.color.set(L.clouds.color); cm.emissive.set(L.clouds.emissive); cm.emissiveIntensity = L.clouds.glow;
   const wu = waterMaterial().uniforms, wa = L.water;
@@ -397,7 +399,7 @@ function groundColor(x, y, z, ny, c, w) {
   if (y < WL + 0.45) c.lerp(TC.sand, smoothstep(WL + 0.45, WL + 0.05, y));
   if (y < WL - 0.1) c.lerp(TC.lakeBed, smoothstep(WL - 0.1, WL - 0.8, y));
   const steep = smoothstep(0.86, 0.7, ny) * 0.9, e = Math.max(Math.abs(x), Math.abs(z));
-  const edge = smoothstep(CONFIG.MAP_HALF + 14, CONFIG.MAP_HALF + 26, e) * 0.6;
+  const edge = smoothstep(CONFIG.MAP_HALF + 14, CONFIG.MAP_HALF + 26, e) * 0.4;
   if (!w) { c.lerp(TC.rock, steep); c.lerp(TC.rock, edge); }
   const sy = TC.snowY, sn = y > sy ? smoothstep(sy, sy + 4, y) * (TC.extra === 'frost' ? smoothstep(0.62, 0.8, ny) : 1) : 0;
   if (sn > 0) c.lerp(TC.snow, sn);
@@ -838,8 +840,8 @@ const GLSL_GROUND = `
     float rim = smoothstep(${(CONFIG.MAP_HALF - 2).toFixed(1)}, ${(CONFIG.MAP_HALF + 30).toFixed(1)}, e);
     h += rim * uGR.y;
     if (uGR.z > 0.0) {
-      float k = abs(sin(x * 0.083 + sin(z * 0.05) * 2.1)) * abs(sin(z * 0.091 + sin(x * 0.043) * 1.7));
-      h += rim * rim * uGR.z * (0.35 + 0.65 * sqrt(k));
+      float a = 1.0 - abs(sin(x * 0.058 + sin(z * 0.05) * 1.3)), b = 1.0 - abs(sin(z * 0.053 + sin(x * 0.043) * 1.3)), k = max(a, b);
+      h += rim * rim * uGR.z * (0.1 + 0.45 * a * b + 0.6 * k * k);
     }
     float wl = ${CONFIG.WATER_LEVEL.toFixed(2)};
     if (h < wl) h = wl - (wl - h) * uG[19];

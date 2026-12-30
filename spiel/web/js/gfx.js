@@ -422,10 +422,26 @@ function buildSkyDome(scene) {
       fogC: { value: W.scene.fog ? W.scene.fog.color : GFX.fogColor },
       sunC: { value: new THREE.Color().setRGB(1.0, 0.93, 0.75) }, moonDir: { value: new THREE.Vector3(0.3, 0.13, -0.95).normalize() },
       extra: { value: new THREE.Vector4(1, 0, 0, 0) }, uTime: GFX.timeUniform, uDunst: { value: Dunst.w },
+      uBerg: { value: new THREE.Vector4() }, bergA: { value: new THREE.Color() }, bergB: { value: new THREE.Color() },
     },
     vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
     fragmentShader: `uniform vec3 top; uniform vec3 mid; uniform vec3 bottom; uniform vec3 sunDir; uniform vec3 fogC; varying vec3 vDir;
       uniform vec3 sunC; uniform vec3 moonDir; uniform vec4 extra; uniform float uTime;
+      uniform vec4 uBerg; uniform vec3 bergA; uniform vec3 bergB; // Gipfelhöhe, zackig 0…1, Schnee 0…1; hintere und vordere Kette
+      // Ferne Berge: eine Kette als Umriss rund um die Karte (a: Himmelsrichtung; nur halbe Frequenzen, damit er sich
+      // schließt), jeder Gipfel mit Licht- und Schattenseite
+      vec3 kette(vec3 c, float a, float y, float s, float hoch, vec3 farbe, float seite) {
+        float u = a * 3.5 + s + sin(a * 2.0 + s * 3.0) * 0.6, v = a * 8.5 + s * 5.0 + sin(a * 5.0 + s) * 0.5;
+        float g = 1.0 - abs(sin(u)), k = 1.0 - abs(sin(v)), cu = cos(u), cv = cos(v);
+        float h = mix(cu * cu, g * (0.45 + 0.55 * g), uBerg.y) * 0.66 + mix(cv * cv, k, uBerg.y) * 0.2
+          + (1.0 - abs(sin(a * 22.5 + s + sin(a * 9.0) * 0.8))) * 0.07 * uBerg.y + 0.1 + sin(a + s * 2.0) * 0.07;
+        h *= hoch * (1.0 - extra.y * 0.8 * smoothstep(0.86, 0.985, dot(normalize(vDir), moonDir))); // ein Tal unter dem Mond
+        float m = smoothstep(h + 0.0012, h - 0.0012, y), tief = h - y;
+        float hang = sin(2.0 * u + tief * 26.0 * sin(v + s)) + 0.6 * sin(2.0 * v + tief * 60.0);
+        vec3 b = farbe * (1.0 + 0.24 * clamp(hang * 2.0, -1.0, 1.0) * seite);
+        b = mix(b, vec3(0.92, 0.95, 1.0) * (0.86 + 0.14 * clamp(hang * 2.0, -1.0, 1.0) * seite), uBerg.z * 0.85 * smoothstep(-0.012, 0.012, y - hoch * (0.56 + 0.12 * k)));
+        return mix(c, b, m);
+      }
       ${Dunst.an ? 'uniform vec4 uDunst[8];' + (GFX.bloom ? '' : BILDTON_MITTEL) : ''}
       void main(){
         float y = vDir.y;
@@ -455,6 +471,11 @@ function buildSkyDome(scene) {
           st *= 0.55 + 0.45 * sin(uTime * (1.5 + h * 3.0) + h * 40.0);
           c += vec3(0.85, 0.88, 1.0) * st * extra.z * smoothstep(0.08, 0.35, y);
         }
+        if (y > -0.02 && y < uBerg.x) {
+          float a = atan(dir.z, dir.x), seite = clamp((dir.x * sunDir.z - dir.z * sunDir.x) * 2.5, -1.0, 1.0);
+          c = kette(c, a, y, 1.7, uBerg.x, bergA, seite);
+          c = kette(c, a, y, 4.1, uBerg.x * 0.72, bergB, seite);
+        }
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -470,7 +491,7 @@ function buildSkyDome(scene) {
       }`,
   });
   const sky = new THREE.Mesh(geo, m);
-  sky.renderOrder = -1;
+  sky.renderOrder = 20; // nach der Welt (rechnet nur, wo noch Himmel zu sehen ist), vor Leuchtring und Held (HERO_ORDER)
   sky.frustumCulled = false;
   scene.add(sky);
   return sky;
