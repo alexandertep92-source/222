@@ -86,12 +86,12 @@ function rankBonus(id) {
   }
   return b;
 }
-// Text für die Heldenauswahl: „Rang 3 · 120/150 Ruhm · Nächster Bonus: …“
+// Text für die Heldenauswahl: „Rang 3 · 120/150 Ruhm → nächster Bonus“
 function rankInfo(id) {
   const r = heroRank(id), f = heroFame(id), next = HERO_RANKS[r];
   if (!next) return { rank: r, fame: f, progress: 1, text: `${f} Ruhm · Alle Boni freigeschaltet` };
   const from = HERO_RANKS[r - 1].fame;
-  return { rank: r, fame: f, progress: (f - from) / (next.fame - from), text: `${f}/${next.fame} Ruhm · Nächster Bonus: ${next.text}` };
+  return { rank: r, fame: f, progress: (f - from) / (next.fame - from), text: `${f}/${next.fame} Ruhm → ${next.text}` };
 }
 // Ruhm gutschreiben; Rangaufstiege erscheinen auf dem Endbildschirm
 function addFame(id, n) {
