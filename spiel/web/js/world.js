@@ -1906,7 +1906,7 @@ function paintGeo(geo, mode) {
     if (hue !== undefined) {
       if (green) col.setHSL(hue + (hsl.l - 0.4) * 0.03, Math.min(1, hsl.s * 1.05 + 0.18), Math.min(0.62, hsl.l * 1.08 + 0.03), S);
     } else if (mode === 'night') {
-      if (green) col.setHSL(0.46, hsl.s * 0.42, hsl.l * 0.72, S);
+      if (green) col.setHSL(0.47, hsl.s * 0.44, hsl.l * 0.66 + 0.13, S); // nicht dunkler: gegen das Mondlicht sonst schwarz
       else col.multiplyScalar(0.8);
     } else if (mode === 'dark') {
       col.setHSL(hsl.h * 0.3 + 0.66 * 0.7, hsl.s * 0.5 + 0.06, hsl.l * 0.8, S);
