@@ -110,18 +110,27 @@ span.portrait { display: grid; place-items: center; font-size: 28px; }
 .btn.buy { display: inline-flex; align-items: center; gap: 3px; padding: 4px 9px; font-size: 14px; box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.5), 0 3px 0 var(--bonk-deep), 0 5px 0 var(--ink); }
 .btn.buy .ico { width: 18px; height: 18px; }
 .maxed { font-size: 13px; color: var(--leaf); font-weight: 900; text-transform: uppercase; }
-.ach-list { display: grid; gap: 6px; margin-top: 6px; }
-.ach { display: grid; grid-template-columns: 30px 1fr auto; gap: 10px; align-items: center; background: rgba(255, 255, 255, 0.05); border: 1.5px solid transparent; border-radius: 12px; padding: 7px 10px; }
+.ach-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 7px; margin-top: 6px; }
+.ach { display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 10px; align-items: center; background: rgba(255, 255, 255, 0.05); border: 1.5px solid rgba(255, 255, 255, 0.07); border-radius: 13px; padding: 8px 10px 8px 8px; }
 .ach.done { background: rgba(94, 224, 138, 0.1); border-color: rgba(94, 224, 138, 0.35); }
-.ach-icon { width: 28px; height: 28px; }
-.ach:not(.done) .ach-icon { opacity: 0.6; }
-.ach-text b { display: block; font-size: 15px; }
-.ach-text small { display: block; font-size: 12.5px; color: var(--muted); }
-.ach-reward { font-size: 12px; color: var(--bonk); text-align: right; max-width: 18ch; line-height: 1.3; }
-.prog { display: flex; align-items: center; gap: 6px; margin-top: 4px; max-width: 220px; }
-.prog i { flex: 1; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); position: relative; overflow: hidden; }
-.prog i::after { content: ''; position: absolute; inset: 0; width: calc(var(--v) * 100%); background: var(--bonk); }
-.prog em { font-style: normal; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ach-icon { position: relative; display: grid; place-items: center; width: 50px; height: 50px; border-radius: 50%; background: radial-gradient(circle at 50% 35%, #574a92, #2b2150); border: 2.5px solid var(--ink); box-sizing: border-box; }
+.ach-icon > .ico { width: 30px; height: 30px; }
+.ach-icon .foe-pic { width: 45px; height: 45px; border-radius: 50%; }
+.ach:not(.done) .ach-icon > * { filter: saturate(0.6) brightness(0.94); }
+.ach.done .ach-icon { background: radial-gradient(circle at 50% 35%, #fff1a8, var(--bonk-deep)); }
+.ach.done .ach-icon > .ico:nth-child(2) { position: absolute; right: -6px; bottom: -5px; width: 25px; height: 25px; }
+.ach-text b { display: block; font-size: 15.5px; line-height: 1.2; }
+.ach-text small { display: block; font-size: 13px; line-height: 1.25; color: #cfc6e8; }
+/* Belohnungen als kleine Plaketten: Sterne, Hut, Karte, Albtraum */
+.plaks { display: flex; flex-wrap: wrap; gap: 4px 5px; margin-top: 5px; }
+.plak { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px 1px 4px; border-radius: 9px; background: rgba(255, 255, 255, 0.09); font-size: 12.5px; font-weight: 800; line-height: 20px; white-space: nowrap; }
+.plak .ico { width: 18px; height: 18px; }
+.plak.star { background: rgba(255, 207, 51, 0.17); color: var(--bonk); }
+.plak.nightmare { background: rgba(224, 64, 74, 0.25); }
+.prog { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+.prog i { flex: 1 1 60px; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.12); position: relative; overflow: hidden; }
+.prog i::after { content: ''; position: absolute; inset: 0; width: calc(var(--v) * 100%); border-radius: 4px; background: linear-gradient(90deg, var(--bonk-deep), var(--bonk)); }
+.prog em { flex: 0 0 auto; font-style: normal; font-size: 12px; font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
 .hd-extra { display: flex; align-items: center; gap: 10px; margin: 8px 0 4px; }
 .hd-extra .btn { min-width: 0; }
 .hd-extra .btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -389,17 +389,29 @@ const UI = {
     const rec = Store.get(RECORDS_KEY, {});
     const done = ACHIEVEMENTS.filter((a) => Profile.ach[a.id]).length;
     $('#ach-count').textContent = `${done} / ${ACHIEVEMENTS.length}`;
-    $('#ach-list').innerHTML = ACHIEVEMENTS.map((a) => {
-      const ok = !!Profile.ach[a.id];
-      let prog = '';
-      if (!ok && a.progress) {
-        const [cur, max] = a.progress(Profile, rec);
-        prog = `<span class="prog"><i style="--v:${Math.min(1, cur / max)}"></i><em>${Math.min(cur, max)} / ${max}</em></span>`;
-      }
-      const reward = [`${a.stars} Sterne`, a.hat ? `Hut: ${HATS[a.hat].name}` : '', a.extra || ''].filter(Boolean).join(' · ');
-      return `<div class="ach${ok ? ' done' : ''}"><span class="ach-icon">${Icons.misc(ok ? 'check' : 'lock')}</span>`
-        + `<div class="ach-text"><b>${esc(a.name)}</b><small>${esc(a.desc)}</small>${prog}</div><span class="ach-reward">${esc(reward)}</span></div>`;
+    // Offene zuerst, geschaffte darunter
+    $('#ach-list').innerHTML = [...ACHIEVEMENTS].sort((a, b) => !!Profile.ach[a.id] - !!Profile.ach[b.id]).map((a) => {
+      const ok = !!Profile.ach[a.id], P = ok ? null : this.achProgress(a, rec);
+      const prog = P ? `<span class="prog"><i style="--v:${clamp(P[0] / P[1], 0, 1).toFixed(3)}"></i><em>${P[2] || ''}${Math.floor(Math.min(P[0], P[1]))} / ${P[1]}</em></span>` : '';
+      const gifts = this.achGifts(a).map((g) => `<span class="plak ${g.icon}"${g.kind ? ` aria-label="${esc(`${g.kind}: ${g.text}`)}"` : ''}>${Icons.misc(g.icon)}${esc(g.text)}</span>`).join('');
+      return `<div class="ach${ok ? ' done' : ''}"><span class="ach-icon">${this.achIcon(a)}${ok ? Icons.misc('check') : ''}</span>`
+        + `<div class="ach-text"><b>${esc(a.name)}</b><small>${esc(a.desc)}</small>${prog}<div class="plaks">${gifts}</div></div></div>`;
     }).join('');
+    const p = $('#modal-ach .panel');
+    p.scrollTop = 0; this.scrollHint(p);
+  },
+  // Fortschritt eines offenen Erfolgs: [Stand, Ziel, Vorwort] – bei Zielen für eine Runde zählt die beste Runde
+  achProgress(a, rec) {
+    if (a.progress) return a.progress(Profile, rec);
+    const key = { kills: 'kills', level: 'level' }[a.id], goal = +(a.desc.match(/\d+/) || [0])[0];
+    return key && goal ? [Math.max(0, ...Object.values(rec).map((r) => r[key] || 0)), goal, 'Beste Runde: '] : null;
+  },
+  // Bild zum Erfolg: Gegner aus dem Bilderbogen oder ein Symbol
+  achIcon(a) {
+    const foe = { bombers: 'bomber', treasure: 'treasure' }[a.id] || a.id;
+    if (FOE_LIST.includes(foe)) return Foes.icon(foe);
+    if (a.id === 'daily' || a.id === 'streak') return MetaIcons.get('calendar');
+    return Icons.misc({ kills: 'power', level: 'level', shrines: 'shrine', allHeroes: 'crown', nightmare: 'nightmare', mapAutumn: 'map', mapMoor: 'map', mapFrost: 'map', rank5: 'medal' }[a.id] || 'trophy');
   },
 
   // ---------- Tagesaufgabe ----------

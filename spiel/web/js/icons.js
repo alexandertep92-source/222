@@ -89,6 +89,9 @@ const Icons = (() => {
     life: pa('M24 42Q7 31 7 18Q7 9 15.5 8Q21 8 24 14Q27 8 32.5 8Q41 9 41 18Q41 31 24 42Z', '#ff5a6a') + hl('M12 17Q13 12 17 12'),
     range: ci(22, 27, 17, '#fff6e0') + ci(22, 27, 11, '#e8476a') + ci(22, 27, 4.5, '#fff6e0') + ln(23, 26, 40, 9, '#c9a46a', 3) + pa('M36 5L43 3L45 5L43 12L38 10Z', '#5ee08a'),
     clock: pa('M20 3H28V9H20Z', '#ffcf33') + ci(24, 27, 17, '#ffcf33') + ci(24, 27, 11.5, '#fff6e0') + `<path d="M24 27V19.5M24 27L29 30" stroke="${O}" stroke-width="3" stroke-linecap="round"/>`,
+    // Schrein mit leuchtendem Kristall, Stufenaufstieg
+    shrine: pa('M6 42V36H42V42Z', '#8d97ad') + pa('M12 36V29H36V36Z', '#b6bfd2') + pa('M24 4L34 15L24 29L14 15Z', '#5fe3ff') + `<path d="M14 15H34M24 4L20 15L24 29" fill="none" stroke="${O}" stroke-width="1.8" stroke-opacity=".5"/>` + hl('M22 8L18 13'),
+    level: pa('M24 4L42 23H33V31H15V23H6Z', '#5ee08a') + pa('M15 35H33V42H15Z', '#5ee08a') + hl('M22 11L14 19'),
     // Freischaltungen und Ehrungen
     map: pa('M4 11L17 6L31 11L44 6V37L31 42L17 37L4 42Z', '#f6e4b0') + `<path d="M17 6V37M31 11V42" stroke="#c9a46a" stroke-width="2.2"/><path d="M9 33Q14 25 20 28Q26 31 28 23" fill="none" stroke="#3f9e55" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="1 5.5"/>` + st('M33 14L40 21M40 14L33 21', '#ff5a5a', 3),
     nightmare: pa('M12 17Q2 13 5 3Q11 10 20 10Z', '#e0404a') + pa('M36 17Q46 13 43 3Q37 10 28 10Z', '#e0404a') + pa('M24 8Q40 8 40 24Q40 31 34 34V42H14V34Q8 31 8 24Q8 8 24 8Z', '#fff6e0') + `<path d="M12.5 21L22 25Q21 31.5 16 31Q12 29 12.5 21ZM35.5 21L26 25Q27 31.5 32 31Q36 29 35.5 21Z" fill="${O}"/><path d="M20 36V41M24 36V41M28 36V41" stroke="${O}" stroke-width="2.4" stroke-linecap="round"/>` + `<circle cx="17.5" cy="27" r="1.8" fill="#ff5a5a"/><circle cx="30.5" cy="27" r="1.8" fill="#ff5a5a"/>`,
