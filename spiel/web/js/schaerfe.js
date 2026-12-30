@@ -30,9 +30,9 @@ const Schaerfe = {
     if (!GFX.bloom) this.tiefeSparen(renderer.getContext());
     this.m = new THREE.ShaderMaterial({
       depthTest: false, depthWrite: false, toneMapped: false,
-      uniforms: { tex: { value: rt.texture }, tafel: { value: t }, uGr: { value: new THREE.Vector2(4, 4) }, uKante: { value: 0.05 } },
+      uniforms: { tex: { value: rt.texture }, tafel: { value: t }, uGr: { value: new THREE.Vector2(4, 4) }, uKante: { value: 0.05 }, uLut: Farbton.uLut },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-      fragmentShader: SCHARF_BILD,
+      fragmentShader: Farbton.inSchaerfe ? FARBTON_GLSL + SCHARF_BILD.replace('vec4(aus, 1.0)', 'vec4(farbton(aus), 1.0)') : SCHARF_BILD,
     });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.m);
     this.quad.frustumCulled = false;

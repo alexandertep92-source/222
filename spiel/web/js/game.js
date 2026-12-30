@@ -735,7 +735,7 @@ function resumeGame() {
 function endRun(victory) {
   if (!G || G.state === 'ending' || G.state === 'over') return;
   RunSave.clear();
-  G.state = 'ending'; G.victory = victory; G.endT = victory ? 2.2 : 1.4;
+  G.state = 'ending'; G.victory = victory; G.endT = victory ? 3.4 : 1.4; // Sieg: Zeit, den Endboss zerfallen zu sehen
   App.state = 'ending';
   Input.reset();
   if (victory) Sound.win(); else Sound.lose();
@@ -1172,7 +1172,7 @@ function loop(now) {
     Input.update(dt);
     // Bosswucht: kurze Zeitlupe, wenn ein Boss erscheint oder fällt (G.slowMo in echten Sekunden)
     if (G.slowMo > 0) G.slowMo -= dt;
-    const scale = App.state === 'ending' ? 0.3 : G.timeScale * (G.slowMo > 0 ? 0.35 : 1);
+    const scale = App.state === 'ending' ? (!G.victory ? 0.3 : G.endT > 2.4 ? 0.45 : 0.85) : G.timeScale * (G.slowMo > 0 ? 0.35 : 1);
     // schwerer Treffer: ein paar Hundertstel Stillstand (Wucht)
     const halt = Math.min(Math.max(0, Wucht.halt), dt);
     Wucht.halt -= halt;

@@ -15,6 +15,7 @@ const BOSS_WIND = 0.55; // so lange vor einem Angriff holt der Boss sichtbar aus
 const BossPrep = { id: '', mesh: null, outline: false };
 function bossModel(id) {
   const m = buildBossModel(BOSSES[id].model);
+  m.userData.auf = Aufloesen.regler(BOSSES[id].model);
   addOutline(m, 0.08, true);
   return seeThrough(m); // steht er vor der Kamera, bleibt der Held trotzdem sichtbar
 }
@@ -53,7 +54,7 @@ function spawnBoss(id) {
     mesh, sx: 0, sz: 0, tx: 0, tz: 0, cx: 0, cz: 0, waves: 0, phase: 0,
     px: x, pz: z, pvy: groundHeight(x, z), prot: 0, hitAt: -9, emitT: 0, circle: Math.random() < 0.5 ? -1 : 1,
     // nur Darstellung: Blickrichtung (Feder), Schritt, Auftritt, Landung, Tod
-    vrot: 0, pvrot: 0, vrotV: 0, gait: 0, mv: 0, introT: 0, landAt: -9, deathFx: 0,
+    vrot: 0, pvrot: 0, vrotV: 0, gait: 0, mv: 0, introT: 0, landAt: -9, deathFx: 0, schattenlos: false,
   };
   b.prot = b.vrot = b.pvrot = b.rot;
   mesh.userData.parts.rig.rotation.order = 'YXZ';
@@ -84,30 +85,37 @@ function startBossAttack(b) {
   }
 }
 
+// Zerfall eines besiegten Bosses, 0…1. Beim Endboss etwas früher: Danach kommt der Siegbildschirm
+function bossZerfall(b) { return clamp(b.def.final ? (b.deathT - 0.95) / 1.2 : (b.deathT - 1.05) / 1.6, 0, 1); }
+
 function updateBosses(dt) {
   const p = G.player;
   bossPrepare();
   for (let i = G.bosses.length - 1; i >= 0; i--) {
     const b = G.bosses[i];
     if (b.dying) {
-      // Taumeln (0–0,5 s), Umfallen (bis 1,1 s), Aufprall, Versinken (bis 1,5 s) – Bild in renderBosses
+      // Taumeln (0–0,5 s), in die Knie gehen (bis 0,9 s), Aufprall, Zerfallen (bossZerfall) – Bild in renderBosses
       b.deathT += dt;
       b.px = b.x; b.pz = b.z; b.pvy = b.y + b.lift; b.pvrot = b.vrot;
-      if (Math.random() < 0.5) spawnBurst(b.x + rand(-2, 2), b.y + rand(1, b.h), b.z + rand(-2, 2), 4, 0xffc93c, 6, 0.6);
+      if (b.lift > 0) b.lift = Math.max(0, b.lift - dt * (4 + b.deathT * 30)); // im Sprung besiegt: erst landen
+      if (b.deathT < 0.9 && Math.random() < 0.5) spawnBurst(b.x + rand(-2, 2), b.y + rand(1, b.h), b.z + rand(-2, 2), 4, 0xffc93c, 6, 0.6);
       if (b.deathT >= 0.5 && !(b.deathFx & 1)) {
         b.deathFx |= 1;
-        smokeBurst(b.x, b.y + 0.5, b.z, 8, 0xd8c9a8, b.r * 0.8, 2);
+        smokeBurst(b.x, b.y + 0.3, b.z, 5, 0xd8c9a8, b.r * 0.55, 1.4);
       }
-      if (b.deathT >= 1.1 && !(b.deathFx & 2)) {
+      if (b.deathT >= 0.9 && !(b.deathFx & 2)) {
         b.deathFx |= 2;
         const purple = b.def.model === 'witch';
-        if (!bossKrachen(b, 2.1, 9)) smokeBurst(b.x, b.y + 1, b.z, 14, purple ? 0x6a4a8a : 0xb0a58f, b.r * 1.2, 3);
+        // flacher Staub am Boden: Der Körper soll beim Zerfallen zu sehen sein
+        if (!bossKrachen(b, 2.1, 8, 0.42)) smokeBurst(b.x, b.y + 0.3, b.z, 8, purple ? 0x6a4a8a : 0xb0a58f, b.r * 0.6, 3);
         spawnBurst(b.x, b.y + 1.5, b.z, 30, purple ? 0xc58bff : 0xffc93c, 11, 0.7);
         ringFx(b.x, b.z, b.r + 4, purple ? 0xc58bff : 0xffd27a, 0.5, 0.2);
         Sound.stomp(); vibrate(80);
         G.shake = Math.max(G.shake, 0.55); Wucht.stoss(0, 0, 0.8, -1);
       }
-      if (b.deathT > 1.5) { W.scene.remove(b.mesh); G.bosses.splice(i, 1); }
+      const auf = bossZerfall(b);
+      if (auf > 0 && auf < 0.9) Aufloesen.funken(b.x, b.y, b.z, b.r * 1.1, b.h * 0.5, b.def.model, 2);
+      if (auf >= 1) { W.scene.remove(b.mesh); G.bosses.splice(i, 1); }
       continue;
     }
     b.px = b.x; b.pz = b.z; b.pvy = b.y + b.lift; b.prot = b.rot;
@@ -432,22 +440,23 @@ function renderBosses(a) {
       else if (kind === 'rise') { ry -= b.h * 1.1 * (1 - k) * (1 - k); roll += Math.sin(t * 40) * 0.05 * (1 - k); tilt -= 0.25 * (1 - k); }
       else { const u = k - 1, s = Math.max(0.02, 1 + 2.7 * u * u * u + 1.7 * u * u); sx *= s; sy *= s; sz *= s; spin += (1 - k) * (1 - k) * 9; }
     }
-    // Tod: taumeln, umfallen (bzw. zerfließen/zerwirbeln), aufschlagen, versinken
+    // Tod: taumeln, in die Knie gehen (bzw. zerfließen/zerwirbeln), zerfallen
     let blink = false;
     if (b.dying) {
       const d = b.deathT, k1 = Math.min(1, d / 0.5);
       blink = d < 0.6 && Math.sin(d * 30) > 0.3;
       roll += Math.sin(d * 38) * 0.1 * (1 - k1 * 0.6);
       aL = -1.3 * Math.abs(Math.sin(d * 9)); aR = -1.3 * Math.abs(Math.cos(d * 9));
-      const u = clamp((d - 0.5) / 0.6, 0, 1), e = u * u;
-      if (slime) { sy *= 1 - 0.72 * e; sx *= 1 + 0.45 * e; sz *= 1 + 0.45 * e; }
-      else if (witch) { spin = e * 14; ry += e * 1.6; const s = 1 - 0.5 * e; sx *= s; sy *= s; sz *= s; }
-      else if (model === 'golemLord') { tilt = e * 1.45; lL = lR = -0.3 * e; }
-      else { tilt = -e * 1.4; aL = aR = -2.2 * e - 0.3; lL = lR = -0.5 * e; }
-      const v = clamp((d - 1.1) / 0.4, 0, 1);
-      ry -= v * v * 2.5;
-      const s2 = Math.max(0.02, 1 - v * 0.95);
-      sx *= s2; sy *= s2; sz *= s2;
+      const u = clamp((d - 0.5) / 0.4, 0, 1), e = u * u, h = 1 - Math.exp(-Math.max(0, d - 0.9) * 3); // h: danach zusammensacken
+      if (slime) { sy *= 1 - 0.28 * e - 0.2 * h; sx *= 1 + 0.2 * e + 0.2 * h; sz *= 1 + 0.2 * e + 0.2 * h; }
+      else if (witch) { spin = u * 5 + h * 6; ry += e * 0.8 + h * 0.8; hx = 0.4 * e; }
+      else {
+        ry -= b.h * (0.13 * e + 0.03 * h); lL = lR = -1.15 * e; tilt = 0.16 * e + 0.14 * h; hx = 0.35 * e + 0.25 * h;
+        aL = aL * (1 - e) + 0.35 * e; aR = aR * (1 - e) + 0.35 * e; aLz *= 1 - e; aRz *= 1 - e;
+      }
+      const v = bossZerfall(b), A = m.userData.auf;
+      A.uAuf.value.set(v, b.y, 1 / Math.max(1, slime ? b.h * 0.5 : b.h * 0.9), 0);
+      if (v > 0.6 && !b.schattenlos) { b.schattenlos = true; m.traverse((o) => { if (o.isMesh) o.castShadow = false; }); }
     }
     rig.position.set(0, ry, 0);
     rig.rotation.set(tilt, spin, roll);

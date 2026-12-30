@@ -754,10 +754,7 @@ const Enemies = {
     const outline = GFX.outline ? Crowd.outlineMaterial('rig', 0.05) : null;
     for (const id of Object.keys(ENEMIES)) {
       const ghost = id === 'ghost', wisp = id === 'wisp';
-      const rough = id === 'slime' || id === 'bigSlime' ? 0.32 : id === 'golem' ? 0.95 : 0.7;
-      const m = wisp ? new THREE.MeshBasicMaterial({ vertexColors: true })
-        : mat({ vertexColors: true, rim: 0.3, rough, transparent: ghost, opacity: ghost ? 0.8 : 1 });
-      Crowd.rigMaterial(m);
+      const m = this.formMaterial(id);
       const solid = !ghost && !wisp;
       this.inst[id] = new CrowdMesh(Surf.tag(enemyGeometry(id, 0), id), m, CONFIG.MAX_ENEMIES + 60,
         { shadow: solid && hi, depth: Crowd.rigDepthMaterial(), outline: solid && outline });
@@ -766,7 +763,7 @@ const Enemies = {
         { shadow: solid && hi, depth: Crowd.rigDepthMaterial() });
       if (id !== 'slime' && !ENEMY_SKINS[id] && this.inst[id].mesh.castShadow && !this.primed.includes('r')) { this.inst[id].prime(); this.primed += 'r'; }
     }
-    this.karte(W.look);
+    this.karte(W.look); Aufloesen.vorbereiten();
     this.view = { fru: new THREE.Frustum(), pv: new THREE.Matrix4(), sph: new THREE.Sphere() };
     // Schockwelle der Bosse (entsteht erst im Kampf), siehe shockwaveMat
     if (typeof Warmup !== 'undefined') Warmup.add(() => new THREE.Mesh(Effects.wallGeo, shockwaveMat()));
@@ -787,6 +784,11 @@ const Enemies = {
         try { this.applySkins(true); } catch (err) { console.warn('Skelett-Gegner nicht umgestellt:', err && err.message); }
       });
     }
+  },
+  formMaterial(id) {
+    const ghost = id === 'ghost', rough = id === 'slime' || id === 'bigSlime' ? 0.32 : id === 'golem' ? 0.95 : 0.7;
+    return Crowd.rigMaterial(id === 'wisp' ? new THREE.MeshBasicMaterial({ vertexColors: true })
+      : mat({ vertexColors: true, rim: 0.3, rough, transparent: ghost, opacity: ghost ? 0.8 : 1 }));
   },
   // Je Karte (aus applyLook): Farbe der Geister und des Trefferblitzes. Weiß verschwände auf Schnee – dort
   // glühen Getroffene goldorange auf.
@@ -838,6 +840,7 @@ const Enemies = {
         speed: Math.max(0.05, run.stride / run.dur), tip: cfg.tip && T.tips[cfg.tip],
       };
     }
+    Aufloesen.vorbereiten();
   },
   // Einmal-Animation eines Skeletts starten (start: Clipzeit, rate: Tempo)
   play(e, S, k, start, rate) {
@@ -906,10 +909,16 @@ const Enemies = {
       if (e.dying) {
         e.dyingT -= dt;
         e.x += e.kvx * dt; e.z += e.kvz * dt;
-        e.vy -= 30 * dt; e.yOff += e.vy * dt; e.spin += dt * 14;
+        e.vy -= 30 * dt; e.yOff += e.vy * dt;
+        const zerf = Aufloesen.passt(e), tief = zerf ? -(e.def.fly || 0) : -0.5; // zerf: bleibt nach dem Aufschlag liegen und zerfällt
+        if (!zerf) e.spin += dt * 14;
+        else if (e.yOff > tief + 0.02) e.spin = Math.min(1.5, e.spin + dt * 5);
+        else { e.spin += (1.45 - e.spin) * Math.min(1, dt * 14); e.kvx *= 1 - 6 * dt; e.kvz *= 1 - 6 * dt; }
+        if (zerf && e.vis && e.dyingT > 0.15 && e.dyingT < 0.85) Aufloesen.funken(e.x, e.y, e.z, e.r * 0.8, e.h * 0.7, 'elite', 1);
         // einmal auf dem Boden abprallen
         if (e.yOff < 0 && e.vy < -4 && !e.def.fly) { e.yOff = 0; e.vy *= -0.38; e.kvx *= 0.6; e.kvz *= 0.6; }
-        e.y = groundHeight(e.x, e.z) + (e.def.fly || 0) + Math.max(e.yOff, -0.5);
+        if (zerf && e.yOff < tief) { e.yOff = tief; e.vy = 0; }
+        e.y = groundHeight(e.x, e.z) + (e.def.fly || 0) + Math.max(e.yOff, tief);
         // fliegende Gegner stoßen lebende an (Kegeln)
         if (e.bumps < 3 && e.yOff < e.h * 1.2 && e.kvx * e.kvx + e.kvz * e.kvz > 16) {
           Grid.query(e.x, e.z, e.r * 0.9, (o) => {
@@ -923,7 +932,7 @@ const Enemies = {
         if (e.dyingT <= 0) {
           e.dead = true;
           // eine Wolke, wo der Körper verschwindet, statt dass er einfach weg ist
-          if (e.vis && enemyFxRefill().puff >= 1) {
+          if (e.vis && !Aufloesen.passt(e) && enemyFxRefill().puff >= 1) {
             EnemyFx.puff--;
             deathPuffFx(e.x, e.y + e.h * 0.35, e.z, clamp(e.r * 1.6, 0.7, 1.8));
           }
@@ -1272,6 +1281,7 @@ const Enemies = {
     const t = G.time, da = a * SIM_DT, fr = Crowd.fr;
     for (const k in this.inst) this.inst[k].begin();
     for (const k in this.far) { const f = this.far[k]; if (f) f.begin(); }
+    for (const k in Aufloesen.weg) Aufloesen.weg[k].begin();
     const q = Settings.quality, sh = this.shadows, blob = !GFX.bloom; // auf Hoch werfen Gegner echte Schatten
     sh.begin();
     // Nur zeichnen, was im Bild ist: Kamera des letzten Bildes (sie wird erst danach nachgeführt),
@@ -1318,7 +1328,10 @@ const Enemies = {
         let y = ilerp(e.py, e.y, a);
         // wenige Ferne lohnen keinen eigenen Draw-Call: dann mit dem vollen Modell
         const F = e.lod ? this.far[e.type] : null, far = F && F.use ? F : null;
-        const inst = far || this.inst[e.type], S = this.skins[e.type];
+        const S = this.skins[e.type], auf = e.dying && Aufloesen.passt(e) ? Aufloesen.stand(e) : 0;
+        let inst = far || this.inst[e.type];
+        if (auf > 0) { const w = Aufloesen.mesh(e.type); if (w.n < w.cap) inst = w; }
+        const zerf = auf > 0 && inst.cap === 6;
         cost += inst.tri * (1 + shadowX + (pass === 1 && inst.outline ? 1 : 0));
         let sx = e.scale, sy = e.scale, sz = e.scale, tilt = 0, roll = 0, act = 0;
         const mv = Math.min(1, e.mv), ty = e.type, rot = alerp(e.pvrot, e.vrot, a);
@@ -1426,12 +1439,15 @@ const Enemies = {
         let fl = e.flash > 0 ? 1 : 0;
         if (e.dying) {
           // erst fliegen (Skelette fallen dabei auseinander), am Ende zusammenschrumpfen
-          const k = Math.min(1, Math.max(0, e.dyingT / DYING_TIME) * 2.6);
+          const T = Aufloesen.zeit(e), k = zerf ? 1 : Math.min(1, Math.max(0, e.dyingT / T) * 2.6);
           tilt = S ? e.spin * 0.22 : e.spin; sx *= k; sy *= k; sz *= k;
-          if (DYING_TIME - e.dyingT < 0.09) fl = 1;
+          // breite Tiere kippen beim Zerfallen auf die Seite statt auf die Nase
+          if (!S && T > DYING_TIME && e.h < e.r * 2.6) { roll = tilt; tilt = 0; }
+          if (T - e.dyingT < 0.09) fl = 1;
           if (!S) { const st = clamp(e.vy * 0.018, -0.14, 0.14); sy *= 1 + st; sx *= 1 - st * 0.5; sz *= 1 - st * 0.5; }
         }
-        if (fl) { r = g = b = Bz > 1 ? 1 : S ? 1.08 : 1.5; fl = Bz; } else if (e.elite) { r *= 1.5; g *= 1.2; b *= 0.45; }
+        if (zerf) { fl = auf; if (e.elite) { r *= 1.5; g *= 1.2; b *= 0.45; } }
+        else if (fl) { r = g = b = Bz > 1 ? 1 : S ? 1.08 : 1.5; fl = Bz; } else if (e.elite) { r *= 1.5; g *= 1.2; b *= 0.45; }
         if (S) {
           const k = S.scale;
           if (!inst.add(x, y, z, tilt, rot, roll, sx * k, sy * k, sz * k, r, g, b)) continue;
@@ -1471,6 +1487,7 @@ const Enemies = {
     }
     for (const k in this.inst) this.inst[k].end();
     for (const k in this.far) { const f = this.far[k]; if (f) f.end(); }
+    for (const k in Aufloesen.weg) Aufloesen.weg[k].end();
     sh.end();
     // Budget halten: Schwelle weich nachführen (wirkt ab dem nächsten Bild)
     const budget = ENEMY_LOD.budget[q] || ENEMY_LOD.budget.mid;
@@ -1535,7 +1552,7 @@ function killEnemy(e, w, dx, dz) {
   // Ein abgeschossener Knallpilz explodiert mitten in seinen Freunden
   if (e.def.fuse) EnemyShots.blasts.push({ x: e.x, z: e.z, r: e.def.fuse.r * e.scale, dmg: e.maxHp * 1.2 });
   // Rumms: besiegte Gegner fliegen im hohen Bogen davon und kegeln andere um
-  e.dying = true; e.dyingT = DYING_TIME; e.bumps = 0;
+  e.dying = true; e.dyingT = Aufloesen.zeit(e); e.bumps = 0;
   e.flash = 0; // läuft bei Besiegten nicht mehr ab: Sonst flögen sie ganz in Weiß davon
   e.vy = 7.5 + Math.random() * 4.5; e.yOff = e.ay;
   const l = Math.hypot(dx || 0, dz || 0) || 1, fling = 11 / Math.sqrt(Math.max(1, e.mass));

@@ -432,16 +432,16 @@ function knallBild(x, y, z, r, klein, ton = 0) {
   return Film.knall(x, y, z, r, klein, ton);
 }
 // Etwas Schweres kracht auf den Boden (Boss, Felsbrocken, Erdbeben): Risse und eine Staubwolke rundum
-function krachen(x, z, r, wolken, o) {
+function krachen(x, z, r, wolken, o, staub = 1) {
   Spuren.setzen('riss', x, z, r, o);
-  return Film.staub(x, z, r * 1.05, wolken, staubFarbe(), 0.95);
+  return Film.staub(x, z, r * 1.05 * staub, wolken, staubFarbe(), 0.95 * (0.5 + staub * 0.5));
 }
 // Boss landet, stampft oder fällt. Der Schleimkönig hinterlässt eine Pfütze, beim Endboss glühen die Risse
 const SCHLEIM_KOENIG = { farbe: [0.27, 0.66, 0.2], dauer: 16, deck: 0.8 }, RISS_GLUT = { glut: 1.1, relief: 3 };
-function bossKrachen(b, k, wolken) {
+function bossKrachen(b, k, wolken, staub = 1) {
   const r = b.r * k, art = b.def.model;
-  if (art === 'slimeKing') { Spuren.setzen('klecks', b.x, b.z, r, SCHLEIM_KOENIG); return Film.staub(b.x, b.z, r, wolken, staubFarbe(), 0.9); }
-  return krachen(b.x, b.z, r, wolken, art === 'finalBoss' ? RISS_GLUT : art === 'witch' ? { glut: 0.9, ton: 1 } : _leer);
+  if (art === 'slimeKing') { Spuren.setzen('klecks', b.x, b.z, r, SCHLEIM_KOENIG); return Film.staub(b.x, b.z, r * staub, wolken, staubFarbe(), 0.9); }
+  return krachen(b.x, b.z, r, wolken, art === 'finalBoss' ? RISS_GLUT : art === 'witch' ? { glut: 0.9, ton: 1 } : _leer, staub);
 }
 // Bosse zu Fuß: bei jedem Auftreten ein Abdruck (Schleim: kleine Pfütze); die Hexe schwebt
 function bossTritt(b, alt) {

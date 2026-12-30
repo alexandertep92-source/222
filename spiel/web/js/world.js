@@ -52,6 +52,7 @@ function setMap(id) {
   clearMap();
   W.map = id;
   const L = W.look = MAP_LOOKS[id];
+  Farbton.karte(id);
   applyGround(L);
   buildTerrain();
   applyLook(L);

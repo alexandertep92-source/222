@@ -33,6 +33,7 @@ function setupRenderer(canvas) {
   renderer.setClearColor(0x9fd6ff);
   W.renderer = renderer;
   W.maxAniso = renderer.capabilities.getMaxAnisotropy();
+  Farbton.waehlen(); // Farbtafel (farbton.js)
   Schaerfe.aufbau(renderer); // Hochrechnung auf die Anzeige (schaerfe.js)
   Licht.aufbau(renderer); // weiche Schatten, Spiegelung, AO (light.js): vor dem ersten Material
   atmosAufbau(renderer); // Nebel mit Höhe, Leuchten (atmos.js): ebenfalls vor dem ersten Material
@@ -197,7 +198,7 @@ const SEE_VERT = `
 // Durchblick für ein ganzes Modell (Boss, Schrein), dessen Materialien ihm allein gehören. Vorhandene
 // Shader-Änderungen (Randlicht) bleiben. Konturen: addOutline(root, width, true).
 function seeThrough(root) {
-  const seen = new Set();
+  const seen = new Set(), auf = root.userData.auf;
   root.traverse((o) => {
     const m = o.isMesh && !o.userData.outline ? o.material : null;
     if (!m || Array.isArray(m) || m.transparent || m.isShaderMaterial || seen.has(m)) return;
@@ -209,9 +210,12 @@ function seeThrough(root) {
       if (prev) prev(sh, r);
       sh.uniforms.uFocus = GFX.focusUniform;
       sh.vertexShader = 'varying vec3 vWPos;\n' + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>' + SEE_VERT);
-      sh.fragmentShader = 'uniform vec3 uFocus;\nvarying vec3 vWPos;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + SEE_FRAG);
+      let f = 'uniform vec3 uFocus;\nvarying vec3 vWPos;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + SEE_FRAG + (auf ? AUF_WELT : ''));
+      // zerfällt nach dem Sieg (aufloesen.js)
+      if (auf) { Object.assign(sh.uniforms, auf); f = 'uniform vec4 uAuf; uniform vec3 uAufFarbe;\n' + AUF_GLSL + f.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>' + AUF_GLUT); }
+      sh.fragmentShader = f;
     };
-    m.customProgramCacheKey = () => key + '|durch';
+    m.customProgramCacheKey = () => key + '|durch' + (auf ? 'auf' : '');
   });
   return root;
 }
@@ -222,9 +226,9 @@ function seeThrough(root) {
 // verzerrt ein Teil skaliert ist. Funktioniert für einzelne Meshes und InstancedMesh.
 // see: Kontur verschwindet mit dem Modell, wenn es die Spielfigur verdeckt (siehe seeThrough).
 const _outlineMats = {};
-function outlineMaterial(width, see) {
+function outlineMaterial(width, see, auf) {
   const key = width.toFixed(3) + (see ? 's' : '');
-  if (_outlineMats[key]) return _outlineMats[key];
+  if (!auf && _outlineMats[key]) return _outlineMats[key];
   const m = new THREE.ShaderMaterial({
     side: THREE.BackSide, fog: true,
     uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { color: { value: new THREE.Color(0x1c1430) }, width: { value: width } }]),
@@ -249,17 +253,19 @@ function outlineMaterial(width, see) {
       }`,
     fragmentShader: `uniform vec3 color;
       ${see ? 'uniform vec3 uFocus;\nvarying vec3 vWPos;' : ''}
+      ${auf ? 'uniform vec4 uAuf;' + AUF_GLSL : ''}
       #include <common>
       #include <fog_pars_fragment>
       void main(){
         ${see ? SEE_FRAG : ''}
+        ${auf ? AUF_WELT + 'if (aufG < 0.35) discard;' : ''}
         gl_FragColor = vec4(color, 1.0);
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
   });
   if (see) m.uniforms.uFocus = GFX.focusUniform;
-  _outlineMats[key] = m;
+  if (auf) m.uniforms.uAuf = auf.uAuf; else _outlineMats[key] = m;
   return m;
 }
 // Hängt an jedes undurchsichtige Teil eines Modells eine Kontur. Winzige Teile (Augen, Knöpfe)
@@ -277,7 +283,7 @@ function addOutline(root, width, see) {
     if (o.geometry.boundingSphere.radius * Math.max(ws.x, ws.y, ws.z) < 0.09) return;
     list.push(o);
   });
-  const om = outlineMaterial(width, see);
+  const om = outlineMaterial(width, see, root.userData.auf);
   for (const o of list) {
     const ol = new THREE.Mesh(o.geometry, om);
     ol.userData.outline = true;
@@ -582,11 +588,12 @@ const Post = {
     Leuchten.aufbau(vs, type); // Schein um alles, was heller als Weiß ist (atmos.js)
     if (Licht.an) { SchirmAO.aufbau(vs); Strahlen.aufbau(vs); }
     this.comp = new THREE.ShaderMaterial({
-      uniforms: Object.assign({ tex: { value: null }, bloom: { value: null }, uHell: Leuchten.uHell }, SchirmAO.werte(), Strahlen.werte(), Bildton.werte()), vertexShader: vs, depthTest: false, depthWrite: false,
+      uniforms: Object.assign({ tex: { value: null }, bloom: { value: null }, uHell: Leuchten.uHell }, SchirmAO.werte(), Strahlen.werte(), Bildton.werte(), { uLut: Farbton.uLut }), vertexShader: vs, depthTest: false, depthWrite: false,
       fragmentShader: `uniform sampler2D tex; uniform sampler2D bloom; uniform vec3 uHell; varying vec2 vUv;
         ${SchirmAO.an ? AO_MISCHEN : ''}
         ${Strahlen.an ? STRAHLEN_MISCHEN : ''}
         ${BILDTON}
+        ${Farbton.an && !Farbton.inSchaerfe ? FARBTON_GLSL : ''}
         void main(){
           vec4 s = texture2D(tex, vUv);
           ${SchirmAO.an ? 'if (uAo.z > 0.0) s.rgb *= aoTon(s.rgb, clamp(s.a - 1.0, 0.0, 1.0));' : ''}
@@ -597,6 +604,7 @@ const Post = {
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           gl_FragColor.rgb = bildton(gl_FragColor.rgb);
+          ${Farbton.an && !Farbton.inSchaerfe ? 'gl_FragColor.rgb = farbton(gl_FragColor.rgb);' : ''}
         }`,
     });
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), this.comp);
@@ -626,6 +634,7 @@ const Post = {
 };
 
 function renderFrame() {
+  Farbton.jeBild(); // Stimmung des Bildes (farbton.js)
   Licht.jeBild(); // Kontaktschatten und Spiegelbild der Seen
   if (GFX.bloom && Post.ready) Post.render(W.scene, W.camera);
   else {
