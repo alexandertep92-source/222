@@ -28,9 +28,8 @@ const Assets = {
     const anims = window.RUMMS_ASSET_ANIMS || {};
     const all = [];
     for (const n of names) { if (anims[n] && !all.includes(anims[n])) all.push(anims[n]); if (!all.includes(n)) all.push(n); }
-    // Fortschritt nach ungefährer Dateigröße: Animationspakete sind etwa dreimal so groß wie eine Figur,
-    // sonst springt der Ladebalken am Anfang und steht am Ende lange still.
-    const weight = (n) => (n.startsWith('anim_') ? 3 : 1);
+    // Fortschritt nach ungefährer Dateigröße: Animationspakete sind etwa halb so groß wie eine Figur
+    const weight = (n) => (n.startsWith('anim_') ? 0.5 : 1);
     let done = 0, total = 0;
     for (const n of all) total += weight(n);
     const tick = (n) => () => { done += weight(n); if (onProgress) onProgress(done, total); };
@@ -46,7 +45,7 @@ const Assets = {
         const b64 = store[name];
         if (!b64) throw new Error('leer');
         delete store[name]; // Base64-Text freigeben
-        return this.parse(b64);
+        return name.startsWith('anim_') ? { animations: this.animAuspacken(b64) } : this.parse(b64);
       })
       .then((gltf) => {
         if (name.startsWith('anim_')) {
@@ -85,9 +84,47 @@ const Assets = {
       this.loader = new A.GLTFLoader();
       this.loader.setMeshoptDecoder(A.MeshoptDecoder);
     }
+    return new Promise((resolve, reject) => this.loader.parse(this.bytes(b64).buffer, '', resolve, reject));
+  },
+  bytes(b64) {
     const bin = atob(b64), buf = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-    return new Promise((resolve, reject) => this.loader.parse(buf.buffer, '', resolve, reject));
+    return buf;
+  },
+
+  // Animationspaket -> AnimationClips. Das Format erzeugt (und erklärt) tools/anim-packen.mjs: nur sichtbare Knochen,
+  // nur nötige Schlüsselbilder, Drehungen mit 6 statt 16 Bytes.
+  animAuspacken(b64) {
+    const D = this.bytes(b64), dv = new DataView(D.buffer);
+    let o = 4;
+    const text = () => { const n = D[o++]; o += n; return String.fromCharCode(...D.subarray(o - n, o)); };
+    if (String.fromCharCode(...D.subarray(0, 4)) !== 'ANI1') throw new Error('Animationspaket unbekannt');
+    const namen = [], C = [];
+    let bilder = 0;
+    for (let n = D[o++]; n > 0; n--) namen.push(text());
+    for (let n = D[o++]; n > 0; n--) {
+      const L = { name: text(), dauer: dv.getFloat32(o, true), spuren: [] };
+      o += 4;
+      for (let k = D[o++]; k > 0; k--) { const z = dv.getUint16(o + 2, true); L.spuren.push([namen[D[o]], D[o + 1], z]); o += 4; bilder += z; }
+      C.push(L);
+    }
+    let t = o, u = o + bilder, h = u + bilder * 3;
+    return C.map((L) => new THREE.AnimationClip(L.name, L.dauer, L.spuren.map(([bone, lage, n]) => {
+      const T = new Float32Array(n), V = new Float32Array(n * (lage ? 3 : 4)), z = [0, 0, 0], q = [0, 0, 0, 0];
+      let bild = 0;
+      for (let i = 0; i < n; i++) {
+        T[i] = (bild += D[t++]) / 30;
+        for (let k = 0; k < 3; k++) { const d = D[u++] | (D[h++] << 8); z[k] = ((z[k] + ((d >>> 1) ^ -(d & 1))) << 16) >> 16; }
+        if (lage) { for (let k = 0; k < 3; k++) V[i * 3 + k] = z[k] / 8192; continue; }
+        const m = (z[0] & 1) | ((z[1] & 1) << 1); // diese Zahl fehlt: Sie ist die größte und ergibt sich aus der Länge 1
+        let s = 1, vor = 0;
+        for (let k = 0, j = 0; k < 4; k++) if (k !== m) { const x = (z[j++] >> 1) / 23168.98; q[k] = x; s -= x * x; }
+        q[m] = Math.sqrt(Math.max(0, s));
+        if (i) for (let k = 0; k < 4; k++) vor += q[k] * V[i * 4 - 4 + k];
+        for (let k = 0; k < 4; k++) V[i * 4 + k] = vor < 0 ? -q[k] : q[k];
+      }
+      return lage ? new THREE.VectorKeyframeTrack(bone + '.position', T, V) : new THREE.QuaternionKeyframeTrack(bone + '.quaternion', T, V);
+    })));
   },
 
   // Animationen einer Figur (aus ihrem Animationspaket)

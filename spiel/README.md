@@ -303,7 +303,8 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/maps.js` | Aussehen der vier Karten: Boden, Farben, Himmel, Licht, Wetter, Bäume und Orte |
 | `web/js/world.js` | Landschaft, Teiche, Gras, Deko, Truhen und Schreine; baut die Karte um (`setMap`) |
 | `web/js/models.js` | Helden, Gegner, Bosse und Porträts |
-| `web/js/crowd.js` | Hunderte animierte Gegner in wenigen Zeichenaufrufen |
+| `web/js/crowd.js` | Hunderte animierte Gegner in wenigen Zeichenaufrufen: nah mit Skelett auf der Grafikkarte, fern als Vertex-Animation (VAT) |
+| `tools/anim-packen.mjs`, `web/assets/anim_*.js` | Gepackte Animationen (Animation Compression): nur sichtbare Knochen und nötige Schlüsselbilder |
 | `web/js/entities.js` | Spielfigur, Gegner, Sammelobjekte, Partikel, Effekte |
 | `web/js/weapons.js` | Verhalten der 25 Waffen |
 | `web/js/bosses.js` | Zwischenbosse und Endboss |

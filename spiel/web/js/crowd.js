@@ -2,11 +2,13 @@
 // Arschhero – Gegner in Massen flüssig animieren, ohne für jeden Gegner ein eigenes Modell.
 //
 // 1) Skelett-Gegner (KayKit, CC0): Beim Start werden die Animationen einmal abgespielt und die
-//    Knochenmatrizen Bild für Bild (30 pro Sekunde) in eine Float-Textur geschrieben („backen“).
+//    Knochen (Drehung und Lage) Bild für Bild (30 pro Sekunde) in eine Textur geschrieben („backen“).
 //    Alle Teile einer Figur und ihre Waffen werden zu einer Geometrie zusammengeführt. Je
 //    Skeletttyp gibt es ein InstancedMesh; jede Instanz trägt nur ihre Bildnummern. Der
-//    Vertex-Shader holt die Matrizen per texelFetch, mischt zwischen zwei gebackenen Bildern
+//    Vertex-Shader holt die Knochen per texelFetch, mischt zwischen zwei gebackenen Bildern
 //    und – bei Übergängen – zwischen zwei Clips. Ein Draw-Call pro Typ, egal wie viele laufen.
+//    Ferne Skelette (Animation-LOD) brauchen keine Knochen mehr: Ihre Ecken stehen fertig in
+//    einer eigenen Textur (Vertex Animation Texture, Crowd.vat).
 // 2) Formen-Gegner (models.js): Jeder Vertex kennt sein Körperteil (Bein, Arm, Flügel, Ohr …)
 //    samt Drehpunkt; der Vertex-Shader bewegt die Teile nach Schrittphase und Tempo der Instanz.
 //
@@ -60,37 +62,68 @@ function crowdOpen(geo) {
 }
 
 // ---------- GLSL: gebackene Skelett-Animation ----------
+// Je Bild und Knochen zwei Texel: Drehung (Quaternion) und Lage des Gelenks. Gemischt wird beides getrennt und
+// erst danach angewendet: Gelenke bleiben beim Überblenden zusammen, und Arme und Beine behalten ihre Länge (das
+// Mischen ganzer Matrizen, wie früher, ließ sie dabei schrumpfen).
+const CROWD_KNOCHEN = 23; // sichtbare Knochen der KayKit-Figuren, ohne Hilfsknochen (HILFSKNOCHEN)
+const HILFSKNOCHEN = /IK|^control/;
 const CROWD_SKIN_PARS = `
   uniform highp sampler2D crowdBones;
+  uniform vec3 crowdRuhe[${CROWD_KNOCHEN}]; // Gelenke in der Ruhepose
   attribute vec4 crowdIdx;
   attribute vec4 crowdW;
   attribute vec4 crowdA; // Clip A: Zeile Bild 1, Zeile Bild 2, Mischanteil, Gewicht von Clip B
   attribute vec4 crowdB; // Clip B: Zeile Bild 1, Zeile Bild 2, Mischanteil, Treffer-Blitz
-  mat4 crowdBone(float j, float row) {
-    ivec2 c = ivec2(int(j + 0.5) * 3, int(row + 0.5));
-    vec4 a = texelFetch(crowdBones, c, 0);
-    vec4 b = texelFetch(crowdBones, c + ivec2(1, 0), 0);
-    vec4 d = texelFetch(crowdBones, c + ivec2(2, 0), 0);
-    return mat4(a.x, b.x, d.x, 0.0, a.y, b.y, d.y, 0.0, a.z, b.z, d.z, 0.0, a.w, b.w, d.w, 1.0);
-  }
-  mat4 crowdPose(float j) {
+  void crowdLage(int x, vec3 bild, out vec4 q, out vec3 c) {
   #ifdef CROWD_LOW
-    return crowdBone(j, crowdA.z < 0.5 ? crowdA.x : crowdA.y);
+    int z = int((bild.z < 0.5 ? bild.x : bild.y) + 0.5);
+    q = texelFetch(crowdBones, ivec2(x, z), 0); c = texelFetch(crowdBones, ivec2(x + 1, z), 0).xyz;
   #else
-    mat4 m = crowdBone(j, crowdA.x) * (1.0 - crowdA.z) + crowdBone(j, crowdA.y) * crowdA.z;
-    if (crowdA.w > 0.002) {
-      mat4 n = crowdBone(j, crowdB.x) * (1.0 - crowdB.z) + crowdBone(j, crowdB.y) * crowdB.z;
-      m = m * (1.0 - crowdA.w) + n * crowdA.w;
-    }
-    return m;
+    int z0 = int(bild.x + 0.5), z1 = int(bild.y + 0.5);
+    q = mix(texelFetch(crowdBones, ivec2(x, z0), 0), texelFetch(crowdBones, ivec2(x, z1), 0), bild.z);
+    c = mix(texelFetch(crowdBones, ivec2(x + 1, z0), 0).xyz, texelFetch(crowdBones, ivec2(x + 1, z1), 0).xyz, bild.z);
   #endif
   }
-  mat4 crowdSkin() {
-    mat4 s = crowdPose(crowdIdx.x) * crowdW.x;
-    if (crowdW.y > 0.0) s += crowdPose(crowdIdx.y) * crowdW.y;
-    if (crowdW.z > 0.0) s += crowdPose(crowdIdx.z) * crowdW.z;
-    if (crowdW.w > 0.0) s += crowdPose(crowdIdx.w) * crowdW.w;
-    return s;
+  void crowdKnochen(float j, float w, vec3 p, vec3 n, inout vec3 P, inout vec3 N) {
+    int k = int(j + 0.5);
+    vec4 q; vec3 c;
+    crowdLage(k * 2, crowdA.xyz, q, c);
+  #ifndef CROWD_LOW
+    if (crowdA.w > 0.002) {
+      vec4 q2; vec3 c2;
+      crowdLage(k * 2, crowdB.xyz, q2, c2);
+      q = mix(q, dot(q, q2) < 0.0 ? -q2 : q2, crowdA.w); c = mix(c, c2, crowdA.w);
+    }
+  #endif
+    q = normalize(q); p -= crowdRuhe[k];
+    P += (p + 2.0 * cross(q.xyz, cross(q.xyz, p) + q.w * p) + c) * w;
+    N += (n + 2.0 * cross(q.xyz, cross(q.xyz, n) + q.w * n)) * w;
+  }
+  void crowdSkin(vec3 p, vec3 n, out vec3 P, out vec3 N) {
+    P = vec3(0.0); N = vec3(0.0);
+    crowdKnochen(crowdIdx.x, crowdW.x, p, n, P, N);
+    if (crowdW.y > 0.0) crowdKnochen(crowdIdx.y, crowdW.y, p, n, P, N);
+    if (crowdW.z > 0.0) crowdKnochen(crowdIdx.z, crowdW.z, p, n, P, N);
+    if (crowdW.w > 0.0) crowdKnochen(crowdIdx.w, crowdW.w, p, n, P, N);
+  }
+`;
+// ---------- GLSL: ferne Skelette als Vertex-Animation (VAT) ----------
+// Weit weg lohnt kein Skelett: Dort steht für jede Ecke und jedes Bild (15 je Sekunde) die fertige Lage samt Normale in
+// einer Textur, ein Texel statt vier bis zwölf. Zwei Bilder werden gemischt, Übergänge zwischen Clips entfallen.
+const CROWD_VAT_PARS = `
+  uniform highp usampler2D crowdVat; uniform vec3 vatLo; uniform vec3 vatGr;
+  attribute float crowdV;
+  attribute vec4 crowdA;
+  attribute vec4 crowdB;
+  void crowdSkin(vec3 p, vec3 n, out vec3 P, out vec3 N) {
+    int v = int(crowdV + 0.5);
+    uvec4 a = texelFetch(crowdVat, ivec2(v, int(crowdA.x + 0.5)), 0), b = texelFetch(crowdVat, ivec2(v, int(crowdA.y + 0.5)), 0);
+    P = mix(vec3(a.xyz), vec3(b.xyz), crowdA.z) / 65535.0 * vatGr + vatLo;
+    uint w = crowdA.z < 0.5 ? a.w : b.w;
+    N = vec3(vec2(float(w & 255u), float(w >> 8u)) / 127.5 - 1.0, 0.0); // Oktaeder-Kodierung
+    N.z = 1.0 - abs(N.x) - abs(N.y);
+    if (N.z < 0.0) N.xy = (1.0 - abs(N.yx)) * vec2(N.x < 0.0 ? -1.0 : 1.0, N.y < 0.0 ? -1.0 : 1.0);
+    N = normalize(N);
   }
 `;
 
@@ -182,7 +215,8 @@ const Crowd = {
     let skel = null;
     fig.root.traverse((o) => { if (!skel && o.isSkinnedMesh) skel = o.skeleton; });
     if (!skel) return null;
-    const bones = skel.bones, J = bones.length;
+    const bones = skel.bones.filter((b) => !HILFSKNOCHEN.test(b.name)), J = bones.length;
+    if (J > CROWD_KNOCHEN) return null;
     const saved = [];
     fig.root.traverse((o) => saved.push([o, o.position.clone(), o.quaternion.clone(), o.scale.clone()]));
     const clips = [], byName = {};
@@ -245,7 +279,7 @@ const Crowd = {
     return this._samples;
   },
 
-  // Knochen-Textur für ein Modell: je Bild und Knochen die Matrix (Pose · Ruhepose⁻¹) als 3 Texel.
+  // Knochen-Textur für ein Modell: je Bild und Knochen Drehung (gegen die Ruhepose) und Lage des Gelenks, 2 Texel.
   bakeAnims(model, S) {
     const g = Assets.gltf[model];
     g.scene.updateMatrixWorld(true);
@@ -262,7 +296,8 @@ const Crowd = {
     const parentStatic = bones.map((b) => (b.parent ? b.parent.matrixWorld.clone() : new THREE.Matrix4()));
     const restInv = bones.map((b) => b.matrixWorld.clone().invert());
     const restLocal = bones.map((b) => [b.position.clone(), b.quaternion.clone(), b.scale.clone()]);
-    const Wd = J * 3, rows = S.frames;
+    const Wd = J * 2, rows = S.frames, ruhe = [];
+    for (let j = 0; j < CROWD_KNOCHEN; j++) ruhe.push(new THREE.Vector3().setFromMatrixPosition(bones[Math.min(j, J - 1)].matrixWorld));
     const data = new Float32Array(Wd * rows * 4);
     const world = bones.map(() => new THREE.Matrix4());
     const lm = new THREE.Matrix4(), m = new THREE.Matrix4();
@@ -283,11 +318,14 @@ const Crowd = {
           lm.compose(p, q, s);
           world[j].multiplyMatrices(parentIdx[j] >= 0 ? world[parentIdx[j]] : parentStatic[j], lm);
           m.multiplyMatrices(world[j], restInv[j]);
-          const e = m.elements, d = (row * Wd + j * 3) * 4;
-          data[d] = e[0]; data[d + 1] = e[4]; data[d + 2] = e[8]; data[d + 3] = e[12];
-          data[d + 4] = e[1]; data[d + 5] = e[5]; data[d + 6] = e[9]; data[d + 7] = e[13];
-          data[d + 8] = e[2]; data[d + 9] = e[6]; data[d + 10] = e[10]; data[d + 11] = e[14];
-          if (j === hand) for (let k = 0; k < 12; k++) handD[row * 12 + k] = data[d + k];
+          const e = m.elements, d = (row * Wd + j * 2) * 4, v = d - Wd * 4;
+          m.decompose(p, q, s);
+          if (Math.abs(s.x - 1) > 0.01 || Math.abs(s.y - 1) > 0.01 || Math.abs(s.z - 1) > 0.01) return null; // Format kennt keine Größe
+          // Vorzeichen wie im Bild davor (q und −q sind dieselbe Drehung), sonst dreht das Mischen den langen Weg
+          const sg = f > 0 && q.x * data[v] + q.y * data[v + 1] + q.z * data[v + 2] + q.w * data[v + 3] < 0 ? -1 : 1, w = world[j].elements;
+          data[d] = q.x * sg; data[d + 1] = q.y * sg; data[d + 2] = q.z * sg; data[d + 3] = q.w * sg;
+          data[d + 4] = w[12]; data[d + 5] = w[13]; data[d + 6] = w[14];
+          if (j === hand) for (let k = 0; k < 12; k++) handD[row * 12 + k] = e[(k & 3) * 4 + (k >> 2)];
         }
         if (foot >= 0) { const z = world[foot].elements[14]; zMin = Math.min(zMin, z); zMax = Math.max(zMax, z); }
       }
@@ -301,7 +339,7 @@ const Crowd = {
     tex.minFilter = tex.magFilter = THREE.NearestFilter;
     tex.generateMipmaps = false; tex.flipY = false;
     tex.needsUpdate = true;
-    return { tex, clips, bones, restInv, names: S.names, hand: handD };
+    return { tex, clips, bones, restInv, names: S.names, hand: handD, ruhe, pose: data };
   },
 
   // ---------- Geometrie zusammenführen ----------
@@ -341,11 +379,11 @@ const Crowd = {
       if (!ok || !o.isSkinnedMesh) return;
       const sk = o.skeleton, geo = o.geometry;
       const map2 = sk.bones.map((b) => jointOf[b.name]);
-      if (map2.some((x) => x === undefined)) { ok = false; return; }
       // Ruhe-Matrix des Teils: Knochen(Ruhe) · Bindung⁻¹ · Bindmatrix – muss für alle benutzten Knochen gleich sein
       const SI = geo.attributes.skinIndex, SW = geo.attributes.skinWeight;
       const used = new Set();
       for (let i = 0; i < SI.count; i++) for (let c = 0; c < 4; c++) if (SW.getComponent(i, c) > 1e-4) used.add(SI.getComponent(i, c));
+      for (const b of used) if (map2[b] === undefined) { ok = false; return; } // hängt an einem Hilfsknochen
       let first = true;
       for (const b of used) {
         bw.multiplyMatrices(sk.bones[b].matrixWorld, sk.boneInverses[b]).multiply(o.bindMatrix);
@@ -358,7 +396,7 @@ const Crowd = {
       geo.userData.crowdTwoSided = mat.side === THREE.DoubleSide;
       const jj = [0, 0, 0, 0], ww = [0, 0, 0, 0];
       addMesh(geo, C, (i) => {
-        for (let c = 0; c < 4; c++) jj[c] = map2[SI.getComponent(i, c)];
+        for (let c = 0; c < 4; c++) jj[c] = map2[SI.getComponent(i, c)] || 0;
         return jj;
       }, (i) => {
         // Winzige Gewichte weglassen (spart im Shader ganze Knochen-Abfragen), Rest normieren
@@ -447,7 +485,7 @@ const Crowd = {
       if (!A) return null;
       const G2 = this.bakeGeometry(def.model, A, (def.gear || []).filter((x) => Assets.has(x[0])));
       if (!G2) return null;
-      return (this.types[key] = { geo: G2.geo, map: G2.map, height: G2.height, radius: G2.radius, tips: G2.tips, tex: A.tex, clips: A.clips, hand: A.hand });
+      return (this.types[key] = { geo: G2.geo, map: G2.map, height: G2.height, radius: G2.radius, tips: G2.tips, tex: A.tex, clips: A.clips, hand: A.hand, ruhe: A.ruhe, pose: A.pose });
     } catch (err) {
       console.warn('Skelett-Gegner nicht gebacken:', def.model, err && err.message);
       return null;
@@ -456,16 +494,18 @@ const Crowd = {
 
   // ---------- Materialien ----------
   // Lichtmaterial (wie die übrigen Figuren) mit gebackener Skelett-Animation
-  skinMaterial(T, look) {
+  // vat: Vertex-Animation für ferne Skelette (Crowd.vat) statt der Knochen-Textur
+  skinWerte(T, vat) { return vat ? { crowdVat: { value: vat.tex }, vatLo: { value: vat.lo }, vatGr: { value: vat.gr } } : { crowdBones: { value: T.tex }, crowdRuhe: { value: T.ruhe } }; },
+  skinMaterial(T, look, vat) {
     const base = { map: T.map };
     const m = GFX.hq ? new THREE.MeshStandardMaterial(Object.assign(base, { roughness: 0.62, metalness: 0 })) : new THREE.MeshLambertMaterial(base);
     const low = Settings.quality === 'low';
     const eye = new THREE.Color(look.eyes !== undefined ? look.eyes : 0xffe566);
     const tint = new THREE.Color().setRGB(...(look.tint || [1, 1, 1]));
     const rec = look.recolor || [0, 0, 0, 0];
-    const key = 'crowdSkin' + (low ? 'L' : '') + (GFX.hq ? 'S' : 'L');
+    const key = (vat ? 'crowdVat' : 'crowdSkin') + (low ? 'L' : '') + (GFX.hq ? 'S' : 'L');
     crowdPatch(m, key, (sh) => {
-      sh.uniforms.crowdBones = { value: T.tex };
+      Object.assign(sh.uniforms, this.skinWerte(T, vat));
       sh.uniforms.crowdEye = { value: eye };
       sh.uniforms.crowdTint = { value: tint };
       sh.uniforms.crowdRecolor = { value: new THREE.Vector4(...rec) };
@@ -473,9 +513,9 @@ const Crowd = {
       sh.uniforms.uBlitz = CROWD_BLITZ;
       if (low) sh.vertexShader = '#define CROWD_LOW\n' + sh.vertexShader;
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\n' + CROWD_SKIN_PARS + '\nattribute float crowdGlow;\nvarying float vCrowdGlow;\nvarying float vCrowdFlash;')
-        .replace('#include <beginnormal_vertex>', 'mat4 crowdM = crowdSkin();\nvec3 objectNormal = mat3(crowdM) * vec3(normal);')
-        .replace('#include <begin_vertex>', 'vec3 transformed = (crowdM * vec4(position, 1.0)).xyz;\nvCrowdGlow = crowdGlow; vCrowdFlash = crowdB.w;');
+        .replace('#include <common>', '#include <common>\n' + (vat ? CROWD_VAT_PARS : CROWD_SKIN_PARS) + '\nattribute float crowdGlow;\nvarying float vCrowdGlow;\nvarying float vCrowdFlash;')
+        .replace('#include <beginnormal_vertex>', 'vec3 crowdP, objectNormal;\ncrowdSkin(position, normal, crowdP, objectNormal);')
+        .replace('#include <begin_vertex>', 'vec3 transformed = crowdP;\nvCrowdGlow = crowdGlow; vCrowdFlash = crowdB.w;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform vec3 crowdEye; uniform vec3 crowdTint; uniform vec4 crowdRecolor; uniform float rimStrength; uniform vec3 uBlitz;\nvarying float vCrowdGlow; varying float vCrowdFlash;')
         .replace('#include <map_fragment>', `#include <map_fragment>
@@ -507,22 +547,22 @@ const Crowd = {
   },
 
   // Schatten (nur Grafikstufe Hoch): Tiefen-Material mit derselben Verformung
-  depthMaterial(T) {
+  depthMaterial(T, vat) {
     const m = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-    crowdPatch(m, 'crowdSkinDepth', (sh) => {
-      sh.uniforms.crowdBones = { value: T.tex };
+    crowdPatch(m, vat ? 'crowdVatDepth' : 'crowdSkinDepth', (sh) => {
+      Object.assign(sh.uniforms, this.skinWerte(T, vat));
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\n' + CROWD_SKIN_PARS)
-        .replace('#include <begin_vertex>', 'vec3 transformed = (crowdSkin() * vec4(position, 1.0)).xyz;');
+        .replace('#include <common>', '#include <common>\n' + (vat ? CROWD_VAT_PARS : CROWD_SKIN_PARS))
+        .replace('#include <begin_vertex>', 'vec3 transformed, crowdNn;\ncrowdSkin(position, vec3(0.0, 1.0, 0.0), transformed, crowdNn);');
     });
     return m;
   },
 
   // Umriss mit Verformung. kind: 'skin' (Skelett) oder 'rig' (Formen-Gegner)
-  outlineMaterial(kind, width, tex) {
+  outlineMaterial(kind, width, T) {
     const skin = kind === 'skin';
     const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { color: { value: new THREE.Color(0x1c1430) }, width: { value: width } }]);
-    if (skin) uniforms.crowdBones = { value: tex };
+    if (skin) Object.assign(uniforms, this.skinWerte(T));
     return new THREE.ShaderMaterial({
       side: THREE.BackSide, fog: true, uniforms,
       defines: Settings.quality === 'low' ? { CROWD_LOW: 1 } : {},
@@ -532,9 +572,9 @@ const Crowd = {
         #include <fog_pars_vertex>
         ${skin ? CROWD_SKIN_PARS + '\nattribute vec3 crowdN;' : CROWD_RIG_PARS}
         void main(){
-          ${skin ? `mat4 crowdM = crowdSkin();
-          vec3 objectNormal = mat3(crowdM) * crowdN;
-          vec4 p = crowdM * vec4(position, 1.0);` : `vec3 pp = position, objectNormal = normal;
+          ${skin ? `vec3 pp, objectNormal;
+          crowdSkin(position, crowdN, pp, objectNormal);
+          vec4 p = vec4(pp, 1.0);` : `vec3 pp = position, objectNormal = normal;
           rigDeform(pp, objectNormal);
           vec4 p = vec4(pp, 1.0);`}
           #ifdef USE_INSTANCING
@@ -916,6 +956,68 @@ Crowd.lods = function (T, targets, done) {
     try { w.postMessage({ id, A, targets }); return; } catch (_) { this.wjobs.delete(id); }
   }
   this.later(crowdLodJob(A, targets), job.finish);
+};
+Crowd.vatTex = function (data, w, h) {
+  const tex = new THREE.DataTexture(data, w, h, THREE.RGBAIntegerFormat, THREE.UnsignedShortType);
+  tex.internalFormat = 'RGBA16UI'; tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
+  return tex;
+};
+Crowd.vatLeer = function () { return { tex: this.vatTex(new Uint16Array(4), 1, 1), lo: new THREE.Vector3(), gr: new THREE.Vector3(1, 1, 1) }; };
+// Vertex-Animation der fernen Fassung (als Generator, in Häppchen): nur die Ecken, die ihr Index braucht, 15 Bilder je
+// Sekunde, nur die genannten Clips. Ergebnis: { geo, tex, lo, gr }; clip.fern nennt die Zeilen eines Clips.
+Crowd.vat = function* (T, far, namen) {
+  const I = far.index, neu = new Map(), idx = new Uint16Array(I.count), alt = [];
+  for (let i = 0; i < I.count; i++) { const v = I.getX(i); let k = neu.get(v); if (k === undefined) { k = alt.length; neu.set(v, k); alt.push(v); } idx[i] = k; }
+  const n = alt.length, at = far.attributes, geo = new THREE.BufferGeometry();
+  for (const k of ['position', 'normal', 'uv', 'crowdGlow', 'aArt']) {
+    if (!at[k]) continue;
+    const s = at[k].itemSize, o = new Float32Array(n * s);
+    for (let i = 0; i < n; i++) for (let c = 0; c < s; c++) o[i * s + c] = at[k].array[alt[i] * s + c];
+    geo.setAttribute(k, new THREE.BufferAttribute(o, s));
+  }
+  geo.setAttribute('crowdV', new THREE.BufferAttribute(Float32Array.from(alt, (_, i) => i), 1));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  const zeilen = [];
+  for (const c of namen) {
+    const L = T.clips[c];
+    if (!L) continue;
+    const m = Math.max(2, Math.round((L.n - 1) / 2) + 1);
+    L.fern = { row: zeilen.length, n: m, dur: L.dur };
+    for (let i = 0; i < m; i++) zeilen.push(L.row + Math.round((i / (m - 1)) * (L.n - 1)));
+  }
+  const D = T.pose, Wd = T.tex.image.width * 4, P = at.position.array, N = at.normal.array, J = at.crowdIdx.array, G = at.crowdW.array;
+  const O = new Float32Array(n * zeilen.length * 3), Q = new Uint16Array(n * zeilen.length), lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (let z = 0, o = 0; z < zeilen.length; z++) {
+    const row = zeilen[z] * Wd;
+    for (let i = 0; i < n; i++, o++) {
+      const v = alt[i];
+      let X = 0, Y = 0, Z = 0, U = 0, V = 0, W2 = 0;
+      for (let c = 0; c < 4; c++) {
+        const w = G[v * 4 + c];
+        if (w <= 0) continue;
+        const j = J[v * 4 + c], d = row + j * 8, R = T.ruhe[j], a = D[d], b = D[d + 1], e = D[d + 2], f = D[d + 3];
+        const px = P[v * 3] - R.x, py = P[v * 3 + 1] - R.y, pz = P[v * 3 + 2] - R.z, nx = N[v * 3], ny = N[v * 3 + 1], nz = N[v * 3 + 2];
+        let tx = b * pz - e * py + f * px, ty = e * px - a * pz + f * py, tz = a * py - b * px + f * pz;
+        X += (px + 2 * (b * tz - e * ty) + D[d + 4]) * w; Y += (py + 2 * (e * tx - a * tz) + D[d + 5]) * w; Z += (pz + 2 * (a * ty - b * tx) + D[d + 6]) * w;
+        tx = b * nz - e * ny + f * nx; ty = e * nx - a * nz + f * ny; tz = a * ny - b * nx + f * nz;
+        U += (nx + 2 * (b * tz - e * ty)) * w; V += (ny + 2 * (e * tx - a * tz)) * w; W2 += (nz + 2 * (a * ty - b * tx)) * w;
+      }
+      O[o * 3] = X; O[o * 3 + 1] = Y; O[o * 3 + 2] = Z;
+      if (X < lo[0]) lo[0] = X; if (Y < lo[1]) lo[1] = Y; if (Z < lo[2]) lo[2] = Z;
+      if (X > hi[0]) hi[0] = X; if (Y > hi[1]) hi[1] = Y; if (Z > hi[2]) hi[2] = Z;
+      const l = Math.abs(U) + Math.abs(V) + Math.abs(W2) || 1;
+      let x = U / l, y = V / l;
+      if (W2 < 0) { const h = x; x = (1 - Math.abs(y)) * (h < 0 ? -1 : 1); y = (1 - Math.abs(h)) * (y < 0 ? -1 : 1); }
+      Q[o] = Math.round((x + 1) * 127.5) | (Math.round((y + 1) * 127.5) << 8);
+    }
+    if (z % 12 === 11) yield;
+  }
+  const gr = [hi[0] - lo[0] || 1, hi[1] - lo[1] || 1, hi[2] - lo[2] || 1], data = new Uint16Array(n * zeilen.length * 4);
+  for (let i = 0; i < Q.length; i++) {
+    for (let c = 0; c < 3; c++) data[i * 4 + c] = Math.round(((O[i * 3 + c] - lo[c]) / gr[c]) * 65535);
+    data[i * 4 + 3] = Q[i];
+  }
+  return { geo, tex: this.vatTex(data, n, zeilen.length), lo: new THREE.Vector3(...lo), gr: new THREE.Vector3(...gr) };
 };
 Crowd.wid = 0;
 Crowd.wjobs = new Map();

@@ -1,7 +1,7 @@
 // Baut die Modell-Pakete unter web/assets/ aus den KayKit-Originalen (CC0, Kay Lousberg).
 //
 // Jedes Modell wird verkleinert (nur die gebrauchten Teile und Animationen, überflüssige
-// Schlüsselbilder entfernt) und als JavaScript-Datei mit eingebettetem GLB (Base64)
+// Schlüsselbilder entfernt, siehe anim-packen.mjs) und als JavaScript-Datei mit eingebettetem GLB (Base64)
 // abgelegt. So lädt die Android-App die Modelle über gewöhnliche <script>-Tags auch von
 // file:///android_asset/ – fetch() oder XHR auf .glb-Dateien gehen dort nicht.
 //
@@ -23,6 +23,7 @@ import path from 'path';
 import zlib from 'zlib';
 import { fileURLToPath } from 'url';
 import { MODELS } from './models.config.mjs';
+import { animPacken } from './anim-packen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SRC = process.argv[2];
@@ -137,15 +138,17 @@ async function propsDocument(props) {
 
 for (const [name, m] of Object.entries(MODELS)) {
   if (only.length && !only.includes(name)) continue;
+  if (m.clips) { // Animationspaket: eigenes, kleines Format statt GLB
+    const r = animPacken(await io.read(path.join(SRC, m.src)), m.clips);
+    const js = `/* KayKit von Kay Lousberg (www.kaylousberg.com), CC0 – erzeugt von spiel/tools/build-assets.mjs */\n` +
+      `(window.RUMMS_ASSETS = window.RUMMS_ASSETS || {})[${JSON.stringify(name)}] = "${r.daten.toString('base64')}";\n`;
+    fs.writeFileSync(path.join(OUT, `${name}.js`), js);
+    report.push({ name, jsKB: Math.round(js.length / 1024), clips: m.clips.length, spuren: r.spuren, davonWeg: r.davonWeg, bilder: r.bilder, bilderNeu: r.bilderNeu });
+    continue;
+  }
   const doc = m.props ? await propsDocument(m.props) : await io.read(path.join(SRC, m.src));
   const root = doc.getRoot();
-  // Animationen: nur die gelisteten behalten (fehlende melden)
-  if (m.clips) {
-    const keep = new Set(m.clips);
-    const have = new Set(root.listAnimations().map((a) => a.getName()));
-    for (const c of keep) if (!have.has(c)) throw new Error(`${name}: Animation ${c} fehlt`);
-    for (const a of root.listAnimations()) if (!keep.has(a.getName())) dropAnim(a);
-  } else for (const a of root.listAnimations()) dropAnim(a);
+  for (const a of root.listAnimations()) dropAnim(a); // stehen in den Animationspaketen
 
   // Teile: nur die gelisteten Meshes behalten
   if (m.meshes) {
@@ -155,7 +158,6 @@ for (const [name, m] of Object.entries(MODELS)) {
     for (const n of root.listNodes()) if (n.getMesh() && !keep.has(n.getName())) n.dispose();
   }
 
-  // Animationspakete: nur Knochen und Animationen; Figurenpakete: Skin bleibt, Animationen weg
   await doc.transform(resample({ tolerance: 1e-4 }), dedup(), prune({ keepLeaves: true }));
   // Meshopt: quantisiert und komprimiert Gitter und Animationen (Dekoder in js/vendor/three-addons.js)
   await doc.transform(meshopt({ encoder: MeshoptEncoder, level: m.props ? 'high' : 'medium' }));

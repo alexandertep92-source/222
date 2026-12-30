@@ -58,16 +58,15 @@ const WORLD_PROPS = {
 const body = (p, extra) => [`${p}_ArmLeft`, `${p}_ArmRight`, `${p}_Body`, `${p}_LegLeft`, `${p}_LegRight`, ...extra];
 
 export const MODELS = {
-  // Animationen: Ritter, Magier und Barbar teilen eine Fassung, die beiden Schurken eine zweite
-  anim_adv: { src: ADV + 'Knight.glb', clips: HERO_CLIPS, meshes: [] },
-  anim_rogue: { src: ADV + 'Rogue.glb', clips: HERO_CLIPS, meshes: [] },
-  anim_skel: { src: SKEL + 'Skeleton_Minion.glb', clips: SKEL_CLIPS, meshes: [] },
+  // Animationen: alle fünf Helden haben dasselbe Skelett und teilen ein Paket
+  anim_held: { src: ADV + 'Knight.glb', clips: HERO_CLIPS },
+  anim_skel: { src: SKEL + 'Skeleton_Minion.glb', clips: SKEL_CLIPS },
 
-  hero_knight: { src: ADV + 'Knight.glb', anims: 'anim_adv', meshes: body('Knight', ['Knight_Head', 'Knight_Helmet', 'Knight_Cape', '1H_Sword', 'Badge_Shield', 'Round_Shield']) },
-  hero_archer: { src: ADV + 'Rogue_Hooded.glb', anims: 'anim_rogue', meshes: body('Rogue', ['Rogue_Head_Hooded', 'Rogue_Cape', '2H_Crossbow', '1H_Crossbow', 'Knife']) },
-  hero_mage: { src: ADV + 'Mage.glb', anims: 'anim_adv', meshes: body('Mage', ['Mage_Head', 'Mage_Hat', 'Mage_Cape', '2H_Staff', '1H_Wand', 'Spellbook_open']) },
-  hero_ninja: { src: ADV + 'Rogue.glb', anims: 'anim_rogue', meshes: body('Rogue', ['Rogue_Head', 'Rogue_Cape', 'Knife', 'Knife_Offhand', 'Throwable']) },
-  hero_dwarf: { src: ADV + 'Barbarian.glb', anims: 'anim_adv', meshes: body('Barbarian', ['Barbarian_Head', 'Barbarian_Hat', 'Barbarian_Cape', '1H_Axe', '2H_Axe', 'Barbarian_Round_Shield', 'Mug']) },
+  hero_knight: { src: ADV + 'Knight.glb', anims: 'anim_held', meshes: body('Knight', ['Knight_Head', 'Knight_Helmet', 'Knight_Cape', '1H_Sword', 'Badge_Shield', 'Round_Shield']) },
+  hero_archer: { src: ADV + 'Rogue_Hooded.glb', anims: 'anim_held', meshes: body('Rogue', ['Rogue_Head_Hooded', 'Rogue_Cape', '2H_Crossbow', '1H_Crossbow', 'Knife']) },
+  hero_mage: { src: ADV + 'Mage.glb', anims: 'anim_held', meshes: body('Mage', ['Mage_Head', 'Mage_Hat', 'Mage_Cape', '2H_Staff', '1H_Wand', 'Spellbook_open']) },
+  hero_ninja: { src: ADV + 'Rogue.glb', anims: 'anim_held', meshes: body('Rogue', ['Rogue_Head', 'Rogue_Cape', 'Knife', 'Knife_Offhand', 'Throwable']) },
+  hero_dwarf: { src: ADV + 'Barbarian.glb', anims: 'anim_held', meshes: body('Barbarian', ['Barbarian_Head', 'Barbarian_Hat', 'Barbarian_Cape', '1H_Axe', '2H_Axe', 'Barbarian_Round_Shield', 'Mug']) },
   skel_minion: { src: SKEL + 'Skeleton_Minion.glb', anims: 'anim_skel' },
   skel_warrior: { src: SKEL + 'Skeleton_Warrior.glb', anims: 'anim_skel' },
   skel_rogue: { src: SKEL + 'Skeleton_Rogue.glb', anims: 'anim_skel' },

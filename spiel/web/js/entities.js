@@ -747,6 +747,7 @@ const Enemies = {
   primed: '',  // Schatten-Programme vorbereitet für: 'r' Formen, 's' Skelette (siehe CrowdMesh.prime)
   far: {},     // Typ -> einfache Fassung für entfernte Gegner (ohne Umriss)
   view: null,  // Sichtkegel der Kamera (Hilfsobjekte, einmal angelegt)
+  probe: null, // siehe applySkins
   skins: {},   // Typ -> gebackene Skelett-Figur (siehe applySkins)
   init() {
     // Formen-Modelle mit Teile-Animation (Beine, Flügel, Ohren …) im Vertex-Shader
@@ -818,11 +819,19 @@ const Enemies = {
       if (!run || !idle) continue;
       const cm = new CrowdMesh(T.geo, Crowd.skinMaterial(T, cfg.look || {}), CONFIG.MAX_ENEMIES + 60, {
         skin: true, shadow: hi, depth: hi ? Crowd.depthMaterial(T) : null,
-        outline: GFX.outline ? Crowd.outlineMaterial('skin', 0.035, T.tex) : null,
+        outline: GFX.outline ? Crowd.outlineMaterial('skin', 0.035, T) : null,
       });
       const old = this.inst[id], oldFar = this.far[id];
+      // Clips, die diese Figur wirklich zeigt (auch die anderer Typen mit demselben Modell)
+      const clips = new Set(['Idle', 'Running_C', 'Spawn_Ground_Skeletons', 'Hit_A', 'Death_C_Skeletons', 'Cheer']);
+      for (const k in ENEMY_SKINS) { const c = ENEMY_SKINS[k]; if (c.model === cfg.model) for (const n of [c.run, c.atk, c.cast, c.block]) if (n) clips.add(n); }
       this.inst[id] = cm;
       if (cm.mesh.castShadow && !this.primed.includes('s')) { cm.prime(); this.primed += 's'; }
+      if (!this.probe) { // Programme der Vertex-Animation schon jetzt übersetzen: Die fernen Fassungen kommen erst später
+        const F = Crowd.vatLeer();
+        this.probe = new CrowdMesh(T.geo, Crowd.skinMaterial(T, {}, F), 1, { skin: true, shadow: hi, depth: hi ? Crowd.depthMaterial(T, F) : null });
+        this.probe.prime();
+      }
       if (old) old.dispose();
       // bis die vereinfachten Fassungen fertig sind, zeigen alle das volle Modell
       this.far[id] = null;
@@ -830,11 +839,12 @@ const Enemies = {
       const useLod = (L) => {
         if (this.inst[id] !== cm) return;
         cm.setGeometry(L[0]);
-        this.far[id] = new CrowdMesh(L[1], cm.mesh.material, CONFIG.MAX_ENEMIES + 60,
-          { skin: true, shadow: cm.mesh.castShadow, depth: cm.mesh.customDepthMaterial });
+        const F = L[1]; // Vertex-Animation, eigenes Material (die Programme sind schon vorbereitet, siehe unten)
+        this.far[id] = new CrowdMesh(F.geo, Crowd.skinMaterial(T, cfg.look || {}, F), CONFIG.MAX_ENEMIES + 60,
+          { skin: true, shadow: cm.mesh.castShadow, depth: hi ? Crowd.depthMaterial(T, F) : null });
       };
       if (T.lod) useLod(T.lod);
-      else Crowd.lods(T, [ENEMY_LOD.skinNear, ENEMY_LOD.skinFar], (L) => { T.lod = L; useLod(L); });
+      else Crowd.lods(T, [ENEMY_LOD.skinNear, ENEMY_LOD.skinFar], (L) => Crowd.later(Crowd.vat(T, L[1], clips), (F) => { T.lod = [L[0], F]; T.pose = null; useLod(T.lod); }));
       this.skins[id] = {
         T, cfg, run, idle, one, scale: (ENEMIES[id].h / T.height) * (cfg.size || 1),
         speed: Math.max(0.05, run.stride / run.dur), tip: cfg.tip && T.tips[cfg.tip],
@@ -1282,6 +1292,7 @@ const Enemies = {
     for (const k in this.inst) this.inst[k].begin();
     for (const k in this.far) { const f = this.far[k]; if (f) f.begin(); }
     for (const k in Aufloesen.weg) Aufloesen.weg[k].begin();
+    if (this.probe) { this.probe.begin(); this.probe.end(); }
     const q = Settings.quality, sh = this.shadows, blob = !GFX.bloom; // auf Hoch werfen Gegner echte Schatten
     sh.begin();
     // Nur zeichnen, was im Bild ist: Kamera des letzten Bildes (sie wird erst danach nachgeführt),
@@ -1452,9 +1463,16 @@ const Enemies = {
           const k = S.scale;
           if (!inst.add(x, y, z, tilt, rot, roll, sx * k, sy * k, sz * k, r, g, b)) continue;
           inst.fade(e.ol);
-          Crowd.frame(S.run, e.aT + e.aR * da, true);
-          let a0 = fr[0], a1 = fr[1], af = fr[2], w = 0, b0 = 0, b1 = 0, bf = 0;
-          if (e.oK) {
+          if (far) { // Vertex-Animation: nur der wichtigste Clip
+            const o = e.oK && e.oW > 0.5, ruhig = !o && mv < 0.28;
+            if (o) Crowd.frame(S.one[e.oK].fern, e.oT + e.oR * da, e.oK === EA_CHEER);
+            else if (ruhig) Crowd.frame(S.idle.fern, t * 0.9 + e.phase, true); else Crowd.frame(S.run.fern, e.aT + e.aR * da, true);
+            inst.anim(fr[0], fr[1], fr[2], 0, 0, 0, 0, fl);
+          }
+          let w = 0, b0 = 0, b1 = 0, bf = 0;
+          if (!far || S.tip) Crowd.frame(S.run, e.aT + e.aR * da, true);
+          let a0 = fr[0], a1 = fr[1], af = fr[2];
+          if (far) { /* fertig, die Stabspitze unten folgt dem Laufen */ } else if (e.oK) {
             Crowd.frame(S.one[e.oK], e.oT + e.oR * da, e.oK === EA_CHEER);
             w = e.oW;
           } else {
@@ -1464,7 +1482,7 @@ const Enemies = {
           }
           if (w > 0.01) { b0 = fr[0]; b1 = fr[1]; bf = fr[2]; }
           if (w > 0.99) { a0 = b0; a1 = b1; af = bf; w = 0; }
-          inst.anim(a0, a1, af, w, b0, b1, bf, fl);
+          if (!far) inst.anim(a0, a1, af, w, b0, b1, bf, fl);
           // Leuchtende Stabspitze (Frostwicht): folgt der Hand
           if (S.tip && !e.dying) {
             const useB = w > 0.5, hp = Crowd.handPoint(S.T, useB ? b0 : a0, useB ? b1 : a1, useB ? bf : af, S.tip);
