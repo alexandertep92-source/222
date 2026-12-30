@@ -336,6 +336,7 @@ laufen nur Filmkurve, Belichtung, Brandspuren und die neuen Explosionen.
 | Randlicht (Fresnel) in der Farbe der Karte | ja | ja | `surface.js` |
 | Eigenes Lichtmodell (Stylized PBR, Custom BRDF): satte Schattenkante, klare Glanzlichter auf Stahl und Schleim, Glanzband im Haar, Samtschimmer auf Tuch | ja | ja | `surface.js` |
 | Helle, abgewetzte Kanten an Stein, Holz und Metall (Stylized Edge Highlights) | ja | ja | `surface.js` |
+| Gemalte Baumkronen (Stylized Tree Shading): runde Lichtflächen, kühle Tiefe, warme Spitzen, gezackter Nadelsaum an jeder Etage | ja | ja | `surface.js` |
 | Spuren am Boden (Decals) mit Relief und Glut, dazu verbranntes Gras | ja | ja, mehr davon | `effekte.js` |
 | Explosion, Staub und Feuer als Bildfolge (Flipbook) | ja | ja, mehr davon | `effekte.js` |
 | Hochrechnung (Super Resolution) auf feine Anzeigen | ja | ja | `schaerfe.js` |

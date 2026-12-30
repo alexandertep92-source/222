@@ -318,12 +318,12 @@ function surfNoise() {
 // Durchlicht 0,55–1: Laub (leuchtet in der Laubfarbe der Karte, uDurch), sonst in der eigenen Farbe.
 // Dahinter, wie es das eigene Lichtmodell (STIL) behandelt; ohne Angabe [0, 0.3, 0.5, 1]:
 // [Tuchglanz: Samtschimmer in der eigenen Farbe, Rand des Glanzlichts (0 weich … 1 gestochen; < 0: Haar, Glanzband quer
-//  zur Strähne), helle Kanten, Randlicht]
+//  zur Strähne), helle Kanten (−1: Baumkrone, siehe Surf.krone), Randlicht]
 const SURF_ARTEN = {
   neutral:  ['wolken', 1, 0, -1, 0],
   // Requisiten (Kacheln je Meter in der Welt)
-  nadeln:   ['gras', 0.55, 1.5, 0.75, -0.6, 0.3, 0, 0, 1],
-  blaetter: ['laub', 0.6, 1.3, 0.62, -0.75, 0.3, 0.2, 0, 1],
+  nadeln:   ['gras', 0.55, 1.5, 0.75, -0.6, 0.3, 0, -1, 1],
+  blaetter: ['laub', 0.6, 1.3, 0.62, -0.75, 0.3, 0.2, -1, 1],
   halm:     ['holz', 0.5, 0.4, 0.55, -0.8, 0.2, 0, 0, 1],
   fels:     ['fels', 0.36, 1.5, 0.82, 0, 0, 0.1, 0.9, 1],
   mauer:    ['fels', 0.6, 1.2, 0.8, 0, 0, 0.1, 1, 1],
@@ -335,7 +335,7 @@ const SURF_ARTEN = {
   kuerbis:  ['blech', 0.5, 0.35, 0.42, -0.5],
   pilz:     ['blech', 0.6, 0.3, 0.45, -0.5],
   knochen:  ['blech', 1.2, 0.5, 0.55, -0.3],
-  schnee:   ['schnee', 0.5, 1.0, 0.7, -0.35],
+  schnee:   ['schnee', 0.5, 1.0, 0.7, -0.35, 0, 0.3, 0, 1],
   // Figuren (Kacheln je Meter in der Ruhelage)
   haut:     ['blech', 1.2, 0.12, 0.5, -0.4, 0.25, 0.1, 0, 0.9],
   haar:     ['holz', 1.6, 0.7, 0.6, -0.12, 0.2, -0.6, 0, 0.8],
@@ -398,7 +398,8 @@ const SURF_STIL = `
 vec4 surfS = vec4(0.0, 0.3, 0.0, 0.0);
 void RE_Direct_Stil(const in IncidentLight directLight, const in vec3 pos, const in vec3 n, const in vec3 v, const in vec3 cn, const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
   vec3 l = directLight.direction, h = normalize(l + v), c = material.diffuseColor;
-  float nl = saturate(dot(n, l)), nh = saturate(dot(n, h)), lh = saturate(dot(l, h));
+  // Laub (surfS.z < 0) lässt Licht um die Krone herum: weicher, freundlicher Übergang wie gemalt
+  float nl = saturate(surfS.z < 0.0 ? dot(n, l) * 0.74 + 0.26 : dot(n, l)), nh = saturate(dot(n, h)), lh = saturate(dot(l, h));
   float stufe = smoothstep(0.03, 0.62, nl), d = mix(nl, stufe * (0.72 + 0.23 * nl), surfS.w);
   float saum = stufe * (1.0 - stufe) * surfS.w; // satter Saum an der Schattenkante
   c *= 1.0 + saum * (c / (max(c.r, max(c.g, c.b)) + 0.02) * 1.6 - 0.7);
@@ -578,7 +579,20 @@ const surfArtFrag = (welt, moos) => `
           diffuseColor.rgb = mix(diffuseColor.rgb, uMoos.rgb * (0.65 + 0.7 * D.a), m);
           roughnessFactor = mix(roughnessFactor, 0.9, m);
         }` : ''}
-        { // Helle, etwas abgewetzte Kanten: vKante ist an der Kante 1; die Steigung macht daraus den Abstand in Pixeln
+        if (vGlanz.z < 0.0 && vKante.y > 0.004) { // Baumkrone (Surf.krone): unten und innen kühl und tief, Spitzen warm und hell
+          float w = textureLod(uRausch, vec3(vRuhe.xz * 0.16 + vRuhe.y * 0.11, 8.0), 1.0).b - 0.5;
+          float frei = step(0.502, vKante.z), hoch = vKante.x * (1.0 - (1.0 - frei) * smoothstep(0.4, 0.9, vKante.x)); // unter der nächsten Etage wird es dunkel
+          float h = hoch * 0.62 + vKante.y * 0.28 + w * 0.5 + (D.b - 0.5) * 0.55 + (vKante.z * 2.0 - frei - 0.7) * 0.2;
+          // gezackter Saum unten an jeder Etage: Nadeln statt glatter Kegel (in der Ferne nur noch glatt)
+          float zack = abs(fract(q.x / k * 3.6 + D.b * 0.8) * 2.0 - 1.0);
+          if (vKante.x < (0.03 + 0.13 * zack) * (1.0 - smoothstep(24.0, 42.0, vViewPosition.z))) discard;
+          float hk = smoothstep(0.1, 0.92, h);
+          vec3 kt = mix(vec3(0.58, 0.70, 0.84), vec3(1.2, 1.12, 0.84), hk);
+          float hell = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), bunt = 1.0 - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)) / (hell + 0.001);
+          kt = diffuseColor.rgb * mix(mix(vec3(0.66, 0.82, 1.0), vec3(1.06), hk), kt, min(bunt * 1.6, 1.0)); // Schnee auf den Zweigen bleibt weiß
+          // Büschel: einzelne Nadel- und Blattspitzen fangen das Licht
+          diffuseColor.rgb = kt * (1.0 + 0.55 * smoothstep(0.58, 0.8, D.b) * smoothstep(0.35, 0.8, h) * smoothstep(-0.2, 0.5, dot(nonPerturbedNormal, viewMatrix[1].xyz)));
+        } else if (vGlanz.z > 0.0) { // Helle, etwas abgewetzte Kanten: vKante ist an der Kante 1; die Steigung macht daraus den Abstand in Pixeln
           vec3 kl = 1.0 - vKante, kn = kl / max(fwidth(kl), vec3(1e-4));
           float px = min(length(dFdx(vViewPosition)), length(dFdy(vViewPosition))), kb = ${welt ? '0.05' : '0.024'} * (0.35 + 1.3 * D.a) / px;
           float kante = (1.0 - smoothstep(kb - 0.6, kb + 0.8, min(kn.x, min(kn.y, kn.z)))) * min(kb, 1.0) * vGlanz.z;
@@ -689,7 +703,7 @@ Surf.tag = function (geo, key) {
     art[i] = n;
   }
   geo.setAttribute('aArt', new THREE.BufferAttribute(art, 1));
-  return this.kanten(geo);
+  return this.kanten(geo, this.krone(geo, art));
 };
 // Figuren mit Farbpalette (KayKit, 8 × 4 Felder): Jedes Feld ist eine Sache. Ein Buchstabe je Feld, zeilenweise
 const SURF_ZEICHEN = { h: 'haut', r: 'haar', a: 'auge', s: 'stoff', l: 'leder', m: 'stahl', g: 'griff', j: 'juwel', k: 'knochen', f: 'fell', o: 'gold' };
@@ -722,16 +736,77 @@ Surf.tagPalette = function (geo, key) {
   return geo;
 };
 
+// ---------- Baumkronen (Stylized Tree Shading) ----------
+// Kiefern, Laubbäume und Büsche bestehen aus wenigen groben Kegeln und Kugeln. Damit sie wie gemalte Kronen aussehen
+// statt wie Plastik, bekommt jede Ecke des Laubs zwei Dinge: eine Normale, die zur Hälfte weich vom Kern ihrer Etage
+// nach außen zeigt (runde Lichtflächen, die Facetten bleiben zu ahnen), und drei Werte für den Shader – Höhe in der
+// Etage, Höhe in der ganzen Krone, Abstand vom Stamm (0…127, bei freien Etagen 128…255). Gibt es kein Laub, kommt null zurück.
+Surf.krone = function (geo, art) {
+  const P = geo.attributes.position, N = geo.attributes.normal, I = geo.index, n = P.count, A = SURF_NR.nadeln, B = SURF_NR.blaetter;
+  if (!N) return null;
+  let any = false;
+  for (let i = 0; i < n && !any; i++) any = art[i] === A || art[i] === B;
+  if (!any) return null;
+  // zusammenhängende Teile (Etagen, Kugeln) finden: gleiche Orte und Dreiecke verbinden
+  const eltern = new Int32Array(n), orte = new Map(), wurzel = (i) => { while (eltern[i] !== i) i = eltern[i] = eltern[eltern[i]]; return i; };
+  for (let i = 0; i < n; i++) {
+    const k = Math.round(P.getX(i) * 500) + ',' + Math.round(P.getY(i) * 500) + ',' + Math.round(P.getZ(i) * 500) + ',' + art[i], o = orte.get(k);
+    if (o === undefined) orte.set(k, i);
+    eltern[i] = o === undefined ? i : o;
+  }
+  for (let t = 0, c = I ? I.count : n; t < c; t += 3) {
+    const a = I ? I.getX(t) : t, b = I ? I.getX(t + 1) : t + 1, d = I ? I.getX(t + 2) : t + 2;
+    if (art[a] !== art[b] || art[a] !== art[d]) continue;
+    // Unterseiten trennen die Etagen: Das Modell ist oft aus einem Stück
+    _kA.fromBufferAttribute(P, a); _kB.fromBufferAttribute(P, b).sub(_kA); _kC.fromBufferAttribute(P, d).sub(_kA);
+    if (_kB.cross(_kC).normalize().y < -0.25) continue;
+    const w = wurzel(a); eltern[wurzel(b)] = w; eltern[wurzel(d)] = w;
+  }
+  const T = new Map(), laub = (i) => art[i] === A || art[i] === B;
+  let y0 = 1e9, y1 = -1e9;
+  for (let i = 0; i < n; i++) if (laub(i)) {
+    const w = wurzel(i), x = P.getX(i), y = P.getY(i), z = P.getZ(i);
+    let q = T.get(w);
+    if (!q) T.set(w, q = { a: [1e9, 1e9, 1e9], b: [-1e9, -1e9, -1e9] });
+    q.a[0] = Math.min(q.a[0], x); q.a[1] = Math.min(q.a[1], y); q.a[2] = Math.min(q.a[2], z);
+    q.b[0] = Math.max(q.b[0], x); q.b[1] = Math.max(q.b[1], y); q.b[2] = Math.max(q.b[2], z);
+    y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+  }
+  // Etagen, auf denen die nächste sitzt (Tanne): Ihr oberes Ende liegt im Schatten
+  const E = [...T.values()];
+  for (const q of E) {
+    const r = Math.max(q.b[0] - q.a[0], q.b[2] - q.a[2]) / 2;
+    q.frei = !E.some((o) => o !== q && o.b[1] > q.b[1] + 0.1 && o.a[1] < q.b[1] + 0.1 && Math.hypot(o.a[0] + o.b[0] - q.a[0] - q.b[0], o.a[2] + o.b[2] - q.a[2] - q.b[2]) < r);
+  }
+  const W = new Uint8Array(n * 3), u8 = (v) => Math.round(clamp(v, 0, 1) * 255);
+  any = false;
+  for (let i = 0; i < n; i++) if (laub(i)) {
+    const q = T.get(wurzel(i)), hoch = q.b[1] - q.a[1], r = Math.max(q.b[0] - q.a[0], q.b[2] - q.a[2]) / 2;
+    if (r < 0.3 || hoch < 0.3) continue; // Halme, einzelne Blätter
+    const dx = (P.getX(i) - (q.a[0] + q.b[0]) / 2) / r, dz = (P.getZ(i) - (q.a[2] + q.b[2]) / 2) / r, h = (P.getY(i) - q.a[1]) / hoch;
+    W[i * 3] = u8(h); W[i * 3 + 1] = Math.max(4, u8((P.getY(i) - y0) / (y1 - y0 || 1))); W[i * 3 + 2] = (u8(Math.hypot(dx, dz)) >> 1) + (q.frei ? 128 : 0);
+    any = true;
+    if (N.getY(i) < -0.25) { W[i * 3] = 48; W[i * 3 + 1] = 4; continue; } // Unterseiten: dunkel und ohne Saum, man sieht sie durch die Lücken
+    _kA.set(dx, h * 1.1 - 0.3, dz).normalize();
+    _kB.fromBufferAttribute(N, i).multiplyScalar(0.45).addScaledVector(_kA, 0.55).normalize();
+    N.setXYZ(i, _kB.x, _kB.y, _kB.z);
+  }
+  return any ? W : null;
+};
+
 // ---------- Helle Kanten (Stylized Edge Highlights) ----------
 // Sucht die harten, nach außen gewölbten Kanten eines Modells (die Normalen der Nachbardreiecke weichen ab) und hängt
 // jeder Dreiecksecke drei Werte an (aKante): Für eine harte Seite sind die beiden Ecken an ihr 1 und die gegenüber 0,
 // weiche Seiten stehen auf 0. Der Shader kennt so an jedem Punkt den Abstand zur nächsten harten Kante. Ecken, an
 // denen verschiedene Werte zusammentreffen, werden verdoppelt; die Reihenfolge der Dreiecke bleibt.
 const _kA = new THREE.Vector3(), _kB = new THREE.Vector3(), _kC = new THREE.Vector3();
-Surf.kanten = function (geo) {
+// krone: Werte der Baumkronen (Surf.krone); deren Ecken haben keine Kanten, dort stehen diese Werte in aKante
+Surf.kanten = function (geo, krone) {
   if (!this.on || !geo.attributes.normal || geo.attributes.aKante) return geo;
-  const R = this.kantenRechnen(geo.attributes.position, geo.attributes.normal, geo.index);
-  if (!R) return geo;
+  let R = this.kantenRechnen(geo.attributes.position, geo.attributes.normal, geo.index, krone);
+  if (!R && !krone) return geo;
+  if (!R) R = { kante: new Uint8Array(krone.length), quelle: [] };
+  if (krone) for (let i = 0; i < krone.length; i += 3) if (krone[i + 1]) { R.kante[i] = krone[i]; R.kante[i + 1] = krone[i + 1]; R.kante[i + 2] = krone[i + 2]; }
   if (R.quelle.length) {
     for (const k in geo.attributes) geo.setAttribute(k, new THREE.BufferAttribute(this.kantenErweitern(geo.attributes[k].array, geo.attributes[k].itemSize, R.quelle), geo.attributes[k].itemSize, geo.attributes[k].normalized));
     geo.setIndex(new THREE.BufferAttribute(R.idx, 1));
@@ -746,7 +821,7 @@ Surf.kantenErweitern = function (A, s, quelle) {
   for (let i = 0; i < quelle.length; i++) for (let k = 0; k < s; k++) o[(n + i) * s + k] = A[quelle[i] * s + k];
   return o;
 };
-Surf.kantenRechnen = function (P, N, I) {
+Surf.kantenRechnen = function (P, N, I, krone) {
   const n = P.count, nt = (I ? I.count : n) / 3, ort = new Int32Array(n), orte = new Map(), at = (t, c) => (I ? I.getX(t * 3 + c) : t * 3 + c);
   let gr = 1e-6;
   for (let i = 0; i < n; i++) gr = Math.max(gr, Math.abs(P.getX(i)), Math.abs(P.getY(i)), Math.abs(P.getZ(i)));
@@ -760,6 +835,7 @@ Surf.kantenRechnen = function (P, N, I) {
   const F = new Float32Array(nt * 3), seiten = new Map(), hart = new Uint8Array(nt), m = orte.size;
   let any = false;
   for (let t = 0; t < nt; t++) {
+    if (krone && krone[at(t, 0) * 3 + 1]) continue;
     _kA.fromBufferAttribute(P, at(t, 0)); _kB.fromBufferAttribute(P, at(t, 1)).sub(_kA); _kC.fromBufferAttribute(P, at(t, 2)).sub(_kA);
     _kB.cross(_kC).normalize().toArray(F, t * 3);
     for (let e = 0; e < 3; e++) { // Seite e liegt der Ecke e gegenüber
