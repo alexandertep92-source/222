@@ -879,6 +879,10 @@ function buildMenuScene() {
   CHARACTERS.forEach((c, i) => {
     const h = buildHero(c.id);
     attachHat(h, c.id, Profile.hats[c.id]);
+    if (!GFX.shadows) { // Niedrig: runder Fleck statt eines echten Schattens
+      const fleck = new THREE.Mesh(new THREE.CircleGeometry(0.62, 20).rotateX(-Math.PI / 2), Effects.flaeche({ color: 0x000000, opacity: 0.28 }));
+      fleck.position.y = 0.04; h.add(fleck);
+    }
     W.scene.add(h);
     h.userData.slot = i;
     h.userData.phase = i * 1.3;
@@ -901,8 +905,48 @@ function hidePreview() {
   W.scene.remove(Menu.pedestal);
   for (const id in Menu.heroes) W.scene.remove(Menu.heroes[id]);
 }
-// Schleime hüpfen hinter den Helden vorbei (langgezogene Bahnen), nie zwischen Kamera und Helden
-const menuSlimes = Array.from({ length: 7 }, (_, i) => ({ a: (i / 7) * TAU, r: 1 + (i % 3) * 0.28, s: 0.22 + (i % 4) * 0.05, ph: i * 1.7 }));
+// Bewohner der gewählten Karte ziehen in drei langgezogenen Bahnen hinter den Helden vorbei, nie zwischen
+// Kamera und Helden. Gezeichnet werden sie wie im Kampf (Enemies.animate/render) über einen kleinen
+// Spielstand, der nur dafür kurz an die Stelle von G tritt.
+const MenuFoes = {
+  // je Bahn (innen, mitte, außen): wer dort läuft
+  cast: {
+    hills: [['slime', 'slime', 'skeleton'], ['slime', 'bigSlime'], ['skeleton', 'slime', 'slime']],
+    autumn: [['bomber', 'spider', 'bomber'], ['boar', 'hedgehog'], ['spider', 'bomber', 'hedgehog']],
+    moor: [['wisp', 'ghost', 'wisp'], ['skeleton', 'bat', 'skeleton'], ['ghost', 'wisp', 'ghost']],
+    frost: [['frost', 'slime', 'frost'], ['golem', 'frost'], ['frost', 'troll']],
+  },
+  lanes: [[1, -1.7], [1.3, 2.1], [1.62, -2.3]], // Größe der Bahn, Tempo in m/s (− andersherum)
+  map: '', g: null,
+  build() {
+    const list = G.enemies;
+    this.map = W.map;
+    for (const e of list) Enemies.pool.push(e);
+    list.length = 0;
+    (this.cast[W.map] || this.cast.hills).forEach((who, k) => who.forEach((id, i) => {
+      const e = Enemies.spawn(id, 0, -8, { instant: true });
+      e.healT = k; e.trailT = ((i + k * 0.37) / who.length) * TAU; e.mv = 1; // Bahn und Ort darauf (keine neuen Felder)
+    }));
+  },
+  draw(dt) {
+    const run = G;
+    G = this.g || (this.g = { state: 'menu', victory: false, time: 0, camDist: 24, enemies: [], player: { x: 0, z: 0 }, diff: DIFFICULTY.normal });
+    try {
+      if (this.map !== W.map) this.build();
+      G.time += dt;
+      for (const e of G.enemies) {
+        const L = this.lanes[e.healT], ax = 5.3 * L[0], az = 2.2 * L[0], sn = Math.sin(e.trailT), cs = Math.cos(e.trailT);
+        const k = L[1] / Math.hypot(ax * cs, az * sn); // gleichmäßiges Tempo auf der ganzen Bahn
+        e.trailT += k * dt;
+        e.x = e.px = sn * ax + 0.8; e.z = e.pz = cs * az - 6.4; e.y = e.py = groundHeight(e.x, e.z) + (e.def.fly || 0);
+        e.vx = ax * cs * k; e.vz = -az * sn * k;
+        e.rot = Math.atan2(e.vx, e.vz);
+      }
+      Enemies.animate(dt);
+      Enemies.render(1);
+    } finally { G = run; }
+  },
+};
 // Freie Fläche im Menü [links, oben, rechts, unten] als Anteil der Spielfläche: neben bzw. über Logo und
 // Knöpfen, in der Auswahl die Bühne neben der Karte. Gemessen wird nur bei einem Wechsel von Bildschirm
 // oder Größe und kurz danach noch einmal (wenn Schrift und Umbruch fertig sind).
@@ -1016,14 +1060,7 @@ function updateMenuScene(dt) {
   // einfache Teile fertig, bevor im Spiel die erste Truhe oder der erste Boss auftaucht.
   Menu.pedestal.visible = select || !Menu.warm;
   Menu.warm = true;
-  const inst = Enemies.inst.slime;
-  inst.begin();
-  for (const s of menuSlimes) {
-    const a = s.a + t * s.s, sn = Math.sin(a), cs = Math.cos(a), x = sn * s.r * 6.4, z = cs * s.r * 2.2 - 6.2;
-    const b = Math.sin(t * 9 + s.ph);
-    inst.add(x, groundHeight(x, z) + Math.max(0, Math.sin(t * 4.5 + s.ph)) * 0.5, z, 0, Math.atan2(cs * 6.4, -sn * 2.2), 0, 1 - b * 0.07, 1 + b * 0.14, 1 - b * 0.07, 1, 1, 1);
-  }
-  inst.end();
+  MenuFoes.draw(dt);
   updateSun(0, 0);
   updateGrass(0, 0, -99);
 }
