@@ -699,10 +699,15 @@ const Enemies = {
       });
     }
   },
-  // Farbe der Geister je Karte (aus applyLook)
+  // Je Karte (aus applyLook): Farbe der Geister und des Trefferblitzes. Weiß verschwände auf Schnee – dort
+  // glühen Getroffene goldorange auf.
+  blitz: 1,
   karte(L) {
     const g = this.inst.ghost;
     if (g) g.mesh.material.color.set((L && L.geist) || 0xffffff);
+    const schnee = !!L && _pc.set(L.colors.grassMid).r > 0.55;
+    CROWD_BLITZ.value.setRGB(1, schnee ? 0.5 : 0.97, schnee ? 0.06 : 0.92);
+    this.blitz = schnee ? 1.9 : 1;
   },
   // Baut für jeden Skelett-Typ die gebackene Figur und tauscht das Formen-Modell aus.
   // final: auch ohne Waffen bauen, die endgültig fehlen (sonst auf sie warten).
@@ -1170,7 +1175,7 @@ const Enemies = {
     const nearD = (G.camDist || 11) * this.lodK * (ENEMY_LOD[q] || 1.4), band = ENEMY_LOD.band;
     const in2 = (nearD - band) * (nearD - band), out2 = (nearD + band) * (nearD + band);
     const ol = GFX.outline, olEnd = nearD - band, fade = ENEMY_LOD.fade;
-    const shadowX = q === 'high' && GFX.shadows ? 1 : 0;
+    const shadowX = q === 'high' && GFX.shadows ? 1 : 0, Bz = this.blitz;
     let cost = 0;
     for (const k in this.far) { const f = this.far[k]; if (f) f.want = 0; }
     // Vorlauf: sichtbar? Detailstufe, Umriss-Stärke. Gegner mit Umriss kommen zuerst in die
@@ -1293,10 +1298,16 @@ const Enemies = {
           FX.glow.add(x + Math.sin(ca) * 0.4, y + e.h + 0.25, z + Math.cos(ca) * 0.4, 0.4, 1, 0.9, 0.4, 0.9);
           FX.glow.add(x - Math.sin(ca) * 0.4, y + e.h + 0.25, z - Math.cos(ca) * 0.4, 0.4, 1, 0.9, 0.4, 0.9);
         }
-        // Treffer: kurz zusammenquetschen; Landung: abfedern; Schuss: Rückstoß
-        const hk = Math.exp(-(t - e.hitAt) * 14), lk = Math.exp(-(t - e.landAt) * 10), ck = Math.exp(-(t - e.castAt) * 12);
-        const q = (hk * 0.22 + lk * 0.3 + ck * 0.1) * (S ? 0.35 : 1);
+        // Treffer: zusammenquetschen und nachfedern; Landung: abfedern; Schuss: Rückstoß
+        const th = t - e.hitAt, hk = th < 0.5 ? Math.exp(-th * 9) * Math.cos(th * 23) : 0;
+        const lk = Math.exp(-(t - e.landAt) * 10), ck = Math.exp(-(t - e.castAt) * 12);
+        const q = S ? hk * 0.17 + lk * 0.12 + ck * 0.035 : hk * 0.27 + lk * 0.3 + ck * 0.1;
         sy *= 1 - q; sx *= 1 + q * 0.6; sz *= 1 + q * 0.6;
+        // Weggestoßene lehnen sich in die Stoßrichtung (Schwere bleiben stehen, sie bekommen kaum Stoß ab)
+        if (!e.dying && (e.kvx > 1 || e.kvx < -1 || e.kvz > 1 || e.kvz < -1)) {
+          const rs = Math.sin(rot), rc = Math.cos(rot);
+          tilt += clamp((e.kvx * rs + e.kvz * rc) * 0.055, -0.5, 0.5); roll -= clamp((e.kvx * rc - e.kvz * rs) * 0.055, -0.5, 0.5);
+        }
         // Auftauchen: aus dem Boden ploppen (Skelette graben sich per Animation heraus)
         if (e.spawnT > 0 && !S) {
           const k = 1 - e.spawnT / 0.5, u = k - 1, s = Math.max(0, 1 + 2.7 * u * u * u + 1.7 * u * u);
@@ -1311,7 +1322,7 @@ const Enemies = {
           if (DYING_TIME - e.dyingT < 0.09) fl = 1;
           if (!S) { const st = clamp(e.vy * 0.018, -0.14, 0.14); sy *= 1 + st; sx *= 1 - st * 0.5; sz *= 1 - st * 0.5; }
         }
-        if (fl) { r = g = b = S ? 1.08 : 1.5; } else if (e.elite) { r *= 1.5; g *= 1.2; b *= 0.45; }
+        if (fl) { r = g = b = Bz > 1 ? 1 : S ? 1.08 : 1.5; fl = Bz; } else if (e.elite) { r *= 1.5; g *= 1.2; b *= 0.45; }
         if (S) {
           const k = S.scale;
           if (!inst.add(x, y, z, tilt, rot, roll, sx * k, sy * k, sz * k, r, g, b)) continue;
