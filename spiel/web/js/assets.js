@@ -1,5 +1,6 @@
 'use strict';
-// Arschhero – Laden der Bewegungen und Requisiten (KayKit, CC0, Kay Lousberg). Die Figuren selbst: formen.js.
+// Arschhero – Laden der Bewegungen und Requisiten (KayKit, CC0, Kay Lousberg) und der Gegner einer Karte (formen_<karte>,
+// eigene Modelle, siehe formen.js).
 //
 // Sie liegen als Base64 in assets/*.js (erzeugt von spiel/tools/build-assets.mjs) und werden über <script>-Tags geladen –
 // das klappt auch in der Android-App unter file:///android_asset/, wo fetch() auf Dateien nicht geht.
@@ -18,7 +19,7 @@ const Assets = {
   pending: {},     // Name -> Promise
   loader: null,
 
-  has(name) { return !!(this.gltf[name] || this.clips[name]); },
+  has(name) { return !!(this.gltf[name] || this.clips[name] || (name.startsWith('formen_') && Formen.pakete[name])); },
 
   // Lädt die Pakete; löst nie mit Fehler aus. Fortschritt nach ungefährer Dateigröße
   load(names, onProgress) {
@@ -36,9 +37,11 @@ const Assets = {
         const b64 = store[name];
         if (!b64) throw new Error('leer');
         delete store[name]; // Base64-Text freigeben
+        if (name.startsWith('formen_')) { Formen.pakete[name] = b64; return null; }
         return name.startsWith('anim_') ? { animations: this.animAuspacken(b64) } : this.parse(b64);
       })
       .then((gltf) => {
+        if (!gltf) return;
         if (name.startsWith('anim_')) {
           const map = {};
           for (const c of gltf.animations) map[c.name] = c;

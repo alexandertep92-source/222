@@ -78,7 +78,7 @@ const RunSave = {
     G.gold += s.coins || 0; G.goldEarned += s.coins || 0;
     for (const [kind, x, z, life] of s.items || []) { dropItem(x, z, kind); Pickups.items[Pickups.items.length - 1].life = life; }
     for (const [type, x, z, k] of s.elites || []) {
-      if (!ENEMIES[type]) continue;
+      if (!ENEMIES[type] || !G.mapDef.horde[type]) continue; // älterer Stand: Der Typ kommt hier nicht mehr vor
       const e = Enemies.spawn(type, x, z, { elite: true });
       e.hp = Math.max(1, e.maxHp * k);
     }

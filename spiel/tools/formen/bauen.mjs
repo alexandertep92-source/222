@@ -1,21 +1,23 @@
 // Arschhero – die gekneteten Figuren fürs Spiel verpacken: node bauen.mjs [name,name…]
-// Ohne Namen alle; mit Namen nur diese, der Rest bleibt, wie er in web/assets/formen.js steht. Format: siehe js/formen.js.
-// Gegner (gegner.mjs) und Skelett-Gegner (helden.mjs, im Spiel „skel_…“) haben zwei Stufen, nah und fern, Helden eine.
+// Ohne Namen alle; mit Namen nur diese, der Rest bleibt, wie er in web/assets steht. Format: siehe js/formen.js.
+// formen.js: Helden, Waffen und was auf jeder Karte vorkommt; formen_<karte>.js: die Gegner einer Karte (erst geladen, wenn man
+// sie betritt). Gegner ohne Skelett (tiere.mjs) und mit Skelett (horde.mjs, im Spiel „skel_…“) haben zwei Stufen, nah und
+// fern, Helden eine.
 import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
 import { Worker, isMainThread, parentPort, workerData } from 'worker_threads';
 import { MeshoptEncoder } from 'meshoptimizer';
 import { bereit } from './knete.mjs';
-import { KNOCHEN, fuersSpiel } from './koerper.mjs'; import { GEGNER } from './gegner.mjs'; import { HELDEN, WAFFEN } from './helden.mjs'; import { SKELETTE } from './alt-helden.mjs';
+import { KNOCHEN, fuersSpiel } from './koerper.mjs'; import { HELDEN, WAFFEN } from './helden.mjs'; import { TIERE } from './tiere.mjs'; import { HORDE } from './horde.mjs';
 
-const here = path.dirname(fileURLToPath(import.meta.url)), ZIEL = path.resolve(here, '../../web/assets/formen.js');
+const here = path.dirname(fileURLToPath(import.meta.url)), ziel = (paket) => path.resolve(here, '../../web/assets/formen' + (paket && '_' + paket) + '.js');
 const NAMEN = KNOCHEN.map((k) => k[0]).concat('bow', 'bowstring', 'bowarrow');
 const NAH = [3, 14], FERN = [2, 6];
+// [Vorsilbe der Namen, Figuren, Stufen, Paket ('' = formen.js)]
 export const SATZ = [
-  ['', GEGNER, [{ dreiecke: 2400, augen: NAH }, { dreiecke: 520, augen: FERN, klein: 0.65 }]],
-  ['hero_', HELDEN, [{ dreiecke: 12000, augen: [4, 18] }]],
-  ['waffe_', WAFFEN, [{ dreiecke: 1100 }]],
-  ['skel_', SKELETTE, [{ dreiecke: 2800, augen: NAH }, { dreiecke: 560, augen: FERN, klein: 0.65 }]],
+  ['hero_', HELDEN, [{ dreiecke: 12000, augen: [4, 18] }], ''],
+  ['waffe_', WAFFEN, [{ dreiecke: 1100 }], ''],
 ];
+for (const [vor, D, nah, fern] of [['', TIERE, 3000, 520], ['skel_', HORDE, 3300, 560]]) for (const karte in D) SATZ.push([vor, D[karte], [{ dreiecke: nah, augen: NAH }, { dreiecke: fern, augen: FERN, klein: 0.65 }], karte === 'alle' ? '' : karte]);
 // Reihenfolge der Teile: vorn, was nur unter einem Hut aus dem Laden zu sehen ist, hinten die eigene Kopfbedeckung. So ist
 // beides je ein Bereich der Dreiecke am Stück (setDrawRange)
 const rang = (t) => (t === 'NurHut' ? 0 : t === '' ? 1 : /^Helm/.test(t) ? 3 : 2);
@@ -68,16 +70,23 @@ if (!isMainThread) {
     parentPort.postMessage({ name: vor + name, L, ms: Date.now() - t });
   }
 } else if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const t0 = Date.now(), nur = process.argv[2] ? process.argv[2].split(',') : null, alle = SATZ.flatMap(([vor, D], i) => Object.keys(D).map((n) => [i, n, vor + n])), erg = {}, K = 4;
-  if (nur && fs.existsSync(ZIEL)) { // was nicht neu gebaut wird, aus der Datei übernehmen
-    const { kopf, daten } = new Function(fs.readFileSync(ZIEL, 'utf8') + '; return FORMEN_DATEN;')(), D = Buffer.from(daten, 'base64'), T = Object.values(kopf).flat().map((k) => k.o).concat(D.length).sort((a, b) => a - b);
-    for (const n in kopf) erg[n] = { name: n, L: kopf[n].map((k) => { const { o, ...rest } = k; if (typeof rest.e === 'number') { rest.e = rest.e ? [[rest.ea, rest.e]] : []; delete rest.ea; } return { kopf: rest, B: D.subarray(o, T[T.indexOf(o) + 1]) }; }) };
+  const t0 = Date.now(), nur = process.argv[2] ? process.argv[2].split(',') : null, erg = {}, alle = SATZ.flatMap(([vor, D, , paket], i) => Object.keys(D).map((n) => [i, n, vor + n, paket])), pakete = [...new Set(alle.map((a) => a[3]))];
+  if (nur) { // was nicht neu gebaut wird, aus den Dateien übernehmen
+    for (const n of nur) if (!alle.some((a) => a[2] === n)) throw new Error('Figur unbekannt: ' + n);
+    for (const p of pakete.filter((q) => fs.existsSync(ziel(q)))) {
+      const { kopf, daten } = new Function('window', fs.readFileSync(ziel(p), 'utf8') + `; return ${p ? `window.RUMMS_ASSETS.formen_${p}` : 'FORMEN_DATEN'};`)({}), D = Buffer.from(daten, 'base64'), T = Object.values(kopf).flat().map((k) => k.o).concat(D.length).sort((a, b) => a - b);
+      for (const n in kopf) erg[n] = { name: n, L: kopf[n].map((k) => { const { o, ...rest } = k; return { kopf: rest, B: D.subarray(o, T[T.indexOf(o) + 1]) }; }) };
+    }
   }
-  const auftrag = alle.filter((a) => !nur || nur.includes(a[2])).sort((a, b) => (b[0] === 1) - (a[0] === 1)); // die großen Helden zuerst
+  const auftrag = alle.filter((a) => !nur || nur.includes(a[2])).sort((a, b) => (SATZ[b[0]][0] === 'hero_') - (SATZ[a[0]][0] === 'hero_')); // die großen Helden zuerst
   let i = 0; // wer fertig ist, holt sich den nächsten
-  await Promise.all([...Array(K)].map(async () => { while (i < auftrag.length) { const a = auftrag[i++]; await new Promise((ok, no) => { const w = new Worker(fileURLToPath(import.meta.url), { workerData: [a] }); w.on('message', (m) => { erg[m.name] = m; }); w.on('error', no); w.on('exit', ok); }); } }));
-  const kopf = {}, T = []; let o = 0;
-  for (const [, , n] of alle) if (erg[n]) kopf[n] = erg[n].L.map((s) => { const k = Object.assign({ o }, s.kopf); T.push(Buffer.from(s.B)); o += s.B.length; return k; });
-  fs.writeFileSync(ZIEL, `// Erzeugt von tools/formen/bauen.mjs – nicht von Hand ändern. Auspacken: js/formen.js\nconst FORMEN_DATEN = { knochen: ${JSON.stringify(KNOCHEN)}, koerper: ${JSON.stringify(fuersSpiel())}, kopf: ${JSON.stringify(kopf)}, daten: "${Buffer.concat(T).toString('base64')}" };\n`);
-  console.log(ZIEL, (fs.statSync(ZIEL).size / 1024).toFixed(0) + ' kB,', auftrag.length, 'Figuren neu,', Date.now() - t0, 'ms');
+  await Promise.all([...Array(4)].map(async () => { while (i < auftrag.length) { const a = auftrag[i++]; await new Promise((ok, no) => { const w = new Worker(fileURLToPath(import.meta.url), { workerData: [a] }); w.on('message', (m) => { erg[m.name] = m; }); w.on('error', no); w.on('exit', ok); }); } }));
+  for (const p of pakete) {
+    const kopf = {}, T = []; let o = 0;
+    for (const [, , n, q] of alle) if (q === p && erg[n]) kopf[n] = erg[n].L.map((s) => { const k = Object.assign({ o }, s.kopf); T.push(Buffer.from(s.B)); o += s.B.length; return k; });
+    const inhalt = `kopf: ${JSON.stringify(kopf)}, daten: "${Buffer.concat(T).toString('base64')}" };\n`;
+    fs.writeFileSync(ziel(p), '// Erzeugt von tools/formen/bauen.mjs – nicht von Hand ändern. Auspacken: js/formen.js\n' + (p ? `(window.RUMMS_ASSETS = window.RUMMS_ASSETS || {})["formen_${p}"] = { ` : `const FORMEN_DATEN = { knochen: ${JSON.stringify(KNOCHEN)}, koerper: ${JSON.stringify(fuersSpiel())}, `) + inhalt);
+    console.log(path.basename(ziel(p)), (fs.statSync(ziel(p)).size / 1024).toFixed(0) + ' kB,', Object.keys(kopf).length, 'Figuren');
+  }
+  console.log(auftrag.length, 'neu gebaut,', Date.now() - t0, 'ms');
 }

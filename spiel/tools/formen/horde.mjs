@@ -377,4 +377,6 @@ export const HERBST = {
     return F;
   },
 };
-export const HORDE = { ...HUEGEL, ...HERBST };
+// Nach Karten; „alle“ kommt überall vor
+export const HORDE = { hills: HUEGEL, autumn: HERBST };
+export const EINZELN = Object.assign({}, ...Object.values(HORDE));

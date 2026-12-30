@@ -454,15 +454,13 @@ function bossTritt(b, alt) {
 }
 // Kettenblitz: kleiner Brandfleck mit blauer Glut; Giftpfützen der Hexe
 const BLITZ_SPUR = { deck: 0.55, dauer: 6, glut: 1.2, ton: 3 }, GIFT_SPUR = { farbe: [0.2, 0.5, 0.08], dauer: 10 }, BEBEN_SPUR = { dauer: 5, deck: 0.8 };
-// Schleime platzen, Lavaschleime hinterlassen Glut, Elite-Gegner schlagen hart auf
-const KLECKSE = { slime: 1, bigSlime: 1, spitter: 0.9, spider: 0.9 };
+// Weiche und fleischige Gegner hinterlassen einen Fleck in ihrer Farbe (ENEMY_LOOK: klecks), Elite-Gegner schlagen hart auf
 function gegnerSpur(e) {
   if (!Spuren.an || !e.vis) return;
-  const t = Spuren.uhr, k = KLECKSE[e.type];
-  if (e.type === 'lavaSlime') { Spuren.setzen('brand', e.x, e.z, e.r * 1.5, { deck: 0.75, dauer: 9 }); return; }
+  const t = Spuren.uhr, k = e.look.klecks;
   if (e.elite) Spuren.setzen('riss', e.x, e.z, e.r * 1.7, { dauer: 10 });
   if (!k || (t - Spuren.zuletztKlecks < 0.12 && !e.elite)) return; // im Massengetümmel nicht jeder
   Spuren.zuletztKlecks = t;
-  _spF.set(ENEMY_COLORS[e.type]).convertLinearToSRGB();
-  Spuren.setzen('klecks', e.x, e.z, e.r * 1.55 * k, { farbe: [_spF.r * 0.72, _spF.g * 0.72, _spF.b * 0.72], dauer: e.type === 'bigSlime' ? 12 : 8 });
+  _spF.set(e.look.farbe).convertLinearToSRGB();
+  Spuren.setzen('klecks', e.x, e.z, e.r * 1.55 * k, { farbe: [_spF.r * 0.72, _spF.g * 0.72, _spF.b * 0.72], dauer: e.r > 1 ? 12 : 8 });
 }

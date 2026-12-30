@@ -151,8 +151,10 @@ button:focus-visible { outline: 3px solid var(--xp); outline-offset: 2px; }
 .tabs button { appearance: none; border: 2px solid transparent; border-radius: 12px; padding: 6px 12px; background: rgba(255, 255, 255, 0.06); color: var(--muted); font-family: var(--display); font-weight: 400; font-size: 20px; cursor: pointer; }
 .tabs button[aria-selected='true'] { color: var(--bonk); border-color: rgba(255, 216, 74, 0.5); background: rgba(255, 216, 74, 0.1); }
 .tabs .count-badge { font-family: var(--ui); font-weight: 900; font-size: 13px; }
-.foe-pic { display: block; width: 60px; height: 60px; flex: 0 0 auto; background: url('assets/foes.webp') 0 0 / 600% 500% no-repeat; }
+.foe-pic { display: block; width: 60px; height: 60px; flex: 0 0 auto; background: url('assets/foes.webp') no-repeat; }
 .foe-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 8px; margin-top: 4px; }
+.foe-list h3 { grid-column: 1 / -1; margin: 10px 2px 0; font-size: 16px; color: var(--bonk); }
+.foe-list h3 span { font-size: 12.5px; color: var(--muted); margin-left: 6px; }
 .foe-card { display: flex; gap: 10px; align-items: center; min-height: 72px; background: rgba(255, 255, 255, 0.05); border: 1.5px solid transparent; border-radius: 12px; padding: 5px 10px 5px 6px; }
 .foe-card.boss { border-color: rgba(255, 77, 90, 0.4); background: rgba(255, 77, 90, 0.08); }
 .foe-card b { display: block; font-size: 15px; }

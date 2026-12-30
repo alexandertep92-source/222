@@ -25,7 +25,7 @@ const CONFIG = {
   CHEST_PRICE_CURVE: 0.12, // jede gekaufte Truhe macht die nächste teurer (Anzahl hoch drei)
   ELITE_FROM: 120,         // ab wann Elite-Gegner kommen
   ELITE_GAP: [42, 22],     // Sekunden zwischen zwei Elite-Gegnern: zu Beginn, nach 15 Minuten
-  LOOT_FIRST: 105,         // erster Schatzkobold nach so vielen Sekunden (± 15)
+  LOOT_FIRST: 105,         // erster Schatzräuber nach so vielen Sekunden (± 15)
   LOOT_GAP: [80, 125],     // Pause bis zum nächsten, ab dem Verschwinden des letzten
   REFILL: [1.5, 0.35],     // Nachschub-Faktor bei leerem und bei überfülltem Feld (siehe crowdTarget)
   SHOT_RATE: [0.5, 0.2],   // Geschosse aller Gegner pro Sekunde: zu Beginn, dazu je Minute
@@ -328,61 +328,149 @@ const CHARACTERS = [
   },
 ];
 
+// Jede Karte hat ihr eigenes Volk (MAPS.horde nennt, wer wann kommt; Aussehen: ENEMY_LOOK in gegner.js).
 // h: Körperhöhe, fly: Flughöhe über dem Boden, mass: Widerstand gegen Rückstoß.
-// Besondere Fähigkeiten: ranged (Fernkampf), keep (hält Abstand), swarm (kommt im Schwarm),
-// fuse (explodiert neben dir), split (zerfällt in kleine Gegner), charge (Ansturm),
-// heal (heilt andere Gegner), shield (blockt Treffer von vorn).
+// Besondere Fähigkeiten: ranged (Fernkampf), keep (hält Abstand), swarm (kommt im Rudel), weave (fliegt Schlangenlinien),
+// fuse (explodiert neben dir), split (zerfällt in kleine Gegner), charge (Ansturm), heal (heilt andere Gegner), raise (ruft
+// Tote aus dem Boden), shield (blockt Treffer von vorn), pounce (Sprungangriff), blink (steht plötzlich neben dir), spikes
+// (Stachelring), trail (hinterlässt Pfützen), lache (Giftlache beim Sterben), lob (wirft im Bogen), phase (geht durch
+// Hindernisse), wut (rastet unter halber Kraft aus).
 const ENEMIES = {
-  slime: { name: 'Schleim', info: 'Klein, rund und immer in Gesellschaft. Der Anfang jeder Runde.', hp: 9, speed: 2.8, dmg: 6, xp: 1, r: 0.6, h: 1.0, mass: 1 },
-  skeleton: { name: 'Knochenkerl', info: 'Klappert stur auf dich zu und ist etwas zäher als ein Schleim.', hp: 18, speed: 3.3, dmg: 8, xp: 2, r: 0.55, h: 1.8, mass: 1 },
-  wisp: { name: 'Irrlicht', info: 'Kommt im Schwarm und fliegt Schlangenlinien. Ein Treffer genügt.', hint: 'Kommen im Schwarm und fliegen Schlangenlinien.', hp: 5, speed: 6.0, dmg: 5, xp: 1, r: 0.4, h: 0.6, fly: 1.1, mass: 0.4, swarm: [5, 7], noElite: true },
-  bat: { name: 'Fledermaus', info: 'Schnell, flatterhaft und kaum aufzuhalten.', hp: 8, speed: 4.9, dmg: 5, xp: 1, r: 0.5, h: 0.7, fly: 1.4, mass: 0.6 },
-  bomber: {
-    name: 'Knallpilz', info: 'Zündet in deiner Nähe. Wer ihn vorher erwischt, sprengt seine Freunde mit.', hint: 'Blinkt er, lauf weg – er explodiert! Abgeschossen sprengt er seine Freunde.', hp: 14, speed: 3.9, dmg: 6, xp: 2, r: 0.55, h: 1.3, mass: 0.9, noElite: true,
+  // ---------- Grüne Hügel: die Goblin-Horde und ihre Bestien ----------
+  slime: { name: 'Ätzschleim', info: 'Verdaut alles, was liegen bleibt. Der Anfang jeder Runde.', hp: 9, speed: 2.8, dmg: 6, xp: 1, r: 0.6, h: 1.0, mass: 1 },
+  goblin: { name: 'Goblin', info: 'Allein ein Feigling, im Dutzend ein Albtraum.', hp: 18, speed: 3.4, dmg: 8, xp: 2, r: 0.5, h: 1.5, mass: 1 },
+  hornet: { name: 'Riesenhornisse', info: 'Schnell, wütend und kaum aufzuhalten.', hp: 8, speed: 4.9, dmg: 5, xp: 1, r: 0.55, h: 1.0, fly: 0.75, mass: 0.6 },
+  sapper: {
+    name: 'Sprengkobold', info: 'Zündet die Bombe in deiner Nähe. Erwisch ihn vorher, dann sprengt er seine Freunde.', hint: 'Brennt die Lunte, lauf weg! Abgeschossen sprengt er seine Freunde.', hp: 14, speed: 3.9, dmg: 6, xp: 2, r: 0.5, h: 1.5, mass: 0.9, noElite: true,
     fuse: { range: 2.3, time: 0.85, r: 3.0, dmg: 22 },
   },
   spitter: {
-    name: 'Spucker', info: 'Bleibt auf Abstand und spuckt rosa Kugeln. Lauf quer zur Flugbahn.', hp: 24, speed: 2.5, dmg: 7, xp: 3, r: 0.65, h: 1.5, mass: 1.2,
-    ranged: { range: 13, keep: 8, cd: 3.4, speed: 10, dmg: 9, color: 0xff6ab0 },
+    name: 'Schnappmaul', info: 'Eine Pflanze mit Hunger. Hält Abstand und spuckt Säure, lauf quer zur Flugbahn.', hp: 24, speed: 2.5, dmg: 7, xp: 3, r: 0.65, h: 1.7, mass: 1.2,
+    ranged: { range: 13, keep: 8, cd: 3.4, speed: 10, dmg: 9, color: 0xc8e632 },
   },
-  bigSlime: { name: 'Riesenschleim', info: 'Zerfällt beim Platzen in drei kleine Schleime.', hint: 'Zerfällt in drei kleine Schleime.', hp: 50, speed: 2.2, dmg: 12, xp: 4, r: 1.05, h: 1.8, mass: 2.4, split: { into: 'slime', n: 3 } },
-  boar: {
-    name: 'Keiler', info: 'Scharrt erst mit den Hufen, dann rennt er geradeaus. Weich zur Seite aus.', hint: 'Scharrt er mit „!“, weich zur Seite aus!', hp: 42, speed: 3.0, dmg: 13, xp: 4, r: 0.8, h: 1.3, mass: 2.2,
+  bigSlime: { name: 'Fressschleim', info: 'Hat schon Ritter verschluckt. Zerplatzt in drei Ätzschleime.', hint: 'Zerplatzt in drei Ätzschleime.', hp: 50, speed: 2.2, dmg: 12, xp: 4, r: 1.15, h: 2.0, mass: 2.4, split: { into: 'slime', n: 3 } },
+  kobold: {
+    name: 'Meuchelkobold', info: 'Verschwindet in einer Rauchwolke und steht mit zwei Dolchen neben dir.', hint: 'Taucht plötzlich direkt neben dir auf.',
+    hp: 22, speed: 3.6, dmg: 10, xp: 3, r: 0.5, h: 1.6, mass: 0.8, blink: { cd: 4.5, min: 8 },
+  },
+  bull: {
+    name: 'Kampfstier', info: 'Scharrt mit den Hufen, dann stürmt er geradeaus. Weich zur Seite aus.', hint: 'Scharrt er mit „!“, weich zur Seite aus!', hp: 46, speed: 3.0, dmg: 14, xp: 4, r: 0.85, h: 1.6, mass: 2.4,
     charge: { min: 4.5, max: 15, windup: 0.75, speed: 16, time: 0.85, cd: 4.5 },
   },
-  golem: { name: 'Steinklotz', info: 'Langsam, aber ein echter Brocken. Lass dich nicht einklemmen.', hp: 95, speed: 2.2, dmg: 16, xp: 8, r: 1.15, h: 2.4, mass: 4 },
-  frost: {
-    name: 'Frostwicht', info: 'Seine Eiskugeln bremsen dich für zwei Sekunden.', hint: 'Seine Eiskugeln verlangsamen dich.', hp: 30, speed: 2.6, dmg: 7, xp: 4, r: 0.6, h: 1.6, mass: 1.1,
-    ranged: { range: 15, keep: 9, cd: 3.4, speed: 12, dmg: 6, color: 0x8fe3ff, slow: 0.35, slowT: 2 },
-  },
+  golem: { name: 'Runengolem', info: 'Langsam, aber ein echter Brocken. Lass dich nicht einklemmen.', hp: 95, speed: 2.2, dmg: 16, xp: 8, r: 1.15, h: 2.4, mass: 4 },
   shaman: {
-    name: 'Goblin-Schamane', info: 'Heilt alle Gegner um sich herum. Den zuerst!', hint: 'Heilt alle Gegner um sich herum – zuerst ausschalten!', hp: 55, speed: 2.7, dmg: 9, xp: 6, r: 0.6, h: 1.6, mass: 1.2, keep: 10, noHorde: true,
+    name: 'Goblin-Schamane', info: 'Heilt die ganze Horde um sich herum. Den zuerst!', hint: 'Heilt alle Gegner um sich herum – zuerst ausschalten!', hp: 55, speed: 2.7, dmg: 9, xp: 6, r: 0.6, h: 1.7, mass: 1.2, keep: 10, noHorde: true,
     heal: { r: 8, cd: 3.2, pct: 0.25 },
-  },
-  ghost: { name: 'Geist', info: 'Schwebt durch Bäume und Felsen, als wären sie nicht da.', hp: 34, speed: 4.1, dmg: 10, xp: 4, r: 0.6, h: 1.6, fly: 0.35, phase: true, mass: 0.8 },
-  shieldBearer: { name: 'Schildträger', info: 'Sein Schild hält Treffer von vorn ab. Flächenschaden trifft voll.', hint: 'Blockt Treffer von vorn. Flächenschaden von oben trifft voll.', hp: 100, speed: 2.5, dmg: 18, xp: 9, r: 0.85, h: 2.2, mass: 3.5, shield: 0.65 },
-  darkKnight: { name: 'Schattenritter', info: 'Schnell, zäh und schlägt hart zu. Der stärkste gewöhnliche Gegner.', hp: 150, speed: 3.2, dmg: 22, xp: 12, r: 0.8, h: 2.2, mass: 3 },
-  spider: {
-    name: 'Riesenspinne', info: 'Springt dich aus der Entfernung an. Im letzten Moment ausweichen!', hint: 'Springt dich aus der Entfernung an – im letzten Moment ausweichen!',
-    hp: 16, speed: 4.3, dmg: 9, xp: 2, r: 0.6, h: 0.9, mass: 0.9,
-    pounce: { min: 3.5, max: 9, cd: 4.4, time: 0.55, height: 2.0 },
-  },
-  kobold: {
-    name: 'Kobold', info: 'Verschwindet und steht plötzlich neben dir.', hint: 'Teleportiert sich plötzlich direkt neben dich.',
-    hp: 22, speed: 3.6, dmg: 10, xp: 3, r: 0.5, h: 1.3, mass: 0.8, blink: { cd: 4.5, min: 8 },
-  },
-  hedgehog: {
-    name: 'Stacheligel', info: 'Schießt Stacheln in alle Richtungen. Spring drüber.', hint: 'Schießt Stacheln in alle Richtungen – drüberspringen!',
-    hp: 40, speed: 2.4, dmg: 10, xp: 4, r: 0.75, h: 1.1, mass: 1.6, spikes: { cd: 3.8, n: 10, speed: 9, dmg: 8, range: 11 },
-  },
-  lavaSlime: {
-    name: 'Lavaschleim', info: 'Hinterlässt brennende Pfützen, in denen man besser nicht steht.', hint: 'Hinterlässt brennende Pfützen – nicht hineinlaufen!',
-    hp: 45, speed: 2.6, dmg: 12, xp: 4, r: 0.8, h: 1.3, mass: 1.8, trail: { every: 0.5, r: 1.2, life: 3.2, dmg: 7 },
   },
   troll: {
     name: 'Felsentroll', info: 'Wirft Felsbrocken. Der rote Kreis zeigt, wo sie landen.', hint: 'Wirft Felsbrocken – raus aus dem roten Kreis!',
-    hp: 160, speed: 2.0, dmg: 20, xp: 12, r: 1.1, h: 2.9, mass: 4.5, lob: { range: 18, min: 5, cd: 4.5, dmg: 16 },
+    hp: 160, speed: 2.0, dmg: 20, xp: 12, r: 1.1, h: 2.8, mass: 4.5, lob: { range: 18, min: 5, cd: 4.5, dmg: 16 },
   },
+  orcShield: { name: 'Ork-Schildwache', info: 'Sein Schild hält Treffer von vorn ab. Flächenschaden trifft voll.', hint: 'Blockt Treffer von vorn. Flächenschaden von oben trifft voll.', hp: 100, speed: 2.5, dmg: 18, xp: 9, r: 0.85, h: 2.3, mass: 3.5, shield: 0.65 },
+  orc: { name: 'Ork-Schlächter', info: 'Zäh, brutal und unter halber Kraft nicht mehr zu bremsen.', hint: 'Unter halber Kraft rastet er aus.', hp: 150, speed: 3.0, dmg: 22, xp: 12, r: 0.85, h: 2.4, mass: 3, wut: 1.4 },
+
+  // ---------- Herbstwald: Bestien und verfluchtes Holz ----------
+  rootling: { name: 'Wurzling', info: 'Totes Holz auf zwei Beinen. Wo einer steht, stehen zwanzig.', hp: 10, speed: 2.9, dmg: 6, xp: 1, r: 0.5, h: 1.3, mass: 1 },
+  wolf: { name: 'Schattenwolf', info: 'Jagt im Rudel und kreist seine Beute ein.', hint: 'Kommt immer im Rudel.', hp: 14, speed: 4.6, dmg: 8, xp: 2, r: 0.55, h: 1.2, mass: 1, swarm: [3, 5] },
+  raven: { name: 'Galgenkrähe', info: 'Stürzt sich auf alles, was noch zuckt.', hp: 8, speed: 5.0, dmg: 5, xp: 1, r: 0.5, h: 0.9, fly: 0.9, mass: 0.6 },
+  spider: {
+    name: 'Lauerspinne', info: 'Springt dich aus der Entfernung an. Im letzten Moment ausweichen!', hint: 'Springt dich aus der Entfernung an – im letzten Moment ausweichen!',
+    hp: 16, speed: 4.3, dmg: 9, xp: 2, r: 0.65, h: 0.9, mass: 0.9, pounce: { min: 3.5, max: 9, cd: 4.4, time: 0.55, height: 2.0 },
+  },
+  bomber: {
+    name: 'Knallpilz', info: 'Bläht sich auf und platzt in deiner Nähe. Wer ihn vorher erwischt, sprengt seine Freunde mit.', hint: 'Blinkt er, lauf weg! Abgeschossen sprengt er seine Freunde.', hp: 14, speed: 3.9, dmg: 6, xp: 2, r: 0.55, h: 1.5, mass: 0.9, noElite: true,
+    fuse: { range: 2.3, time: 0.85, r: 3.0, dmg: 22 },
+  },
+  boar: {
+    name: 'Narbenkeiler', info: 'Hat schon Pfeile im Rücken und immer noch schlechte Laune. Weich zur Seite aus.', hint: 'Scharrt er mit „!“, weich zur Seite aus!', hp: 42, speed: 3.1, dmg: 13, xp: 4, r: 0.8, h: 1.4, mass: 2.2,
+    charge: { min: 4.5, max: 15, windup: 0.75, speed: 16.5, time: 0.85, cd: 4.3 },
+  },
+  hedgehog: {
+    name: 'Stachelbiest', info: 'Schießt Stacheln in alle Richtungen. Spring drüber.', hint: 'Schießt Stacheln in alle Richtungen – drüberspringen!',
+    hp: 40, speed: 2.4, dmg: 10, xp: 4, r: 0.75, h: 1.1, mass: 1.6, spikes: { cd: 3.8, n: 10, speed: 9, dmg: 8, range: 11, color: 0xe8b26a },
+  },
+  pumpkin: {
+    name: 'Kürbisspuk', info: 'Schwebt auf Abstand und spuckt Feuerbälle.', hint: 'Spuckt Feuerbälle – lauf quer zur Flugbahn.', hp: 30, speed: 2.7, dmg: 8, xp: 4, r: 0.65, h: 1.8, fly: 0.3, mass: 1.1,
+    ranged: { range: 14, keep: 8.5, cd: 3.3, speed: 10.5, dmg: 10, color: 0xff7a1e },
+  },
+  beetle: { name: 'Panzerkäfer', info: 'Von vorn prallt fast alles ab. Pack ihn von der Seite.', hint: 'Sein Panzer blockt Treffer von vorn.', hp: 85, speed: 2.6, dmg: 16, xp: 8, r: 0.95, h: 1.1, mass: 3.5, shield: 0.65 },
+  scarecrow: {
+    name: 'Vogelscheuche', info: 'Schleudert brennende Kürbisse. Raus aus dem roten Kreis!', hint: 'Wirft brennende Kürbisse – raus aus dem roten Kreis!',
+    hp: 75, speed: 2.4, dmg: 14, xp: 8, r: 0.6, h: 2.2, mass: 1.6, lob: { range: 17, min: 5, cd: 4.6, dmg: 15, art: 'kuerbis' },
+  },
+  druid: {
+    name: 'Faulholz-Druide', info: 'Lässt verfluchtes Holz wieder zusammenwachsen. Den zuerst!', hint: 'Heilt alle Gegner um sich herum – zuerst ausschalten!', hp: 60, speed: 2.6, dmg: 9, xp: 6, r: 0.6, h: 2.2, mass: 1.3, keep: 10, noHorde: true,
+    heal: { r: 8, cd: 3.2, pct: 0.25 },
+  },
+  treant: { name: 'Baumschrat', info: 'Ein hohler Baum voller Hass. Langsam, aber kaum umzuhauen.', hp: 140, speed: 2.0, dmg: 19, xp: 11, r: 1.1, h: 2.8, mass: 4.5 },
+  bear: {
+    name: 'Grimmbär', info: 'Halb Bär, halb Wald. Stürmt los, sobald er dich riecht.', hint: 'Bleibt er mit „!“ stehen, stürmt er gleich los!', hp: 165, speed: 3.0, dmg: 22, xp: 13, r: 1.0, h: 2.0, mass: 3.8,
+    charge: { min: 4, max: 11, windup: 0.7, speed: 13, time: 0.75, cd: 5.5 },
+  },
+
+  // ---------- Geistermoor: die Untoten ----------
+  crawler: { name: 'Kriechschädel', info: 'Ein Kopf, zu viele Finger. Krabbelt aus jedem Loch.', hp: 10, speed: 3.0, dmg: 6, xp: 1, r: 0.5, h: 0.8, mass: 0.9 },
+  skeleton: { name: 'Knochenkrieger', info: 'Schon tot, trotzdem bewaffnet.', hp: 19, speed: 3.3, dmg: 8, xp: 2, r: 0.55, h: 1.8, mass: 1 },
+  wisp: { name: 'Flammenschädel', info: 'Kommt im Schwarm und fliegt Schlangenlinien. Ein Treffer genügt.', hint: 'Kommen im Schwarm und fliegen Schlangenlinien.', hp: 5, speed: 6.0, dmg: 5, xp: 1, r: 0.4, h: 0.7, fly: 1.1, mass: 0.4, swarm: [5, 7], weave: 0.75, noElite: true },
+  bat: { name: 'Blutfledermaus', info: 'Riecht dich, lange bevor du sie hörst.', hp: 8, speed: 5.0, dmg: 5, xp: 1, r: 0.5, h: 0.8, fly: 1.2, mass: 0.6 },
+  toad: {
+    name: 'Giftkröte', info: 'Hält Abstand und spuckt Giftklumpen.', hint: 'Spuckt Gift – lauf quer zur Flugbahn.', hp: 28, speed: 2.4, dmg: 8, xp: 3, r: 0.75, h: 1.2, mass: 1.4,
+    ranged: { range: 13, keep: 8, cd: 3.4, speed: 10, dmg: 10, color: 0x8dff3a },
+  },
+  shade: {
+    name: 'Schemen', info: 'Löst sich im Nebel auf und greift aus dem Nichts an.', hint: 'Taucht plötzlich direkt neben dir auf.', hp: 24, speed: 3.7, dmg: 10, xp: 3, r: 0.5, h: 1.8, fly: 0.15, mass: 0.7, blink: { cd: 4.3, min: 7.5 },
+  },
+  zombie: { name: 'Moorleiche', info: 'Zäh wie Torf. Fällt sie, bleibt eine Giftlache.', hint: 'Hinterlässt eine Giftlache, wenn sie fällt.', hp: 80, speed: 2.1, dmg: 15, xp: 6, r: 0.75, h: 2.0, mass: 2.6, lache: { r: 2.0, dmg: 9 } },
+  nightmare: {
+    name: 'Nachtmahr', info: 'Ein totes Pferd mit brennenden Hufen. Weich zur Seite aus.', hint: 'Scharrt er mit „!“, weich zur Seite aus!', hp: 48, speed: 3.6, dmg: 14, xp: 5, r: 0.8, h: 1.8, mass: 2.0,
+    charge: { min: 5, max: 16, windup: 0.7, speed: 18, time: 0.85, cd: 4.6 },
+  },
+  bogSlime: {
+    name: 'Seuchenschleim', info: 'Zieht eine Giftspur hinter sich her.', hint: 'Hinterlässt Giftpfützen – nicht hineinlaufen!', hp: 48, speed: 2.6, dmg: 12, xp: 4, r: 0.8, h: 1.3, mass: 1.8,
+    trail: { every: 0.5, r: 1.2, life: 3.2, dmg: 7, art: 'gift' },
+  },
+  ghost: { name: 'Klagegeist', info: 'Schwebt durch Bäume und Felsen, als wären sie nicht da.', hint: 'Kommt durch Bäume und Felsen.', hp: 34, speed: 4.1, dmg: 10, xp: 4, r: 0.6, h: 1.8, fly: 0.35, phase: true, mass: 0.8 },
+  necromancer: {
+    name: 'Totenbeschwörer', info: 'Holt gefallene Krieger aus dem Boden zurück. Den zuerst!', hint: 'Ruft Knochenkrieger aus dem Boden – zuerst ausschalten!', hp: 65, speed: 2.6, dmg: 9, xp: 7, r: 0.6, h: 2.0, mass: 1.3, keep: 10, noHorde: true,
+    raise: { into: 'skeleton', n: 2, cd: 5.5, r: 3 },
+  },
+  shieldBearer: { name: 'Gruftwächter', info: 'Sein Schild hält Treffer von vorn ab. Flächenschaden trifft voll.', hint: 'Blockt Treffer von vorn. Flächenschaden von oben trifft voll.', hp: 105, speed: 2.5, dmg: 18, xp: 9, r: 0.85, h: 2.2, mass: 3.5, shield: 0.65 },
+  darkKnight: { name: 'Schattenritter', info: 'Schnell, zäh und schlägt hart zu. Der Stolz der Untoten.', hp: 155, speed: 3.3, dmg: 22, xp: 12, r: 0.8, h: 2.3, mass: 3 },
+
+  // ---------- Frostgipfel: der Eisclan ----------
+  frostling: { name: 'Eisling', info: 'Klein, spitz und in Lawinen unterwegs.', hp: 10, speed: 2.9, dmg: 7, xp: 1, r: 0.5, h: 1.0, mass: 1 },
+  snowWolf: { name: 'Frostwolf', info: 'Jagt im Rudel. Sein Atem gefriert zuerst.', hint: 'Kommt immer im Rudel.', hp: 16, speed: 4.6, dmg: 9, xp: 2, r: 0.55, h: 1.2, mass: 1.1, swarm: [3, 5] },
+  drake: { name: 'Eisdrache', info: 'Noch jung, aber schon bissig.', hp: 12, speed: 4.8, dmg: 7, xp: 2, r: 0.6, h: 1.0, fly: 1.1, mass: 0.8 },
+  frost: {
+    name: 'Frostmagier', info: 'Seine Eiskugeln bremsen dich für zwei Sekunden.', hint: 'Seine Eiskugeln verlangsamen dich.', hp: 30, speed: 2.6, dmg: 7, xp: 4, r: 0.6, h: 2.0, mass: 1.1,
+    ranged: { range: 15, keep: 9, cd: 3.4, speed: 12, dmg: 6, color: 0x8fe3ff, slow: 0.35, slowT: 2 },
+  },
+  icicle: {
+    name: 'Eiszünder', info: 'Zerspringt in deiner Nähe und friert dir die Beine ein.', hint: 'Leuchtet er auf, lauf weg! Die Explosion bremst dich.', hp: 15, speed: 3.8, dmg: 6, xp: 2, r: 0.5, h: 1.4, mass: 0.9, noElite: true,
+    fuse: { range: 2.3, time: 0.85, r: 3.2, dmg: 18, slow: 0.4, slowT: 2.2 },
+  },
+  iceSpider: {
+    name: 'Eisspinne', info: 'Springt dich aus der Entfernung an. Im letzten Moment ausweichen!', hint: 'Springt dich aus der Entfernung an – im letzten Moment ausweichen!',
+    hp: 20, speed: 4.3, dmg: 10, xp: 2, r: 0.65, h: 0.9, mass: 0.9, pounce: { min: 3.5, max: 9.5, cd: 4.2, time: 0.55, height: 2.1 },
+  },
+  ibex: {
+    name: 'Sturmbock', info: 'Senkt die Hörner und kommt den ganzen Hang herunter.', hint: 'Scharrt er mit „!“, weich zur Seite aus!', hp: 45, speed: 3.2, dmg: 14, xp: 4, r: 0.8, h: 1.6, mass: 2.2,
+    charge: { min: 4.5, max: 15, windup: 0.75, speed: 16.5, time: 0.85, cd: 4.4 },
+  },
+  iceGhost: { name: 'Frostgeist', info: 'Erfroren, aber nicht fertig. Schwebt durch Fels und Eis.', hint: 'Kommt durch Bäume und Felsen.', hp: 34, speed: 4.0, dmg: 10, xp: 4, r: 0.6, h: 1.8, fly: 0.35, phase: true, mass: 0.8 },
+  seer: {
+    name: 'Runenseherin', info: 'Ihre Runen schließen jede Wunde des Clans. Die zuerst!', hint: 'Heilt alle Gegner um sich herum – zuerst ausschalten!', hp: 60, speed: 2.6, dmg: 9, xp: 6, r: 0.6, h: 2.0, mass: 1.3, keep: 10, noHorde: true,
+    heal: { r: 8, cd: 3.1, pct: 0.25 },
+  },
+  iceGolem: { name: 'Gletschergolem', info: 'Ein Stück Gletscher, das zuschlägt.', hp: 120, speed: 2.1, dmg: 18, xp: 9, r: 1.15, h: 2.5, mass: 4.2 },
+  yeti: {
+    name: 'Yeti', info: 'Reißt Eisbrocken aus dem Boden und wirft sie nach dir.', hint: 'Wirft Eisbrocken – raus aus dem roten Kreis!',
+    hp: 165, speed: 2.3, dmg: 20, xp: 12, r: 1.1, h: 2.8, mass: 4.5, lob: { range: 18, min: 5, cd: 4.4, dmg: 16, art: 'eis' },
+  },
+  draugr: { name: 'Draugr', info: 'Ein erfrorener Krieger, der seinen Schild nie losgelassen hat.', hint: 'Blockt Treffer von vorn. Flächenschaden von oben trifft voll.', hp: 105, speed: 2.5, dmg: 18, xp: 9, r: 0.85, h: 2.2, mass: 3.5, shield: 0.65 },
+  frostKnight: { name: 'Eisjarl', info: 'Anführer des Clans. Unter halber Kraft wird er erst richtig wütend.', hint: 'Unter halber Kraft rastet er aus.', hp: 160, speed: 3.1, dmg: 23, xp: 13, r: 0.85, h: 2.4, mass: 3.2, wut: 1.35 },
+
+  // ---------- auf jeder Karte ----------
   mimic: {
     name: 'Mimik', info: 'Sieht aus wie eine Truhe und beißt. Dafür steckt viel Gold drin.', hint: 'Diese Truhe beißt! Besiegt lässt sie viel Gold fallen.',
     hp: 90, speed: 5.0, dmg: 14, xp: 10, r: 0.8, h: 1.3, mass: 2.5, gold: 25, noElite: true, noHorde: true, mimic: { wake: 7 },
@@ -390,44 +478,21 @@ const ENEMIES = {
   // Steht nicht in der Gegner-Mischung: kommt im eigenen Takt (siehe Treasure in entities.js).
   // stay: Sekunden, bis er entwischt · value: Beute in Truhenpreisen · shake: Anteil je Schüttler
   treasure: {
-    name: 'Schatzkobold', info: 'Rennt mit einem Sack voll Gold davon. Jeder Treffer schüttelt Münzen heraus.', hint: 'Schnapp ihn dir, bevor er entwischt! Treffer schütteln Gold heraus.',
+    name: 'Schatzräuber', info: 'Rennt mit einem Sack voll Gold davon. Jeder Treffer schüttelt Münzen heraus.', hint: 'Schnapp ihn dir, bevor er entwischt! Treffer schütteln Gold heraus.',
     hp: 105, speed: 5.9, dmg: 0, xp: 14, r: 0.6, h: 1.8, mass: 5, noElite: true, noHorde: true,
     loot: { stay: 22, value: 1.6, shake: 0.07, every: 0.17 },
   },
 };
+const ENEMY_UEBERALL = ['mimic', 'treasure'];
 
-// Gegner-Mischung: [ab Sekunde, Gewicht beim Auftauchen, Gewicht am Ende, Ende (Standard 13:40)].
-// Dazwischen wird das Gewicht gleichmäßig angepasst, damit sich die Horde nach und nach verändert.
-const SPAWN_MIX = {
-  slime: [0, 10, 0, 420],
-  skeleton: [15, 3, 2.5],
-  wisp: [70, 0.8, 0.4],
-  bat: [110, 4, 2.5],
-  spider: [140, 1.4, 1.8],
-  bomber: [180, 1.8, 2.2],
-  mimic: [160, 0.2, 0.25],
-  spitter: [215, 1.8, 1.5],
-  bigSlime: [250, 1.1, 1.2],
-  kobold: [290, 1.5, 1.6],
-  boar: [335, 1.3, 2],
-  hedgehog: [380, 1.2, 1.5],
-  golem: [425, 1.2, 2.4],
-  frost: [465, 1.1, 1.5],
-  lavaSlime: [505, 1.1, 1.5],
-  shaman: [545, 0.6, 0.9],
-  ghost: [585, 2.5, 3],
-  troll: [630, 0.9, 1.4],
-  shieldBearer: [680, 1.1, 1.8],
-  darkKnight: [735, 2, 3],
-};
-// map: Eintrag aus MAPS – manche Arten kommen dort öfter (mix) und früher (from)
+// Gewichte beim Auftauchen zur Sekunde t (siehe MAPS.horde): Zwischen Anfang und Ende wird gleichmäßig angepasst, damit sich
+// die Horde nach und nach verändert.
 function spawnWeights(t, map) {
-  const out = {}, mix = (map && map.mix) || {}, early = (map && map.from) || {};
-  for (const id in SPAWN_MIX) {
-    const [start, w0, w1, to = 820] = SPAWN_MIX[id], from = Math.min(start, early[id] === undefined ? start : early[id]);
-    if (t < from) continue;
-    const k = Math.min(1, (t - from) / Math.max(1, to - from));
-    const w = (w0 + (w1 - w0) * k) * (mix[id] || 1);
+  const out = {}, H = (map || MAPS.hills).horde, z = CONFIG.ROUND_SECONDS / 1200;
+  for (const id in H) {
+    const [start, w0, w1, to = 1110] = H[id], von = start * z;
+    if (t < von) continue;
+    const w = w0 + (w1 - w0) * Math.min(1, (t - von) / Math.max(1, to * z - von));
     if (w > 0.01) out[id] = w;
   }
   return out;
@@ -435,22 +500,38 @@ function spawnWeights(t, map) {
 
 // ---------- Karten ----------
 // Aussehen und Gelände: MAP_LOOKS (setMap). hier: Regeln. hp/dmg: Stärke aller Gegner und Bosse, stars: Sterne,
-// mix/from: siehe spawnWeights, need: Erfolg, der die Karte freischaltet.
+// need: Erfolg, der die Karte freischaltet. horde: Gegner der Karte [ab Sekunde, Gewicht beim Auftauchen, Gewicht am Ende,
+// Ende (Standard 18:30)], gerechnet für Runden von 20 Minuten (andere Längen: siehe spawnWeights).
 const MAPS = {
-  hills: { name: 'Grüne Hügel', info: 'Sanfte Wiesen, Teiche, alte Ruinen', hp: 1, dmg: 1, stars: 1 },
+  hills: {
+    name: 'Grüne Hügel', info: 'Goblins, Orks und ihre Bestien', hp: 1, dmg: 1, stars: 1,
+    horde: {
+      slime: [0, 10, 0, 600], goblin: [20, 3.5, 4.5], hornet: [95, 3.4, 2.4], sapper: [170, 1.8, 2.2], mimic: [215, 0.2, 0.25], spitter: [245, 1.8, 1.6], bigSlime: [320, 1.2, 1.3],
+      kobold: [395, 1.5, 1.7], bull: [470, 1.3, 2.1], golem: [560, 1.2, 2.3], shaman: [640, 0.6, 0.9], troll: [730, 0.9, 1.4], orcShield: [820, 1.1, 1.8], orc: [910, 2, 3],
+    },
+  },
   autumn: {
-    name: 'Herbstwald', info: 'Keiler, Igel und Pilze', hp: 1.12, dmg: 1.05, stars: 1.2,
-    mix: { boar: 2.2, hedgehog: 2, bomber: 1.5, spider: 1.3 }, from: { boar: 200, hedgehog: 280 },
+    name: 'Herbstwald', info: 'Bestien und verfluchtes Holz', hp: 1.12, dmg: 1.05, stars: 1.2,
+    horde: {
+      rootling: [0, 10, 1.5, 700], wolf: [20, 0.8, 1.1], raven: [95, 3, 2.2], spider: [165, 1.6, 2], mimic: [215, 0.2, 0.25], bomber: [240, 1.8, 2.2], boar: [315, 1.4, 2.4],
+      pumpkin: [390, 1.7, 1.7], hedgehog: [470, 1.3, 1.7], beetle: [560, 1.1, 1.8], druid: [640, 0.6, 0.9], scarecrow: [730, 1, 1.6], treant: [820, 1, 1.9], bear: [910, 1.7, 2.6],
+    },
     need: 'slimeKing', needText: 'Besiege den Schleimkönig',
   },
   moor: {
-    name: 'Geistermoor', info: 'Geister, Irrlichter und Gerippe', hp: 1.25, dmg: 1.1, stars: 1.4,
-    mix: { ghost: 2.5, wisp: 1.8, skeleton: 1.6, bat: 1.4, slime: 0.5 }, from: { ghost: 240, shaman: 420 },
+    name: 'Geistermoor', info: 'Untote, Geister und Gift', hp: 1.25, dmg: 1.1, stars: 1.4,
+    horde: {
+      crawler: [0, 10, 1, 650], skeleton: [20, 3.5, 4.5], wisp: [85, 0.8, 0.8], bat: [150, 3, 2.2], mimic: [215, 0.2, 0.25], toad: [235, 1.7, 1.6], shade: [310, 1.5, 1.8],
+      zombie: [385, 1.3, 2.3], bogSlime: [465, 1.1, 1.5], nightmare: [550, 1.3, 2], ghost: [635, 2.4, 3], necromancer: [725, 0.6, 0.9], shieldBearer: [815, 1.1, 1.8], darkKnight: [910, 2, 3],
+    },
     need: 'golemLord', needText: 'Besiege den Golemfürsten',
   },
   frost: {
-    name: 'Frostgipfel', info: 'Frostwichte, Klötze und Trolle', hp: 1.4, dmg: 1.15, stars: 1.6,
-    mix: { frost: 2.6, golem: 1.7, troll: 1.7, lavaSlime: 0.2 }, from: { frost: 150, golem: 330, troll: 480 },
+    name: 'Frostgipfel', info: 'Der Eisclan und seine Bestien', hp: 1.4, dmg: 1.15, stars: 1.6,
+    horde: {
+      frostling: [0, 10, 1.5, 700], snowWolf: [20, 0.8, 1.1], drake: [95, 2.8, 2.2], frost: [165, 1.4, 1.7], mimic: [215, 0.2, 0.25], icicle: [240, 1.8, 2.2], iceSpider: [315, 1.6, 2],
+      ibex: [390, 1.3, 2.1], iceGhost: [470, 2, 2.6], iceGolem: [560, 1.1, 2.1], seer: [640, 0.6, 0.9], yeti: [730, 0.9, 1.4], draugr: [820, 1.1, 1.8], frostKnight: [910, 1.9, 2.8],
+    },
     need: 'firstWin', needText: 'Gewinne eine Runde',
   },
 };
@@ -468,7 +549,7 @@ const BOSSES = {
   witch: {
     name: 'Hexe Morla', info: 'Kommt nach 12:30 Minuten. Schwebt, zaubert Kugelspiralen und Giftpfützen.', hp: 65000, speed: 4.4, dmg: 36, r: 1.5, h: 4.6, xp: 600, gold: 260,
     attacks: ['spiral', 'homing', 'blink', 'puddles', 'summon', 'spiral', 'blink', 'homing'], model: 'witch',
-    hover: true, keep: 8, summon: ['skeleton', 'wisp', 'ghost'],
+    hover: true, keep: 8,
   },
   finalBoss: {
     name: 'Der Große Rummser', info: 'Der Endboss nach 15 Minuten. Kann alles – und wird wütend.', hp: 260000, speed: 3.4, dmg: 42, r: 3.0, h: 7, xp: 0, gold: 0,
@@ -508,6 +589,8 @@ const HATS = {
   devil: { name: 'Teufelshörner' },
 };
 
+// Besiegte Gegner mit Zündschnur (Sprengkobold, Knallpilz, Eiszünder) über alle Runden
+function sprenger(prof) { let n = 0; for (const id in ENEMIES) if (ENEMIES[id].fuse) n += prof.totals[id] || 0; return n; }
 // run: Zusammenfassung der gerade beendeten Runde, prof: Spielerprofil, rec: Rekorde je Held
 const ACHIEVEMENTS = [
   { id: 'firstWin', name: 'Erster Sieg', desc: 'Gewinne eine Runde.', stars: 20, hat: 'crown', extra: 'Albtraum und Karte Frostgipfel', check: (run) => run.victory },
@@ -518,8 +601,8 @@ const ACHIEVEMENTS = [
   { id: 'level', name: 'Überflieger', desc: 'Erreiche Stufe 60 in einer Runde.', stars: 15, hat: 'propeller', check: (run) => run.level >= 60 },
   { id: 'shrines', name: 'Pilger', desc: 'Nutze 5 Schreine in einer Runde.', stars: 10, hat: 'flowers', check: (run) => run.shrines >= 5 },
   {
-    id: 'bombers', name: 'Pilzsammler', desc: 'Besiege insgesamt 250 Knallpilze.', stars: 10, hat: 'mushroom',
-    check: (run, prof) => (prof.totals.bomber || 0) >= 250, progress: (prof) => [prof.totals.bomber || 0, 250],
+    id: 'bombers', name: 'Sprengmeister', desc: 'Besiege insgesamt 250 Gegner, die explodieren.', stars: 10, hat: 'mushroom',
+    check: (run, prof) => sprenger(prof) >= 250, progress: (prof) => [sprenger(prof), 250],
   },
   {
     id: 'allHeroes', name: 'Heldenhaft', desc: 'Gewinne mit allen fünf Helden.', stars: 40, hat: 'halo',
@@ -527,7 +610,7 @@ const ACHIEVEMENTS = [
     progress: (prof, rec) => [CHARACTERS.filter((c) => rec[c.id] && rec[c.id].wins).length, CHARACTERS.length],
   },
   {
-    id: 'treasure', name: 'Schatzjäger', desc: 'Fang insgesamt 10 Schatzkobolde.', stars: 15,
+    id: 'treasure', name: 'Schatzjäger', desc: 'Fang insgesamt 10 Schatzräuber.', stars: 15,
     check: (run, prof) => (prof.totals.treasure || 0) >= 10, progress: (prof) => [prof.totals.treasure || 0, 10],
   },
   { id: 'nightmare', name: 'Albtraumbezwinger', desc: 'Gewinne im Albtraum-Modus.', stars: 50, hat: 'devil', check: (run) => run.victory && run.nightmare },

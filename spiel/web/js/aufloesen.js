@@ -1,6 +1,6 @@
 'use strict';
 // ---------- Auflösen (Dissolve) ----------
-// Besiegte Bosse, Elite-Gegner, Trolle, Mimiks und der Schatzkobold zerfallen: Ein verschlungenes Muster frisst
+// Besiegte Bosse, Elite-Gegner und große Brocken (ENEMY_LOOK: zerfaellt) zerfallen: Ein verschlungenes Muster frisst
 // Löcher in den Körper, von unten nach oben, der Rand davor verkohlt und glüht, und Funken steigen auf.
 // Bosse: seeThrough (gfx.js) baut den Teil in ihre Materialien ein; der Regler ist m.userData.auf.
 // Gegner: Wer sich auflöst, wechselt aus der großen Menge in ein kleines eigenes InstancedMesh (CrowdMesh). Nur
@@ -33,8 +33,8 @@ const Aufloesen = {
   weg: {}, DAUER: 1.15, // so lange liegt und zerfällt ein Gegner
   // Regler für ein ganzes Modell: x Fortschritt 0…1, y Höhe des Bodens, z 1/Höhe
   regler(art) { return { uAuf: { value: new THREE.Vector4() }, uAufFarbe: { value: new THREE.Vector3(...(AUF_FARBEN[art] || AUF_FARBEN.elite)) } }; },
-  // Wer zerfällt? Besondere Gegner – aber nichts Durchscheinendes (Geist, Irrlicht); für alle anderen bleibt die Staubwolke
-  passt(e) { return (e.elite || e.type === 'treasure' || e.type === 'mimic' || e.type === 'troll') && e.type !== 'ghost' && e.type !== 'wisp'; },
+  // Wer zerfällt? Besondere Gegner – aber nichts Durchscheinendes (Geister); für alle anderen bleibt die Staubwolke
+  passt(e) { return (e.elite || !!e.look.zerfaellt) && !e.look.geist; },
   zeit(e) { return this.passt(e) ? this.DAUER : DYING_TIME; },
   // Fortschritt eines fallenden Gegners: erst fliegen und aufschlagen, dann zerfallen
   stand(e) { return clamp((this.DAUER - e.dyingT - 0.22) / (this.DAUER - 0.24), 0, 1); },
@@ -60,11 +60,8 @@ const Aufloesen = {
     w.mesh.material.userData.aufU.uAuf.value.z = 1 / Math.max(0.3, S ? S.T.height : ENEMIES[type].h);
     return w;
   },
-  // Je Bauart eines schon im Ladebildschirm: Dann ist ihr Programm fertig, bevor der erste zerfällt
-  vorbereiten() {
-    this.mesh('troll');
-    for (const id in Enemies.skins) { this.mesh(id); break; }
-  },
+  // Kartenwechsel: Netze der alten Gegner freigeben. Ihre Programme halten die Muster aus Enemies.proben am Leben
+  leeren() { for (const k in this.weg) this.weg[k].dispose(); this.weg = {}; },
   // Aufsteigende Glut über einem zerfallenden Körper
   funken(x, y, z, r, h, art, n) {
     ohneSpielzufall(() => {

@@ -1,6 +1,7 @@
 'use strict';
 // Arschhero – „geknetete“ Figuren: Helden und Gegner entstehen in tools/formen (weich ineinanderfließende Körper statt
-// zusammengesteckter Kugeln und Kegel) und liegen fertig in assets/formen.js. Hier werden sie ausgepackt.
+// zusammengesteckter Kugeln und Kegel). Helden, Waffen und was auf jeder Karte vorkommt, liegen in assets/formen.js, die Gegner
+// einer Karte in assets/formen_<karte>.js (geladen über Assets, js/assets.js). Hier werden sie ausgepackt.
 //
 // Zwei Bauarten: Formen-Gegner bewegt der Vertex-Shader Teil für Teil (rigP, js/crowd.js); Helden („hero_…“) und
 // Skelett-Gegner („skel_…“) hängen an einem Skelett (FORMEN_DATEN.knochen: Name, Eltern, Lage, Drehung in der Ruhepose), das
@@ -13,17 +14,26 @@
 // bisherigen Ecke).
 const TON_FIGUR = 1.6;
 const Formen = {
-  lager: {}, roh: null,
-  da(id) { return typeof FORMEN_DATEN !== 'undefined' && !!FORMEN_DATEN.kopf[id]; },
-  kopf(id, stufe = 0) { const L = FORMEN_DATEN.kopf[id]; return L[Math.min(stufe, L.length - 1)]; },
+  lager: {}, pakete: {}, // ausgepackte Geometrien; Pakete der Karten: Name -> { kopf, daten }
+  // Das Paket, in dem eine Figur liegt (oder null)
+  paket(id) {
+    if (typeof FORMEN_DATEN !== 'undefined' && FORMEN_DATEN.kopf[id]) return FORMEN_DATEN;
+    for (const n in this.pakete) if (this.pakete[n].kopf[id]) return this.pakete[n];
+    return null;
+  },
+  da(id) { return !!this.paket(id); },
+  kopf(id, stufe = 0) { const L = this.paket(id).kopf[id]; return L[Math.min(stufe, L.length - 1)]; },
   // Geometrie einer Figur oder null, wenn es sie nicht gibt
   geo(id, stufe = 0) {
     const key = id + stufe;
     if (this.lager[key]) return this.lager[key];
-    if (!this.da(id)) return null;
-    if (!this.roh) { const s = atob(FORMEN_DATEN.daten), D = this.roh = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) D[i] = s.charCodeAt(i); FORMEN_DATEN.daten = ''; }
-    return (this.lager[key] = this.auspacken(this.kopf(id, stufe), this.roh));
+    const P = this.paket(id);
+    if (!P) return null;
+    if (!P.roh) { P.roh = Assets.bytes(P.daten); P.daten = ''; }
+    return (this.lager[key] = this.auspacken(this.kopf(id, stufe), P.roh));
   },
+  // Geometrien einer Figur freigeben (Kartenwechsel). Gebraucht, werden sie neu ausgepackt
+  weg(id) { for (let k = 0; k < 2; k++) if (this.lager[id + k]) { this.lager[id + k].dispose(); delete this.lager[id + k]; } },
   auspacken(K, D) {
     const n = K.n, P = new Float32Array(n * 3), N = new Float32Array(n * 3), C = new Float32Array(n * 3), A = new Float32Array(n), U = new Uint8Array(n * 4);
     let p = K.o;
@@ -99,18 +109,20 @@ const Formen = {
   // Bewegungen eines Pakets (KayKit) für einen Körperbau. Die Drehungen gelten für jeden Körper; Lagen wachsen mit den Beinen.
   // Danach wird die Hüfte Bild für Bild so gehoben, dass der tiefste Punkt der Figur (im Stehen die Sohle, im Liegen Rücken
   // oder Kopf) so über dem Boden ist wie im Original: Füße versinken nicht und schweben nicht.
+  // namen: nur diese Bewegungen (ohne Angabe alle); was schon umgerechnet ist, wird nicht noch einmal gerechnet.
   _bew: {},
-  bewegungen(paket, bau) {
+  bewegungen(paket, bau, namen) {
     const clips = Assets.clips[paket], K = bau ? FORMEN_DATEN.koerper[bau] : null, key = paket + ':' + bau;
     if (!K || !clips) return clips;
-    if (this._bew[key]) return this._bew[key];
-    const aus = {}, alt = this.skelett(), neu = this.skelett(bau), v = new THREE.Vector3(), q = new THREE.Quaternion(), nr = {}, dazu = {};
+    const aus = this._bew[key] || (this._bew[key] = {}), fehlt = (namen || Object.keys(clips)).filter((n) => clips[n] && !aus[n]);
+    if (!fehlt.length) return aus;
+    const alt = this.skelett(), neu = this.skelett(bau), v = new THREE.Vector3(), q = new THREE.Quaternion(), nr = {}, dazu = {};
     FORMEN_DATEN.knochen.forEach(([name], i) => { nr[name] = i; });
     for (const n in K.haltung || {}) dazu[n] = new THREE.Quaternion().setFromAxisAngle(v.set(1, 0, 0), K.haltung[n]).clone();
     const punkte = (f, L) => L.map(([n, x, y, z, r]) => [f.bones[n].matrixWorld, f.bones[n].worldToLocal(new THREE.Vector3(x, y, z)), r]);
     const PA = punkte(alt, FORMEN_DATEN.koerper.alt.boden), PN = punkte(neu, K.boden);
     const tief = (f, P) => { let m = 1e9; f.root.updateMatrixWorld(true); for (const [M, p, r] of P) { const e = M.elements, y = e[1] * p.x + e[5] * p.y + e[9] * p.z + e[13] - r; if (y < m) m = y; } return m; };
-    for (const name in clips) {
+    for (const name of fehlt) {
       const c = clips[name], S = [];
       for (const t of c.tracks) {
         const d = t.name.lastIndexOf('.'), b = t.name.slice(0, d), i = nr[b];
@@ -139,7 +151,7 @@ const Formen = {
       roh.tracks = S.filter((t) => t.name !== 'hips.position').concat(new THREE.VectorKeyframeTrack('hips.position', T, H));
       aus[name] = roh;
     }
-    return (this._bew[key] = aus);
+    return aus;
   },
 };
 

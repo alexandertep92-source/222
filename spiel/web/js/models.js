@@ -870,200 +870,27 @@ function attachHat(model, charId, hatId) {
   addOutline(h, 0.02);
 }
 
-// ---------- Gegner (zusammengesetzte Geometrien für InstancedMesh) ----------
-// Glied (Kapsel) von Punkt a nach Punkt b, z. B. Spinnenbeine
-function limb(a, b, r, color) {
-  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], len = Math.hypot(...d);
-  return { geo: GEO.cyl, color, pos: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], scale: [r, len, r], dir: d };
-}
-// Körperteile für die Teile-Animation im Vertex-Shader (js/crowd.js): Art, Drehpunkt, Phasenversatz (0..1)
-const RIG_KIND = { leg: 1, arm: 2, wing: 3, ear: 4, tail: 5, spider: 6, lid: 7, wave: 8, head: 9 };
-const enemyRig = (kind, pivot, off = 0) => [RIG_KIND[kind] + off, pivot[0], pivot[1], pivot[2]];
-// Wie mergeParts, dazu je Vertex Drehpunkt und Art des Körperteils (Attribut rigP).
-// Teile ohne rig bleiben starr. Gegner sind oft zu Hunderten im Bild und dabei nur 30–60 Pixel
-// groß: Deshalb gibt es zwei Detailstufen mit gröberen Grundformen.
-//   lod 0 (nah):   große Kugeln als Ikosaeder (80 Dreiecke), kleine Teile noch gröber
-//   lod 1 (fern):  alles als sehr grobe, weich schattierte Formen, Winzteile entfallen
-// Gleiche Vertices werden verschmolzen (Index-Geometrie): Der Vertex-Shader läuft dann nur
-// einmal je Ecke statt einmal je Dreiecksecke.
-const ENEMY_PRIM = {};
-function enemyPrim() {
-  if (ENEMY_PRIM.s36) return ENEMY_PRIM;
-  Object.assign(ENEMY_PRIM, {   // Dreiecke je Form in Klammern
-    s36: new THREE.SphereGeometry(0.5, 6, 4),             // (36) weich
-    cap60: new THREE.CapsuleGeometry(0.5, 1, 1, 6),       // (60)
-    cap40: new THREE.CapsuleGeometry(0.5, 1, 1, 4),       // (40)
-    cyl20: new THREE.CylinderGeometry(0.5, 0.5, 1, 5),    // (20)
-    cyl12: new THREE.CylinderGeometry(0.5, 0.5, 1, 3),    // (12)
-    cone12: new THREE.ConeGeometry(0.5, 1, 4),            // (12)
-    rbox48: roundedBox(1, 1, 1, 0.18, 0),                 // (48) statt 192
-    torus100: new THREE.TorusGeometry(0.5, 0.15, 5, 10),  // (100) statt 320
-    torus64: new THREE.TorusGeometry(0.5, 0.15, 4, 8),    // (64)
-  });
-  return ENEMY_PRIM;
-}
-// Grundform je Detailstufe. s: größte Skalierung des Teils, r: Dicke (bei Säulen, Kegeln und
-// Kapseln zählt der Querschnitt, nicht die Länge – dünne Beine brauchen kaum Ecken)
-function enemyPrimFor(geo, s, r, lod) {
-  const L = enemyPrim();
-  const round = geo === GEO.ball3 || geo === GEO.ball2 || geo === GEO.ball1 || geo === GEO.sphere;
-  const capsule = geo === GEO.capsule || geo === GEO.capsuleLo, cyl = geo === GEO.cyl12 || geo === GEO.cyl, cone = geo === GEO.cone12 || geo === GEO.cone;
-  if (lod === 0) {
-    if (round) return s > 1.4 ? GEO.ball2 : s > 0.4 ? GEO.ball1 : L.s36;
-    if (capsule) return r <= 0.12 ? L.cap40 : L.cap60;
-    if (cyl) return r <= 0.12 ? L.cyl12 : r <= 0.3 ? L.cyl20 : GEO.cyl;
-    if (cone) return r <= 0.12 ? L.cone12 : r <= 0.3 ? GEO.cone : GEO.cone12;
-    if (geo === GEO.rbox) return s <= 0.35 ? GEO.box : L.rbox48;
-    if (geo === GEO.torus) return L.torus100;
-    return geo;
-  }
-  if (round) return s <= 0.26 ? GEO.ball : L.s36;
-  if (capsule) return L.cap40;
-  if (cyl) return r <= 0.2 ? L.cyl12 : L.cyl20;
-  if (cone) return L.cone12;
-  if (geo === GEO.rbox) return GEO.box;
-  if (geo === GEO.torus) return L.torus64;
-  return geo;
-}
-function mergeRig(parts, lod = 0) {
-  const geos = [], used = [];
-  for (const p of parts) {
-    const sc = p.scale || [1, 1, 1], s = Math.max(sc[0], sc[1], sc[2]), r = Math.max(sc[0], sc[2]);
-    // fern: Winzteile (Lichtpunkte, kleine Nieten) weglassen
-    if (lod === 1 && s <= 0.07 && !p.keep) continue;
-    const geo = enemyPrimFor(p.geo, s, r, lod);
-    geos.push(mergeParts([geo === p.geo ? p : Object.assign({}, p, { geo })]));
-    used.push(p);
-  }
-  let n = 0;
-  for (const g of geos) n += g.attributes.position.count;
-  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3), rp = new Float32Array(n * 4);
-  let o = 0;
-  used.forEach((p, i) => {
-    const g = geos[i], c = g.attributes.position.count, r = p.rig;
-    pos.set(g.attributes.position.array, o * 3);
-    nor.set(g.attributes.normal.array, o * 3);
-    col.set(g.attributes.color.array, o * 3);
-    if (r) for (let k = 0; k < c; k++) { const q = (o + k) * 4; rp[q] = r[1]; rp[q + 1] = r[2]; rp[q + 2] = r[3]; rp[q + 3] = r[0] + 4080; } // volles Gewicht (255 · 16), siehe CROWD_RIG_PARS
-    o += c;
-    g.dispose();
-  });
-  // Verschmelzen: gleiche Position, Normale, Farbe und Gelenk = eine Ecke
-  const map = new Map(), idx = new Uint32Array(n), keep = [];
-  const q = (x) => Math.round(x * 1e4);
-  for (let i = 0; i < n; i++) {
-    const k = q(pos[i * 3]) + ',' + q(pos[i * 3 + 1]) + ',' + q(pos[i * 3 + 2]) + '|' + Math.round(nor[i * 3] * 500) + ',' + Math.round(nor[i * 3 + 1] * 500) + ',' + Math.round(nor[i * 3 + 2] * 500) +
-      '|' + q(col[i * 3]) + ',' + q(col[i * 3 + 1]) + ',' + q(col[i * 3 + 2]) + '|' + rp[i * 4 + 3] + ',' + rp[i * 4] + ',' + rp[i * 4 + 1] + ',' + rp[i * 4 + 2];
-    let j = map.get(k);
-    if (j === undefined) { j = keep.length; map.set(k, j); keep.push(i); }
-    idx[i] = j;
-  }
-  const m = keep.length, P2 = new Float32Array(m * 3), N2 = new Float32Array(m * 3), C2 = new Float32Array(m * 3), R2 = new Float32Array(m * 4);
-  keep.forEach((i, j) => {
-    P2.set(pos.subarray(i * 3, i * 3 + 3), j * 3); N2.set(nor.subarray(i * 3, i * 3 + 3), j * 3);
-    C2.set(col.subarray(i * 3, i * 3 + 3), j * 3); R2.set(rp.subarray(i * 4, i * 4 + 4), j * 4);
-  });
-  const out = new THREE.BufferGeometry();
-  out.setAttribute('position', new THREE.BufferAttribute(P2, 3));
-  out.setAttribute('normal', new THREE.BufferAttribute(N2, 3));
-  out.setAttribute('color', new THREE.BufferAttribute(C2, 3));
-  out.setAttribute('rigP', new THREE.BufferAttribute(R2, 4));
-  out.setIndex(new THREE.BufferAttribute(m < 65536 ? new Uint16Array(idx) : idx, 1));
-  out.computeBoundingSphere();
-  return out;
-}
-// lod: Detailstufe (siehe mergeRig)
+// ---------- Gegner ----------
+// Gestalt eines Gegners, die der Shader Teil für Teil bewegt (js/crowd.js): die geknetete Figur (js/formen.js). Fehlt ihr
+// Paket oder kann das Gerät kein WebGL2 (Gegner mit Skelett), hilft eine schlichte dunkle Gestalt mit glühenden Augen.
 function enemyGeometry(type, lod = 0) {
-  const fertig = Formen.geo(type, lod); // geknetete Figur (js/formen.js)
+  const fertig = Formen.geo(type, lod);
   if (fertig) return fertig;
-  // Ersatz für die vier Skelett-Gegner, falls das Gerät kein WebGL2 kann oder ein Modell fehlt (siehe ENEMY_SKINS)
-  const W_ = 0xffffff, P = 0x15151f;
-  const mp = (parts) => mergeRig(parts, lod);
-  // tag: alle Teile einer Liste bekommen dieselbe Bewegung (z. B. Kopf samt Augen)
-  const tag = (r, list) => list.map((q) => Object.assign({ rig: r }, q));
-  const eyesAt = (y, z, sp, s) => [
-    { geo: GEO.ball1, color: W_, pos: [-sp, y, z], scale: [s, s * 1.2, s * 0.5] },
-    { geo: GEO.ball1, color: W_, pos: [sp, y, z], scale: [s, s * 1.2, s * 0.5] },
-    { geo: GEO.ball1, color: P, pos: [-sp, y - s * 0.08, z + s * 0.14], scale: [s * 0.55, s * 0.7, s * 0.4] },
-    { geo: GEO.ball1, color: P, pos: [sp, y - s * 0.08, z + s * 0.14], scale: [s * 0.55, s * 0.7, s * 0.4] },
+  const d = ENEMIES[type], L = ENEMY_LOOK[type], h = d.h, b = Math.min(d.r * 1.7, h), f = L.farbe, u = L.art === 'lauf' || L.skelett ? h * 0.2 : 0;
+  const teile = [
+    { geo: GEO.ball1, color: f, pos: [0, u + (h - u) / 2, 0], scale: [b, h - u, b * 0.85] },
+    ...[-1, 1].map((s) => ({ geo: GEO.ball, color: 0xff9a2a, pos: [s * b * 0.17, h * 0.7, b * 0.36], scale: [b * 0.2, b * 0.08, b * 0.1], rot: [0, 0, s * 0.4] })),
+    ...(u ? [-1, 1].map((s) => ({ geo: GEO.capsuleLo, color: f, pos: [s * b * 0.24, u * 0.8, 0], scale: [b * 0.26, u * 0.8, b * 0.26], rig: [s * b * 0.24, u * 1.6, 0, 4081 + (s < 0 ? 0.5 : 0)] })) : []),
   ];
-  switch (type) {
-    case 'skeleton': return mp([
-      { geo: GEO.capsule, color: 0xe9e4d4, pos: [-0.15, 0.36, 0], scale: [0.16, 0.38, 0.16], rig: enemyRig('leg', [-0.15, 0.7, 0], 0.5) },
-      { geo: GEO.capsule, color: 0xe9e4d4, pos: [0.15, 0.36, 0], scale: [0.16, 0.38, 0.16], rig: enemyRig('leg', [0.15, 0.7, 0]) },
-      { geo: GEO.capsule, color: 0xd8d2bf, pos: [0, 1.0, 0], scale: [0.5, 0.36, 0.34] },
-      { geo: GEO.box, color: 0x8a8370, pos: [0, 1.04, 0.16], scale: [0.4, 0.05, 0.04] },
-      { geo: GEO.box, color: 0x8a8370, pos: [0, 0.92, 0.16], scale: [0.36, 0.05, 0.04] },
-      ...tag(enemyRig('head', [0, 1.3, 0]), [
-        { geo: GEO.ball2, color: 0xf4f0e2, pos: [0, 1.58, 0.02], scale: [0.56, 0.52, 0.52] },
-        { geo: GEO.rbox, color: 0xe9e4d4, pos: [0, 1.36, 0.08], scale: [0.36, 0.14, 0.32] },
-        { geo: GEO.ball1, color: 0x1a1a22, pos: [-0.12, 1.6, 0.22], scale: [0.15, 0.17, 0.08] },
-        { geo: GEO.ball1, color: 0x1a1a22, pos: [0.12, 1.6, 0.22], scale: [0.15, 0.17, 0.08] },
-        { geo: GEO.ball1, color: 0xff5a3a, pos: [-0.12, 1.6, 0.25], scale: [0.05, 0.05, 0.03] },
-        { geo: GEO.ball1, color: 0xff5a3a, pos: [0.12, 1.6, 0.25], scale: [0.05, 0.05, 0.03] },
-      ]),
-      { geo: GEO.capsule, color: 0xe9e4d4, pos: [-0.34, 1.15, 0.26], scale: [0.12, 0.3, 0.12], rot: [Math.PI / 2, 0, 0], rig: enemyRig('arm', [-0.34, 1.15, 0.02]) },
-      { geo: GEO.capsule, color: 0xe9e4d4, pos: [0.34, 1.15, 0.26], scale: [0.12, 0.3, 0.12], rot: [Math.PI / 2, 0, 0], rig: enemyRig('arm', [0.34, 1.15, 0.02], 0.5) },
-    ]);
-    case 'darkKnight': return mp([
-      { geo: GEO.capsule, color: 0x2a2633, pos: [-0.2, 0.42, 0], scale: [0.28, 0.5, 0.3], rig: enemyRig('leg', [-0.2, 0.85, 0], 0.5) },
-      { geo: GEO.capsule, color: 0x2a2633, pos: [0.2, 0.42, 0], scale: [0.28, 0.5, 0.3], rig: enemyRig('leg', [0.2, 0.85, 0]) },
-      { geo: GEO.capsule, color: 0x3a3447, pos: [0, 1.3, 0], scale: [0.9, 0.55, 0.55] },
-      { geo: GEO.ball1, color: 0x4a4258, pos: [-0.55, 1.62, 0], scale: [0.45, 0.32, 0.5] },
-      { geo: GEO.ball1, color: 0x4a4258, pos: [0.55, 1.62, 0], scale: [0.45, 0.32, 0.5] },
-      { geo: GEO.cone12, color: 0x9c93ad, pos: [-0.62, 1.82, 0], scale: [0.1, 0.25, 0.1] },
-      { geo: GEO.cone12, color: 0x9c93ad, pos: [0.62, 1.82, 0], scale: [0.1, 0.25, 0.1] },
-      ...tag(enemyRig('head', [0, 1.75, 0]), [
-        { geo: GEO.ball2, color: 0x2f2a3b, pos: [0, 2.02, 0], scale: [0.6, 0.6, 0.58] },
-        { geo: GEO.rbox, color: 0xff2d2d, pos: [0, 2.04, 0.27], scale: [0.36, 0.07, 0.05] },
-        { geo: GEO.cone12, color: 0xc9c2d6, pos: [-0.28, 2.4, 0], scale: [0.12, 0.42, 0.12], rot: [0, 0, 0.5] },
-        { geo: GEO.cone12, color: 0xc9c2d6, pos: [0.28, 2.4, 0], scale: [0.12, 0.42, 0.12], rot: [0, 0, -0.5] },
-      ]),
-      ...tag(enemyRig('arm', [0.6, 1.45, 0.1]), [
-        { geo: GEO.rbox, color: 0x9aa3b5, pos: [0.66, 1.2, 0.55], scale: [0.1, 0.1, 1.5] },
-        { geo: GEO.rbox, color: 0x4a4258, pos: [0.66, 1.2, -0.1], scale: [0.36, 0.08, 0.1] },
-      ]),
-    ]);
-    case 'frost': return mp([
-      { geo: GEO.cone12, color: 0x4f97d8, pos: [0, 0.5, 0], scale: [0.88, 1.0, 0.88] },
-      { geo: GEO.ball1, color: 0xe8fbff, pos: [0, 0.08, 0], scale: [0.92, 0.18, 0.92] },
-      ...tag(enemyRig('head', [0, 0.9, 0]), [
-        { geo: GEO.ball2, color: 0xcff2ff, pos: [0, 1.16, 0], scale: [0.74, 0.7, 0.72] },
-        { geo: GEO.oct, color: 0x9fe6ff, pos: [0, 1.64, -0.02], scale: [0.24, 0.55, 0.24], flat: true },
-        { geo: GEO.oct, color: 0x9fe6ff, pos: [-0.24, 1.52, 0], scale: [0.17, 0.38, 0.17], rot: [0, 0, 0.55], flat: true },
-        { geo: GEO.oct, color: 0x9fe6ff, pos: [0.24, 1.52, 0], scale: [0.17, 0.38, 0.17], rot: [0, 0, -0.55], flat: true },
-        ...eyesAt(1.2, 0.3, 0.13, 0.15),
-      ]),
-      { geo: GEO.cone12, color: 0xffffff, pos: [0, 0.86, 0.24], scale: [0.4, 0.42, 0.2], rot: [Math.PI, 0, 0] },
-      { geo: GEO.capsule, color: 0x4f97d8, pos: [0.38, 0.86, 0.16], scale: [0.14, 0.24, 0.14], rot: [0.9, 0, -0.35], rig: enemyRig('arm', [0.3, 1.0, 0.04]) },
-      { geo: GEO.capsule, color: 0x4f97d8, pos: [-0.38, 0.86, 0.06], scale: [0.14, 0.24, 0.14], rot: [0.4, 0, 0.35], rig: enemyRig('arm', [-0.3, 1.0, 0.0], 0.5) },
-      { geo: GEO.oct, color: 0xf2fdff, pos: [0.44, 0.98, 0.46], scale: [0.22, 0.34, 0.22], flat: true, rig: enemyRig('arm', [0.3, 1.0, 0.04]) },
-    ]);
-    case 'shieldBearer': return mp([
-      { geo: GEO.capsule, color: 0x4a4f5e, pos: [-0.24, 0.42, -0.05], scale: [0.3, 0.46, 0.3], rig: enemyRig('leg', [-0.24, 0.82, -0.05], 0.5) },
-      { geo: GEO.capsule, color: 0x4a4f5e, pos: [0.24, 0.42, -0.05], scale: [0.3, 0.46, 0.3], rig: enemyRig('leg', [0.24, 0.82, -0.05]) },
-      { geo: GEO.capsule, color: 0x6a7388, pos: [0, 1.2, -0.1], scale: [0.95, 0.6, 0.66] },
-      { geo: GEO.box, color: 0x8b5a2b, pos: [0, 0.95, -0.1], scale: [0.9, 0.14, 0.62] },
-      ...tag(enemyRig('head', [0, 1.55, -0.08]), [
-        { geo: GEO.ball2, color: 0x9aa3b5, pos: [0, 1.78, -0.08], scale: [0.62, 0.62, 0.6] },
-        { geo: GEO.rbox, color: 0x22252e, pos: [0, 1.8, 0.2], scale: [0.36, 0.08, 0.08] },
-        { geo: GEO.rbox, color: 0x22252e, pos: [0, 1.68, 0.21], scale: [0.08, 0.24, 0.08] },
-        { geo: GEO.cone12, color: 0xe63946, pos: [0, 2.18, -0.14], scale: [0.12, 0.38, 0.32] },
-      ]),
-      { geo: GEO.ball1, color: 0x9aa3b5, pos: [-0.56, 1.48, -0.05], scale: [0.42, 0.3, 0.46] },
-      { geo: GEO.ball1, color: 0x9aa3b5, pos: [0.56, 1.48, -0.05], scale: [0.42, 0.3, 0.46] },
-      { geo: GEO.rbox, color: 0xa8743a, pos: [0.08, 1.08, 0.62], scale: [1.2, 1.7, 0.16] },
-      { geo: GEO.rbox, color: 0xc9d1d9, pos: [0.08, 1.8, 0.66], scale: [1.28, 0.13, 0.14] },
-      { geo: GEO.rbox, color: 0xc9d1d9, pos: [0.08, 1.08, 0.66], scale: [1.28, 0.13, 0.14] },
-      { geo: GEO.rbox, color: 0xc9d1d9, pos: [0.08, 0.36, 0.66], scale: [1.28, 0.13, 0.14] },
-      { geo: GEO.ball1, color: 0xf4c542, pos: [0.08, 1.44, 0.72], scale: [0.32, 0.32, 0.12] },
-      ...tag(enemyRig('arm', [-0.62, 1.4, 0.15], 0.5), [
-        { geo: GEO.cyl12, color: 0x8b5a2b, pos: [-0.66, 1.3, 0.25], scale: [0.07, 2.4, 0.07] },
-        { geo: GEO.cone12, color: 0xdfe6ee, pos: [-0.66, 2.66, 0.25], scale: [0.16, 0.44, 0.16] },
-      ]),
-    ]);
+  const geo = mergeParts(teile), rig = new Float32Array(geo.attributes.position.count * 4);
+  let o = 0;
+  for (const p of teile) {
+    const n = (p.geo.index || p.geo.attributes.position).count;
+    if (p.rig) for (let k = 0; k < n; k++) rig.set(p.rig, (o + k) * 4);
+    o += n;
   }
-  return null;
+  geo.setAttribute('rigP', new THREE.BufferAttribute(rig, 4));
+  return geo;
 }
 
 // ---------- Bosse ----------

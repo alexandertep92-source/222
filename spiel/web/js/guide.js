@@ -107,7 +107,14 @@ const Guide = {
 };
 
 // ---------- Gegnerbuch ----------
-const FOE_LIST = [...Object.keys(ENEMIES), ...Object.keys(BOSSES)];
+// Kapitel: jede Karte mit ihren Gegnern, dann wer überall vorkommt, zuletzt die Bosse. FOE_LIST ist zugleich die Reihenfolge
+// der Bilder in assets/foes.webp (FOE_COLS Felder je Zeile, siehe tools/render-foes.mjs).
+const FOE_BUCH = [
+  ...Object.keys(MAPS).map((id) => ({ name: MAPS[id].name, ids: volkVon(id).filter((e) => !ENEMY_UEBERALL.includes(e)) })),
+  { name: 'Auf jeder Karte', ids: ENEMY_UEBERALL },
+  { name: 'Bosse', ids: Object.keys(BOSSES) },
+];
+const FOE_LIST = FOE_BUCH.flatMap((k) => k.ids), FOE_COLS = 8;
 const Foes = {
   book() {
     if (!Profile.foes || typeof Profile.foes !== 'object') Profile.foes = {};
@@ -116,10 +123,10 @@ const Foes = {
   def(id) { return ENEMIES[id] || BOSSES[id]; },
   known(id) { return this.book()[id] !== undefined; },
   count() { return FOE_LIST.filter((id) => this.known(id)).length; },
-  // Bild aus dem Bogen assets/foes.webp (siehe tools/render-foes.mjs), Reihenfolge = FOE_LIST
+  // Bild aus dem Bogen assets/foes.webp
   icon(id, cls = '') {
-    const i = FOE_LIST.indexOf(id), c = i % 6, r = Math.floor(i / 6), rows = Math.ceil(FOE_LIST.length / 6);
-    return `<i class="foe-pic ${cls}" style="background-position:${c * 20}% ${(r * 100) / (rows - 1)}%"></i>`;
+    const i = FOE_LIST.indexOf(id), c = i % FOE_COLS, r = Math.floor(i / FOE_COLS), rows = Math.ceil(FOE_LIST.length / FOE_COLS);
+    return `<i class="foe-pic ${cls}" style="background-size:${FOE_COLS}00% ${rows}00%;background-position:${(c * 100) / (FOE_COLS - 1)}% ${(r * 100) / (rows - 1)}%"></i>`;
   },
   // Zum ersten Mal in dieser Runde aufgetaucht: neue Arten ins Buch eintragen, besondere kurz vorstellen
   meet(id) {
@@ -138,11 +145,12 @@ const Foes = {
   render() {
     const b = this.book();
     $('#foe-count').textContent = `${this.count()} / ${FOE_LIST.length}`;
-    $('#foe-list').innerHTML = FOE_LIST.map((id) => {
+    const karte = (id) => {
       const d = this.def(id), ok = this.known(id), boss = !!BOSSES[id];
       return `<div class="foe-card${ok ? '' : ' unknown'}${boss ? ' boss' : ''}">${this.icon(id)}<div><b>${ok ? esc(d.name) : '???'}</b>`
         + `<small>${ok ? esc(d.info || d.hint) : boss ? 'Diesem Boss bist du noch nicht begegnet.' : 'Noch nicht begegnet.'}</small>`
         + `${ok ? `<em>${b[id].toLocaleString('de-DE')}× besiegt</em>` : ''}</div></div>`;
-    }).join('');
+    };
+    $('#foe-list').innerHTML = FOE_BUCH.map((k) => `<h3>${esc(k.name)} <span>${k.ids.filter((id) => this.known(id)).length} / ${k.ids.length}</span></h3>${k.ids.map(karte).join('')}`).join('');
   },
 };

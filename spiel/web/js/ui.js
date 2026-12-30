@@ -423,7 +423,7 @@ const UI = {
   },
   // Bild zum Erfolg: Gegner aus dem Bilderbogen oder ein Symbol
   achIcon(a) {
-    const foe = { bombers: 'bomber', treasure: 'treasure' }[a.id] || a.id;
+    const foe = { bombers: 'sapper', treasure: 'treasure' }[a.id] || a.id;
     if (FOE_LIST.includes(foe)) return Foes.icon(foe);
     if (a.id === 'daily' || a.id === 'streak') return MetaIcons.get('calendar');
     return Icons.misc({ kills: 'power', level: 'level', shrines: 'shrine', allHeroes: 'crown', nightmare: 'nightmare', mapAutumn: 'map', mapMoor: 'map', mapFrost: 'map', rank5: 'medal' }[a.id] || 'trophy');

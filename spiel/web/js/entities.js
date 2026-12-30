@@ -659,30 +659,11 @@ function healPlayer(amount) {
 }
 
 // ---------- Gegner ----------
-const ENEMY_COLORS = {
-  slime: 0x6fdc5a, skeleton: 0xe9e4d4, bat: 0x7a55a0, spitter: 0xe85d9c, golem: 0x8e9199, ghost: 0xdff3ff, darkKnight: 0x4a4258,
-  wisp: 0x8ff7ff, bomber: 0xe8423a, bigSlime: 0x5aa9ff, boar: 0x8a5a38, frost: 0x9fe6ff, shaman: 0x7cc35a, shieldBearer: 0x9aa3b5,
-  spider: 0x3a2a48, kobold: 0x9b6ae0, hedgehog: 0xc9a46a, lavaSlime: 0xff7a1a, troll: 0x7a8a5a, mimic: 0xffcf4a, treasure: 0xffcf33,
-};
-// Gegner mit Skelett (Figuren: tools/formen/helden.mjs, SKELETTE; Bewegungen: KayKit): Clips und Größe. Spielwerte und
-// Trefferzonen bleiben die des Gegnertyps – nur das Bild ändert sich. Fehlt etwas (kein WebGL2, keine Bewegungen), bleiben die
-// einfachen Formen-Modelle aus models.js.
-const ENEMY_SKINS = {
-  skeleton: { run: 'Running_C', atk: '1H_Melee_Attack_Chop', size: 1.08 },
-  darkKnight: { run: 'Running_C', atk: '1H_Melee_Attack_Slice_Diagonal', size: 1.17 },
-  shieldBearer: { run: 'Run_Block', atk: '1H_Melee_Attack_Chop', block: 'Block_Hit', size: 1.12 },
-  frost: { run: 'Running_C', atk: 'Spellcast_Shoot', cast: 'Spellcast_Shoot', size: 1.17 },
-};
+// Aussehen und Bewegung je Typ: ENEMY_LOOK (gegner.js), hier L oder e.look.
 // Einmal-Animationen der Skelette (Art -> Vorrang; höherer Vorrang unterbricht niedrigeren)
 const EA_SPAWN = 1, EA_HIT = 2, EA_ATK = 3, EA_CAST = 4, EA_BLOCK = 5, EA_DEATH = 6, EA_CHEER = 7;
 const ENEMY_ANIM_PRIO = [0, 4, 1, 3, 3, 1, 9, 5];
-// Formen-Gegner: [Schrittlänge je Zyklus (m), Auf und Ab, Watscheln]; Flieger schlagen in festem Takt
-const ENEMY_GAIT = {
-  slime: [1.7, 0, 0], bigSlime: [2.4, 0, 0], lavaSlime: [2.0, 0, 0], skeleton: [1.3, 0.08, 0.08], bomber: [0.95, 0.1, 0.16],
-  spitter: [1.2, 0.1, 0.1], boar: [1.5, 0.08, 0.04], golem: [2.0, 0.1, 0.07], frost: [1.2, 0.06, 0.07], shaman: [1.15, 0.1, 0.1],
-  shieldBearer: [1.5, 0.06, 0.05], darkKnight: [1.6, 0.06, 0.05], spider: [1.0, 0.04, 0.05], kobold: [0.9, 0.1, 0.1],
-  treasure: [1.25, 0.13, 0.1], hedgehog: [0.8, 0.05, 0.08], troll: [2.4, 0.12, 0.06], mimic: [1.6, 0, 0], bat: [0, 0, 0], wisp: [0, 0, 0], ghost: [0, 0, 0],
-};
+const GANG = [1.3, 0.08, 0.08]; // Schritt ohne eigene Angabe (ENEMY_LOOK: gang)
 // Detailstufen nach Abstand zur Kamera (Vielfache des Kameraabstands, damit es im Hoch- und
 // Querformat und beim Boss gleich aussieht): Bis Kameraabstand × Faktor der Grafikstufe zeigt ein
 // Gegner sein volles Modell mit Umriss, dahinter ein einfaches ohne. Der Wechsel hat `band` Meter
@@ -722,7 +703,7 @@ function enemyPoint(x, y, z, rot, s, ox, oy, oz) {
 // Neue Felder hier UND in Enemies.spawn eintragen.
 function newEnemy() {
   return {
-    type: '', def: null, x: 0, z: 0, y: 0, px: 0, pz: 0, py: 0, prot: 0,
+    type: '', def: null, look: null, x: 0, z: 0, y: 0, px: 0, pz: 0, py: 0, prot: 0,
     vx: 0, vz: 0, kvx: 0, kvz: 0, vy: 0, yOff: 0, ay: 0, avy: 0,
     hp: 0, maxHp: 0, r: 0, h: 0, scale: 1, speed: 0, dmg: 0, xp: 0, mass: 1,
     elite: false, boss: false, alive: false, dying: false, dyingT: 0, dead: false,
@@ -730,7 +711,7 @@ function newEnemy() {
     spawnT: 0, shootT: 0, phase: 0,
     fuseT: 0, warn: null, mode: 0, modeT: 0, cdx: 0, cdz: 1,
     chargeCd: 0, hop: 0, sx: 0, sz: 0, tx: 0, tz: 0, trailT: 0, awake: true,
-    healT: 0, rootT: 0, confT: 0, confA: 0, stau: 0, umT: 0, umS: 1, umAt: -9,
+    healT: 0, rootT: 0, confT: 0, confA: 0, stau: 0, umT: 0, umS: 1, umAt: -9, wild: false,
     hitT: new Float32Array(4), evoBurn: null, evoChill: null,
     // nur Darstellung (siehe animate/render)
     vrot: 0, pvrot: 0, gait: 0,
@@ -740,93 +721,98 @@ function newEnemy() {
 }
 const Enemies = {
   inst: {}, shadows: null, pool: [], queue: [],
+  volk: '',    // Karte, deren Gegner gerade aufgestellt sind
   lodK: 1,     // Faktor auf die Detail-Schwellen (Dreiecks-Budget, siehe ENEMY_LOD)
-  primed: '',  // Schatten-Programme vorbereitet für: 'r' Formen, 's' Skelette (siehe CrowdMesh.prime)
   far: {},     // Typ -> einfache Fassung für entfernte Gegner (ohne Umriss)
   view: null,  // Sichtkegel der Kamera (Hilfsobjekte, einmal angelegt)
-  probe: null, // siehe applySkins
-  skins: {},   // Typ -> gebackene Skelett-Figur (siehe applySkins)
+  muster: [],  // siehe proben
+  kontur: null, // Umriss der Gegner aus Teilen
+  skins: {},   // Typ -> gebackene Skelett-Figur (siehe aufstellen)
   init() {
-    // Formen-Modelle mit Teile-Animation (Beine, Flügel, Ohren …) im Vertex-Shader
-    const hi = Settings.quality === 'high';
-    const outline = GFX.outline ? Crowd.outlineMaterial(0.022) : null;
-    for (const id of Object.keys(ENEMIES)) {
-      const ghost = id === 'ghost', wisp = id === 'wisp';
-      const m = this.formMaterial(id);
-      const solid = !ghost && !wisp;
-      this.inst[id] = new CrowdMesh(Surf.tag(enemyGeometry(id, 0), id), m, CONFIG.MAX_ENEMIES + 60,
-        { shadow: solid && hi, depth: Crowd.rigDepthMaterial(), outline: solid && outline });
-      // fern: gleiches Material (kein neues Shader-Programm), weniger Ecken, kein Umriss
-      this.far[id] = new CrowdMesh(Surf.tag(enemyGeometry(id, 1), id), m, CONFIG.MAX_ENEMIES + 60,
-        { shadow: solid && hi, depth: Crowd.rigDepthMaterial() });
-      if (id !== 'slime' && !ENEMY_SKINS[id] && this.inst[id].mesh.castShadow && !this.primed.includes('r')) { this.inst[id].prime(); this.primed += 'r'; }
-    }
-    this.karte(W.look); Aufloesen.vorbereiten();
     this.view = { fru: new THREE.Frustum(), pv: new THREE.Matrix4(), sph: new THREE.Sphere() };
     // Schockwelle der Bosse (entsteht erst im Kampf), siehe shockwaveMat
     if (typeof Warmup !== 'undefined') Warmup.add(() => new THREE.Mesh(Effects.wallGeo, shockwaveMat()));
     this.shadows = new Instancer(new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2),
       amBoden(new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false })), CONFIG.MAX_ENEMIES + 80);
-    // Gegner mit Skelett: Sind die Bewegungen geladen, sofort umstellen, sonst nachholen (meist noch im Hauptmenü)
+    this.kontur = GFX.outline ? Crowd.outlineMaterial(0.022) : null;
     Crowd.init();
-    if (Crowd.ok) {
-      this.applySkins();
-      if (!Assets.has('anim_skel')) Assets.load(['anim_skel']).then(() => { if (Assets.has('anim_skel')) this.applySkins(); }).catch((err) => console.warn('Skelett-Gegner nicht umgestellt:', err && err.message));
-    }
+    this.proben();
+    this.karte(W.look);
+    // Sind die Bewegungen noch nicht geladen, die Gegner mit Skelett nachholen (meist noch im Hauptmenü)
+    if (Crowd.ok && !Assets.has('anim_skel')) this.nachladen('anim_skel');
+  },
+  // Unsichtbare Muster, eines je Bauart: Damit sind alle Shader-Programme hinter dem Ladebildschirm fertig und bleiben es,
+  // auch wenn beim Kartenwechsel sämtliche Gegner ausgetauscht werden.
+  proben() {
+    const hi = Settings.quality === 'high', g = new THREE.BufferGeometry(), tief = Crowd.rigDepthMaterial();
+    for (const [k, n] of [['position', 3], ['normal', 3], ['color', 3], ['rigP', 4], ['aAuge', 3], ['crowdIdx', 4], ['crowdW', 4], ['crowdV', 1]]) g.setAttribute(k, new THREE.BufferAttribute(new Float32Array(n * 3), n));
+    if (Surf.on) g.setAttribute('aArt', new THREE.BufferAttribute(new Float32Array(3), 1));
+    g.setIndex([0, 1, 2]);
+    const m = (material, o = {}) => { const c = new CrowdMesh(g, material, 1, o); c.prime(); this.muster.push(c); };
+    m(this.formMaterial('slime'), { shadow: hi, depth: tief, outline: this.kontur });
+    m(Aufloesen.material(this.formMaterial('slime')));
+    m(this.formMaterial('ghost'));
+    if (!Crowd.ok) return;
+    const T = Crowd.leer(), F = Crowd.vatLeer();
+    m(Crowd.skinMaterial(T), { skin: true, shadow: hi, depth: hi ? Crowd.depthMaterial(T) : null, outline: GFX.outline ? Crowd.outlineMaterial(0.02, T) : null });
+    m(Crowd.skinMaterial(T, F), { skin: true, shadow: hi, depth: hi ? Crowd.depthMaterial(T, F) : null });
+    m(Aufloesen.material(Crowd.skinMaterial(T)), { skin: true });
+  },
+  // Lädt ein fehlendes Paket nach und stellt das Volk der Karte damit neu auf
+  nachladen(name) {
+    if (Assets.failed[name]) return;
+    Assets.load([name]).then(() => { if (Assets.has(name) && (name === 'anim_skel' || name === 'formen_' + this.volk)) this.besetzen(this.volk, true); }).catch((err) => console.warn('Gegner nicht umgestellt:', err && err.message));
+  },
+  // Stellt die Gegner einer Karte auf und gibt die der vorigen frei. neu: auch wenn die Karte schon steht
+  besetzen(map, neu) {
+    if (this.volk === map && !neu) return;
+    const t0 = performance.now(), ids = volkVon(map);
+    for (const id in this.inst) { this.inst[id].dispose(); Formen.weg(id); }
+    for (const id in this.far) if (this.far[id]) this.far[id].dispose();
+    this.inst = {}; this.far = {}; this.skins = {};
+    Aufloesen.leeren(); Crowd.weg();
+    this.volk = map; Crowd.volk = ids;
+    for (const id of ids) this.aufstellen(id);
+    if (!Assets.has('formen_' + map)) this.nachladen('formen_' + map);
+    this.ms = Math.round(performance.now() - t0);
   },
   formMaterial(id) {
-    const ghost = id === 'ghost', rough = id === 'slime' || id === 'bigSlime' ? 0.32 : id === 'golem' ? 0.95 : 0.7;
-    return Crowd.rigMaterial(id === 'wisp' ? new THREE.MeshBasicMaterial({ vertexColors: true })
-      : mat({ vertexColors: true, rim: 0.3, rough, transparent: ghost, opacity: ghost ? 0.8 : 1 }), ENEMIES[id].fly ? 0 : 0.4);
+    const L = ENEMY_LOOK[id], K = Formen.da(id) ? Formen.kopf(id) : {};
+    return Crowd.rigMaterial(mat({ vertexColors: true, rim: 0.3, rough: L.art === 'huepf' ? 0.32 : 0.7, transparent: !!L.geist, opacity: L.geist || 1 }), ENEMIES[id].fly ? 0 : 0.4, new THREE.Color(K.glut || 0xffa01e));
   },
-  // Je Karte (aus applyLook): Farbe der Geister und des Trefferblitzes. Weiß verschwände auf Schnee – dort
-  // glühen Getroffene goldorange auf.
+  // Baut die Netze eines Gegners: nah (mit Umriss) und fern (gleiches Shader-Programm, weniger Ecken, kein Umriss)
+  aufstellen(id) {
+    const L = ENEMY_LOOK[id], cap = CONFIG.MAX_ENEMIES + 60, schatten = Settings.quality === 'high' && !L.geist, T = L.skelett ? Crowd.build(id) : null;
+    if (!T) {
+      const m = this.formMaterial(id), o = { shadow: schatten, depth: Crowd.rigDepthMaterial() };
+      this.inst[id] = new CrowdMesh(enemyGeometry(id, 0), m, cap, Object.assign({ outline: L.geist ? null : this.kontur }, o));
+      this.far[id] = new CrowdMesh(enemyGeometry(id, 1), m, cap, o);
+      return;
+    }
+    // Skelett: die Bewegungen sind für alle mit diesem Körperbau schon gebacken (Crowd.build)
+    const C = T.clips, one = [], run = C[L.lauf] || C.Idle, cm = this.inst[id] = new CrowdMesh(T.geo, Crowd.skinMaterial(T), cap, {
+      skin: true, shadow: schatten, depth: schatten ? Crowd.depthMaterial(T) : null, outline: GFX.outline ? Crowd.outlineMaterial(0.02, T) : null,
+    });
+    one[EA_SPAWN] = C.Spawn_Ground_Skeletons; one[EA_HIT] = C.Hit_A; one[EA_ATK] = C[L.hieb]; one[EA_CAST] = C[L.zauber]; one[EA_BLOCK] = C[L.block];
+    one[EA_DEATH] = C[L.tod || 'Death_A']; one[EA_CHEER] = C.Cheer;
+    this.skins[id] = { T, run, idle: C.Idle, one, scale: L.mass, speed: Math.max(0.05, run.stride / run.dur), tip: T.tip };
+    // Ferne Fassung als Vertex-Animation: wird nebenbei berechnet, bis dahin zeigen alle das volle Modell
+    this.far[id] = null;
+    Crowd.later(Crowd.vat(T, T.fern, new Set(gegnerClips(L))), (F) => {
+      if (this.inst[id] !== cm) return;
+      T.lod = F; T.pose = null;
+      this.far[id] = new CrowdMesh(F.geo, Crowd.skinMaterial(T, F), cap, { skin: true, shadow: schatten, depth: schatten ? Crowd.depthMaterial(T, F) : null });
+    });
+  },
+  // Je Karte (aus applyLook): ihre Gegner, die Bodenfarbe an den Füßen und die Farbe des Trefferblitzes. Weiß verschwände
+  // auf Schnee – dort glühen Getroffene goldorange auf.
   blitz: 1,
   karte(L) {
-    const g = this.inst.ghost;
-    if (g) g.mesh.material.color.set((L && L.geist) || 0xffffff);
     const schnee = !!L && _pc.set(L.colors.grassMid).r > 0.55;
     CROWD_BLITZ.value.setRGB(1, schnee ? 0.5 : 0.97, schnee ? 0.06 : 0.92);
     if (L) CROWD_BODEN.value.set(L.colors.grassMid);
     this.blitz = schnee ? 1.9 : 1;
-  },
-  // Baut für jeden Gegner mit Skelett die gebackene Figur und tauscht das Formen-Modell aus.
-  applySkins() {
-    const hi = Settings.quality === 'high';
-    for (const id in ENEMY_SKINS) {
-      if (this.skins[id] || !ENEMIES[id]) continue;
-      const cfg = ENEMY_SKINS[id], T = Crowd.build(id);
-      if (!T) continue;
-      const one = [];
-      one[EA_SPAWN] = T.clips.Spawn_Ground_Skeletons; one[EA_HIT] = T.clips.Hit_A; one[EA_ATK] = T.clips[cfg.atk];
-      one[EA_CAST] = cfg.cast ? T.clips[cfg.cast] : null; one[EA_BLOCK] = cfg.block ? T.clips[cfg.block] : null;
-      one[EA_DEATH] = T.clips.Death_C_Skeletons; one[EA_CHEER] = T.clips.Cheer;
-      const run = T.clips[cfg.run] || T.clips.Running_C, idle = T.clips.Idle;
-      if (!run || !idle) continue;
-      const cm = new CrowdMesh(T.geo, Crowd.skinMaterial(T), CONFIG.MAX_ENEMIES + 60, {
-        skin: true, shadow: hi, depth: hi ? Crowd.depthMaterial(T) : null, outline: GFX.outline ? Crowd.outlineMaterial(0.02, T) : null,
-      });
-      const old = this.inst[id], oldFar = this.far[id];
-      this.inst[id] = cm;
-      if (cm.mesh.castShadow && !this.primed.includes('s')) { cm.prime(); this.primed += 's'; }
-      if (!this.probe) { // Programme der Vertex-Animation schon jetzt übersetzen: Die fernen Fassungen kommen erst später
-        const F = Crowd.vatLeer();
-        this.probe = new CrowdMesh(T.geo, Crowd.skinMaterial(T, F), 1, { skin: true, shadow: hi, depth: hi ? Crowd.depthMaterial(T, F) : null });
-        this.probe.prime();
-      }
-      if (old) old.dispose();
-      if (oldFar) oldFar.dispose();
-      // Ferne Fassung als Vertex-Animation: wird nebenbei berechnet, bis dahin zeigen alle das volle Modell
-      this.far[id] = null;
-      const useLod = (F) => {
-        if (this.inst[id] !== cm) return;
-        this.far[id] = new CrowdMesh(F.geo, Crowd.skinMaterial(T, F), CONFIG.MAX_ENEMIES + 60, { skin: true, shadow: cm.mesh.castShadow, depth: hi ? Crowd.depthMaterial(T, F) : null });
-      };
-      const clips = new Set(['Idle', 'Spawn_Ground_Skeletons', 'Hit_A', 'Death_C_Skeletons', 'Cheer', cfg.run, cfg.atk, cfg.cast, cfg.block].filter(Boolean));
-      if (T.lod) useLod(T.lod); else Crowd.later(Crowd.vat(T, T.fern, clips), (F) => { T.lod = F; T.pose = null; useLod(F); });
-      this.skins[id] = { T, cfg, run, idle, one, scale: (ENEMIES[id].h / T.height) * (cfg.size || 1), speed: Math.max(0.05, run.stride / run.dur), tip: T.tip };
-    }
-    Aufloesen.vorbereiten();
+    if (this.view) this.besetzen(W.map);
   },
   gewicht(e) { return smoothstep(0, e.oV, e.oW) * e.oV; }, // der Einmal-Animation, weich an und aus
   // Einmal-Animation eines Skeletts starten (start: Clipzeit, rate: Tempo)
@@ -840,13 +826,14 @@ const Enemies = {
   },
   spawn(typeId, x, z, opts = {}) {
     const def = ENEMIES[typeId];
+    if (!this.inst[typeId]) this.aufstellen(typeId); // gehört nicht zum Volk der Karte
     const m = G.time / 60;
     const e = this.pool.pop() || newEnemy();
     const elite = !!opts.elite;
     const hpMul = enemyHpScale(m) * (elite ? 5 : 1) * (opts.hpMul || 1) * G.diff.hp * (1 + G.diff.grow * Math.min(m, 15));
     const y = groundHeight(x, z) + (def.fly || 0);
     // Felder einzeln setzen (nicht Object.assign), damit das Objekt schnell bleibt – siehe newEnemy
-    e.type = typeId; e.def = def; e.x = x; e.z = z; e.y = y; e.px = x; e.pz = z; e.py = y; e.prot = 0;
+    e.type = typeId; e.def = def; e.look = ENEMY_LOOK[typeId]; e.wild = false; e.x = x; e.z = z; e.y = y; e.px = x; e.pz = z; e.py = y; e.prot = 0;
     e.vx = 0; e.vz = 0; e.kvx = 0; e.kvz = 0; e.vy = 0; e.yOff = 0; e.ay = 0; e.avy = 0;
     e.hp = def.hp * hpMul; e.maxHp = def.hp * hpMul;
     e.r = def.r * (elite ? 1.5 : 1); e.h = def.h * (elite ? 1.5 : 1); e.scale = elite ? 1.5 : 1;
@@ -863,7 +850,7 @@ const Enemies = {
     e.fuseT = 0; e.warn = null; e.mode = 0; e.modeT = 0; e.cdx = 0; e.cdz = 1;
     e.chargeCd = def.charge ? rand(1, def.charge.cd) : def.pounce ? rand(1, def.pounce.cd) : def.blink ? rand(2, def.blink.cd) : 0;
     e.hop = 0; e.sx = 0; e.sz = 0; e.tx = 0; e.tz = 0; e.trailT = 0; e.awake = !def.mimic;
-    e.healT = def.heal ? rand(1.5, def.heal.cd) : 0;
+    e.healT = def.heal ? rand(1.5, def.heal.cd) : def.raise ? rand(2.5, def.raise.cd) : 0;
     e.rootT = 0; e.confT = 0; e.confA = 0;
     // nur Darstellung (siehe animate/render)
     e.castAt = -9; e.atkAt = -9; e.blockAt = -9; e.hitSeen = -9; e.castSeen = -9; e.atkSeen = -9; e.hitAnimAt = -9;
@@ -880,9 +867,11 @@ const Enemies = {
   },
   update(dt) {
     const p = G.player, list = G.enemies, t = G.time;
-    // Riesenschleime zerfallen in kleine Schleime (gesammelt, damit keine Liste während einer Schleife wächst)
+    // Große Schleime zerfallen in kleine, der Totenbeschwörer holt Krieger aus dem Boden (gesammelt, damit keine Liste während
+    // einer Schleife wächst)
     if (this.queue.length) {
       for (const q of this.queue) {
+        if (q.grab) { if (list.length < CONFIG.MAX_ENEMIES) this.spawn(q.type, q.x, q.z); continue; }
         for (let k = 0; k < q.n && list.length < CONFIG.MAX_ENEMIES + 40; k++) {
           const a = (k / q.n) * TAU + Math.random();
           const c = this.spawn(q.type, q.x + Math.sin(a) * 0.4, q.z + Math.cos(a) * 0.4, { instant: true, hpMul: 0.8 });
@@ -952,7 +941,13 @@ const Enemies = {
       // kurz vor dem Spieler abbremsen statt hineinzudrängen (kein Zittern)
       const rr = e.r + pr;
       if (!def.fly) sp *= smoothstep(rr * 0.8, rr * 1.6, d) * 0.85 + 0.15;
-      // Knallpilz: Zündschnur läuft, dann Rumms
+      // Unter halber Kraft rasten manche aus: schneller, rot vor Wut
+      if (def.wut && !e.wild && e.hp < e.maxHp * 0.5) {
+        e.wild = true; e.speed *= def.wut;
+        addText(e.x, e.y + e.h + 0.6, e.z, 'Raserei!', '#ff5a3a');
+        if (e.vis) ringFx(e.x, e.z, e.r * 2.6, 0xff3a1e, 0.35, 0.3);
+      }
+      // Sprengkobold, Knallpilz: Zündschnur läuft, dann Rumms
       const fu = def.fuse;
       if (fu) {
         if (e.fuseT > 0) {
@@ -960,16 +955,16 @@ const Enemies = {
           if (e.fuseT <= 0) { bomberBlast(e); continue; }
         } else if (d < fu.range && e.spawnT <= 0 && e.confT <= 0) {
           e.fuseT = fu.time;
-          e.warn = warnFx(e.x, e.z, fu.r * e.scale, fu.time);
+          e.warn = warnFx(e.x, e.z, fu.r * e.scale, fu.time, fu.slow ? 0x4fc8ff : undefined);
           e.warn.follow = e;
           Sound.fuse();
         }
       }
-      // Lavaschleim: hinterlässt brennende Pfützen
+      // Seuchenschleim: hinterlässt giftige (oder brennende) Pfützen
       const tr = def.trail;
       if (tr && e.spawnT <= 0) {
         e.trailT -= dt;
-        if (e.trailT <= 0) { e.trailT = tr.every; addFire(e.x, e.z, tr.r * e.scale, tr.life, tr.dmg * enemyDmgScale(t / 60) * G.diff.dmg); }
+        if (e.trailT <= 0) { e.trailT = tr.every; addFire(e.x, e.z, tr.r * e.scale, tr.life, tr.dmg * enemyDmgScale(t / 60) * G.diff.dmg, e.type, tr.art); }
       }
       // Mimik: schläft als Truhe, bis man ihr zu nahe kommt oder sie trifft
       if (def.mimic && !e.awake) {
@@ -979,7 +974,7 @@ const Enemies = {
           Sound.chest();
         } else { e.vx = e.vz = 0; continue; }
       }
-      if (def.loot) { // Schatzkobold: läuft weg statt anzugreifen
+      if (def.loot) { // Schatzräuber: läuft weg statt anzugreifen
         if (!Treasure.steer(e, dt, d, dx, dz)) continue;
         mx = Treasure.mx; mz = Treasure.mz; face = Treasure.face; sp = Treasure.sp * slowK;
       }
@@ -1000,13 +995,14 @@ const Enemies = {
           e.shootT -= dt;
           if (e.shootT <= 0 && d < rg.range && mayShoot(e, 1)) {
             e.shootT = rg.cd * rand(0.85, 1.15);
-            fireEnemyOrb(e.x, e.y + 1.1, e.z, dx / d, dz / d, rg.speed, rg.dmg * enemyDmgScale(t / 60) * G.diff.dmg, rg.color, rg.slow, rg.slowT);
+            const o = fireEnemyOrb(e.x, e.y + 1.1, e.z, dx / d, dz / d, rg.speed, rg.dmg * enemyDmgScale(t / 60) * G.diff.dmg, rg.color, rg.slow, rg.slowT);
+            if (o) o.src = e.type;
             e.castAt = t;
           }
         }
-        // Irrlichter fliegen in Schlangenlinien
-        if (def.swarm) {
-          const w = Math.sin(t * 3.2 + e.phase) * 0.75;
+        // Flammenschädel fliegen in Schlangenlinien
+        if (def.weave) {
+          const w = Math.sin(t * 3.2 + e.phase) * def.weave;
           mx += (-dz / d) * w; mz += (dx / d) * w;
         }
         // Schamane heilt die Gegner um sich herum
@@ -1014,6 +1010,12 @@ const Enemies = {
         if (hl && e.spawnT <= 0) {
           e.healT -= dt;
           if (e.healT <= 0) { e.healT = hl.cd * rand(0.9, 1.1); shamanHeal(e, hl); }
+        }
+        // Totenbeschwörer: Krieger graben sich vor ihm aus dem Boden
+        const rs = def.raise;
+        if (rs && e.spawnT <= 0) {
+          e.healT -= dt;
+          if (e.healT <= 0 && d < 30) { e.healT = rs.cd * rand(0.9, 1.15); totenRuf(e, rs); }
         }
         // Keiler: scharren, dann geradeaus losstürmen
         const ch = def.charge;
@@ -1043,16 +1045,17 @@ const Enemies = {
           e.chargeCd -= dt;
           if (e.chargeCd <= 0 && d > bl.min && e.rootT <= 0) {
             e.chargeCd = bl.cd * rand(0.8, 1.3);
-            smokeBurst(e.x, e.y + 0.6, e.z, 5, 0x8a5ad0, 0.9, 2);
+            const rauch = e.look.rauch || 0x4a4452;
+            smokeBurst(e.x, e.y + 0.6, e.z, 6, rauch, 1, 2);
             const a = Math.random() * TAU, r = rand(3, 4.5);
             e.x = clamp(p.x + Math.sin(a) * r, -H, H); e.z = clamp(p.z + Math.cos(a) * r, -H, H);
             e.px = e.x; e.pz = e.z; e.vx = e.vz = 0; e.spawnT = 0.35;
-            smokeBurst(e.x, groundHeight(e.x, e.z) + 0.6, e.z, 5, 0x8a5ad0, 0.9, 2);
-            ringFx(e.x, e.z, 1.2, 0xb08aff, 0.3, 0.2);
+            smokeBurst(e.x, groundHeight(e.x, e.z) + 0.6, e.z, 6, rauch, 1, 2);
+            ringFx(e.x, e.z, 1.2, rauch, 0.3, 0.2);
             continue;
           }
         }
-        // Igel: Stachelring
+        // Stachelbiest: Stachelring
         const sk = def.spikes;
         if (sk) {
           e.shootT -= dt;
@@ -1061,19 +1064,19 @@ const Enemies = {
             const off = Math.random() * TAU, dm = sk.dmg * enemyDmgScale(t / 60) * G.diff.dmg;
             for (let k = 0; k < sk.n; k++) {
               const a = off + (k / sk.n) * TAU;
-              const o = fireEnemyOrb(e.x + Math.sin(a) * e.r, e.y + 0.5, e.z + Math.cos(a) * e.r, Math.sin(a), Math.cos(a), sk.speed, dm, 0xe8d29a);
-              if (o) { o.low = true; o.r = 0.28; o.life = sk.range / sk.speed; o.src = 'hedgehog'; }
+              const o = fireEnemyOrb(e.x + Math.sin(a) * e.r, e.y + 0.5, e.z + Math.cos(a) * e.r, Math.sin(a), Math.cos(a), sk.speed, dm, sk.color);
+              if (o) { o.low = true; o.r = 0.28; o.life = sk.range / sk.speed; o.src = e.type; }
             }
             e.castAt = t;
           }
         }
-        // Troll: wirft Felsbrocken mit Warnkreis
+        // Troll, Vogelscheuche, Yeti: werfen Brocken mit Warnkreis
         const lb = def.lob;
         if (lb) {
           e.shootT -= dt;
           if (e.shootT <= 0 && d < lb.range && d > lb.min && e.spawnT <= 0 && mayShoot(e, 1.5)) {
             e.shootT = lb.cd * rand(0.85, 1.2);
-            addRock(e.x, e.z, p.x + p.vx * 0.5, p.z + p.vz * 0.5, lb.dmg * enemyDmgScale(t / 60) * G.diff.dmg, 1.8, 'troll');
+            addRock(e.x, e.z, p.x + p.vx * 0.5, p.z + p.vz * 0.5, lb.dmg * enemyDmgScale(t / 60) * G.diff.dmg, 1.8, e.type, lb.art);
             e.castAt = t;
           }
         }
@@ -1210,7 +1213,7 @@ const Enemies = {
     const list = G.enemies, t = G.time, p = G.player;
     const cheer = G.state === 'ending' && !G.victory;   // Held gefallen: die Skelette jubeln
     for (let i = 0; i < list.length; i++) {
-      const e = list[i];
+      const e = list[i], L = e.look;
       // Blickrichtung folgt e.rot über eine kritisch gedämpfte Feder: kein Ruck bei Richtungswechseln
       e.pvrot = e.vrot;
       e.vrotV += (angleDiff(e.vrot, e.rot) * 196 - e.vrotV * 28) * dt;
@@ -1221,12 +1224,9 @@ const Enemies = {
       const sp = e.dying ? 0 : Math.hypot(e.vx, e.vz);
       const tgt = air ? 1 : e.mode === 3 ? 0.25 : Math.min(1.3, sp / Math.max(0.1, e.speed * 0.8));
       e.mv += (tgt - e.mv) * Math.min(1, dt * 8);
-      const ty = e.type, gt = ENEMY_GAIT[ty];
-      if (ty === 'bat') e.gaitR = 15 + e.mv * 4;
-      else if (ty === 'wisp') e.gaitR = 7;
-      else if (ty === 'ghost') e.gaitR = 3.2;
+      if (L.takt) e.gaitR = L.takt[0] + e.mv * L.takt[1]; // Flügel und Schleier: fester Takt
       else if (e.dying) e.gaitR *= 0.92;
-      else e.gaitR = air ? 16 : Math.min(26, (sp / (gt[0] * e.scale)) * TAU);
+      else e.gaitR = air ? 16 : Math.min(26, (sp / ((L.gang || GANG)[0] * e.scale)) * TAU);
       e.gait += e.gaitR * dt;
       if (e.gait > 628.3185) e.gait -= 628.3185; // 100 volle Zyklen: Phase bleibt stetig
       // Nahkampf: in Reichweite des Helden ausholen (Arme, Skelett-Hieb)
@@ -1234,10 +1234,10 @@ const Enemies = {
         const dx = p.x - e.x, dz = p.z - e.z, rr = e.r + 1.35;
         if (dx * dx + dz * dz < rr * rr) e.atkAt = t;
       }
-      const S = this.skins[ty];
+      const S = this.skins[e.type];
       if (!S) { // Haltung im Anlauf, im Ansturm und im Sprung: weich nachgeführt
         const m = e.mode, k = Math.min(1, dt * 20);
-        const nt = ty === 'spider' && m === 3 ? -0.45 + 0.8 * smoothstep(0.2, 0.8, e.modeT / e.def.pounce.time) : m === 2 ? 0.28 : m === 1 ? -0.12 : 0.07 * Math.min(1, e.mv);
+        const nt = m === 3 ? -0.45 + 0.8 * smoothstep(0.2, 0.8, e.modeT / e.def.pounce.time) : m === 2 ? 0.28 : m === 1 ? -0.12 : 0.07 * Math.min(1, e.mv);
         e.nT += (nt - e.nT) * k; e.nA += ((m === 1 ? 0.7 : m === 2 ? 0.6 : 0) - e.nA) * k;
         continue;
       }
@@ -1247,8 +1247,9 @@ const Enemies = {
       e.aT += e.aR * dt;
       if (e.aT > S.run.dur * 500) e.aT -= S.run.dur * 500;
       // Ereignisse -> Einmal-Animationen
+      const jubel = (cheer && e.awake) || e.mode === TR_LAUGH; // der Schatzräuber lacht einen aus
       if (e.dying) { if (e.oK !== EA_DEATH) this.play(e, S, EA_DEATH, 0, 1.25); }
-      else if (cheer && e.awake) { if (e.oK !== EA_CHEER) this.play(e, S, EA_CHEER, (e.phase % 1) * 0.6, 1); }
+      else if (jubel) { if (e.oK !== EA_CHEER) this.play(e, S, EA_CHEER, (e.phase % 1) * 0.6, 1); }
       else {
         if (e.hitAt !== e.hitSeen) {
           e.hitSeen = e.hitAt;
@@ -1265,7 +1266,7 @@ const Enemies = {
         e.oT += e.oR * dt;
         if (e.vK) e.vT += e.vR * dt;
         // wann ausblenden: Auftauchen nach dem Landen, Treffer nach dem Zucken, sonst kurz vor Clipende
-        const end = k === EA_SPAWN ? 1.45 : k === EA_HIT || k === EA_BLOCK ? 0.5 : k === EA_DEATH ? 1e9 : k === EA_CHEER ? (cheer ? 1e9 : 0) : c.dur * 0.86;
+        const end = k === EA_SPAWN ? 1.45 : k === EA_HIT || k === EA_BLOCK ? 0.5 : k === EA_DEATH ? 1e9 : k === EA_CHEER ? (jubel ? 1e9 : 0) : c.dur * 0.86;
         if (e.oT >= end) e.oOut = true;
         if (e.oOut) { e.oW -= dt * 5; if (e.oW <= 0) { e.oK = 0; e.oW = 0; e.vK = 0; } }
         else e.oW = Math.min(e.oV, e.oW + dt * (k === EA_DEATH ? 14 : k === EA_HIT ? 7 : 9));
@@ -1273,12 +1274,17 @@ const Enemies = {
       }
     }
   },
+  // Leuchtpunkt eines Gegners (ENEMY_LOOK: licht) am Weltpunkt w. zu: 0…1 bei einer Aktion; Feuer flackert
+  leuchten(li, w, zu, t, s) {
+    const f = li.f, fl = f[0] > 0.9 ? 1 + Math.sin(t * 23) * 0.09 + Math.sin(t * 37) * 0.06 : 1 + Math.sin(t * 5) * 0.06;
+    FX.glow.add(w.x, w.y, w.z, (li.g + li.a * zu) * fl * s, f[0], f[1], f[2], Math.min(0.95, li.k + 0.25 * Math.min(1, zu) * (li.a > 0 ? 1 : 0)));
+  },
   render(a) {
     const t = G.time, da = a * SIM_DT;
     for (const k in this.inst) this.inst[k].begin();
     for (const k in this.far) { const f = this.far[k]; if (f) f.begin(); }
     for (const k in Aufloesen.weg) Aufloesen.weg[k].begin();
-    if (this.probe) { this.probe.begin(); this.probe.end(); }
+    for (const m of this.muster) if (m.mesh.count) { m.begin(); m.end(); } // nur im allerersten Bild, siehe CrowdMesh.prime
     const q = Settings.quality, niedrig = q === 'low', sh = this.shadows, blob = !GFX.bloom; // auf Hoch werfen Gegner echte Schatten
     sh.begin();
     // Nur zeichnen, was im Bild ist: Kamera des letzten Bildes (sie wird erst danach nachgeführt),
@@ -1331,7 +1337,7 @@ const Enemies = {
         const zerf = auf > 0 && inst.cap === 6;
         cost += inst.tri * (1 + shadowX + (pass === 1 && inst.outline ? 1 : 0));
         let sx = e.scale, sy = e.scale, sz = e.scale, tilt = 0, roll = 0, act = 0;
-        const mv = Math.min(1, e.mv), ty = e.type, rot = alerp(e.pvrot, e.vrot, a);
+        const mv = Math.min(1, e.mv), L = e.look, art = L.art, li = e.dying ? null : L.licht, rot = alerp(e.pvrot, e.vrot, a);
         const ph = e.gait + e.gaitR * da;
         let r = 1, g = 1, b = 1;
         // Ausholen (Nahkampf) bzw. Zaubern/Schießen: 0 -> 1 -> 0
@@ -1342,73 +1348,64 @@ const Enemies = {
         if (S) {
           // Skelett: Gang und Gesten kommen aus den gebackenen Clips, hier nur ein leichtes Wiegen
           tilt = 0.05 * mv;
-        } else if (ty === 'mimic') {
+        } else if (art === 'truhe') {
           if (e.awake) {
             // Hüpft und schnappt: der Deckel geht beim Sprung auf und beim Landen zu
             const hp = Math.abs(Math.sin(t * 9 + e.phase));
             y += hp * 0.4; sy *= 0.9 + hp * 0.2; tilt = -0.12 + hp * 0.1;
             act = 0.15 + hp * 0.85;
           } else { sy *= 0.97; act = 0.05 + Math.sin(t * 1.6 + e.phase) * 0.05; }
-        } else if (ty === 'slime' || ty === 'bigSlime' || ty === 'lavaSlime') {
-          const big = ty !== 'slime';
-          if (ty === 'lavaSlime' && !e.dying) FX.glow.add(x, y + 1.1 * e.scale, z, 2.6 * e.scale, 1, 0.5, 0.15, 0.45);
+        } else if (art === 'huepf') {
           // Hüpfen: im Sprung gestreckt, bei der Landung platt; im Stand nur wabbeln
           const s1 = Math.sin(ph), k = Math.min(1, e.mv * 1.4);
-          y += Math.max(0, s1) * (big ? 0.42 : 0.34) * k * e.scale;
-          const wob = Math.sin(t * (big ? 6 : 9) + e.phase);
-          const st = s1 * 0.17 * k + wob * 0.12 * (1 - k);
+          y += Math.max(0, s1) * L.gang[1] * k * e.scale;
+          const st = s1 * 0.17 * k + Math.sin(t * (e.def.r > 0.7 ? 6 : 9) + e.phase) * 0.12 * (1 - k);
           sy *= 1 + st; sx *= 1 - st * 0.55; sz *= 1 - st * 0.55;
           tilt = Math.cos(ph) * 0.14 * k;
-        } else if (ty === 'bat') {
-          // Flügelschlag hebt den Körper; leicht nach vorn geneigt
-          y += Math.sin(ph + 0.9) * 0.12;
+        } else if (art === 'flatter') {
+          // Der Flügelschlag hebt den Körper; leicht nach vorn geneigt
+          y += L.takt[0] > 25 ? Math.sin(t * 7 + e.phase) * 0.06 : Math.sin(ph + 0.9) * 0.12;
           tilt = 0.12 + 0.14 * mv;
-        } else if (ty === 'ghost') {
+        } else if (art === 'schweb') {
           y += Math.sin(t * 2 + e.phase) * 0.2;
           tilt = 0.1 + 0.14 * mv; roll += Math.sin(t * 1.3 + e.phase) * 0.07;
           act = Math.max(act, 0.25 + Math.sin(t * 2 + e.phase) * 0.12);
-        } else if (ty === 'wisp') {
+        } else if (art === 'schwarm') {
           y += Math.sin(t * 5 + e.phase) * 0.15;
           roll += Math.sin(t * 3.2 + e.phase) * 0.4; tilt = 0.15;
-          if (!e.dying) FX.glow.add(x, y + 0.32, z, 1.7, 0.45, 0.95, 1, 0.5);
         } else {
-          const gt = ENEMY_GAIT[ty], s2 = Math.sin(ph);
+          const gt = L.gang || GANG, s2 = Math.sin(ph);
           // Körper am höchsten, wenn das Standbein senkrecht steht; dazu Watscheln
           y += Math.abs(Math.cos(ph)) * gt[1] * mv * e.scale;
           roll += s2 * gt[2] * mv;
           tilt = e.nT; act = Math.max(act, e.nA);
-          if (e.mode === 1) {
+          if (e.mode === 1) { // scharrt vor dem Ansturm
             roll = Math.sin(t * 34) * 0.07 * e.nA / 0.7; act = e.nA * (1 + Math.sin(t * 30) * 0.28);
             const pu = 0.5 + 0.5 * Math.sin(t * 22);
             r = 1.3 + pu * 0.6; g = b = 0.75;
           }
-          if (ty === 'treasure' && !e.dying) {
-            const wp = enemyPoint(x, y, z, rot, e.scale, 0, 1.1, -0.65);
-            FX.glow.add(wp.x, wp.y, wp.z, 2.4 + Math.sin(t * 5) * 0.3, 1, 0.78, 0.22, 0.4);
-            if (e.mode === TR_LAUGH) { // hüpft vor Lachen auf der Stelle
-              const j = Math.abs(Math.sin(t * 10.5));
-              y += j * 0.3; act = 0.35 + j * 0.65; tilt = -0.16 + j * 0.1; sy *= 0.94 + j * 0.1;
-            } else if (e.mode === TR_PORTAL) {
-              const k = clamp(e.modeT / Treasure.PORTAL, 0, 1), k2 = 1 - (1 - k) * (1 - k);
-              y += Math.sin(k * Math.PI) * 0.9; sx *= k2; sy *= k2; sz *= k2; act = 1;
-            }
+          if (e.def.spikes) { const pf = 1 + act * 0.16; sx *= pf; sy *= pf; sz *= pf; }
+        }
+        let zu = act; // Leuchten: heller bei einer Aktion und nach einem Zauber
+        if (e.fuseT > 0 && !e.dying) { // brennende Zündschnur: schwillt an und blinkt
+          const k = 1 - e.fuseT / e.def.fuse.time, s3 = 1 + k * 0.35 + Math.sin(t * 40) * 0.04 * k;
+          sx *= s3; sy *= s3; sz *= s3; act = k; zu = 1.4;
+          if (Math.sin(t * (14 + k * 34)) > 0) { if (e.def.fuse.slow) { r = 1.1; g = 1.7; b = 2.4; } else { r = 2.3; g = b = 1.1; } }
+        }
+        if (e.wild && !e.dying) {
+          r *= 1.4; g *= 0.72; b *= 0.66;
+          FX.glow.add(x, y + e.h * 0.78, z, e.r * 1.9, 1, 0.16, 0.05, 0.16 + 0.05 * Math.sin(t * 11 + e.phase));
+        }
+        if (e.def.loot && !e.dying) {
+          if (e.mode === TR_LAUGH) y += Math.abs(Math.sin(t * 10.5)) * 0.3; // hüpft vor Lachen auf der Stelle
+          else if (e.mode === TR_PORTAL) {
+            const k = clamp(e.modeT / Treasure.PORTAL, 0, 1), k2 = 1 - (1 - k) * (1 - k);
+            y += Math.sin(k * Math.PI) * 0.9; sx *= k2; sy *= k2; sz *= k2; act = 1;
           }
-          if (ty === 'hedgehog') { const pf = 1 + act * 0.16; sx *= pf; sy *= pf; sz *= pf; }
-          if (ty === 'bomber' && !e.dying) {
-            const wp = enemyPoint(x, y, z, rot, e.scale, 0, 1.52, 0.05);
-            if (e.fuseT > 0) {
-              const k = 1 - e.fuseT / e.def.fuse.time, s3 = 1 + k * 0.35 + Math.sin(t * 40) * 0.04 * k;
-              sx *= s3; sy *= s3; sz *= s3; act = k;
-              if (Math.sin(t * (14 + k * 34)) > 0) { r = 2.3; g = b = 1.1; }
-              FX.glow.add(wp.x, wp.y, wp.z, 0.9 + Math.random() * 0.5, 1, 0.6, 0.2, 0.95);
-            } else FX.glow.add(wp.x, wp.y, wp.z, 0.45 + Math.random() * 0.2, 1, 0.7, 0.3, 0.7);
-          } else if (ty === 'frost' && !e.dying) {
-            const wp = enemyPoint(x, y, z, rot, e.scale, 0.44, 0.98, 0.46);
-            FX.glow.add(wp.x, wp.y, wp.z, 1.0 + act * 0.8, 0.55, 0.9, 1, 0.45);
-          } else if (ty === 'shaman' && !e.dying) {
-            const wp = enemyPoint(x, y, z, rot, e.scale, 0.46, 1.74, 0.22);
-            FX.glow.add(wp.x, wp.y, wp.z, 1.3 + Math.exp(-(t - e.castAt) * 4) * 2, 0.45, 1, 0.5, 0.55);
-          }
+        }
+        if (li) {
+          zu = Math.max(zu, e.castAt > 0 ? Math.exp(-(t - e.castAt) * 4) : 0);
+          if (li.p) this.leuchten(li, enemyPoint(x, y, z, rot, e.scale * (S ? S.scale : 1), li.p[0], li.p[1], li.p[2]), zu, t + e.phase, e.scale);
         }
         if (e.confT > 0 && !e.dying) {
           const ca = t * 6 + e.phase;
@@ -1453,7 +1450,7 @@ const Enemies = {
             inst.anim(o ? Crowd.frame(S.one[e.oK].fern, e.oT + e.oR * da, e.oK === EA_CHEER)
               : stand > 0.5 ? Crowd.frame(S.idle.fern, t * 0.9 + e.phase, true) : Crowd.frame(S.run.fern, e.aT + e.aR * da, true), 0, 0, 0, 0, fl);
           }
-          if (!far || S.tip) {
+          if (!far || (S.tip && li)) {
             // A: Laufen, B darüber: Stehen – oder die abgelöste Bewegung –, C darüber: Hieb, Treffer, Tod …
             let A = Crowd.frame(S.run, e.aT + e.aR * da, true), B = 0, C = 0, wb = stand > 0.01 ? stand : 0, wc = 0;
             if (wb > 0) B = Crowd.frame(S.idle, t * 0.9 + e.phase, true);
@@ -1469,11 +1466,9 @@ const Enemies = {
               wb = wc = 0;
             }
             if (!far) inst.anim(A, B, wb, C, wc, fl);
-            // Leuchtende Stabspitze (Frostwicht): folgt der Hand
-            if (S.tip && !e.dying) {
+            if (S.tip && li) { // leuchtende Stabspitze, brennende Lunte: folgt der Hand
               const hp = Crowd.handPoint(S.T, A, B, wb, C, wc, S.tip);
-              const wp = enemyPoint(x, y, z, rot, k * e.scale, hp[0], hp[1], hp[2]);
-              FX.glow.add(wp.x, wp.y, wp.z, 0.9 + act * 0.9, 0.55, 0.9, 1, 0.5);
+              this.leuchten(li, enemyPoint(x, y, z, rot, k * e.scale, hp[0], hp[1], hp[2]), zu, t + e.phase, e.scale);
             }
           }
         } else {
@@ -1554,8 +1549,11 @@ function killEnemy(e, w, dx, dz) {
   if (e.warn) { e.warn.done = true; e.warn = null; }
   const sd = e.def.split;
   if (sd) Enemies.queue.push({ type: sd.into, n: sd.n + (e.elite ? 3 : 0), x: e.x, z: e.z });
-  // Ein abgeschossener Knallpilz explodiert mitten in seinen Freunden
-  if (e.def.fuse) EnemyShots.blasts.push({ x: e.x, z: e.z, r: e.def.fuse.r * e.scale, dmg: e.maxHp * 1.2 });
+  // Wer mit brennender Lunte fällt, explodiert mitten in seinen Freunden
+  if (e.def.fuse) EnemyShots.blasts.push({ x: e.x, z: e.z, r: e.def.fuse.r * e.scale, dmg: e.maxHp * 1.2, eis: !!e.def.fuse.slow });
+  // Moorleiche: läuft aus. Im Gemetzel nicht jede, sonst wäre der ganze Boden giftig
+  const la = e.def.lache;
+  if (la && EnemyShots.pools.length < 12) addPoison(e.x, e.z, la.r * e.scale, la.dmg * enemyDmgScale(G.time / 60) * G.diff.dmg, e.type);
   // Rumms: besiegte Gegner fliegen im hohen Bogen davon und kegeln andere um
   e.dying = true; e.dyingT = Aufloesen.zeit(e); e.bumps = 0;
   e.flash = 0; // läuft bei Besiegten nicht mehr ab: Sonst flögen sie ganz in Weiß davon
@@ -1568,7 +1566,7 @@ function killEnemy(e, w, dx, dz) {
     if (e.elite) Wucht.schlag(0.055, 0.4, dx || 0, dz || 0, 1); else Wucht.schlag(0.035, 2.5, dx || 0, dz || 0, 0.55);
     Effects.zier('ring', e.x, e.z, { color: e.elite ? 0xffd76a : 0xfff1d0, dur: 0.32, r0: e.r * 0.8, r1: e.r * 3.2, op: 0.8, ease: true });
   }
-  const col = ENEMY_COLORS[e.type];
+  const col = e.look.farbe;
   const cy = e.y + e.h * 0.5;
   gegnerSpur(e);
   spawnBurst(e.x, cy, e.z, e.elite ? 14 : 5, col, 5, 0.38);
@@ -1593,10 +1591,10 @@ function killEnemy(e, w, dx, dz) {
   if (e.def.loot) Treasure.caught(e);
 }
 
-// ---------- Schatzkobold ----------
+// ---------- Schatzräuber ----------
 // Taucht alle anderthalb bis zwei Minuten vor dem Helden auf und rennt mit seinem Goldsack davon. Hat er
 // Vorsprung, bleibt er stehen und lacht ihn aus. Jeder kräftige Treffer schüttelt Münzen heraus, gefangen
-// regnet es Gold. Nach loot.stay Sekunden verschwindet er in einem Portal. G.loot: der Kobold, der gerade
+// regnet es Gold. Nach loot.stay Sekunden verschwindet er in einem Portal. G.loot: der Räuber, der gerade
 // unterwegs ist (höchstens einer). Felder am Gegner: healT Restzeit, modeT nächster Wechsel, cdx Seite,
 // cdz Beute, trailT nächste Schüttel-Schwelle.
 const TR_RUN = 0, TR_LAUGH = 4, TR_PORTAL = 5; // e.mode (1 bis 3 gehören Keiler und Spinne)
@@ -1692,18 +1690,34 @@ const Treasure = {
 };
 
 function bomberBlast(e) {
-  const fu = e.def.fuse, r = fu.r * e.scale, p = G.player, gy = groundHeight(e.x, e.z);
-  if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60) * G.diff.dmg, 'bomber', e.x, e.z);
+  const fu = e.def.fuse, r = fu.r * e.scale, p = G.player, gy = groundHeight(e.x, e.z), eis = !!fu.slow;
+  if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) {
+    hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60) * G.diff.dmg, e.type, e.x, e.z);
+    if (eis && p.dashT <= 0) { p.slowT = Math.max(p.slowT, fu.slowT); p.slowAmt = fu.slow; }
+  }
   e.alive = false; e.dead = true;
   if (e.warn) { e.warn.done = true; e.warn = null; }
-  ringFx(e.x, e.z, r, 0xff5a3a, 0.35);
-  Effects.add('disc', e.x, e.z, { color: 0xff7a3a, dur: 0.25, r0: r * 0.4, r1: r, op: 0.5, ease: true });
-  spawnSpark(e.x, gy + 0.8, e.z, 0, 0, 0, 0.18, r * 2.4, 0xffe0a0, 0);
-  sparkBurst(e.x, gy + 0.6, e.z, 14, 0xff7a3a, 7, 0.45);
-  if (!knallBild(e.x, gy, e.z, r)) smokeBurst(e.x, gy + 0.6, e.z, 6, 0x8a7a70, r * 0.9, 2.5);
-  spawnBurst(e.x, gy + 0.6, e.z, 6, 0xe8423a, 6, 0.35);
+  ringFx(e.x, e.z, r, eis ? 0x7fdcff : 0xff5a3a, 0.35);
+  Effects.add('disc', e.x, e.z, { color: eis ? 0xa8e8ff : 0xff7a3a, dur: 0.25, r0: r * 0.4, r1: r, op: 0.5, ease: true });
+  spawnSpark(e.x, gy + 0.8, e.z, 0, 0, 0, 0.18, r * 2.4, eis ? 0xd8f6ff : 0xffe0a0, 0);
+  sparkBurst(e.x, gy + 0.6, e.z, 14, eis ? 0x9fe6ff : 0xff7a3a, 7, 0.45);
+  if (eis) smokeBurst(e.x, gy + 0.6, e.z, 9, 0xdff2ff, r * 0.8, 2.6);
+  else if (!knallBild(e.x, gy, e.z, r)) smokeBurst(e.x, gy + 0.6, e.z, 6, 0x8a7a70, r * 0.9, 2.5);
+  spawnBurst(e.x, gy + 0.6, e.z, eis ? 12 : 6, e.look.farbe, 6, 0.35);
   Sound.boom();
   Wucht.knall(e.x, e.z, 0.3 + 0.1 * r);
+}
+
+// Totenbeschwörer: Krieger graben sich im Kreis um ihn aus dem Boden, solange noch Platz ist
+function totenRuf(e, rs) {
+  e.castAt = G.time;
+  const off = Math.random() * TAU;
+  for (let k = 0; k < rs.n; k++) {
+    const a = off + (k / rs.n) * TAU, x = e.x + Math.sin(a) * rs.r, z = e.z + Math.cos(a) * rs.r;
+    Enemies.queue.push({ grab: true, type: rs.into, n: 1, x, z });
+    ringFx(x, z, 1.3, 0x5dff8a, 0.6, 0.2);
+    sparkBurst(x, groundHeight(x, z) + 0.3, z, 5, 0x7dffa0, 3, 0.35);
+  }
 }
 
 function shamanHeal(e, hl) {
@@ -1714,7 +1728,7 @@ function shamanHeal(e, hl) {
   });
   ringFx(e.x, e.z, hl.r, 0x7dff8a, 0.6, 0.15);
   if ((e.x - G.player.x) ** 2 + (e.z - G.player.z) ** 2 < 400) Sound.heal();
-  const wp = enemyPoint(e.x, e.y, e.z, e.rot, e.scale, 0.46, 1.74, 0.22);
+  const wp = enemyPoint(e.x, e.y, e.z, e.rot, e.scale, -0.55, e.h * 0.9, 0.7); // die Spitze des Stabs
   sparkBurst(wp.x, wp.y, wp.z, 6, 0x9dffa6, 3, 0.35);
   e.castAt = G.time;
 }
@@ -1756,11 +1770,11 @@ function fireEnemyOrb(x, y, z, dx, dz, speed, dmg, color, slow, slowT) {
   EnemyShots.list.push(s);
   return s;
 }
-// Brennende Pfützen des Lavaschleims
-function addFire(x, z, r, life, dmg) {
+// Brennende (oder mit art 'gift' giftige) Pfützen; src: wer sie gelegt hat
+function addFire(x, z, r, life, dmg, src, art) {
   const f = EnemyShots.fires;
   if (f.length >= 150) f.shift();
-  f.push({ x, z, r, life, dmg, t: 0, tick: 0 });
+  f.push({ x, z, r, life, dmg, src, gift: art === 'gift', t: 0, tick: 0 });
 }
 function updateEnemyShots(dt) {
   const p = G.player, list = EnemyShots.list;
@@ -1783,7 +1797,7 @@ function updateEnemyShots(dt) {
     let hit = false;
     const dx = s.x - p.x, dz = s.z - p.z;
     if (dx * dx + dz * dz < (s.r + 0.45) ** 2 && p.y < s.y + s.r && p.y + 1.7 > s.y - s.r) {
-      hurtPlayer(s.dmg, s.src || (s.slow ? 'frost' : 'spitter'), p.x - s.vx, p.z - s.vz); hit = true;
+      hurtPlayer(s.dmg, s.src || 'boss', p.x - s.vx, p.z - s.vz); hit = true;
       if (s.slow && p.dashT <= 0) { p.slowT = Math.max(p.slowT, s.slowT); p.slowAmt = s.slow; }
     }
     if (hit || s.life <= 0 || s.y < gh - 0.2) {
@@ -1791,16 +1805,16 @@ function updateEnemyShots(dt) {
       list.splice(i, 1);
     }
   }
-  // Feuerspur
+  // Feuer- und Giftspuren
   const feet = p.y - groundHeight(p.x, p.z);
   for (let i = EnemyShots.fires.length - 1; i >= 0; i--) {
     const f = EnemyShots.fires[i];
     f.t += dt; f.tick -= dt;
     if (f.t >= f.life) { EnemyShots.fires.splice(i, 1); continue; }
-    if (f.tick <= 0 && feet < 0.5 && (p.x - f.x) ** 2 + (p.z - f.z) ** 2 < f.r * f.r) { f.tick = 0.5; hurtPlayer(f.dmg, 'lavaSlime'); }
-    if (Math.random() < 0.12) spawnSpark(f.x + rand(-0.6, 0.6) * f.r, groundHeight(f.x, f.z) + 0.1, f.z + rand(-0.6, 0.6) * f.r, 0, rand(1, 2.2), 0, 0.45, 0.3, 0xffa040, 0);
+    if (f.tick <= 0 && feet < 0.5 && (p.x - f.x) ** 2 + (p.z - f.z) ** 2 < f.r * f.r) { f.tick = 0.5; hurtPlayer(f.dmg, f.src); }
+    if (Math.random() < 0.12) spawnSpark(f.x + rand(-0.6, 0.6) * f.r, groundHeight(f.x, f.z) + 0.1, f.z + rand(-0.6, 0.6) * f.r, 0, rand(1, 2.2), 0, 0.45, 0.3, f.gift ? 0x9dff5a : 0xffa040, 0);
   }
-  // Giftpfützen der Hexe: erst Warnkreis, dann brodelt es
+  // Giftpfützen der Hexe und der Moorleichen: erst Warnkreis, dann brodelt es
   for (let i = EnemyShots.pools.length - 1; i >= 0; i--) {
     const pl = EnemyShots.pools[i];
     pl.t += dt;
@@ -1818,16 +1832,16 @@ function updateEnemyShots(dt) {
       pl.tick -= dt;
       if (pl.tick <= 0 && pl.t < pl.life - 0.3 && (p.x - pl.x) ** 2 + (p.z - pl.z) ** 2 < pl.r * pl.r && p.y - groundHeight(p.x, p.z) < 0.6) {
         pl.tick = 0.5;
-        hurtPlayer(pl.dmg, 'boss');
+        hurtPlayer(pl.dmg, pl.src);
       }
     }
     if (pl.t >= pl.life) EnemyShots.pools.splice(i, 1);
   }
-  // Explosionen abgeschossener Knallpilze (Kettenreaktion im nächsten Schritt)
+  // Explosionen abgeschossener Sprenger (Kettenreaktion im nächsten Schritt)
   if (EnemyShots.blasts.length) {
     const bl = EnemyShots.blasts;
     EnemyShots.blasts = [];
-    for (const b of bl) explode(b.x, b.z, b.r, b.dmg, null, 6, 0xff6a3a);
+    for (const b of bl) explode(b.x, b.z, b.r, b.dmg, null, 6, b.eis ? 0x8fe3ff : 0xff6a3a);
   }
   // Schockwellen (Bosse): überspringen!
   for (let i = EnemyShots.waves.length - 1; i >= 0; i--) {
@@ -1847,9 +1861,11 @@ function updateEnemyShots(dt) {
     r.t += dt;
     if (r.t >= r.T) {
       if (Math.hypot(p.x - r.tx, p.z - r.tz) < r.r + 0.4 && p.y - groundHeight(p.x, p.z) < 2) hurtPlayer(r.dmg, r.src);
-      ringFx(r.tx, r.tz, r.r, 0x9a8a78, 0.35);
-      spawnBurst(r.tx, groundHeight(r.tx, r.tz) + 0.3, r.tz, 10, 0x8a8478, 6, 0.55);
-      if (!krachen(r.tx, r.tz, r.r * 0.95, 3)) smokeBurst(r.tx, groundHeight(r.tx, r.tz) + 0.4, r.tz, 6, 0xc9bfae, 2, 3);
+      const A = r.art;
+      ringFx(r.tx, r.tz, r.r, A.ring, 0.35);
+      spawnBurst(r.tx, groundHeight(r.tx, r.tz) + 0.3, r.tz, 10, A.stueck, 6, 0.55);
+      if (!krachen(r.tx, r.tz, r.r * 0.95, 3)) smokeBurst(r.tx, groundHeight(r.tx, r.tz) + 0.4, r.tz, 6, A.staub, 2, 3);
+      if (A === BROCKEN.kuerbis) { addFire(r.tx, r.tz, r.r * 0.8, 2.4, r.dmg * 0.35, r.src); knallBild(r.tx, groundHeight(r.tx, r.tz), r.tz, r.r * 0.8, true); }
       Sound.boom();
       Wucht.stampf(r.tx, r.tz, 0.55, 9);
       r.warn.done = true;
@@ -1868,14 +1884,20 @@ function addShockwave(x, z, maxR, speed, dmg) {
   W.scene.add(mesh);
   EnemyShots.waves.push({ x, z, R: 0.5, maxR, speed, dmg, hit: false, mesh });
 }
-function addPoison(x, z, r, dmg) {
+function addPoison(x, z, r, dmg, src = 'boss') {
   const H = CONFIG.MAP_HALF;
   x = clamp(x, -H, H); z = clamp(z, -H, H);
-  EnemyShots.pools.push({ x, z, r, dmg, t: 0, warn: 0.9, life: 5.9, tick: 0, on: false, fx: warnFx(x, z, r, 0.9) });
+  EnemyShots.pools.push({ x, z, r, dmg, src, t: 0, warn: 0.9, life: 5.9, tick: 0, on: false, fx: warnFx(x, z, r, 0.9) });
 }
-function addRock(sx, sz, tx, tz, dmg, r = 2.2, src = 'boss') {
+// Brocken im hohen Bogen, der Warnkreis zeigt, wo er landet. art: Fels (ohne), 'kuerbis' (brennt nach), 'eis'
+const BROCKEN = {
+  fels: { ton: [1, 1, 1], ring: 0x9a8a78, stueck: 0x8a8478, staub: 0xc9bfae },
+  kuerbis: { ton: [1.9, 0.62, 0.12], ring: 0xff7a2a, stueck: 0xb8561a, staub: 0x8a6a5a, glut: [1, 0.5, 0.12] },
+  eis: { ton: [0.95, 1.75, 2.3], ring: 0x8fe3ff, stueck: 0xbfeaff, staub: 0xe8f6ff, glut: [0.4, 0.8, 1] },
+};
+function addRock(sx, sz, tx, tz, dmg, r = 2.2, src = 'boss', art = 'fels') {
   const T = 1.1;
-  EnemyShots.rocks.push({ sx, sz, tx, tz, t: 0, T, dmg, r, src, warn: warnFx(tx, tz, r, T) });
+  EnemyShots.rocks.push({ sx, sz, tx, tz, t: 0, T, dmg, r, src, art: BROCKEN[art], warn: warnFx(tx, tz, r, T) });
 }
 function renderEnemyShots(a) {
   const inst = EnemyShots.inst;
@@ -1891,6 +1913,11 @@ function renderEnemyShots(a) {
   for (const f of EnemyShots.fires) {
     const k = f.t / f.life, fade = Math.min(1, f.t * 5) * (1 - k * k), gy = bodenHoehe(f.x, f.z);
     const fl = 0.85 + Math.sin(GFX.time * 9 + f.x) * 0.15, s = f.r * (0.8 + 0.2 * fade);
+    if (f.gift) {
+      fi.add(f.x, gy + 0.06, f.z, 0, f.x, 0, s, 1, s, 0.16 * fade, 0.62 * fade * fl, 0.03 * fade);
+      FX.glow.add(f.x, gy + 0.25, f.z, f.r * 1.4 * fade, 0.35, 1, 0.2, 0.22 * fade);
+      continue;
+    }
     fi.add(f.x, gy + 0.06, f.z, 0, f.x, 0, s, 1, s, 1.0 * fade * fl, 0.24 * fade * fl, 0.03 * fade);
     FX.glow.add(f.x, gy + 0.25, f.z, f.r * 1.4 * fade, 1, 0.5, 0.12, 0.35 * fade);
     if ((Math.round(f.x * 7 + f.z * 13) & 1) && (f.x - G.player.x) ** 2 + (f.z - G.player.z) ** 2 < 500) Film.flamme(f.x, gy + f.r * 0.62, f.z, f.r * 1.7, f.x, fade); // jede zweite lodert
@@ -1902,7 +1929,9 @@ function renderEnemyShots(a) {
     const k = Math.min(1, (r.t + FX.dt * a) / r.T);
     const x = lerp(r.sx, r.tx, k), z = lerp(r.sz, r.tz, k);
     const y = lerp(groundHeight(r.sx, r.sz) + 5, groundHeight(r.tx, r.tz), k) + Math.sin(k * Math.PI) * 9;
-    ri.add(x, y, z, k * 6, k * 4, 0, 1.4, 1.4, 1.4);
+    const A = r.art, c = A.ton;
+    ri.add(x, y, z, k * 6, k * 4, 0, 1.4, 1.4, 1.4, c[0], c[1], c[2]);
+    if (A.glut) FX.glow.add(x, y, z, 3, A.glut[0], A.glut[1], A.glut[2], 0.5);
   }
   ri.end();
 }

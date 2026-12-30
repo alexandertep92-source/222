@@ -157,10 +157,14 @@ function mapId() { return mapUnlocked(Profile.map) ? Profile.map : 'hills'; }
 // Steht eine andere Karte, kurz abblenden, umbauen und dann weiter mit done()
 function withMap(id, done) {
   clearTimeout(withMap.t);
-  const app = document.getElementById('app');
+  const nr = withMap.nr = (withMap.nr || 0) + 1, app = document.getElementById('app');
   if (typeof setMap !== 'function' || W.map === id) { app.classList.remove('map-fade'); if (done) done(); return; }
   app.classList.add('map-fade');
-  withMap.t = setTimeout(() => { setMap(id); if (done) done(); requestAnimationFrame(() => app.classList.remove('map-fade')); }, 170);
+  const paket = Assets.load(['formen_' + id]); // die Gegner der Karte (einmal geladen, bleiben sie da)
+  withMap.t = setTimeout(() => paket.then(() => {
+    if (nr !== withMap.nr) return; // inzwischen wurde etwas anderes gewählt
+    setMap(id); if (done) done(); requestAnimationFrame(() => app.classList.remove('map-fade'));
+  }), 170);
 }
 // Schwierigkeit und Karte zusammengerechnet
 function runRules(level, map) {
@@ -484,7 +488,7 @@ function updateSpawner(dt) {
     G.nextHorde += mu.hordes ? 60 : CONFIG.HORDE_EVERY; // Riesenhorden: jede Minute, 50 % größer
     let type = pickSpawnType();
     for (let i = 0; i < 6 && ENEMIES[type].noHorde; i++) type = pickSpawnType();
-    if (ENEMIES[type].noHorde) type = 'skeleton';
+    if (ENEMIES[type].noHorde) type = Object.keys(G.mapDef.horde)[0];
     // Ist das Feld schon voll, kommen weniger: Die Höchstzahl gilt (fast) auch für Horden
     const n = Math.min(Math.round(Math.min(22 + Math.floor(m * 3.6), 70) * (mu.hordes ? 1.5 : 1)), Math.max(20, CONFIG.MAX_ENEMIES + 30 - alive));
     G.lastHorde = n;
@@ -497,7 +501,7 @@ function updateSpawner(dt) {
     UI.banner('Horde!', `${ENEMIES[type].name}-Schwarm kreist dich ein.`, 2);
     Sound.boss();
   }
-  // Schatzkobold (nicht mitten im Bosskampf)
+  // Schatzräuber (nicht mitten im Bosskampf)
   if (!G.loot && t >= G.nextLoot && t < CONFIG.ROUND_SECONDS - 20 && !G.bosses.some((b) => b.alive) && !Treasure.spawn()) G.nextLoot = t + 2;
   // Zwischenbosse
   const mb = CONFIG.MINI_BOSSES[G.miniIdx];
@@ -883,10 +887,10 @@ function hidePreview() {
 const MenuFoes = {
   // je Bahn (innen, mitte, außen): wer dort läuft
   cast: {
-    hills: [['slime', 'slime', 'skeleton'], ['slime', 'bigSlime'], ['skeleton', 'slime', 'slime']],
-    autumn: [['bomber', 'spider', 'bomber'], ['boar', 'hedgehog'], ['spider', 'bomber', 'hedgehog']],
-    moor: [['wisp', 'ghost', 'wisp'], ['skeleton', 'bat', 'skeleton'], ['ghost', 'wisp', 'ghost']],
-    frost: [['frost', 'slime', 'frost'], ['golem', 'frost'], ['frost', 'troll']],
+    hills: [['goblin', 'slime', 'goblin'], ['bull', 'orc'], ['kobold', 'orcShield', 'shaman']],
+    autumn: [['wolf', 'rootling', 'wolf'], ['bear', 'scarecrow'], ['boar', 'spider', 'druid']],
+    moor: [['skeleton', 'wisp', 'skeleton'], ['nightmare', 'zombie'], ['ghost', 'darkKnight', 'ghost']],
+    frost: [['snowWolf', 'frostling', 'snowWolf'], ['yeti', 'frostKnight'], ['ibex', 'frost', 'draugr']],
   },
   lanes: [[1, -1.7], [1.3, 2.1], [1.62, -2.3]], // Größe der Bahn, Tempo in m/s (− andersherum)
   map: '', g: null,
@@ -1444,7 +1448,7 @@ const Overlay = {
     if (gold) arrow(gold, gd, '#ffd23f');
     free.sort((a, b) => a[0] - b[0]);
     for (let i = 0; i < Math.min(3, free.length); i++) arrow(free[i][1], free[i][0], '#d9b8ff');
-    // Schatzkobold: größer und mit der Zeit, die noch bleibt
+    // Schatzräuber: größer und mit der Zeit, die noch bleibt
     const L = G.loot;
     if (L && L.alive) this.edgeArrow(ctx, L.x, L.y + 1, L.z, '#ffa826', `${Math.max(0, Math.ceil(L.healT))} s`, 0.9 + Math.sin(performance.now() / 110) * 0.1);
   },
@@ -1511,7 +1515,7 @@ function botMove() {
     if (!e.alive) continue;
     const dx = p.x - e.x, dz = p.z - e.z, d2 = dx * dx + dz * dz;
     if (d2 < App.botRange) { const w = 2 / Math.max(d2, 0.3); vx += dx * w; vz += dz * w; }
-    // wie ein Mensch: vor brennenden Knallpilzen weglaufen, Keilern seitlich ausweichen
+    // wie ein Mensch: vor brennenden Lunten weglaufen, Anstürmen seitlich ausweichen
     if (e.fuseT > 0 && d2 < 16) { const w = 10 / Math.max(d2, 0.3); vx += dx * w; vz += dz * w; }
     if (e.mode >= 1 && d2 < 250) {
       const fx = Math.sin(e.rot), fz = Math.cos(e.rot), side = Math.sign(dx * fz - dz * fx) || 1;

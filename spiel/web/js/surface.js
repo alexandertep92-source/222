@@ -697,29 +697,16 @@ const SURF_KEYS = {
   house: { satt: 'dach', grau: 'mauer' }, windmill: { satt: 'brett', braun: 'dach', grau: 'mauer' }, well: { satt: 'brett', braun: 'dach', grau: 'mauer' },
   crypt: { satt: 'dach', braun: 'dach' }, fenceWood: { satt: 'brett', braun: 'brett' },
 };
-// Gegner aus Grundformen, Geschosse und Hüte: hex = Art für genau diese Farbe, alles = der Rest
+// Geschosse und Hüte (die gekneteten Figuren bringen ihre Oberflächen mit, siehe formen.js)
 Object.assign(SURF_KEYS, {
-  slime: { alles: 'gelee' }, bigSlime: { alles: 'gelee' }, ghost: { alles: 'geist' }, bat: { alles: 'fell', hex: { ff3b3b: 'glut' } }, bomber: { alles: 'pilz' }, spitter: { alles: 'halm' },
-  lavaSlime: { alles: 'glut', hex: { '3a2622': 'fels', '2a1a18': 'fels' } },
-  boar: { alles: 'fell', hex: { d99a86: 'haut' } }, hedgehog: { alles: 'fell', hex: { c9a07a: 'haut' } }, spider: { alles: 'panzer', hex: { ff3b3b: 'glut', ff6a5a: 'glut' } },
-  golem: { alles: 'glut', hex: { '7c7f86': 'fels', '6c6f76': 'fels', '8e9199': 'fels', '9a9da5': 'fels', '5e9c46': 'moos' } },
-  shaman: { alles: 'leder', hex: { '6fb44f': 'haut', '7cc35a': 'haut', '8fd46a': 'haut', e9e4d4: 'knochen', '7a5a3a': 'griff' } },
-  kobold: { alles: 'haut', hex: { dfe6ee: 'stahl', '6a4428': 'griff', ffd166: 'gold', ffe14a: 'glut' } },
-  troll: { alles: 'haut', hex: { '8a8478': 'fels', '7a4f2a': 'griff', f4f0e2: 'knochen', '3a4a2a': 'haar' } },
-  mimic: { alles: 'brett', hex: { ffcf4a: 'gold', fff6e0: 'knochen', ff7aa8: 'haut', '5a0a1a': 'haut' } },
-  treasure: { alles: 'stoff', hex: { ffcf33: 'gold', '86cc4e': 'haut', '5f9a38': 'haut', '6a3d22': 'leder', '7a4a26': 'leder' } },
   waffe: { waffe: true }, thorn: { alles: 'halm' }, falcon: { alles: 'fell' },
-  skeleton: { alles: 'neutral' }, darkKnight: { alles: 'neutral' }, shieldBearer: { alles: 'neutral' }, frost: { alles: 'neutral' },
   crown: { waffe: true }, halo: { alles: 'neutral' }, propeller: { waffe: true }, mushroom: { alles: 'pilz' }, flowers: { alles: 'halm' }, tophat: { alles: 'stoff' }, witch: { alles: 'stoff' }, party: { alles: 'stoff' }, devil: { alles: 'leder' },
 });
-if (typeof ENEMIES !== 'undefined') for (const k in ENEMIES) if (SURF_KEYS[k]) SURF_KEYS[k].augen = true;
 for (const k of ['pillar', 'pillarBroken', 'arch', 'column', 'gravestone', 'grave', 'graveB', 'crypt']) SURF_KEYS[k] = Object.assign({ grau: 'mauer' }, SURF_KEYS[k]);
 const _surfC = new THREE.Color(), _surfHsl = { h: 0, s: 0, l: 0 };
 // Art einer Farbe nach der Tabelle K (siehe oben)
 function surfKind(r, g, b, K) {
-  const q = _surfC.setRGB(r, g, b).getHSL(_surfHsl, THREE.SRGBColorSpace), ex = K.hex && K.hex[_surfC.getHexString()];
-  if (ex) return ex;
-  if (K.augen && (r + g + b > 2.97 || r + g + b < 0.045)) return 'auge'; // reines Weiß und Schwarz
+  const q = _surfC.setRGB(r, g, b).getHSL(_surfHsl, THREE.SRGBColorSpace);
   if (K.alles) return K.alles;
   if (K.waffe) {
     if (q.s < 0.3 || (q.h > 0.5 && q.h < 0.72 && q.s < 0.55)) return 'stahl';

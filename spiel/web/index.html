@@ -315,6 +315,7 @@
 <script src="assets/formen.js"></script>
 <script src="js/assets.js"></script>
 <script src="js/data.js"></script>
+<script src="js/gegner.js"></script>
 <script src="js/core.js"></script>
 <script src="js/gfx.js"></script>
 <script src="js/schaerfe.js"></script>
@@ -374,7 +375,7 @@
     function frames(n) { return new Promise(function (r) { (function f() { if (n-- <= 0) r(); else requestAnimationFrame(f); })(); }); }
     bar(0.04, 'Lade Figuren …');
     // Achtung: const-Namen (Assets, UI, View …) hängen nicht an window – deshalb typeof statt window.X
-    var assets = typeof Assets !== 'undefined' ? Assets.load(Assets.PRELOAD, function (d, n) {
+    var assets = typeof Assets !== 'undefined' ? Assets.load(Assets.PRELOAD.concat(typeof mapId === 'function' ? 'formen_' + mapId() : []), function (d, n) {
       if (!started) bar(0.04 + 0.76 * (d / n));
     }) : Promise.resolve();
     var fonts = document.fonts && document.fonts.load

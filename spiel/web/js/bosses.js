@@ -209,11 +209,11 @@ function updateBosses(dt) {
       case 'summon': {
         if (b.stateT > 0.5 && b.waves === 0) {
           b.waves = 1;
-          const n = b.def.final ? 10 : b.def.summon ? 8 : 6;
+          const n = b.def.final ? 10 : b.def.hover ? 8 : 6;
           for (let k = 0; k < n; k++) {
             const a = (k / n) * TAU;
             const x = b.x + Math.sin(a) * (b.r + 3), z = b.z + Math.cos(a) * (b.r + 3);
-            Enemies.spawn(b.def.summon ? pick(b.def.summon) : pickSpawnType(), clamp(x, -CONFIG.MAP_HALF, CONFIG.MAP_HALF), clamp(z, -CONFIG.MAP_HALF, CONFIG.MAP_HALF));
+            Enemies.spawn(pickSpawnType(), clamp(x, -CONFIG.MAP_HALF, CONFIG.MAP_HALF), clamp(z, -CONFIG.MAP_HALF, CONFIG.MAP_HALF));
           }
           ringFx(b.x, b.z, b.r + 3, 0xc58bff, 0.5, 0.3);
         }

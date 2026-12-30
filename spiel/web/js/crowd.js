@@ -3,7 +3,8 @@
 //
 // 1) Skelett-Gegner (geknetet wie alle Figuren, js/formen.js; Bewegungen von KayKit, CC0): Beim Start werden die
 //    Animationen einmal abgespielt und die Knochen (Drehung und Lage) Bild für Bild (30 pro Sekunde) in eine Textur
-//    geschrieben („backen“) – eine für alle vier, sie haben dasselbe Skelett. Je Skeletttyp gibt es ein InstancedMesh; jede
+//    geschrieben („backen“) – eine je Körperbau, nur mit den Bewegungen, die das Volk der Karte braucht (gegner.js: ENEMY_LOOK).
+//    Je Skeletttyp gibt es ein InstancedMesh; jede
 //    Instanz trägt nur ihre Bildnummern. Der Vertex-Shader holt die Knochen per texelFetch, mischt zwischen zwei gebackenen
 //    Bildern und – bei Übergängen – zwischen zwei Clips. Ein Draw-Call pro Typ, egal wie viele laufen.
 //    Ferne Skelette (Animation-LOD) brauchen keine Knochen mehr: Ihre Ecken stehen fertig in
@@ -143,8 +144,8 @@ const CROWD_RIG_PARS = `
       float s1 = side * max(sin(ph), 0.0) * 0.5 * mv * g, s2 = cos(ph) * 0.38 * mv * side * g;
       p = rigRot(rigRot(p - piv, s1, 2), s2, 1) + piv; n = rigRot(rigRot(n, s1, 2), s2, 1);
       return;
-    } else if (k < 7.5) {   // Deckel (Mimik): klappt auf und zu
-      a = -act * 0.75;
+    } else if (k < 7.5) {   // Deckel und Oberkiefer klappen nach oben auf, Unterkiefer (Versatz ab 0.25) nach unten
+      a = fract(rest) > 0.25 ? act * 0.5 : -act * 0.75;
     } else if (k < 8.5) {   // Schleppe/Schweif: wellt sich nach unten bzw. hinten stärker
       float d = clamp((piv.y - p.y) * 1.2 + (piv.z - p.z) * 1.5, 0.0, 1.5) * g;
       p.x += sin(ph * 1.7 + p.y * 3.0 + p.z * 2.0) * 0.1 * d;
@@ -177,13 +178,14 @@ const Crowd = {
   ok: false,            // Skelett-Backen möglich (WebGL2)
   anim: {},             // gebackene Bewegungen je Körperbau (alle Skelett-Gegner mit ihm teilen sie) { tex, clips, ruhe, pose, hand }
   types: {},            // Gegnertyp -> fertiger Typ { geo, fern, height, tip } und die Bewegungen
+  volk: [],             // wer gerade aufgestellt wird (Enemies.besetzen): Ihre Bewegungen werden zusammen gebacken
   init() { this.ok = !!(W.renderer && W.renderer.capabilities.isWebGL2 && typeof Assets !== 'undefined'); },
 
   // ---------- Animationen backen ----------
   // Spielt die Bewegungen einmal ab und schreibt je Bild und Knochen zwei Texel: Drehung (gegen die Ruhepose) und Lage des
-  // Gelenks. clips: Name -> { erste Zeile, Bilder, Dauer, Schrittlänge }.
-  backen(bau) {
-    const bewegungen = Formen.bewegungen('anim_skel', bau), spieler = (clip) => {
+  // Gelenks. namen: welche. clips: Name -> { erste Zeile, Bilder, Dauer, Schrittlänge }.
+  backen(bau, namen) {
+    const bewegungen = Formen.bewegungen('anim_skel', bau, namen.flatMap((n) => { const S = CROWD_LAYERED[n]; return S ? [S.base, S.layer] : [n]; })), spieler = (clip) => {
       const f = Formen.skelett(bau), mixer = new THREE.AnimationMixer(f.root), a = mixer.clipAction(clip);
       a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play();
       f.bei = (u) => mixer.setTime(u * clip.duration * 0.99999);
@@ -192,7 +194,7 @@ const Crowd = {
     const R = Formen.skelett(bau), J = R.liste.length, nr = (n) => R.liste.indexOf(R.bones[n]), hand = nr('handslotr'), fuss = nr('footl'), plan = [];
     if (J !== CROWD_KNOCHEN) throw new Error('Skelett passt nicht');
     let zeilen = 0;
-    for (const name of CROWD_CLIPS.concat(Object.keys(CROWD_LAYERED))) {
+    for (const name of namen) {
       const S = CROWD_LAYERED[name], c = bewegungen[S ? S.base : name], d = S ? bewegungen[S.layer] : null;
       if (!c || (S && !d)) continue;
       const n = Math.max(2, Math.round(c.duration * CROWD_FPS) + 1);
@@ -236,16 +238,36 @@ const Crowd = {
 
   // Fertiger Skeletttyp oder null, solange die Bewegungen fehlen
   build(id) {
-    if (!this.ok || !Assets.clips.anim_skel || !Formen.da('skel_' + id)) return null;
+    const fig = 'skel_' + id;
+    if (!this.ok || !Assets.clips.anim_skel || !Formen.da(fig)) return null;
     if (this.types[id]) return this.types[id];
     try {
-      const bau = Formen.bau('skel_' + id), A = this.anim[bau] || (this.anim[bau] = this.backen(bau)), geo = this.knochenGeo(Formen.geo('skel_' + id)), K = Formen.kopf('skel_' + id), clips = {};
+      const bau = Formen.bau(fig), namen = gegnerClips(ENEMY_LOOK[id]);
+      let A = this.anim[bau];
+      if (!A || namen.some((n) => !A.clips[n])) { // für alle aus dem Volk mit diesem Körper auf einmal
+        for (const o of this.volk) if (Formen.bau('skel_' + o) === bau) namen.push(...gegnerClips(ENEMY_LOOK[o]));
+        A = this.anim[bau] = this.backen(bau, [...new Set(namen)]);
+      }
+      const geo = this.knochenGeo(Formen.geo('skel_' + id)), K = Formen.kopf('skel_' + id), clips = {};
       for (const n in A.clips) clips[n] = Object.assign({}, A.clips[n]); // eigene Einträge: vat() trägt die Zeilen der fernen Fassung ein
-      return (this.types[id] = Object.assign({}, A, { geo, fern: this.knochenGeo(Formen.geo('skel_' + id, 1)), clips, height: geo.boundingBox.max.y, tip: K.spitze || null, glut: new THREE.Color(K.glut || (id === 'shieldBearer' ? 0xffdd70 : 0xff855f)) }));
+      return (this.types[id] = Object.assign({}, A, { geo, fern: this.knochenGeo(Formen.geo('skel_' + id, 1)), clips, height: geo.boundingBox.max.y, tip: K.spitze || null, glut: new THREE.Color(K.glut || 0xff855f) }));
     } catch (err) {
       console.warn('Skelett-Gegner nicht gebacken:', id, err && err.message);
       return null;
     }
+  },
+  // Alles vom alten Volk freigeben (Kartenwechsel); angefangene ferne Fassungen werden nicht mehr gebraucht
+  weg() {
+    this.jobs.length = 0;
+    for (const id in this.types) { const T = this.types[id]; if (T.lod) { T.lod.tex.dispose(); T.lod.geo.dispose(); } Formen.weg('skel_' + id); }
+    for (const b in this.anim) this.anim[b].tex.dispose();
+    this.types = {}; this.anim = {};
+  },
+  // Leerer Skeletttyp für die Muster der Shader-Programme (Enemies.proben)
+  leer() {
+    const tex = new THREE.DataTexture(new Uint16Array(4), 1, 1, THREE.RGBAFormat, THREE.HalfFloatType);
+    tex.minFilter = tex.magFilter = THREE.NearestFilter; tex.needsUpdate = true;
+    return { tex, ruhe: Array.from({ length: CROWD_KNOCHEN }, () => new THREE.Vector3()), glut: new THREE.Color(0xffffff) };
   },
   // dieselben Daten unter den Namen, die CROWD_SKIN_PARS erwartet (skinIndex/skinWeight belegt three.js selbst)
   knochenGeo(g) {
@@ -257,13 +279,12 @@ const Crowd = {
   // Augen, Bodenton der Füße und Trefferblitz, für Skelett- und Formen-Gegner gleich. takt: Ausdruck für das Blinzeln, blitz:
   // Trefferblitz der Instanz. boden: wie stark die Bodenfarbe die Füße tönt (0 = fliegt), glut: Farbe leuchtender Augen
   augen(sh, takt, blitz, boden, glut) {
-    Object.assign(sh.uniforms, { uBlitz: CROWD_BLITZ, uBoden: CROWD_BODEN, uFuss: { value: boden } });
-    if (glut) sh.uniforms.uAugenGlut = { value: glut };
+    Object.assign(sh.uniforms, { uBlitz: CROWD_BLITZ, uBoden: CROWD_BODEN, uFuss: { value: boden }, uAugenGlut: { value: glut } });
     sh.vertexShader = 'attribute vec3 aAuge;\nuniform float uFuss;\nvarying vec4 vAuge;\nvarying float vCrowdFlash;\n' + sh.vertexShader.replace('#include <project_vertex>', `vCrowdFlash = ${blitz};
         // w: beim Auge, wie weit das Lid zu ist (Blinzeln, bei Treffern zugekniffen), sonst die Tönung der Füße
         vAuge = vec4(aAuge, aAuge.z > 0.001 ? max(smoothstep(0.972, 0.992, sin(${takt} + instanceMatrix[3].x * 0.2)), step(0.3, ${blitz}) * 0.8) : uFuss * clamp(1.0 - position.y * 2.2, 0.0, 1.0));
         #include <project_vertex>`);
-    sh.fragmentShader = (glut ? 'uniform vec3 uAugenGlut;\n#define AUGE_GLUT uAugenGlut\n' : '') + 'uniform vec3 uBlitz; uniform vec3 uBoden; varying float vCrowdFlash; varying vec4 vAuge;\nvec3 augeGlut = vec3(0.0);\n' + sh.fragmentShader
+    sh.fragmentShader = 'uniform vec3 uAugenGlut;\n#define AUGE_GLUT uAugenGlut\nuniform vec3 uBlitz; uniform vec3 uBoden; varying float vCrowdFlash; varying vec4 vAuge;\nvec3 augeGlut = vec3(0.0);\n' + sh.fragmentShader
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + AUGEN_FRAG + FUSS_FRAG + CROWD_FLASH_FRAG)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uBlitz * uBlitz * vCrowdFlash * 0.6 + augeGlut * 0.9;');
   },
@@ -337,15 +358,14 @@ const Crowd = {
     });
   },
 
-  // Teile-Animation in ein vorhandenes Material (Standard/Lambert/Basic) einbauen, dazu die Augen
-  rigMaterial(m, boden = 0.4) {
-    const lit = !m.isMeshBasicMaterial;
-    return crowdPatch(m, 'crowdRig' + (lit ? '' : 'B'), (sh) => {
+  // Teile-Animation in ein vorhandenes Material (Standard/Lambert) einbauen, dazu die Augen (glut: ihre Farbe)
+  rigMaterial(m, boden = 0.4, glut = new THREE.Color(0xffa01e)) {
+    return crowdPatch(m, 'crowdRig', (sh) => {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\n' + CROWD_RIG_PARS)
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvec3 rigPos = position;\nrigDeform(rigPos, objectNormal);')
-        .replace('#include <begin_vertex>', lit ? 'vec3 transformed = rigPos;' : 'vec3 transformed = position, rigN = vec3(0.0, 1.0, 0.0);\nrigDeform(transformed, rigN);');
-      this.augen(sh, 'rigPose.x * 0.23', 'rigPose.w', boden);
+        .replace('#include <begin_vertex>', 'vec3 transformed = rigPos;');
+      this.augen(sh, 'rigPose.x * 0.23', 'rigPose.w', boden, glut);
     });
   },
   rigDepthMaterial() {
@@ -359,11 +379,6 @@ const Crowd = {
     return (this._rigDepth = m);
   },
 };
-// Clips, die gebacken werden (aus dem Animationspaket anim_skel, siehe tools/models.config.mjs)
-const CROWD_CLIPS = [
-  'Idle', 'Walking_D_Skeletons', 'Walking_A', 'Running_C', 'Hit_A', 'Death_C_Skeletons', 'Spawn_Ground_Skeletons',
-  '1H_Melee_Attack_Chop', '1H_Melee_Attack_Slice_Diagonal', 'Blocking', 'Block_Hit', 'Spellcast_Shoot', 'Cheer',
-];
 // Beim Backen zusammengesetzt: Schildträger rennen mit erhobenem Schild (Beine rennen, Arme blocken)
 const CROWD_LAYERED = { Run_Block: { base: 'Running_C', layer: 'Blocking', from: 'chest' } };
 

@@ -5,6 +5,7 @@ import { K, Figur, TAU, stufe, lin, treffer } from './knete.mjs';
 import { mische, mitte, auge, wie, unten, beide, flecken, kante, linie, alle, LEDER, LEDER2 } from './mensch.mjs';
 
 const ART = { leg: 1, arm: 2, wing: 3, ear: 4, tail: 5, spider: 6, lid: 7, wave: 8, head: 9, gelee: 10 };
+// Kiefer („lid“): Oberkiefer und Deckel klappen auf, mit off 0.5 (Unterkiefer) nach unten
 const gel = (art, p, off = 0) => [p[0], p[1], p[2], ART[art] + off];
 const beine = (x, y, z, off = 0) => (s) => gel('leg', [x * s, y, z], (off + (s < 0 ? 0.5 : 0)) % 1);
 const ohren = (x, y, z) => (s) => gel('ear', [x * s, y, z]);
@@ -139,7 +140,7 @@ export const HERBST = {
   raven() {
     const F = new Figur('raven', { schwebt: true, glut: 0xff5a1e }), sw = 0x1d1a22, blau = 0x3c4258, kopf = gel('head', [0, 0.62, 0.22]);
     const S = F.stueck({ art: 'haar', k: 0.09, farbe: sw, malen: beide(wie(blau, 0.2, 1, 0.8), flecken(0x0c0a10, 0.3, 0.6)) }); S.dazu(K.ei([0, 0.52, -0.02], [0.18, 0.17, 0.3], { rot: [-0.3, 0, 0] })).dazu(K.kap([0, 0.6, 0.18], [0, 0.72, 0.34], 0.13, 0.1), { gelenk: kopf }).dazu(K.ei([0, 0.76, 0.4], [0.115, 0.105, 0.13]), { gelenk: kopf });
-    F.stueck({ art: 'knochen', k: 0.02, farbe: 0x3a3430, gelenk: kopf, wichtig: 1.2, malen: ([x, y, z], n, c) => mische(c, lin(0x8a1a14), 0.85 * stufe(0.68, 0.76, z)) }).dazu(K.kette([[0, 0.775, 0.48], [0, 0.765, 0.64], [0, 0.7, 0.8], [0, 0.63, 0.81]], [0.062, 0.05, 0.028, 0.003])); F.stueck({ art: 'knochen', k: 0.02, farbe: 0x2c2624, gelenk: gel('lid', [0, 0.7, 0.46]), wichtig: 1 }).dazu(K.kette([[0, 0.7, 0.46], [0, 0.63, 0.6], [0, 0.6, 0.72]], [0.045, 0.036, 0.004]));
+    F.stueck({ art: 'knochen', k: 0.02, farbe: 0x3a3430, gelenk: kopf, wichtig: 1.2, malen: ([x, y, z], n, c) => mische(c, lin(0x8a1a14), 0.85 * stufe(0.68, 0.76, z)) }).dazu(K.kette([[0, 0.775, 0.48], [0, 0.765, 0.64], [0, 0.7, 0.8], [0, 0.63, 0.81]], [0.062, 0.05, 0.028, 0.003])); F.stueck({ art: 'knochen', k: 0.02, farbe: 0x2c2624, gelenk: gel('lid', [0, 0.7, 0.46], 0.5), wichtig: 1 }).dazu(K.kette([[0, 0.7, 0.46], [0, 0.63, 0.6], [0, 0.6, 0.72]], [0.045, 0.036, 0.004]));
     F.augenPaar([0.082, 0.795, 0.465], [0.042, 0.036, 0.032], { blick: [0.85, 0.1, 1], lid: 0x0c0a10, sorte: auge(2, 3, 5), kipp: 0.3, gelenk: kopf });
     const Z = []; for (let i = 0; i < 9; i++) { const a = ((i % 3) - 1) * 0.5; Z.push([[Math.sin(a) * 0.09, 0.85 - (i > 5 ? 0.09 : i > 2 ? 0.03 : 0), 0.4 - (i / 9) * 0.26], [Math.sin(a) * 0.6, 0.55, -0.85], 0.12 + (i % 2) * 0.05, 0.03, kopf]); } zottel(F, Z, { farbe: sw, malen: wie(blau, 0, 1) });
     // Schwingen: Oberarm und einzelne Handschwingen, dazwischen Lücken
@@ -164,7 +165,7 @@ export const HERBST = {
   },
   // Stachelbiest: rattenhafte Schnauze, der ganze Rücken voller Speere aus Horn
   hedgehog() {
-    const F = new Figur('hedgehog', { mass: 1.1, glut: 0xffa01e }), dunkel = 0x1e1512, kopf = gel('head', [0, 0.46, 0.32]), maul = gel('lid', [0, 0.36, 0.62]);
+    const F = new Figur('hedgehog', { mass: 1.1, glut: 0xffa01e }), dunkel = 0x1e1512, kopf = gel('head', [0, 0.46, 0.32]), maul = gel('lid', [0, 0.36, 0.62], 0.5);
     const S = vierbeiner(F, { zv: 0.24, zh: -0.32, y: 0.32, x: 0.21, xh: 0.22, yb: 0.48, yh: 0.47, brust: [0.31, 0.29, 0.32], bauch: [0.35, 0.31, 0.36], becken: [0.31, 0.28, 0.3], bein: [0.105, 0.062], fuss: 'tatze', r: 0.09, k: 0.12 }, { fell: 0x6e5038, malen: beide(unten(dunkel, 0.45, 0.05, 0.6), wie(dunkel, 0.2, 0.8, 0.7)) });
     S.dazu(K.kap([0, 0.5, 0.36], [0, 0.44, 0.62], 0.23, 0.15), { gelenk: kopf }).dazu(K.kap([0, 0.43, 0.68], [0, 0.38, 0.95], 0.1, 0.055), { gelenk: kopf, k: 0.06 }).paar(K.kap([0.03, 0.54, 0.72], [0.14, 0.56, 0.6], 0.042, 0.03), { gelenk: kopf, k: 0.03 });
     F.stueck({ art: 'haut', k: 0.02, farbe: 0x7a2424, gelenk: kopf, wichtig: 0.7 }).dazu(K.kap([0, 0.375, 0.7], [0, 0.345, 0.93], 0.07, 0.04)); reihe(F, [0.07, 0.37, 0.72], [0.034, 0.345, 0.95], 5, 0.055, 0.014, { gelenk: kopf, fang: 4 }); F.stueck({ art: 'fell', k: 0.03, farbe: 0x5a402c, gelenk: maul, wichtig: 0.8 }).dazu(K.kap([0, 0.31, 0.62], [0, 0.24, 0.87], 0.075, 0.034)); reihe(F, [0.05, 0.32, 0.7], [0.026, 0.265, 0.88], 4, -0.045, 0.012, { gelenk: maul, fang: 3 });
@@ -175,7 +176,7 @@ export const HERBST = {
   },
   // Grimmbär: der Wald wächst durch ihn hindurch – Pilze, Dornenäste, Moos im Fell
   bear() {
-    const F = new Figur('bear', { mass: 1.5, glut: 0xff8a1e }), fell = 0x553c2c, dunkel = 0x1c1310, kopf = gel('head', [0, 1.16, 0.6]), maul = gel('lid', [0, 0.99, 1.02]);
+    const F = new Figur('bear', { mass: 1.5, glut: 0xff8a1e }), fell = 0x553c2c, dunkel = 0x1c1310, kopf = gel('head', [0, 1.16, 0.6]), maul = gel('lid', [0, 0.99, 1.02], 0.5);
     const S = vierbeiner(F, { zv: 0.46, zh: -0.7, y: 0.8, x: 0.32, xh: 0.28, yb: 1.15, yh: 1.04, brust: [0.48, 0.52, 0.52], bauch: [0.46, 0.47, 0.62], becken: [0.43, 0.45, 0.43], bein: [0.205, 0.135], fuss: 'tatze', r: 0.175, k: 0.2 }, { fell, kralle: 0xb8a67c, malen: beide(unten(dunkel, 0.8, 0.15, 0.65), wie(0x8a6444, 0.35, 1, 0.5), flecken(dunkel, 0.35, 0.5, 0.7)) });
     S.dazu(K.ei([0, 1.52, 0.26], [0.38, 0.28, 0.46])).dazu(K.kap([0, 1.24, 0.64], [0, 1.2, 0.98], 0.36, 0.28), { gelenk: kopf }).dazu(K.kap([0, 1.15, 1.14], [0, 1.08, 1.42], 0.16, 0.115), { gelenk: kopf, k: 0.1 }).paar(K.ei([0.19, 1.1, 0.98], [0.13, 0.14, 0.17]), { gelenk: kopf, k: 0.08 }).paar(K.kap([0.05, 1.34, 1.2], [0.22, 1.36, 1.05], 0.07, 0.05), { gelenk: kopf, k: 0.05 });
     F.stueck({ art: 'fell', k: 0.03, farbe: 0x3f2c20, wichtig: 1 }).paar(K.ei([0.25, 1.46, 0.86], [0.12, 0.13, 0.06], { rot: [-0.2, 0.3, -0.4] }), { gelenk: ohren(0.22, 1.4, 0.86) }).weg(K.ei([0.33, 1.58, 0.88], [0.06, 0.07, 0.1]), 0.01);
@@ -235,7 +236,7 @@ export const HERBST = {
 };
 // Wolf (Herbstwald und Frostgipfel): hoher Widerrist, Kopf tief und vorgestreckt
 function wolf(F, o) {
-  const kopf = gel('head', [0, 0.86, 0.4]), maul = gel('lid', [0, 0.77, 0.86]), S = vierbeiner(F, { zv: 0.36, zh: -0.54, y: 0.64, x: 0.185, xh: 0.15, yb: 0.82, yh: 0.74, tief: -0.03, brust: [0.265, 0.34, 0.37], bauch: [0.17, 0.19, 0.44], becken: [0.195, 0.23, 0.27], bein: [0.115, 0.052], fuss: 'tatze', r: 0.09, k: 0.13 }, { fell: o.fell, malen: beide(([x, y, z], n, c) => mische(mische(c, lin(o.bauch), 0.75 * stufe(0.15, -0.75, n[1])), lin(o.dunkel), 0.75 * stufe(0.3, 0.95, n[1])), unten(o.dunkel, 0.3, 0.02, 0.6)) });
+  const kopf = gel('head', [0, 0.86, 0.4]), maul = gel('lid', [0, 0.77, 0.86], 0.5), S = vierbeiner(F, { zv: 0.36, zh: -0.54, y: 0.64, x: 0.185, xh: 0.15, yb: 0.82, yh: 0.74, tief: -0.03, brust: [0.265, 0.34, 0.37], bauch: [0.17, 0.19, 0.44], becken: [0.195, 0.23, 0.27], bein: [0.115, 0.052], fuss: 'tatze', r: 0.09, k: 0.13 }, { fell: o.fell, malen: beide(([x, y, z], n, c) => mische(mische(c, lin(o.bauch), 0.75 * stufe(0.15, -0.75, n[1])), lin(o.dunkel), 0.75 * stufe(0.3, 0.95, n[1])), unten(o.dunkel, 0.3, 0.02, 0.6)) });
   S.dazu(K.ei([0, 1.03, 0.26], [0.19, 0.19, 0.3])).dazu(K.kap([0, 0.92, 0.42], [0, 0.89, 0.72], 0.22, 0.165), { gelenk: kopf }).dazu(K.ei([0, 0.9, 0.86], [0.175, 0.15, 0.19]), { gelenk: kopf }).dazu(K.kap([0, 0.875, 0.98], [0, 0.81, 1.27], 0.098, 0.062), { gelenk: kopf, k: 0.06 }).paar(K.kap([0.035, 0.965, 1.03], [0.145, 1.0, 0.92], 0.042, 0.032), { gelenk: kopf, k: 0.03 }).paar(K.ei([0.1, 0.83, 0.88], [0.07, 0.08, 0.1]), { gelenk: kopf, k: 0.04 });
   F.stueck({ art: 'fell', k: 0.02, farbe: o.fell, fein: 0.014, wichtig: 1.1, malen: ([x, y, z], n, c) => mische(mische(c, lin(o.dunkel), 0.8 * stufe(1.08, 1.26, y)), lin(0x6a3a30), 0.6 * stufe(0.3, 0.8, n[2]) * stufe(1.24, 1.1, y)) }).paar(K.blatt([0.105, 0.97, 0.8], [0.3, 0.085, 0.034], { dir: [0.42, 1, -0.75], roll: 0.5, woelb: [3, 0.4], form: [0.9, 1, 0.85, 0.6, 0.32, 0.05] }), { gelenk: ohren(0.105, 1.0, 0.8) });
   // Lefzen hochgezogen: rohes Zahnfleisch, Reißzähne; Unterkiefer klappt auf
@@ -265,4 +266,6 @@ function spinne(F, o) {
 const n3 = (u, v, y) => { if (y < 0.56) return 1; const kopf = Math.hypot(u / 1.0, (v + 0.1) / 0.95) - 0.135, kiefer = Math.max(Math.abs(u) - 0.075, Math.abs(v - 0.06) - 0.07), augen = Math.hypot(u - 0.058, (v + 0.075) * 1.0) - 0.04, nase = Math.hypot(u, (v - 0.0) * 0.8) - 0.016; return Math.max(Math.min(kopf, kiefer), -augen, -nase); };
 const mischHex = (a, b, t) => [16, 8, 0].reduce((s, k) => s | (Math.round(((a >> k) & 255) * (1 - t) + ((b >> k) & 255) * t) << k), 0);
 
-export const TIERE = { ...HUEGEL, ...HERBST };
+// Nach Karten; „alle“ kommt überall vor
+export const TIERE = { hills: HUEGEL, autumn: HERBST };
+export const EINZELN = Object.assign({}, ...Object.values(TIERE));
