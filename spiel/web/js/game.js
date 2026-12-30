@@ -802,8 +802,8 @@ function quitToMenu() {
 // Sprint werden im Stillstand gemerkt (Input.jumpPressed/dashPressed). Dank Mindestabstand ruckelt auch
 // Dauerfeuer nicht. Einstellung „Bildschirm-Wackeln“ aus: kein Stoß.
 const Wucht = {
-  halt: 0, ruhe: 0, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
-  neu() { this.halt = this.ruhe = this.x = this.y = this.z = this.vx = this.vy = this.vz = 0; },
+  halt: 0, seit: 99, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+  neu() { this.halt = this.x = this.y = this.z = this.vx = this.vy = this.vz = 0; this.seit = 99; },
   // dx/dz: Richtung in der Welt, k: Stärke (1 = kräftig, gut 20 cm), hoch: dazu nach oben (+) oder unten (−)
   stoss(dx, dz, k, hoch = 0) {
     const l = Math.hypot(dx, dz), v = 9 * k;
@@ -812,13 +812,15 @@ const Wucht = {
     const s = Math.hypot(this.vx, this.vy, this.vz);
     if (s > 16) { const c = 16 / s; this.vx *= c; this.vy *= c; this.vz *= c; }
   },
-  // s: Sekunden Stillstand (echte Zeit), abstand: so lange danach kein weiterer
-  anhalten(s, abstand) {
-    if (this.ruhe > 0 || G.timeScale !== 1) return;
-    this.halt = s; this.ruhe = s + abstand;
+  // Schwerer Treffer: s Sekunden Stillstand (echte Zeit) und Stoß – nur, wenn der letzte `abstand` Sekunden her ist
+  schlag(s, abstand, dx, dz, k, hoch = 0) {
+    if (this.seit < abstand || G.timeScale !== 1) return false;
+    this.seit = 0; this.halt = s;
+    this.stoss(dx, dz, k, hoch);
+    return true;
   },
   jeBild(dt) {
-    this.ruhe -= dt;
+    this.seit += dt;
     if (this.x === 0 && this.y === 0 && this.z === 0 && this.vx === 0 && this.vy === 0 && this.vz === 0) return;
     // gedämpfte Feder: schnell hin, einmal leicht nachschwingen, Ruhe nach gut einer Viertelsekunde
     const n = Math.max(1, Math.ceil(dt / 0.008)), h = dt / n;
@@ -1360,6 +1362,7 @@ const Overlay = {
       this.label(ctx, n.text, s[0], s[1], size, n.color);
     }
     ctx.globalAlpha = 1;
+    for (const t of p.treffer) this.trefferBogen(ctx, t);
     // Wegweiser: Pfeile am Rand zu Truhen und Schreinen außerhalb des Bildes
     if (Settings.pointers !== false && App.state !== 'ending') this.drawPointers(ctx);
     // Boss außerhalb des Bildes: großer roter Pfeil am Rand
@@ -1378,6 +1381,31 @@ const Overlay = {
       }
     }
     this.drawMinimap(ctx, W2);
+  },
+  // Woher kam der Treffer? Roter Bogen um den Helden auf dieser Seite, blendet in 0,8 s aus (Einträge: heldGetroffen)
+  trefferBogen(ctx, t) {
+    const k = (t.bis - performance.now()) / 800;
+    if (k <= 0 || k > 1) return;
+    const p = G.player, m = p.model.position, s = this.project(m.x, m.y + 0.8, m.z);
+    if (!s) return;
+    const c = Math.cos(G.camYaw), sn = Math.sin(G.camYaw);
+    const ang = Math.atan2(t.x * c - t.z * sn, -t.x * sn - t.z * c); // wie edgeArrow
+    // springt nach außen und bleibt dort stehen
+    const r = clamp(Math.min(View.w, View.h) * 0.2, 64, 120) * (1 - 0.22 * Math.pow(k, 8)), f = r / 100;
+    ctx.save(); ctx.translate(s[0], s[1]); ctx.rotate(ang);
+    ctx.globalAlpha = Math.min(1, k * 1.8);
+    ctx.drawImage(this.bogen || this.bogenMalen(), -80 * f, -124 * f, 160 * f, 64 * f);
+    ctx.restore();
+  },
+  // Sichel mit weichem Rand, einmal vorgezeichnet: Radius 100, Mitte bei (80, 124), doppelt aufgelöst
+  bogenMalen() {
+    const c = this.bogen = document.createElement('canvas'); c.width = 320; c.height = 128;
+    const x = c.getContext('2d'); x.scale(2, 2);
+    const g = x.createLinearGradient(12, 0, 148, 0);
+    g.addColorStop(0, 'rgba(255,60,70,0)'); g.addColorStop(0.3, 'rgba(255,60,70,0.95)'); g.addColorStop(0.5, '#ff7a5c'); g.addColorStop(0.7, 'rgba(255,60,70,0.95)'); g.addColorStop(1, 'rgba(255,60,70,0)');
+    x.beginPath(); x.arc(80, 124, 104, -Math.PI / 2 - 0.68, -Math.PI / 2 + 0.68); x.arc(80, 138, 108, -Math.PI / 2 + 0.6, -Math.PI / 2 - 0.6, true); x.closePath();
+    x.shadowColor = 'rgba(60,0,16,0.85)'; x.shadowBlur = 8; x.fillStyle = g; x.fill();
+    return c;
   },
   // Joystick: Verläufe liegen um den Ursprung und werden mit translate an ihren Platz geschoben
   drawStick(ctx, ox, oy, kx, ky, alpha) {

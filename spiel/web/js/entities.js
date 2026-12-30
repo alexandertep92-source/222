@@ -173,6 +173,8 @@ function createPlayer(charDef) {
     animT: 0, blinkT: 2, airArm: 0, lean: 0,
     // Stauchen/Strecken als Feder (feder, federV), Zurückweichen beim Treffer (Richtung in der Welt, 1 → 0), Sprint (0…1)
     feder: 0, federV: 0, stossX: 0, stossZ: 0, stossK: 0, dashK: 0,
+    // letzte Treffer: Richtung zur Quelle und bis wann der Bogen zu sehen ist (Overlay.trefferBogen)
+    treffer: [{ x: 0, z: 0, bis: 0 }, { x: 0, z: 0, bis: 0 }, { x: 0, z: 0, bis: 0 }], trefferN: 0,
     // Darstellung: Blickrichtung als Winkelfeder (yaw, yawV), Laufrichtung, Neigung, Ziel der Angriffsgeste
     yaw: 0, yawV: 0, moveYaw: 0, bank: 0, spd: 0, acc: 0, aimYaw: 0, aimT: 0, bowLook: 0, hitN: 0, hitSeen: 0, flipT: 0, lastJumps: 0, realT: 0,
     model, shadow, ring, ghost, cover: 0,
@@ -573,7 +575,8 @@ function heroAttack(w, aim) {
   if (yaw !== null && isFinite(yaw)) { p.aimYaw = yaw; p.aimT = 0.5; }
 }
 
-function hurtPlayer(amount, src) {
+// qx/qz: Ort, von dem der Treffer kommt (fehlt bei Feuer und Gift unter den Füßen)
+function hurtPlayer(amount, src, qx, qz) {
   const p = G.player;
   if (p.iframes > 0 || p.dashT > 0 || G.god || G.state !== 'playing') return;
   if (Math.random() < G.stats.evasion) {
@@ -586,6 +589,7 @@ function hurtPlayer(amount, src) {
   G.damageTaken += dmg;
   if (src) G.hurtBy[src] = (G.hurtBy[src] || 0) + dmg;
   G.shake = Math.min(1, G.shake + 0.35);
+  heldGetroffen(p, dmg / G.stats.maxHp, qx, qz);
   Sound.hurt(); vibrate(35);
   UI.hurtFlash();
   addNumber(p.x, p.y + 2.3, p.z, dmg, false, '#ff5a6a', true);
@@ -594,6 +598,22 @@ function hurtPlayer(amount, src) {
     if (G.revives > 0) { G.revives--; revivePlayer(); return; }
     p.hp = 0; endRun(false);
   }
+}
+
+// Treffer spüren: Der Held wird gestaucht und weicht zurück, die Kamera bekommt einen Stoß, ein Bogen zeigt, woher es
+// kam. anteil: Schaden im Verhältnis zum vollen Leben – ab einem Zehntel steht die Welt kurz still.
+function heldGetroffen(p, anteil, qx, qz) {
+  p.federV -= 4 + Math.min(5, anteil * 25);
+  let dx = 0, dz = 0;
+  if (qx !== undefined) {
+    dx = p.x - qx; dz = p.z - qz;
+    const l = Math.hypot(dx, dz) || 1;
+    dx /= l; dz /= l;
+    p.stossX = dx; p.stossZ = dz; p.stossK = Math.min(1, 0.55 + anteil * 3);
+    const t = p.treffer[p.trefferN++ % p.treffer.length];
+    t.x = -dx; t.z = -dz; t.bis = performance.now() + 800;
+  }
+  if (anteil < 0.1 || !Wucht.schlag(0.045, 1.2, dx, dz, 0.8)) Wucht.stoss(dx, dz, 0.35);
 }
 
 // Zweites Leben aus der Werkstatt: aufstehen, Gegner wegstoßen, kurz unverwundbar
@@ -1145,7 +1165,7 @@ const Enemies = {
       const d2 = dx * dx + dz * dz;
       if (d2 < (rr + 0.12) * (rr + 0.12)) {
         if (p.y < e.y + e.h - 0.05 && p.y + 1.7 > e.y) {
-          hurtPlayer(e.mode === 2 ? e.dmg * 1.4 : e.dmg, e.type);
+          hurtPlayer(e.mode === 2 ? e.dmg * 1.4 : e.dmg, e.type, e.x, e.z);
           if (!e.def.fly && d2 < rr * rr * 0.8) {
             const d = Math.sqrt(d2) || 0.01, push = (rr * 0.9 - d) / d * 0.3;
             e.x += dx * push; e.z += dz * push;
@@ -1475,6 +1495,8 @@ function damageEnemy(e, amount, w, dirX, dirZ, knock) {
   } else if (crit) sparkBurst(e.x, e.y + e.h * 0.6, e.z, 4, 0xffd23f, 4, 0.3);
   // Meisterwaffen: Glut, Frost, Funken
   if (w && w.evo) evoOnHit(e, w, amount, dirX, dirZ);
+  // schwerer Schlag gegen einen Boss: kleiner Kamerastoß
+  if (e.boss && dealt > e.maxHp * 0.02) Wucht.schlag(crit ? 0.03 : 0, 0.4, dirX || 0, dirZ || 0, 0.3);
   if (e.hp <= 0) killEnemy(e, w, dirX, dirZ);
   else if (e.def.loot) Treasure.hit(e);
 }
@@ -1499,6 +1521,11 @@ function killEnemy(e, w, dx, dz) {
   const l = Math.hypot(dx || 0, dz || 0) || 1, fling = 11 / Math.sqrt(Math.max(1, e.mass));
   e.kvx = ((dx || 0) / l) * fling + rand(-2.5, 2.5); e.kvz = ((dz || 0) / l) * fling + rand(-2.5, 2.5);
   Sound.bonk();
+  // Elite und schwere Brocken: kurzer Stillstand, Kamerastoß in Schlagrichtung und ein Ring am Boden
+  if (e.vis && (e.elite || e.mass >= 2.4)) {
+    if (e.elite) Wucht.schlag(0.055, 0.4, dx || 0, dz || 0, 1); else Wucht.schlag(0.035, 2.5, dx || 0, dz || 0, 0.55);
+    Effects.zier('ring', e.x, e.z, { color: e.elite ? 0xffd76a : 0xfff1d0, dur: 0.32, r0: e.r * 0.8, r1: e.r * 3.2, op: 0.8, ease: true });
+  }
   const col = ENEMY_COLORS[e.type];
   const cy = e.y + e.h * 0.5;
   spawnBurst(e.x, cy, e.z, e.elite ? 14 : 5, col, 5, 0.38);
@@ -1623,7 +1650,7 @@ const Treasure = {
 
 function bomberBlast(e) {
   const fu = e.def.fuse, r = fu.r * e.scale, p = G.player, gy = groundHeight(e.x, e.z);
-  if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60) * G.diff.dmg, 'bomber');
+  if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60) * G.diff.dmg, 'bomber', e.x, e.z);
   e.alive = false; e.dead = true;
   if (e.warn) { e.warn.done = true; e.warn = null; }
   ringFx(e.x, e.z, r, 0xff5a3a, 0.35);
@@ -1713,7 +1740,7 @@ function updateEnemyShots(dt) {
     let hit = false;
     const dx = s.x - p.x, dz = s.z - p.z;
     if (dx * dx + dz * dz < (s.r + 0.45) ** 2 && p.y < s.y + s.r && p.y + 1.7 > s.y - s.r) {
-      hurtPlayer(s.dmg, s.src || (s.slow ? 'frost' : 'spitter')); hit = true;
+      hurtPlayer(s.dmg, s.src || (s.slow ? 'frost' : 'spitter'), p.x - s.vx, p.z - s.vz); hit = true;
       if (s.slow && p.dashT <= 0) { p.slowT = Math.max(p.slowT, s.slowT); p.slowAmt = s.slow; }
     }
     if (hit || s.life <= 0 || s.y < gh - 0.2) {
@@ -1764,7 +1791,7 @@ function updateEnemyShots(dt) {
     w.R += w.speed * dt;
     const d = Math.hypot(p.x - w.x, p.z - w.z);
     const feet = p.y - groundHeight(p.x, p.z);
-    if (!w.hit && w.R < w.maxR * 0.94 && Math.abs(d - w.R) < 0.9 && feet < 0.9) { w.hit = true; hurtPlayer(w.dmg, 'boss'); }
+    if (!w.hit && w.R < w.maxR * 0.94 && Math.abs(d - w.R) < 0.9 && feet < 0.9) { w.hit = true; hurtPlayer(w.dmg, 'boss', w.x, w.z); }
     w.mesh.scale.set(w.R, 1, w.R);
     w.mesh.position.set(w.x, bodenHoehe(w.x, w.z) + 0.4, w.z);
     w.mesh.material.opacity = Math.min(1, (1 - w.R / w.maxR) * 4);
@@ -2265,8 +2292,8 @@ const Effects = {
     m.userData.fuell = fuell;
     return m;
   },
-  get(kind) {
-    const pool = this.pools[kind] || (this.pools[kind] = []);
+  get(kind, vorrat = kind) {
+    const pool = this.pools[vorrat] || (this.pools[vorrat] = []);
     let m = pool.find((x) => !x.visible);
     if (!m) {
       m = new THREE.Mesh(this.geos[kind === 'warn' ? 'disc' : kind], kind === 'warn' ? this.warnkreis() : kind !== 'slash' ? this.flaeche()
@@ -2279,8 +2306,10 @@ const Effects = {
     m.visible = true;
     return m;
   },
-  add(kind, x, z, opts) {
-    const m = this.get(kind);
+  // Zusätzliche Zier-Effekte: eigener Vorrat und eigener Zufall – der Spielzufall bleibt unberührt
+  zier(kind, x, z, opts) { return ohneSpielzufall(() => this.add(kind, x, z, opts, 'zier-' + kind)); },
+  add(kind, x, z, opts, vorrat) {
+    const m = this.get(kind, vorrat);
     m.material.color.set(opts.color);
     if (kind === 'slash') m.material.color.multiplyScalar(1.4); // heller als Weiß: strahlt auf Hoch
     const fx = Object.assign({ mesh: m, x, z, t: 0, dur: 0.3, r0: 1, r1: 1, op: 0.7, rot: 0, y: 0.12, follow: null }, opts);

@@ -105,7 +105,7 @@ function updateBosses(dt) {
         spawnBurst(b.x, b.y + 1.5, b.z, 30, purple ? 0xc58bff : 0xffc93c, 11, 0.7);
         ringFx(b.x, b.z, b.r + 4, purple ? 0xc58bff : 0xffd27a, 0.5, 0.2);
         Sound.stomp(); vibrate(80);
-        G.shake = Math.max(G.shake, 0.55);
+        G.shake = Math.max(G.shake, 0.55); Wucht.stoss(0, 0, 0.8, -1);
       }
       if (b.deathT > 1.5) { W.scene.remove(b.mesh); G.bosses.splice(i, 1); }
       continue;
@@ -144,11 +144,11 @@ function updateBosses(dt) {
         b.x = lerp(b.sx, b.tx, k); b.z = lerp(b.sz, b.tz, k);
         if (k >= 1) {
           addShockwave(b.x, b.z, 26, 12, b.dmg * 0.6);
-          if (d < b.r + 1.6 && p.y - groundHeight(p.x, p.z) < 1) hurtPlayer(b.dmg, 'boss');
+          if (d < b.r + 1.6 && p.y - groundHeight(p.x, p.z) < 1) hurtPlayer(b.dmg, 'boss', b.x, b.z);
           ringFx(b.x, b.z, b.r + 3, 0xd9a066, 0.5, 0.2);
           spawnBurst(b.x, b.y + 0.3, b.z, 24, 0xb08a5a, 10, 0.8);
           Sound.stomp(); vibrate(60);
-          G.shake = Math.max(G.shake, 0.5);
+          G.shake = Math.max(G.shake, 0.5); Wucht.stoss(0, 0, 0.8, -1);
           b.landAt = G.time;
           b.state = 'walk'; b.atkCd = rand(2.0, 3.0) * cdMul;
         }
@@ -279,7 +279,7 @@ function updateBosses(dt) {
     // Berührung
     const ddx = p.x - b.x, ddz = p.z - b.z, dd = Math.hypot(ddx, ddz) || 0.01;
     if (b.state !== 'blink' && dd < b.r + 0.45 && p.y < b.y + lift + b.h * 0.85 && p.y + 1.7 > b.y + lift) {
-      hurtPlayer(b.state === 'charge' ? b.dmg * 1.2 : b.dmg, 'boss');
+      hurtPlayer(b.state === 'charge' ? b.dmg * 1.2 : b.dmg, 'boss', b.x, b.z);
       const push = (b.r + 0.45 - dd);
       p.x += (ddx / dd) * push; p.z += (ddz / dd) * push;
     }
@@ -311,7 +311,7 @@ function bossVisualStep(b, dt) {
       spawnBurst(b.x, b.y + 0.4, b.z, 16, kind === 'rise' ? 0x8a8e97 : 0xb08a5a, 8, 0.6);
       ringFx(b.x, b.z, b.r + 3.5, 0xffd27a, 0.45, 0.2);
       Sound.stomp(); vibrate(60);
-      G.shake = Math.max(G.shake, 0.45);
+      G.shake = Math.max(G.shake, 0.45); Wucht.stoss(0, 0, 0.8, -1);
     }
   }
 }
@@ -496,6 +496,7 @@ function onBossKilled(b) {
   G.shake = Math.max(G.shake, 0.6);
   G.slowMo = Math.max(G.slowMo || 0, 1.2); // Bosswucht: Zeitlupe beim Fall
   G.camKick = Math.max(G.camKick, 1);
+  Wucht.schlag(0.09, 0, b.x - G.player.x, b.z - G.player.z, 1.3);
   vibrate(200);
   spawnBurst(b.x, b.y + 2, b.z, 40, 0xffc93c, 12, 0.8);
   if (b.def.final) {
