@@ -60,12 +60,11 @@ function spawnBoss(id) {
   b.prot = b.vrot = b.pvrot = b.rot;
   mesh.userData.parts.rig.rotation.order = 'YXZ';
   mesh.position.set(x, b.y, z);
-  if (BOSS_INTRO[def.model] === 'poof') { smokeBurst(x, b.y + 2, z, 12, 0x6a4a8a, 2.4, 3); ringFx(x, z, 4, 0xc58bff, 0.5, 0.2); }
+  if (BOSS_INTRO[def.model] === 'poof') { smokeBurst(x, b.y + 2, z, 12, 0x6a4a8a, 2.4, 3); ringFx(x, z, 4, 0xc58bff, 0.5, 0.2); Wucht.knall(x, z, 0.8, 16); }
   if (BOSS_INTRO[def.model] === 'rise') smokeBurst(x, b.y + 0.4, z, 10, 0x8a7a66, 2.2, 2.5);
   G.bosses.push(b);
   G.bossBar = b;
   Sound.boss();
-  G.shake = Math.max(G.shake, 0.4);
   G.slowMo = Math.max(G.slowMo || 0, 0.6); // Bosswucht: kurze Zeitlupe beim Auftritt
   vibrate(120);
   ringFx(x, z, 6, 0xff3b3b, 0.8, 0.1);
@@ -98,6 +97,7 @@ function updateBosses(dt) {
       // Taumeln (0–0,5 s), in die Knie gehen (bis 0,9 s), Aufprall, Zerfallen (bossZerfall) – Bild in renderBosses
       b.deathT += dt;
       if (b.flash > 0) b.flash -= dt; // sonst bliebe er bis zuletzt weiß
+      if (b.deathT < 0.9 && !b.def.hover) Wucht.beben(b.x, b.z, 0.35 + 0.5 * b.deathT, 0.12, 18); // er wankt, der Boden grollt
       b.px = b.x; b.pz = b.z; b.pvy = b.y + b.lift; b.pvrot = b.vrot;
       if (b.lift > 0) b.lift = Math.max(0, b.lift - dt * (4 + b.deathT * 30)); // im Sprung besiegt: erst landen
       if (b.deathT < 0.9 && Math.random() < 0.5) spawnBurst(b.x + rand(-2, 2), b.y + rand(1, b.h), b.z + rand(-2, 2), 4, 0xffc93c, 6, 0.6);
@@ -113,7 +113,7 @@ function updateBosses(dt) {
         spawnBurst(b.x, b.y + 1.5, b.z, 30, purple ? 0xc58bff : 0xffc93c, 11, 0.7);
         ringFx(b.x, b.z, b.r + 4, purple ? 0xc58bff : 0xffd27a, 0.5, 0.2);
         Sound.stomp(); vibrate(80);
-        G.shake = Math.max(G.shake, 0.55); Wucht.stoss(0, 0, 0.8, -1);
+        Wucht.stampf(b.x, b.z, 1, 16);
       }
       const auf = bossZerfall(b);
       if (auf > 0 && auf < 0.9) Aufloesen.funken(b.x, b.y, b.z, b.r * 1.1, b.h * 0.5, b.def.model, 2);
@@ -129,7 +129,7 @@ function updateBosses(dt) {
     if (!b.enraged && b.hp < b.maxHp * 0.5) {
       b.enraged = true; b.speed *= 1.2;
       UI.banner(`${b.def.name} wird wütend!`, '', 1.6);
-      Sound.boss();
+      Sound.boss(); Wucht.beben(b.x, b.z, 0.7, 0.7, 18);
     }
     const cdMul = b.enraged ? 0.65 : 1;
     let lift = b.def.hover ? 0.9 + Math.sin(G.time * 2) * 0.25 : 0;
@@ -159,7 +159,7 @@ function updateBosses(dt) {
           spawnBurst(b.x, b.y + 0.3, b.z, 24, 0xb08a5a, 10, 0.8);
           bossKrachen(b, 1.8, 7);
           Sound.stomp(); vibrate(60);
-          G.shake = Math.max(G.shake, 0.5); Wucht.stoss(0, 0, 0.8, -1);
+          Wucht.stampf(b.x, b.z, 1, 14);
           b.landAt = G.time;
           b.state = 'walk'; b.atkCd = rand(2.0, 3.0) * cdMul;
         }
@@ -173,6 +173,7 @@ function updateBosses(dt) {
         } else if (b.stateT < 1.95) {
           const sp = 17 * slow;
           b.x += b.cx * sp * dt; b.z += b.cz * sp * dt;
+          Wucht.beben(b.x, b.z, 0.75, 0.12, 14);
           if (Math.random() < 0.6) spawnParticle(b.x, b.y + 0.3, b.z, rand(-2, 2), rand(1, 3), rand(-2, 2), 0.5, 0.6, 0.75, 0.65, 0.5, 8);
         } else { b.state = 'walk'; b.atkCd = rand(1.8, 2.8) * cdMul; }
         break;
@@ -187,7 +188,7 @@ function updateBosses(dt) {
             if (o) { o.low = true; o.src = 'boss'; }
           }
           b.waves++;
-          Sound.zap();
+          Sound.zap(); Wucht.knall(b.x, b.z, 0.5, 12);
         }
         if (b.stateT > 1.9) { b.state = 'walk'; b.atkCd = rand(2.0, 3.0) * cdMul; }
         break;
@@ -195,7 +196,7 @@ function updateBosses(dt) {
       case 'rocks': {
         face(4);
         if (b.stateT > 0.35 && b.waves === 0) {
-          b.waves = 1;
+          b.waves = 1; Wucht.stampf(b.x, b.z, 0.55, 12);
           const n = b.def.final ? 6 : 4;
           for (let k = 0; k < n; k++) {
             const a = Math.random() * TAU, r = k === 0 ? 0 : rand(2, 7);
@@ -318,6 +319,7 @@ function bossVisualStep(b, dt) {
   const kind = BOSS_INTRO[b.def.model], T = BOSS_INTRO_T[kind];
   if (b.introT < T) {
     b.introT += dt;
+    if (kind === 'rise') Wucht.beben(b.x, b.z, 0.75, 0.12, 22);
     if (kind === 'rise' && Math.random() < dt * 12) smokeBurst(b.x + rand(-1.5, 1.5), b.y + 0.3, b.z + rand(-1.5, 1.5), 1, 0x8a7a66, 1.4, 2);
     if (b.introT >= T && kind !== 'poof') {
       b.landAt = G.time;
@@ -325,7 +327,7 @@ function bossVisualStep(b, dt) {
       spawnBurst(b.x, b.y + 0.4, b.z, 16, kind === 'rise' ? 0x8a8e97 : 0xb08a5a, 8, 0.6);
       ringFx(b.x, b.z, b.r + 3.5, 0xffd27a, 0.45, 0.2);
       Sound.stomp(); vibrate(60);
-      G.shake = Math.max(G.shake, 0.45); Wucht.stoss(0, 0, 0.8, -1);
+      Wucht.stampf(b.x, b.z, 1, 30); // den Auftritt spürt man auch von weitem
     }
   }
 }
@@ -526,7 +528,7 @@ function onBossKilled(b) {
   G.bossIds.push(b.id);
   if (G.bossBar === b) G.bossBar = G.bosses.find((o) => o.alive && o !== b) || null;
   Sound.stomp(); Sound.chest();
-  G.shake = Math.max(G.shake, 0.6);
+  Wucht.knall(b.x, b.z, 0.9, 18);
   G.slowMo = Math.max(G.slowMo || 0, 1.2); // Bosswucht: Zeitlupe beim Fall
   G.camKick = Math.max(G.camKick, 1);
   Wucht.schlag(0.09, 0, b.x - G.player.x, b.z - G.player.z, 1.3);

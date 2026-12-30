@@ -380,6 +380,7 @@ function updatePlayer(dt) {
     if (!p.grounded) {
       p.landK = clamp(-vyBefore / 16, 0.25, 1);
       p.federV -= 3 + 8 * p.landK;
+      if (vyBefore < -15) Wucht.stampf(p.x, p.z, (-vyBefore - 9) / 22); // nur aus großer Höhe
       if (vyBefore < -8) { if (p.wet) splash(p.x, p.z, 10); else smokeBurst(p.x, gh + 0.1, p.z, 7, 0xe9dcbc, 1.0, 2.2); }
     }
     p.y = gh; p.vy = 0; p.grounded = true; p.jumpsLeft = s.jumps - 1;
@@ -589,7 +590,7 @@ function hurtPlayer(amount, src, qx, qz) {
   p.hp -= dmg; p.iframes = CONFIG.HIT_PAUSE; p.flash = 0.15; p.hitN++;
   G.damageTaken += dmg;
   if (src) G.hurtBy[src] = (G.hurtBy[src] || 0) + dmg;
-  G.shake = Math.min(1, G.shake + 0.35);
+  Wucht.knall(p.x, p.z, 0.5 + Math.min(0.45, 1.5 * dmg / G.stats.maxHp));
   heldGetroffen(p, dmg / G.stats.maxHp, qx, qz);
   Sound.hurt(); vibrate(35);
   UI.hurtFlash();
@@ -634,7 +635,7 @@ function revivePlayer() {
   sparkBurst(p.x, p.y + 1, p.z, 30, 0xffd84a, 6, 0.5);
   UI.banner('Zweites Leben!', 'Du stehst wieder auf.', 2);
   Sound.levelUp(); vibrate(150);
-  G.shake = Math.max(G.shake, 0.5);
+  Wucht.stampf(p.x, p.z, 0.85);
 }
 
 function healPlayer(amount) {
@@ -1700,7 +1701,7 @@ const Treasure = {
     addText(e.x, e.y + 2.4, e.z, `+${Math.round(e.cdz * G.stats.gold).toLocaleString('de-DE')} Gold!`, '#ffd23f');
     ringFx(e.x, e.z, 4.5, 0xffd23f, 0.6, 0.15); ringFx(e.x, e.z, 3, 0xfff1b0, 0.45, 0.1);
     sparkBurst(e.x, e.y + 1, e.z, 34, 0xffd23f, 8, 0.5);
-    G.shake = Math.min(1, G.shake + 0.3);
+    Wucht.knall(e.x, e.z, 0.5);
     vibrate(60);
     if (Sound.jackpot) Sound.jackpot(); else Sound.chest();
     this.gone();
@@ -1728,7 +1729,7 @@ function bomberBlast(e) {
   if (!knallBild(e.x, gy, e.z, r)) smokeBurst(e.x, gy + 0.6, e.z, 6, 0x8a7a70, r * 0.9, 2.5);
   spawnBurst(e.x, gy + 0.6, e.z, 6, 0xe8423a, 6, 0.35);
   Sound.boom();
-  G.shake = Math.min(1, G.shake + 0.15);
+  Wucht.knall(e.x, e.z, 0.3 + 0.1 * r);
 }
 
 function shamanHeal(e, hl) {
@@ -1876,7 +1877,7 @@ function updateEnemyShots(dt) {
       spawnBurst(r.tx, groundHeight(r.tx, r.tz) + 0.3, r.tz, 10, 0x8a8478, 6, 0.55);
       if (!krachen(r.tx, r.tz, r.r * 0.95, 3)) smokeBurst(r.tx, groundHeight(r.tx, r.tz) + 0.4, r.tz, 6, 0xc9bfae, 2, 3);
       Sound.boom();
-      G.shake = Math.min(1, G.shake + 0.2);
+      Wucht.stampf(r.tx, r.tz, 0.55, 9);
       r.warn.done = true;
       EnemyShots.rocks.splice(i, 1);
     }

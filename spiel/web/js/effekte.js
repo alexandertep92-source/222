@@ -445,7 +445,9 @@ function bossKrachen(b, k, wolken, staub = 1) {
 }
 // Bosse zu Fuß: bei jedem Auftreten ein Abdruck (Schleim: kleine Pfütze); die Hexe schwebt
 function bossTritt(b, alt) {
-  if (!Spuren.an || b.mv < 0.25 || b.def.hover || Math.floor(alt / Math.PI) === Math.floor(b.gait / Math.PI)) return;
+  if (b.mv < 0.25 || b.def.hover || Math.floor(alt / Math.PI) === Math.floor(b.gait / Math.PI)) return;
+  Wucht.stampf(b.x, b.z, b.def.final ? 0.55 : 0.48, 9); // je näher, desto mehr zittert der Boden
+  if (!Spuren.an) return;
   if (b.def.model === 'slimeKing') { Spuren.setzen('klecks', b.x, b.z, b.r * 0.85, SCHLEIM_KOENIG); return; }
   const s = (Math.floor(b.gait / Math.PI) & 1 ? 1 : -1) * b.r * 0.36, a = b.vrot;
   Spuren.setzen('tritt', b.x + Math.cos(a) * s, b.z - Math.sin(a) * s, b.r * 0.42, { dreh: Math.PI - a, farbe: Spuren.spurF && Spuren.spurF.farbe });

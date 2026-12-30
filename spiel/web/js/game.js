@@ -185,7 +185,7 @@ function newRunState(charDef, daily, saved) {
     map, mapDef: MAPS[map], lvlId: level, owed: null, meta: metaBonus(), diff: daily ? runRules('normal', 'hills') : runRules(level, map), nightmare: level === 'nightmare', starsEarned: 0, newAch: [], chestsOpened: 0, bossesKilled: 0,
     daily: daily || null, mut, rank: heroRank(charDef.id), rankBonus: rankBonus(charDef.id), extraRewards: [], dailyStars: 0,
     spawnAcc: 0, nextHorde: mut.hordes ? 60 : 75, miniIdx: 0, finalSpawned: false, relocateT: 0, alive: 0, nextElite: CONFIG.ELITE_FROM, nextLoot: CONFIG.LOOT_FIRST + rand(-15, 15), loot: null, nextFood: 0, shotTok: 0,
-    camYaw: 0, camYawT: 0, camPitch: 0.5, camPitchT: 0.5, camT: new THREE.Vector3(), camTouched: 0, shake: 0, camKick: 0, camFov: 60,
+    camYaw: 0, camYawT: 0, camPitch: 0.5, camPitchT: 0.5, camT: new THREE.Vector3(), camTouched: 0, camKick: 0, camFov: 60,
     look: new THREE.Vector2(),
     bossBar: null, choice: null, endT: 0, victory: false, god: false,
   };
@@ -391,7 +391,6 @@ function updateWorldObjects(dt) {
         spawnBurst(c.x, cy + 1, c.z, 26, col, 7, 0.5);
         sparkBurst(c.x, cy + 1.2, c.z, 22, c.free ? 0xe7cfff : 0xfff1a8, 9, 0.5);
         ringFx(c.x, c.z, 4.5, col, 0.45, 0.15);
-        G.shake = Math.max(G.shake, 0.25);
         openChoice('chest', c.minRarity);
         return;
       } else if (c.hintT <= 0) {
@@ -494,6 +493,7 @@ function updateSpawner(dt) {
       const x = clamp(p.x + Math.sin(a) * 21, -CONFIG.MAP_HALF, CONFIG.MAP_HALF), z = clamp(p.z + Math.cos(a) * 21, -CONFIG.MAP_HALF, CONFIG.MAP_HALF);
       Enemies.spawn(type, x, z, { hpMul });
     }
+    Wucht.beben(G.player.x, G.player.z, 0.62, 1.5); // der Boden zittert, bevor sie da sind
     UI.banner('Horde!', `${ENEMIES[type].name}-Schwarm kreist dich ein.`, 2);
     Sound.boss();
   }
@@ -774,42 +774,6 @@ function quitToMenu() {
   showPreview();
 }
 
-// ---------- Wucht ----------
-// Schwere Treffer: Die Welt steht ein paar Hundertstel still, und die Kamera bekommt einen Stoß in Schlagrichtung.
-// Beides ist nur Darstellung – die Spielschritte bleiben dieselben, sie kommen nur etwas später, und Sprung und
-// Sprint werden im Stillstand gemerkt (Input.jumpPressed/dashPressed). Dank Mindestabstand ruckelt auch
-// Dauerfeuer nicht. Einstellung „Bildschirm-Wackeln“ aus: kein Stoß.
-const Wucht = {
-  halt: 0, seit: 99, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
-  neu() { this.halt = this.x = this.y = this.z = this.vx = this.vy = this.vz = 0; this.seit = 99; },
-  // dx/dz: Richtung in der Welt, k: Stärke (1 = kräftig, gut 20 cm), hoch: dazu nach oben (+) oder unten (−)
-  stoss(dx, dz, k, hoch = 0) {
-    const l = Math.hypot(dx, dz), v = 9 * k;
-    if (l > 1e-4) { this.vx += (dx / l) * v; this.vz += (dz / l) * v; }
-    this.vy += hoch * v;
-    const s = Math.hypot(this.vx, this.vy, this.vz);
-    if (s > 16) { const c = 16 / s; this.vx *= c; this.vy *= c; this.vz *= c; }
-  },
-  // Schwerer Treffer: s Sekunden Stillstand (echte Zeit) und Stoß – nur, wenn der letzte `abstand` Sekunden her ist
-  schlag(s, abstand, dx, dz, k, hoch = 0) {
-    if (this.seit < abstand || G.timeScale !== 1) return false;
-    this.seit = 0; this.halt = s;
-    this.stoss(dx, dz, k, hoch);
-    return true;
-  },
-  jeBild(dt) {
-    this.seit += dt;
-    if (this.x === 0 && this.y === 0 && this.z === 0 && this.vx === 0 && this.vy === 0 && this.vz === 0) return;
-    // gedämpfte Feder: schnell hin, einmal leicht nachschwingen, Ruhe nach gut einer Viertelsekunde
-    const n = Math.max(1, Math.ceil(dt / 0.008)), h = dt / n;
-    for (let i = 0; i < n; i++) {
-      this.vx += (-620 * this.x - 24 * this.vx) * h; this.vy += (-620 * this.y - 24 * this.vy) * h; this.vz += (-620 * this.z - 24 * this.vz) * h;
-      this.x += this.vx * h; this.y += this.vy * h; this.z += this.vz * h;
-    }
-    if (Math.abs(this.x) + Math.abs(this.y) + Math.abs(this.z) < 0.001 && Math.abs(this.vx) + Math.abs(this.vy) + Math.abs(this.vz) < 0.02) this.x = this.y = this.z = this.vx = this.vy = this.vz = 0;
-  },
-};
-
 // ---------- Kamera ----------
 // Gefedert: folgt dem Spieler mit leichtem Vorausblick, Drehung und Neigung werden geglättet.
 function updateCamera(dt, a) {
@@ -849,23 +813,14 @@ function updateCamera(dt, a) {
   // Nicht in Hügel tauchen – weich begrenzt, damit die Kamera an Hängen nicht ruckt
   const minY = groundHeight(cx, cz) + 1.2, over = cy - minY;
   if (over < 0.8) cy = minY + 0.8 * Math.exp((over - 0.8) / 0.8);
-  // Wackeln: weiches Rauschen statt Zufallssprüngen
-  G.shake = Math.max(0, G.shake - dt * 1.6);
-  if (G.shake > 0 && Settings.shake !== false) {
-    const s = G.shake * G.shake * 0.9, t = performance.now() / 1000;
-    cx += (Math.sin(t * 37) + Math.sin(t * 23.3)) * 0.5 * s;
-    cy += (Math.sin(t * 31.7) + Math.sin(t * 19.1)) * 0.5 * s;
-    cz += (Math.sin(t * 29.3) + Math.sin(t * 41.9)) * 0.5 * s;
-  }
-  Wucht.jeBild(dt);
-  let sx = 0, sy = 0, sz = 0;
-  if (Settings.shake !== false) { sx = Wucht.x; sy = Wucht.y; sz = Wucht.z; }
   G.camKick = Math.max(0, G.camKick - dt * 3);
   const fovT = (portrait ? 68 : 58) + (p.dashT > 0 ? 8 : 0) + G.camKick * 4;
   G.camFov += (fovT - G.camFov) * (1 - Math.exp(-dt * 8));
   cam.fov = G.camFov;
-  cam.position.set(cx + sx, cy + sy, cz + sz);
-  cam.lookAt(T.x + sx, T.y + 0.5 + sy, T.z + sz);
+  cam.position.set(cx, cy, cz);
+  cam.lookAt(T.x, T.y + 0.5, T.z);
+  Wucht.jeBild(dt, App.state === 'playing' || App.state === 'ending'); // Stoß und Wackeln (wackeln.js)
+  Wucht.anwenden(cam, G.camYaw);
 }
 // Ein Schritt einer kritisch gedämpften Feder: Wert X[k] (Geschwindigkeit V[k]) folgt dem Ziel, das
 // während des Schritts gleichmäßig von goal[k] nach g1 wandert.
@@ -1145,6 +1100,7 @@ function loop(now) {
     // Bosswucht: kurze Zeitlupe, wenn ein Boss erscheint oder fällt (G.slowMo in echten Sekunden)
     if (G.slowMo > 0) G.slowMo -= dt;
     const scale = App.state === 'ending' ? (!G.victory ? 0.3 : G.endT > 2.4 ? 0.45 : 0.85) : G.timeScale * (G.slowMo > 0 ? 0.35 : 1);
+    Wucht.tempo = 0.35 + 0.65 * Math.min(1, scale); // in der Zeitlupe wackelt auch das Bild langsamer
     // schwerer Treffer: ein paar Hundertstel Stillstand (Wucht)
     const halt = Math.min(Math.max(0, Wucht.halt), dt);
     Wucht.halt -= halt;

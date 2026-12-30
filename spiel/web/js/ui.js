@@ -466,9 +466,9 @@ const UI = {
       const el = $(`#set-${key}`);
       el.addEventListener('change', () => { Settings[key] = el.checked; saveSettings(); });
     }
-    // Musik und Geräusche: Schalter und Regler gehören zusammen. Regler ganz links = aus; nach dem
-    // Wiedereinschalten gilt die letzte Lautstärke.
-    for (const key of ['music', 'sfx']) {
+    // Musik, Geräusche, Bildwackeln: Schalter und Regler gehören zusammen. Regler ganz links = aus; nach dem
+    // Wiedereinschalten gilt die letzte Stärke.
+    for (const key of ['music', 'sfx', 'shake']) {
       const el = $(`#set-${key}`), vol = $(`#vol-${key}`);
       el.addEventListener('change', () => { Settings[key] = el.checked; saveSettings(); Sound.applySettings(); this.syncVolume(key); });
       vol.addEventListener('input', () => {
@@ -478,13 +478,12 @@ const UI = {
         saveSettings(); Sound.applySettings(); this.syncVolume(key);
         if (key === 'sfx') Sound.sample();
       });
+      if (key === 'shake') for (const x of [el, vol]) x.addEventListener('change', () => this.wackelProbe(Wucht.mass()));
     }
     const retro = $('#set-retro');
     retro.addEventListener('change', () => { Settings.pixel = retro.checked; saveSettings(); applyResolution(); });
-    for (const key of ['pointers', 'shake']) {
-      const el = $(`#set-${key}`);
-      el.addEventListener('change', () => { Settings[key] = el.checked; saveSettings(); });
-    }
+    const zeiger = $('#set-pointers');
+    zeiger.addEventListener('change', () => { Settings.pointers = zeiger.checked; saveSettings(); });
     const lefty = $('#set-lefty');
     lefty.addEventListener('change', () => { Settings.lefty = lefty.checked; saveSettings(); Input.reset(); this.syncSettings(); });
     const sens = $('#set-sens');
@@ -518,8 +517,16 @@ const UI = {
     setTimeout(() => location.reload(), 300);
   },
   // Alte Spielstände kennen nur Ein und Aus: dann stehen die Regler auf 80 % (so ist das Spiel abgemischt)
+  // Kostprobe: Das Fenster wackelt so stark, wie es eingestellt ist
+  wackelProbe(k) {
+    const p = $('#set-shake').closest('.panel');
+    if (!p || !p.animate || !(k > 0)) return;
+    const w = (x, y, d) => ({ transform: `translate(${x * k}px, ${y * k}px) rotate(${d * k}deg)` });
+    p.animate([w(0, 0, 0), w(5, -6, 0.9), w(-5, 4, -0.7), w(3, 3, 0.45), w(-2, -2, -0.25), w(0, 0, 0)], { duration: 380, easing: 'ease-in-out' });
+  },
   syncVolume(key) {
-    const v = Settings[key] ? Math.round((typeof Settings[key + 'Vol'] === 'number' ? Settings[key + 'Vol'] : 0.8) * 100) : 0;
+    const v = key === 'shake' ? Math.round(Wucht.mass() * 100) // alte Spielstände: an
+      : Settings[key] ? Math.round((typeof Settings[key + 'Vol'] === 'number' ? Settings[key + 'Vol'] : 0.8) * 100) : 0;
     $(`#set-${key}`).checked = v > 0;
     $(`#vol-${key}`).value = v;
     $(`#vol-${key}`).setAttribute('aria-valuetext', v ? `${v} %` : 'aus');
@@ -531,9 +538,9 @@ const UI = {
     this.syncRestart();
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.l === (Settings.landscape || 'auto')));
     for (const key of ['vibrate', 'numbers', 'autoCam']) $(`#set-${key}`).checked = !!Settings[key];
-    this.syncVolume('music'); this.syncVolume('sfx');
+    this.syncVolume('music'); this.syncVolume('sfx'); this.syncVolume('shake');
     $('#set-retro').checked = Settings.pixel === true;
-    for (const key of ['pointers', 'shake']) $(`#set-${key}`).checked = Settings[key] !== false; // alte Spielstände: an
+    $('#set-pointers').checked = Settings.pointers !== false; // alte Spielstände: an
     $('#set-lefty').checked = Settings.lefty === true;
     document.body.classList.toggle('lefty', Settings.lefty === true);
     $('#set-sens').value = Settings.sensitivity;

@@ -404,7 +404,7 @@ body:not(.coarse) .act { opacity: 0.8; }
 .q-restart b { display: block; font-size: 15px; color: var(--bonk); }
 .q-restart .btn { flex: 1 0 auto; }
 .setting input[type='range'] { width: 46%; accent-color: var(--bonk); }
-.setting.vol label { flex: 0 0 84px; }
+.setting.vol label { flex: 0 0 90px; }
 .setting.vol input[type='range'] { flex: 1 1 0; width: auto; min-width: 0; height: 28px; margin: 0; }
 .setting.vol b { flex: 0 0 46px; text-align: right; font-variant-numeric: tabular-nums; }
 .seg { display: flex; border: 2.5px solid #000; border-radius: 11px; overflow: hidden; flex-wrap: wrap; }

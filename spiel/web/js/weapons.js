@@ -184,7 +184,7 @@ function explode(x, z, r, dmg, w, knock, color, quiet) {
   if (!knallBild(x, gy, z, r, false, color === 0xc58bff ? 1 : 0)) smokeBurst(x, gy + 0.6, z, 6, 0x9a8f86, r * 0.9, 2.5);
   spawnBurst(x, gy + 0.5, z, 6, 0x6a5a4a, 6, 0.35);
   Sound.boom();
-  G.shake = Math.min(1, G.shake + 0.12);
+  Wucht.knall(x, z, Math.min(0.8, 0.3 + 0.1 * r));
   // Volltreffer in die Menge: kurzer Stillstand, die Druckwelle schiebt die Kamera weg
   if (G.kills - vorher >= 5) Wucht.schlag(0.04, 2.5, G.player.x - x, G.player.z - z, 0.5);
 }
@@ -421,7 +421,7 @@ const WeaponTypes = {
     spawnBurst(p.x, p.y + 0.2, p.z, 16, 0xb08a5a, 9, 0.5);
     heroAttack(w); // Held-Animation
     Sound.stomp();
-    G.shake = Math.max(G.shake, 0.18); Wucht.stoss(0, 0, 0.3, -1);
+    Wucht.stampf(p.x, p.z, 0.6);
   },
 
   mine(w, st, dt) {
@@ -1009,7 +1009,7 @@ function updateProjectiles(dt) {
         pr.x = pr.tx + (1 - k) * 8; pr.z = pr.tz - (1 - k) * 5; pr.y = gh + (1 - k) * 24;
         if (Math.random() < 0.8) spawnSpark(pr.x + rand(-0.4, 0.4), pr.y + rand(0, 0.8), pr.z + rand(-0.4, 0.4), rand(-1, 1), 2, rand(-1, 1), 0.45, 0.9, 0xff8a2a, 0);
         if (Math.random() < 0.3) smokeBurst(pr.x, pr.y + 0.5, pr.z, 1, 0x5a4a44, 1.2, 0.3);
-        if (k >= 1) { explode(pr.tx, pr.tz, pr.r, pr.dmg, pr.w, pr.knock, 0xff5a1f); G.shake = Math.max(G.shake, 0.22); Wucht.stoss(0, 0, 0.35, -1); pr.done = true; }
+        if (k >= 1) { explode(pr.tx, pr.tz, pr.r, pr.dmg, pr.w, pr.knock, 0xff5a1f); Wucht.stampf(pr.tx, pr.tz, 0.6, 10); pr.done = true; }
         break;
       }
       case 'fall': {

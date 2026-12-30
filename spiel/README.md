@@ -28,7 +28,8 @@ besiegt, gewinnt die Runde.
 
 Die Waffen zielen automatisch. Auf Android pausiert die Zurück-Taste die Runde.
 Unter *Einstellungen* gibt es eine gespiegelte Steuerung für **Linkshänder** (laufen
-rechts, Kamera und Knöpfe links); dort lässt sich auch das Bildwackeln abschalten.
+rechts, Kamera und Knöpfe links); dort lässt sich auch das
+Bildwackeln schwächer stellen oder abschalten.
 Ein leuchtender Ring unter dem Helden bleibt auch im dichtesten Getümmel, hinter
 Bäumen und unter Bossen sichtbar. Wird es knapp (unter 30 % LP), blinkt er rot und
 der Bildschirmrand pulsiert.
@@ -301,6 +302,7 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/aufloesen.js` | Auflösen (Dissolve): besiegte Bosse, Elite-Gegner, Trolle, Mimiks und der Schatzkobold zerfallen mit glühendem Rand |
 | `web/js/schwung.js` | Nachschwingen (Secondary Motion): Umhänge, Hüte, Stirnband, Waffen und lose Teile der Bosse hängen an Federn |
 | `web/js/blende.js` | Weiche Übergänge (Animation Blending): Haltung und Schwung der alten Bewegung klingen in der neuen aus |
+| `web/js/wackeln.js` | Wucht: kurzer Stillstand, Kamerastoß und Kamerawackeln (Camera Shake) mit Ort, Art und Gewöhnung |
 | `web/js/farbton.js` | Farbstimmung (Color Grading): Farbtafel je Karte und Stimmungen für Boss, wenig Leben, Sieg und Niederlage |
 | `web/js/maps.js` | Aussehen der vier Karten: Boden, Farben, Himmel, Licht, Wetter, Bäume und Orte |
 | `web/js/world.js` | Landschaft, Teiche, Gras und Deko; baut die Karte um (`setMap`) |
@@ -347,6 +349,7 @@ laufen nur Filmkurve, Belichtung, Brandspuren und die neuen Explosionen.
 | Nachschwingen von Umhang, Hut, Waffe, Krone (Secondary Motion), auch auf Niedrig | ja | ja | `schwung.js` |
 | Weiche Übergänge zwischen Bewegungen (Animation Blending), auch auf Niedrig: Laufen nach Tempo gemischt, Hiebe auf dem Oberkörper, Wechsel mit Trägheit; Skelette mischen drei Bewegungen auf der Grafikkarte (nur Mittel und Hoch) | ja | ja | `blende.js`, `models.js`, `bosses.js`, `crowd.js` |
 | Skelette auf der Grafikkarte (GPU Skinning), weit weg als fertige Eckpunkt-Bahnen (Vertex Animation Textures), auch auf Niedrig | ja | ja | `crowd.js` |
+| Kamerawackeln (Camera Shake), auch auf Niedrig: Knall, Aufprall und Grollen wackeln verschieden und je nach Entfernung, Bosstritte lassen den Boden zittern, im Dauerfeuer bleibt das Bild ruhig; Stärke einstellbar | ja | ja | `wackeln.js` |
 | Farbstimmung über eine Farbtafel (3D-LUT), mit Boss-, Not- und Siegstimmung | ja (mit Hochrechnung) | ja | `farbton.js` |
 | Weiche Sonnenschatten, ziehende Wolkenschatten | ja | ja, am Fuß scharf und oben weich | `light.js` |
 | Umgebungsverdeckung | je Ecke gerechnet, Kontaktschatten | dazu aus der Tiefe des Bildes | `light.js` |
