@@ -145,7 +145,7 @@
   <div id="modal-resume" class="modal" hidden>
     <div class="panel">
       <h2>Weiterspielen?</h2>
-      <p class="muted">Deine letzte Runde wurde unterbrochen.</p>
+      <p id="resume-text" class="muted">Deine letzte Runde wurde unterbrochen.</p>
       <div id="resume-body"></div>
       <div class="panel-foot">
         <button id="btn-continue" class="btn">Weiterspielen</button>
@@ -170,6 +170,10 @@
           <button data-q="low">Niedrig</button><button data-q="mid">Mittel</button><button data-q="high">Hoch</button>
         </div>
       </div>
+      <div id="q-restart" class="q-restart" role="status" hidden>
+        <p id="q-restart-text"></p>
+        <button id="btn-restart" class="btn small">Jetzt neu starten</button>
+      </div>
       <label class="setting"><span>Retro-Pixel-Look</span><input id="set-retro" type="checkbox" class="toggle"></label>
       <div class="setting vol"><label for="set-music">Musik</label><input id="vol-music" type="range" min="0" max="100" step="5" aria-label="Lautstärke der Musik"><b id="vol-music-val">80&nbsp;%</b><input id="set-music" type="checkbox" class="toggle"></div>
       <div class="setting vol"><label for="set-sfx">Geräusche</label><input id="vol-sfx" type="range" min="0" max="100" step="5" aria-label="Lautstärke der Geräusche"><b id="vol-sfx-val">80&nbsp;%</b><input id="set-sfx" type="checkbox" class="toggle"></div>
@@ -180,7 +184,6 @@
       <label class="setting"><span>Linkshänder <small class="muted small">· laufen rechts, Knöpfe links</small></span><input id="set-lefty" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Kamera folgt automatisch</span><input id="set-autoCam" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Kamera-Empfindlichkeit <b id="sens-val">100&nbsp;%</b></span><input id="set-sens" type="range" min="0.4" max="2.2" step="0.1"></label>
-      <p class="muted small">Schatten, Gras und Leuchteffekte ändern sich erst nach einem Neustart des Spiels.</p>
       <div class="panel-foot"><button class="btn" data-close="settings">Fertig</button></div>
     </div>
   </div>
@@ -202,7 +205,7 @@
         <button type="button" role="tab" id="tab-foes" aria-controls="pane-foes">Gegnerbuch <span id="foe-count" class="count-badge"></span></button>
       </div>
       <div id="pane-ach" role="tabpanel" aria-labelledby="tab-ach">
-        <p class="muted">Jeder Erfolg bringt Sterne, die meisten auch einen Hut, den du in der Heldenauswahl aufsetzen kannst.</p>
+        <p class="muted">Jeder Erfolg bringt Sterne, viele auch einen Hut oder eine neue Karte.</p>
         <div id="ach-list" class="ach-list"></div>
       </div>
       <div id="pane-foes" role="tabpanel" aria-labelledby="tab-foes" hidden>
@@ -254,20 +257,42 @@
     </div>
   </div>
 
-  <!-- Rundenende -->
+  <!-- Rundenende: Der Sieg ist ein Fest (Klasse „win“: Band, goldene Tafel, Strahlen, Konfetti), die Niederlage
+       zeigt den Weg durch die Runde und die nächsten Ziele -->
   <div id="modal-over" class="modal" hidden>
-    <div class="panel wide">
-      <div class="over-head"><div id="over-hero"></div><h2 id="over-title" class="over-title">Besiegt!</h2><p id="over-best" class="best" hidden>Neuer Rekord!</p></div>
-      <p id="over-sub" class="muted"></p>
-      <div id="over-rewards" class="rewards"></div>
-      <div id="over-stats" class="statgrid six"></div>
-      <table class="wtable"><thead><tr><th></th><th>Waffe</th><th class="num">Schaden</th><th class="num">Besiegt</th></tr></thead><tbody id="over-weapons"></tbody></table>
-      <div class="panel-foot">
-        <button id="btn-again" class="btn">Nochmal</button>
-        <button id="btn-heroes" class="btn ghost">Heldenauswahl</button>
-        <button id="btn-menu" class="btn ghost">Hauptmenü</button>
+    <div class="over-rays" aria-hidden="true"></div>
+    <div class="over-box">
+      <div class="over-band" aria-hidden="true">
+        <svg viewBox="0 0 400 92"><g stroke="#1b1530" stroke-width="4" stroke-linejoin="round">
+          <path fill="#b51f33" d="M6 30L78 24V80L6 86L26 58Z"/><path fill="#b51f33" d="M394 30L322 24V80L394 86L374 58Z"/>
+          <path fill="#6e0f20" d="M46 68L78 80V64Z"/><path fill="#6e0f20" d="M354 68L322 80V64Z"/>
+          <path fill="#ee3f52" d="M46 14Q200 -6 354 14V68Q200 48 46 68Z"/></g>
+          <path fill="none" stroke="#ffd84a" stroke-width="3" d="M54 23Q200 4 346 23M54 58Q200 39 346 58"/>
+          <g fill="#ffd84a" stroke="#1b1530" stroke-width="3" stroke-linejoin="round"><path id="band-stern" d="M96 25L100 34L110 35L102 41L105 51L96 46L87 51L90 41L82 35L92 34Z"/><use href="#band-stern" x="208"/></g>
+        </svg><b>SIEG!</b>
+      </div>
+      <div class="panel wide">
+        <div class="over-head">
+          <div class="over-figur"><span id="over-crown"></span><div id="over-hero"></div></div>
+          <div class="over-main">
+            <div class="over-line"><h2 id="over-title" class="over-title">Besiegt!</h2><p id="over-best" class="best" hidden>Neuer Rekord!</p></div>
+            <p id="over-sub"></p>
+            <div id="over-rewards" class="rewards"></div>
+          </div>
+        </div>
+        <div id="over-weg" class="weg"></div>
+        <div id="over-next" class="ziele"></div>
+        <div id="over-stats" class="statgrid six"></div>
+        <table class="wtable"><thead><tr><th></th><th>Waffe</th><th class="num">Schaden</th><th class="num">Besiegt</th></tr></thead><tbody id="over-weapons"></tbody></table>
+        <div class="panel-foot">
+          <button id="btn-again" class="btn">Nochmal</button>
+          <button id="btn-over-shop" class="btn ghost">Werkstatt <span id="over-shop-stars" class="star-badge"></span></button>
+          <button id="btn-heroes" class="btn ghost">Helden</button>
+          <button id="btn-menu" class="btn ghost">Menü</button>
+        </div>
       </div>
     </div>
+    <canvas id="confetti" aria-hidden="true" hidden></canvas>
   </div>
 
   <div id="rotate-hint" class="rotate-hint" hidden>Hochkant-Modus aktiv. Über „Drehen“ kommst du zurück ins Querformat.</div>

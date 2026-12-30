@@ -15,6 +15,11 @@ const Icons = (() => {
     const a = (i * Math.PI) / 5, rr = i % 2 ? r * 0.45 : r;
     return `${(x + Math.sin(a) * rr).toFixed(1)} ${(y - Math.cos(a) * rr).toFixed(1)}`;
   }).join('L') + 'Z', c);
+  // Zackenstern (Treffer)
+  const burst = (r, r2) => 'M' + Array.from({ length: 16 }, (_, i) => {
+    const a = (i * Math.PI) / 8, rr = i % 2 ? r2 : r;
+    return `${(24 + Math.sin(a) * rr).toFixed(1)} ${(24 - Math.cos(a) * rr).toFixed(1)}`;
+  }).join('L') + 'Z';
   const evoStar = star5(37.5, 11, 10, '#ffd84a') + hl('M35.5 9L37.5 4.5');
   const star = (x, y, r, c) => pa(`M${x} ${y - r}L${x + r * 0.28} ${y - r * 0.28}L${x + r} ${y}L${x + r * 0.28} ${y + r * 0.28}L${x} ${y + r}L${x - r * 0.28} ${y + r * 0.28}L${x - r} ${y}L${x - r * 0.28} ${y - r * 0.28}Z`, c);
 
@@ -77,7 +82,23 @@ const Icons = (() => {
     tip: pa('M24 5Q37 6 37 19Q37 26 31 31L30 36H18L17 31Q11 26 11 19Q11 6 24 5Z', '#ffd84a') + pa('M18 38H30L28 44H20Z', '#c9c3dc') + hl('M18 18Q18 12 24 11'),
     lock: pa('M11 22H37V42H11Z', '#9aa3b5') + st('M16 22V15Q16 7 24 7Q32 7 32 15V22', '#9aa3b5', 4) + ci(24, 31, 3, O),
     check: st('M10 25L20 35L39 13', '#5ee08a', 6),
-    hat: pa('M6 36Q24 30 42 36Q24 42 6 36Z', '#2b2b38') + pa('M14 35L18 12Q24 9 30 12L34 35Q24 32 14 35Z', '#2b2b38') + pa('M15 29Q24 26 33 29L34 34Q24 31 14 34Z', '#d9363e'),
+    hat: pa('M4 36Q24 28 44 36Q24 44 4 36Z', '#c9324f') + pa('M13 35L17 11Q24 7 31 11L35 35Q24 31 13 35Z', '#f0566f') + pa('M14.5 28Q24 25 33.5 28L34.5 34Q24 31 13.5 34Z', '#ffd84a') + hl('M20 14L18.5 24'),
+    // Werte: Wucht/Schaden, Tempo, Leben, Reichweite, Uhr
+    power: pa(burst(21, 13.5), '#ff8a2a') + `<path d="${burst(12.5, 7)}" fill="#ffe99a"/>`,
+    speed: st('M4 15H12', '#fff6e0', 2.4) + st('M2 23H11', '#fff6e0', 2.4) + st('M5 31H12', '#fff6e0', 2.4) + pa('M18 7H31V21Q42 24 45 31V35H17Z', '#35b8e0') + pa('M15 34H46V41H15Z', '#fff6e0') + hl('M22 11V20'),
+    life: pa('M24 42Q7 31 7 18Q7 9 15.5 8Q21 8 24 14Q27 8 32.5 8Q41 9 41 18Q41 31 24 42Z', '#ff5a6a') + hl('M12 17Q13 12 17 12'),
+    range: ci(22, 27, 17, '#fff6e0') + ci(22, 27, 11, '#e8476a') + ci(22, 27, 4.5, '#fff6e0') + ln(23, 26, 40, 9, '#c9a46a', 3) + pa('M36 5L43 3L45 5L43 12L38 10Z', '#5ee08a'),
+    clock: pa('M20 3H28V9H20Z', '#ffcf33') + ci(24, 27, 17, '#ffcf33') + ci(24, 27, 11.5, '#fff6e0') + `<path d="M24 27V19.5M24 27L29 30" stroke="${O}" stroke-width="3" stroke-linecap="round"/>`,
+    // Schrein mit leuchtendem Kristall, Stufenaufstieg
+    shrine: pa('M6 42V36H42V42Z', '#8d97ad') + pa('M12 36V29H36V36Z', '#b6bfd2') + pa('M24 4L34 15L24 29L14 15Z', '#5fe3ff') + `<path d="M14 15H34M24 4L20 15L24 29" fill="none" stroke="${O}" stroke-width="1.8" stroke-opacity=".5"/>` + hl('M22 8L18 13'),
+    level: pa('M24 4L42 23H33V31H15V23H6Z', '#5ee08a') + pa('M15 35H33V42H15Z', '#5ee08a') + hl('M22 11L14 19'),
+    // Freischaltungen und Ehrungen
+    map: pa('M4 11L17 6L31 11L44 6V37L31 42L17 37L4 42Z', '#f6e4b0') + `<path d="M17 6V37M31 11V42" stroke="#c9a46a" stroke-width="2.2"/><path d="M9 33Q14 25 20 28Q26 31 28 23" fill="none" stroke="#3f9e55" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="1 5.5"/>` + st('M33 14L40 21M40 14L33 21', '#ff5a5a', 3),
+    nightmare: pa('M12 17Q2 13 5 3Q11 10 20 10Z', '#e0404a') + pa('M36 17Q46 13 43 3Q37 10 28 10Z', '#e0404a') + pa('M24 8Q40 8 40 24Q40 31 34 34V42H14V34Q8 31 8 24Q8 8 24 8Z', '#fff6e0') + `<path d="M12.5 21L22 25Q21 31.5 16 31Q12 29 12.5 21ZM35.5 21L26 25Q27 31.5 32 31Q36 29 35.5 21Z" fill="${O}"/><path d="M20 36V41M24 36V41M28 36V41" stroke="${O}" stroke-width="2.4" stroke-linecap="round"/>` + `<circle cx="17.5" cy="27" r="1.8" fill="#ff5a5a"/><circle cx="30.5" cy="27" r="1.8" fill="#ff5a5a"/>`,
+    trophy: st('M12 11H5Q5 24 15 25', '#ffcf33', 3) + st('M36 11H43Q43 24 33 25', '#ffcf33', 3) + pa('M12 6H36Q36 28 24 30Q12 28 12 6Z', '#ffd84a') + pa('M21 29H27V37H21Z', '#d99a00') + pa('M13 36H35V43H13Z', '#8a5a30') + hl('M17 10Q17 19 21 24'),
+    medal: pa('M12 3H24L21 20L9 13Z', '#3a8fd4') + pa('M36 3H24L27 20L39 13Z', '#e84a5f') + ci(24, 30, 14, '#ffd84a') + star5(24, 30, 8.5, '#fff6e0'),
+    crown: pa('M5 13L15 22L24 7L33 22L43 13L39 39H9Z', '#ffd84a') + pa('M9 34H39V41H9Z', '#f2a81f') + ci(24, 27, 3.6, '#e84a5f') + hl('M10 19L12 29'),
+    skull: pa('M24 6Q41 6 41 23Q41 31 34 34V42H14V34Q7 31 7 23Q7 6 24 6Z', '#fff6e0') + `<circle cx="17" cy="24" r="4.6" fill="${O}"/><circle cx="31" cy="24" r="4.6" fill="${O}"/><path d="M20 36V41M24 36V41M28 36V41" stroke="${O}" stroke-width="2.4" stroke-linecap="round"/>`,
   };
   return {
     // evo: Meisterwaffe (goldener Stern oben rechts)

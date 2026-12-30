@@ -2,7 +2,8 @@
 // Arschhero – Menüs, HUD und Dialoge (DOM).
 
 const $ = (sel, root = document) => root.querySelector(sel);
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+// Für HTML sicher machen; zwischen Zahl und % bricht die Zeile nie um
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]).replace(/(\d) %/g, '$1\u00a0%');
 
 // Werte für die Balken in der Heldenauswahl (0–5)
 const HERO_BARS = {
@@ -21,6 +22,7 @@ const UI = {
     this.coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     document.body.classList.toggle('coarse', this.coarse);
     this.selected = Settings.char;
+    this.startQuality = Settings.quality;
     const h = this.hud;
     h.root = $('#hud');
     h.xpFill = $('#xp-fill'); h.lvl = $('#lvl');
@@ -54,7 +56,12 @@ const UI = {
       this.tryFullscreen();
       withMap(s.map, () => startRun(s.char, s.daily, s));
     });
-    click('#btn-discard', () => { RunSave.clear(); this.closeModal('resume'); this.showScreen('select'); });
+    click('#btn-discard', () => {
+      this.closeModal('resume');
+      if (this.resumeLater) return; // „Später“: Der Stand bleibt liegen, „Spielen“ fragt noch einmal
+      RunSave.clear(); this.showScreen('select');
+    });
+    click('#btn-restart', () => this.restart());
     click('#btn-settings', () => this.openModal('settings'));
     click('#btn-help', () => this.openModal('help'));
     click('#btn-shop', () => this.openModal('shop'));
@@ -81,6 +88,8 @@ const UI = {
       if (d) startDaily(d.forced ? d.mutators : undefined, d.forced ? id : undefined); // Tagesaufgabe nochmal
       else withMap(mapId(), () => startRun(id));
     });
+    click('#btn-over-shop', () => this.openModal('shop'));
+    $('#modal-over').addEventListener('pointerdown', () => this.endCount());
     click('#btn-heroes', () => { this.closeModal('over'); quitToMenu(); this.showScreen('select'); });
     click('#btn-menu', () => { this.closeModal('over'); quitToMenu(); });
     for (const t of ['ach', 'foes']) click(`#tab-${t}`, () => { this.showAch(t); Sound.pick(); });
@@ -90,7 +99,9 @@ const UI = {
     this.buildSettings();
     this.refreshTitle();
     this.measureSafe();
-    window.addEventListener('resize', () => { this.measureSafe(); this.updateRotateHint(); });
+    const panels = [...document.querySelectorAll('.panel')], hints = () => panels.forEach((p) => { if (p.offsetHeight) this.scrollHint(p); });
+    panels.forEach((p) => p.addEventListener('scroll', () => this.scrollHint(p), { passive: true }));
+    window.addEventListener('resize', () => { this.measureSafe(); this.updateRotateHint(); requestAnimationFrame(hints); });
     this.updateRotateHint();
     document.addEventListener('contextmenu', (e) => e.preventDefault());
     document.addEventListener('gesturestart', (e) => e.preventDefault());
@@ -156,8 +167,15 @@ const UI = {
     if (el.classList.contains(cls)) { el.classList.remove(cls); el.classList.add(alt); }
     else { el.classList.remove(alt); el.classList.add(cls); }
   },
-  // Ladebildschirm ist weg: Auftritte des Titelbilds starten
-  enter() { document.getElementById('app').classList.remove('booting'); },
+  // Ladebildschirm ist weg: Auftritte des Titelbilds starten. Nach „Jetzt neu starten“ geht es gleich mit der
+  // gesicherten Runde weiter.
+  enter() {
+    document.getElementById('app').classList.remove('booting');
+    if (this.entered) return; // wird zur Sicherheit zweimal gerufen (index.html und startLoop)
+    this.entered = true;
+    const s = RunSave.load();
+    if (s && s.neustart) this.askResume(true);
+  },
 
   showScreen(name) {
     document.querySelectorAll('.screen').forEach((s) => { s.hidden = s.id !== `scr-${name}`; });
@@ -178,15 +196,22 @@ const UI = {
     const m = $(`#modal-${name}`);
     m.hidden = false;
     if (!this.modalStack.includes(name)) this.modalStack.push(name);
+    m.style.zIndex = 30 + this.modalStack.indexOf(name); // zuletzt geöffnet liegt oben
     if (name === 'settings') this.syncSettings();
     if (name === 'shop') this.showShop();
     if (name === 'ach') this.showAch();
     if (name === 'daily') this.showDaily();
     if (name === 'pause') Sound.ui('fenster'); // alle anderen öffnet ein Knopf, der schon klingt
+    const p = m.querySelector('.panel');
+    if (p) { p.scrollTop = 0; this.scrollHint(p); }
   },
+  // Pfeil über der Knopfleiste, solange weiter unten noch etwas kommt
+  scrollHint(p) { p.classList.toggle('mehr', p.scrollHeight - p.clientHeight - p.scrollTop > 14); },
   closeModal(name) {
     $(`#modal-${name}`).hidden = true;
     this.modalStack = this.modalStack.filter((n) => n !== name);
+    if (name === 'over') { this.countEnd = null; this.endCount(); Confetti.stop(); }
+    if (name === 'shop' && this.modalStack.includes('over')) this.overNext(); // nach dem Einkauf neu rechnen
   },
   back() {
     const top = this.modalStack[this.modalStack.length - 1];
@@ -201,10 +226,13 @@ const UI = {
   },
 
   // ---------- Unterbrochene Runde (save.js) ----------
-  // Liegt eine vor, fragen, ob es weitergehen soll
-  askResume() {
+  // Liegt eine vor, fragen, ob es weitergehen soll. neustart: gleich nach „Jetzt neu starten“
+  askResume(neustart) {
     const s = RunSave.load();
     if (!s) return false;
+    this.resumeLater = !!neustart;
+    $('#resume-text').textContent = neustart ? `Die Grafik steht jetzt auf „${this.qualityName()}“. Deine Runde wartet auf dich.` : 'Deine letzte Runde wurde unterbrochen.';
+    $('#btn-discard').textContent = neustart ? 'Später' : 'Neue Runde';
     const c = CHARACTERS.find((x) => x.id === s.char);
     $('#resume-body').innerHTML = `<div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">${s.daily ? 'Tagesaufgabe' : esc(MAPS[s.map].name)}${s.lvl === 'normal' ? '' : ` · ${esc(DIFFICULTY[s.lvl].name)}`}</span>`
       + `<b>${esc(c.title)} ${esc(c.name)}</b><small>${fmtTime(s.g.time)} überlebt · Stufe ${s.g.level} · ${fmtNum(s.g.kills)} besiegt</small></div></div>`
@@ -343,6 +371,15 @@ const UI = {
     Sound.buy(); vibrate(30);
     this.showShop(); this.refreshTitle();
   },
+  // Belohnungen eines Erfolgs: Sterne, Hut, Karte, Albtraum
+  achGifts(a) {
+    const g = [{ icon: 'star', text: `+${a.stars}` }];
+    for (const M of Object.values(MAPS)) if (M.need === a.id) g.push({ icon: 'map', text: M.name, kind: 'Karte', fresh: 'Neue Karte' });
+    if (/Albtraum/.test(a.extra || '')) g.push({ icon: 'nightmare', text: 'Albtraum', kind: 'Stufe', fresh: 'Neue Schwierigkeit' });
+    if (a.extra && g.length === 1) g.push({ icon: 'check', text: a.extra, kind: '', fresh: 'Freigeschaltet' });
+    if (a.hat) g.push({ icon: 'hat', text: HATS[a.hat].name, kind: 'Hut', fresh: 'Neuer Hut' });
+    return g;
+  },
   showAch(tab = 'ach') {
     for (const t of ['ach', 'foes']) {
       $(`#tab-${t}`).setAttribute('aria-selected', t === tab);
@@ -352,17 +389,29 @@ const UI = {
     const rec = Store.get(RECORDS_KEY, {});
     const done = ACHIEVEMENTS.filter((a) => Profile.ach[a.id]).length;
     $('#ach-count').textContent = `${done} / ${ACHIEVEMENTS.length}`;
-    $('#ach-list').innerHTML = ACHIEVEMENTS.map((a) => {
-      const ok = !!Profile.ach[a.id];
-      let prog = '';
-      if (!ok && a.progress) {
-        const [cur, max] = a.progress(Profile, rec);
-        prog = `<span class="prog"><i style="--v:${Math.min(1, cur / max)}"></i><em>${Math.min(cur, max)} / ${max}</em></span>`;
-      }
-      const reward = [`${a.stars} Sterne`, a.hat ? `Hut: ${HATS[a.hat].name}` : '', a.extra || ''].filter(Boolean).join(' · ');
-      return `<div class="ach${ok ? ' done' : ''}"><span class="ach-icon">${Icons.misc(ok ? 'check' : 'lock')}</span>`
-        + `<div class="ach-text"><b>${esc(a.name)}</b><small>${esc(a.desc)}</small>${prog}</div><span class="ach-reward">${esc(reward)}</span></div>`;
+    // Offene zuerst, geschaffte darunter
+    $('#ach-list').innerHTML = [...ACHIEVEMENTS].sort((a, b) => !!Profile.ach[a.id] - !!Profile.ach[b.id]).map((a) => {
+      const ok = !!Profile.ach[a.id], P = ok ? null : this.achProgress(a, rec);
+      const prog = P ? `<span class="prog"><i style="--v:${clamp(P[0] / P[1], 0, 1).toFixed(3)}"></i><em>${P[2] || ''}${Math.floor(Math.min(P[0], P[1]))} / ${P[1]}</em></span>` : '';
+      const gifts = this.achGifts(a).map((g) => `<span class="plak ${g.icon}"${g.kind ? ` aria-label="${esc(`${g.kind}: ${g.text}`)}"` : ''}>${Icons.misc(g.icon)}${esc(g.text)}</span>`).join('');
+      return `<div class="ach${ok ? ' done' : ''}"><span class="ach-icon">${this.achIcon(a)}${ok ? Icons.misc('check') : ''}</span>`
+        + `<div class="ach-text"><b>${esc(a.name)}</b><small>${esc(a.desc)}</small>${prog}<div class="plaks">${gifts}</div></div></div>`;
     }).join('');
+    const p = $('#modal-ach .panel');
+    p.scrollTop = 0; this.scrollHint(p);
+  },
+  // Fortschritt eines offenen Erfolgs: [Stand, Ziel, Vorwort] – bei Zielen für eine Runde zählt die beste Runde
+  achProgress(a, rec) {
+    if (a.progress) return a.progress(Profile, rec);
+    const key = { kills: 'kills', level: 'level' }[a.id], goal = +(a.desc.match(/\d+/) || [0])[0];
+    return key && goal ? [Math.max(0, ...Object.values(rec).map((r) => r[key] || 0)), goal, 'Beste Runde: '] : null;
+  },
+  // Bild zum Erfolg: Gegner aus dem Bilderbogen oder ein Symbol
+  achIcon(a) {
+    const foe = { bombers: 'bomber', treasure: 'treasure' }[a.id] || a.id;
+    if (FOE_LIST.includes(foe)) return Foes.icon(foe);
+    if (a.id === 'daily' || a.id === 'streak') return MetaIcons.get('calendar');
+    return Icons.misc({ kills: 'power', level: 'level', shrines: 'shrine', allHeroes: 'crown', nightmare: 'nightmare', mapAutumn: 'map', mapMoor: 'map', mapFrost: 'map', rank5: 'medal' }[a.id] || 'trophy');
   },
 
   // ---------- Tagesaufgabe ----------
@@ -427,6 +476,33 @@ const UI = {
     const sens = $('#set-sens');
     sens.addEventListener('input', () => { Settings.sensitivity = parseFloat(sens.value); saveSettings(); $('#sens-val').textContent = `${Math.round(Settings.sensitivity * 100)}\u00a0%`; });
   },
+  // Schatten, Gras, Oberflächen und Leuchten entstehen beim Start. Weicht die Stufe davon ab, steht unter
+  // „Grafik“ der Knopf „Jetzt neu starten“ (alles andere in den Einstellungen wirkt sofort).
+  startQuality: '',
+  qualityName() { return $(`#set-quality [data-q="${Settings.quality}"]`).textContent; },
+  syncRestart() {
+    const box = $('#q-restart'), on = Settings.quality !== this.startQuality;
+    box.hidden = !on;
+    if (on) $('#q-restart-text').innerHTML = `<b>„${this.qualityName()}“ gilt nach einem Neustart.</b>${G ? 'Deine Runde wird gesichert und geht danach weiter.' : 'Das dauert nur ein paar Sekunden.'}`;
+  },
+  restart() {
+    saveSettings();
+    if (G) {
+      RunSave.neustart = true; // gilt auch für das Sichern beim Verlassen der Seite
+      RunSave.save();
+      const s = RunSave.load();
+      if (!s || !s.neustart) { // Gerät voll oder Speicher gesperrt: lieber nicht neu starten als die Runde verlieren
+        RunSave.neustart = false;
+        $('#q-restart-text').innerHTML = '<b>Deine Runde lässt sich gerade nicht sichern.</b>Spiel sie erst zu Ende und starte dann neu.';
+        return;
+      }
+    }
+    // Den Ladebildschirm gleich zeigen, dann neu laden: So blitzt nichts auf
+    const l = $('#loading');
+    l.classList.remove('done'); l.hidden = false;
+    $('#ld-fill').style.transform = 'scaleX(0)'; $('#ld-text').textContent = 'Starte neu …';
+    setTimeout(() => location.reload(), 300);
+  },
   // Alte Spielstände kennen nur Ein und Aus: dann stehen die Regler auf 80 % (so ist das Spiel abgemischt)
   syncVolume(key) {
     const v = Settings[key] ? Math.round((typeof Settings[key + 'Vol'] === 'number' ? Settings[key + 'Vol'] : 0.8) * 100) : 0;
@@ -438,6 +514,7 @@ const UI = {
   syncSettings() {
     $('#set-quality').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.q === Settings.quality));
     $('#q-auto').hidden = !!Settings.qualityPicked;
+    this.syncRestart();
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.l === (Settings.landscape || 'auto')));
     for (const key of ['vibrate', 'numbers', 'autoCam']) $(`#set-${key}`).checked = !!Settings[key];
     this.syncVolume('music'); this.syncVolume('sfx');
@@ -637,21 +714,23 @@ const UI = {
       this.revealTimer = setTimeout(() => { box.style.pointerEvents = ''; }, cardStart + choice.cards.length * cardDelay);
     } else box.style.pointerEvents = '';
     Sound.deal(choice.cards.length, cardStart, cardDelay);
+    box.style.setProperty('--n', choice.cards.length);
+    box.classList.toggle('eng', choice.cards.length > 3);
     choice.cards.forEach((c, i) => {
       const r = c.rarity >= 0 ? RARITIES[c.rarity] : null;
       const b = document.createElement('button');
       // unbekannte Kartenarten (z. B. Meisterwaffe) bekommen den goldenen Sonderrahmen
-      const known = KNOWN_CARDS.includes(c.kind);
-      b.className = 'card' + (c.kind === 'newWeapon' ? ' new' : '') + (c.rarity >= 3 ? ' shiny' : '') + (known ? '' : ' evo');
+      const known = KNOWN_CARDS.includes(c.kind), shiny = c.rarity >= 3;
+      b.className = 'card' + (c.kind === 'newWeapon' ? ' new' : '') + (known ? '' : ' evo');
       b.style.setProperty('--rar', r ? r.color : '#ffcf33');
-      const delta = known ? this.cardDelta(c) : '';
-      b.innerHTML = `
-        <span class="card-rar">${r ? esc(r.name) : 'Neue Waffe'}</span>
+      const delta = known ? this.cardDelta(c) : '', T = this.cardText(c);
+      b.innerHTML = `${shiny ? '<span class="card-glanz"></span>' : ''}
+        <span class="card-rar">${c.kind === 'evolve' ? 'Meisterwaffe' : r ? esc(r.name) : 'Neue Waffe'}</span>
         <span class="card-icon">${Icons.card(c)}</span>
         <span class="card-title">${esc(c.title)}</span>
-        <span class="card-sub">${esc(c.sub)}</span>
-        <span class="card-desc">${esc(c.desc)}</span>${delta ? `
-        <span class="card-delta">${esc(delta)}</span>` : ''}`;
+        ${T.sub}
+        <span class="card-desc">${esc(c.desc)}</span>
+        <span class="card-foot">${delta ? `<span class="card-delta">${esc(delta)}</span>` : ''}${T.tip ? `<span class="card-tip">${Icons.misc('star')}<span>${esc(T.tip)}</span></span>` : ''}</span>`;
       b.style.animationDelay = `${cardStart + i * cardDelay}ms`;
       b.addEventListener('click', () => chooseCard(i));
       box.appendChild(b);
@@ -666,10 +745,32 @@ const UI = {
     $('#btn-skip').textContent = 'Überspringen (+8 Gold)';
     this.openModal('choice');
   },
+  // Zeile unter dem Namen. Hinweise auf Meisterwaffen (hinter „ · “ im Text der Karte) stehen für sich unten.
+  cardText(c) {
+    let [sub, ...tip] = String(c.sub || '').split(' · ');
+    if (c.kind === 'newWeapon') return { sub: this.weaponFacts(c.id) };
+    if (c.kind === 'evolve') { const w = G.weapons.find((x) => x.id === c.id); if (w) sub = `Bisher: ${w.def.name}`; }
+    if (c.kind === 'blessing') sub = 'gilt für die ganze Runde';
+    tip = tip.join(' · ');
+    return { sub: `<span class="card-sub">${esc(sub)}</span>`, tip: tip && tip[0].toUpperCase() + tip.slice(1) };
+  },
+  // Neue Waffe: Schaden je Treffer und wie oft sie zuschlägt – mit den jetzigen Werten des Helden
+  weaponFacts(id) {
+    const w = newWeapon(id, 0), type = w.def.type;
+    computeWeaponStats(w);
+    const st = w.st, d = st.duration;
+    // Flächen am Boden: so oft trifft es einen Gegner, der bis zum Ende darin steht (Takte wie in weapons.js,
+    // das Schwarze Loch knallt am Ende mit dreifachem Schaden)
+    const hits = { aura: 1, nova: 1, rain: Math.round(4 * d), root: Math.round(5 * d), vortex: Math.floor((2.6 * d) / 0.3) + 3, smoke: Math.ceil((3.6 * d) / 0.5) }[type] || st.amount;
+    const tempo = type === 'orbit' ? 'kreist ständig' : type === 'pet' ? 'jagt ständig'
+      : `alle ${numShort(type === 'turret' ? 0.55 / G.stats.attackSpeed : st.cooldown)} s`;
+    const dmg = st.damage < 10 && st.damage % 1 ? numDe(st.damage, 1) : fmtNum(st.damage);
+    return `<span class="card-facts"><span>${Icons.misc('power')}${hits > 1 ? `${hits}× ` : ''}${dmg} Schaden</span><span>${Icons.misc('clock')}${tempo}</span></span>`;
+  },
   hideChoice() { Sound.choiceClosed = performance.now(); this.closeModal('choice'); },
   // Vorher → nachher: zeigt, was eine Karte wirklich bringt
   cardDelta(c) {
-    if (c.kind === 'newWeapon') return `Platz ${G.weapons.length + 1}/${CONFIG.MAX_WEAPONS}`;
+    if (c.kind === 'newWeapon') return `Waffe ${G.weapons.length + 1} von ${CONFIG.MAX_WEAPONS}`;
     if (c.kind === 'weaponUp') {
       const w = G.weapons.find((x) => x.id === c.id);
       if (!w || !(c.stat in w.mods)) return '';
@@ -742,34 +843,151 @@ const UI = {
 
   // ---------- Rundenende ----------
   showGameOver() {
-    const win = G.victory;
+    const win = G.victory, hero = `${G.char.title} ${G.char.name}`, total = G.starsEarned + G.dailyStars + G.newAch.reduce((n, a) => n + a.stars, 0);
+    $('#modal-over').classList.toggle('win', win);
     $('#over-title').textContent = win ? 'Sieg!' : 'Besiegt!';
-    $('#over-title').classList.toggle('win', win);
     $('#over-hero').innerHTML = this.portraitImg(G.char.id, 'big');
-    $('#over-sub').textContent = win
-      ? `${G.char.title} ${G.char.name} hat den Großen Rummser bezwungen.`
-      : G.time >= CONFIG.ROUND_SECONDS ? 'So knapp! Der Endboss war zu stark.' : `Durchgehalten: ${fmtTime(G.time)} von ${fmtTime(CONFIG.ROUND_SECONDS)}`;
+    $('#over-crown').innerHTML = win ? Icons.misc('crown') : '';
+    $('#over-sub').textContent = win ? `${hero} hat den Großen Rummser nach ${fmtTime(G.time)} bezwungen.` : this.overCheer();
     $('#over-best').hidden = !G.newBest;
-    let rw = `<div class="reward stars">${Icons.misc('star')}<b>+${G.starsEarned}</b><span>Sterne${G.diff.stars !== 1 ? ` (${esc(G.diff.label)} ×${G.diff.stars.toLocaleString('de-DE')})` : ''}</span></div>`;
-    for (const a of G.newAch) {
-      const extra = [`+${a.stars} Sterne`, a.hat ? `neuer Hut: ${HATS[a.hat].name}` : '', a.extra ? `${a.extra} freigeschaltet` : ''].filter(Boolean).join(' · ');
-      rw += `<div class="reward ach">${Icons.misc('check')}<b>${esc(a.name)}</b><span>${esc(extra)}</span></div>`;
-    }
-    // Zusatzbelohnungen anderer Systeme (z. B. Tagesaufgabe, Heldenrang)
-    for (const x of (G.extraRewards || [])) rw += `<div class="reward extra">${Icons.misc('star')}<b>${esc(x.title)}</b><span>${esc(x.text || '')}</span></div>`;
+    // Sterne: groß die Summe, klein der Faktor von Schwierigkeit und Karte; woher sie kommen, steht bei den Zahlen
+    const from = [['Runde', G.starsEarned], ['Erfolge', total - G.starsEarned - G.dailyStars], ['Tagesaufgabe', G.dailyStars]].filter((x) => x[1] > 0);
+    const factor = G.diff.stars !== 1 ? `<small>${esc(G.diff.label)} ×${numShort(G.diff.stars)}</small>` : '';
+    let rw = `<div class="reward stars">${Icons.misc('star')}<b>+${total}</b><span>${total === 1 ? 'Stern' : 'Sterne'}${factor}</span></div>`;
+    // Freischaltungen zuerst, dann die Erfolge selbst und Zusatzbelohnungen (Tagesaufgabe, Heldenrang)
+    const plate = (icon, kind, name, cls = '') => `<div class="reward ${cls}">${icon}<span><small>${esc(kind)}</small><b>${esc(name)}</b></span></div>`;
+    for (const a of G.newAch) for (const g of this.achGifts(a).slice(1)) rw += plate(Icons.misc(g.icon), g.fresh, g.text, 'fresh');
+    for (const x of G.extraRewards) rw += plate(x.icon === 'calendar' ? MetaIcons.get('calendar') : Icons.misc(x.icon || 'star'), x.title, x.text || '', 'extra');
+    for (const a of G.newAch) rw += plate(Icons.misc('trophy'), `Erfolg · +${a.stars} Sterne`, a.name, 'ach');
     $('#over-rewards').innerHTML = rw;
+    $('#over-weg').hidden = win;
+    $('#over-weg').innerHTML = win ? '' : this.overPath();
+    this.overNext();
     const danger = topEntryKey(G.hurtBy), most = topEntryKey(G.killsBy);
     const stats = [
       ['Zeit', fmtTime(G.time)], ['Stufe', G.level], ['Besiegt', fmtNum(G.kills)],
       ['Schaden', fmtNum(G.totalDamage)], ['Gold', fmtNum(G.goldEarned)], ['Bosse', G.bossesKilled],
       ['Längste Serie', G.bestCombo ? `×${fmtNum(G.bestCombo)}` : '–'],
       ['Größte Gefahr', danger ? foeName(danger) : 'Niemand', 'txt'],
-      ['Meistbesiegt', most ? `${foeName(most)} ×${fmtNum(G.killsBy[most])}` : '–', 'txt'],
+      ['Meistbesiegt', most ? `${foeName(most)} ×${fmtNum(G.killsBy[most])}` : '–', 'txt wide'],
     ];
+    if (from.length > 1) stats.push(['Woher die Sterne kommen', from.map(([k, v]) => `${k} ${v}`).join(' · '), 'txt full']);
     $('#over-stats').innerHTML = stats.map(([k, v, c]) => `<div${c ? ` class="${c}"` : ''}><span>${k}</span><b>${esc(v)}</b></div>`).join('');
     $('#over-weapons').innerHTML = this.weaponRows();
     this.openModal('over');
+    this.countStars($('#over-rewards .stars b'), total);
+    if (win) Confetti.start();
   },
+  // Niederlage: ein Satz, der aufbaut
+  overCheer() {
+    const t = G.time, T = CONFIG.ROUND_SECONDS;
+    if (t >= T) return 'So knapp! Nur der Endboss stand noch im Weg.';
+    const s = t >= T * 0.8 ? 'Fast geschafft!' : t >= T * 0.6 ? 'Starke Runde!' : t >= T / 3 ? 'Gut gekämpft!' : t >= 120 ? 'Das wird!' : 'Aller Anfang ist schwer.';
+    return `${s} Du hast ${fmtTime(t)} von ${fmtTime(T)} durchgehalten.`;
+  },
+  // Weg durch die Runde: die Bosse auf einem Balken von 0 bis 15 Minuten, gefüllt bis zu der Stelle, an der Schluss war
+  overPath() {
+    const T = CONFIG.ROUND_SECONDS, stops = [...CONFIG.MINI_BOSSES.map((m) => [m.id, m.t]), ['finalBoss', T]];
+    return `<i class="weg-bar" style="--v:${Math.min(1, G.time / T).toFixed(3)}"></i>` + stops.map(([id, t]) => {
+      const ok = G.bossIds.includes(id), b = !ok && G.bosses.find((q) => q.id === id && q.alive);
+      const text = ok ? 'besiegt' : b ? `noch ${Math.max(1, Math.ceil((100 * b.hp) / b.maxHp))}\u00a0%` : fmtTime(t);
+      return `<span class="weg-boss${ok ? ' ok' : b ? ' da' : ''}" style="--x:${(t / T).toFixed(3)}" aria-label="${esc(BOSSES[id].name)}: ${text}">${Foes.icon(id)}${ok ? Icons.misc('check') : ''}<small>${text}</small></span>`;
+    }).join('');
+  },
+  overNext() {
+    $('#over-shop-stars').innerHTML = `${Icons.misc('star')}${Profile.stars}`;
+    const goals = this.nextGoals();
+    $('#over-next').innerHTML = goals.length ? '<h3>So geht’s weiter</h3>' + goals.slice(0, 3).map((g) => `<div class="ziel${g.go ? ' jetzt' : ''}"><span class="wicon">${g.icon}</span><p>${g.text}${g.v === undefined ? '' : `<i style="--v:${clamp(g.v, 0, 1).toFixed(3)}"></i>`}</p></div>`).join('') : '';
+    $('#btn-over-shop').classList.toggle('lockt', goals.some((g) => g.go));
+  },
+  // Konkrete nächste Ziele, das wichtigste zuerst: { icon, text (HTML), v: Fortschritt 0–1, go: Werkstatt lohnt sich }
+  nextGoals() {
+    const out = [], win = G.victory, b = (t) => `<b>${esc(t)}</b>`, num = (n, one, many) => b(`${n}\u00a0${n === 1 ? one : many}`);
+    // Werkstatt: was man sich jetzt leisten kann – sonst, was am nächsten liegt
+    const items = SHOP.map((it) => ({ it, lvl: Profile.shop[it.id] || 0 })).filter((x) => x.lvl < x.it.cost.length).map((x) => ({ ...x, cost: x.it.cost[x.lvl] }));
+    const label = (x) => b(x.it.cost.length > 1 ? `${x.it.name} Stufe ${x.lvl + 1}` : x.it.name);
+    const can = items.filter((x) => x.cost <= Profile.stars).sort((p, q) => p.lvl - q.lvl)[0], near = items.sort((p, q) => p.cost - q.cost)[0];
+    const shop = can ? { icon: Icons[can.it.icon[0]](can.it.icon[1]), text: `Deine Sterne reichen für ${label(can)}: ${esc(can.it.desc)}.`, go: true }
+      : near && { icon: Icons[near.it.icon[0]](near.it.icon[1]), text: `Noch ${num(near.cost - Profile.stars, 'Stern', 'Sterne')} bis ${label(near)}: ${esc(near.it.desc)}.`, v: Profile.stars / near.cost };
+    // Nächste gesperrte Karte
+    const map = Object.values(MAPS).find((M) => M.need && !Profile.ach[M.need]);
+    const open = map && { icon: Icons.misc('map'), text: `${esc(map.needText)} – dann öffnet sich die Karte ${b(map.name)}.` };
+    if (win) {
+      // Nach dem Sieg: die nächste Herausforderung (Karten, Albtraum, alle Helden)
+      const A = ['mapAutumn', 'mapMoor', 'mapFrost', 'nightmare', 'allHeroes'].map((id) => ACHIEVEMENTS.find((a) => a.id === id)).filter((a) => a && !Profile.ach[a.id]);
+      const a = A.find((x) => x.id !== 'allHeroes' && (x.id === 'nightmare' || mapUnlocked({ mapAutumn: 'autumn', mapMoor: 'moor', mapFrost: 'frost' }[x.id]))) || A[0];
+      if (a) out.push({ icon: Icons.misc(a.id === 'nightmare' ? 'nightmare' : a.id === 'allHeroes' ? 'crown' : 'map'), text: `Nächste Herausforderung: ${b(a.desc)} Das bringt ${num(a.stars, 'Stern', 'Sterne')}.` });
+    } else if (open) out.push(open);
+    if (shop) out[can ? 'unshift' : 'push'](shop);
+    // Knapp am Rekord vorbei
+    const best = (Store.get(RECORDS_KEY, {})[G.char.id] || {}).best || 0, gap = Math.round(best - Math.min(G.time, CONFIG.ROUND_SECONDS));
+    if (!win && !G.newBest && gap > 0 && gap <= 60) out.push({ icon: Icons.misc('trophy'), text: `Nur ${num(gap, 'Sekunde', 'Sekunden')} haben bis zu deinem Rekord von ${b(fmtTime(best))} gefehlt.` });
+    // Heldenrang
+    const rk = rankInfo(G.char.id), next = HERO_RANKS[rk.rank];
+    if (next) out.push({ icon: Icons.misc('medal'), text: `${esc(G.char.name)} ${next.fame - rk.fame === 1 ? 'fehlt' : 'fehlen'} noch ${b(`${next.fame - rk.fame}\u00a0Ruhm`)} bis Rang\u00a0${rk.rank + 1}: ${esc(next.text)}.`, v: rk.progress });
+    return out;
+  },
+  // Sterne hochzählen (mit Münzklang); ein Tipp zeigt gleich das Ergebnis
+  countStars(el, to) {
+    this.endCount();
+    if (to < 2 || calm()) return;
+    const steps = Math.min(to, 20);
+    let k = 0;
+    this.countEnd = () => { el.textContent = `+${to}`; this.replay(el.parentElement, 'pop'); };
+    el.textContent = '+0';
+    const tick = () => {
+      k++;
+      if (k >= steps) { Sound.coin(); this.endCount(); vibrate(25); return; }
+      el.textContent = `+${Math.round((to * k) / steps)}`; Sound.coin();
+      this.countT = setTimeout(tick, 60);
+    };
+    this.countT = setTimeout(tick, 650);
+  },
+  endCount() { clearTimeout(this.countT); const f = this.countEnd; this.countEnd = null; if (f) f(); },
+};
+
+// Bewegung sparsam: Systemeinstellung „Bewegung reduzieren“
+const calm = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+// Konfetti beim Sieg: zwei Kanonen aus den unteren Ecken, nach gut fünf Sekunden ist Schluss
+const Confetti = {
+  raf: 0, bits: [], COLORS: ['#ffcf33', '#ff4d5a', '#3ee0ff', '#67c24a', '#c58bff', '#fff6e0'],
+  start() {
+    this.stop();
+    if (calm()) return;
+    const cv = $('#confetti'), low = Settings.quality === 'low', k = Math.min(window.devicePixelRatio || 1, low ? 1 : 1.5);
+    cv.hidden = false;
+    const w = cv.offsetWidth, h = cv.offsetHeight, ctx = cv.getContext('2d'), s = Math.max(w, h) / 800;
+    cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+    this.bits = Array.from({ length: low ? 70 : 150 }, (_, i) => {
+      const left = i % 2 === 0, a = rand(0.95, 1.4), v = rand(620, 1150) * Math.sqrt(s) * Math.min(1, h / 420 + 0.25);
+      return { x: left ? -10 : w + 10, y: h * rand(0.75, 1), vx: Math.cos(a) * v * (left ? 1 : -1) * 1.25, vy: -Math.sin(a) * v, t: -(i % 3) * 0.45 - rand(0, 0.25), r: rand(0, TAU), vr: rand(-9, 9), f: rand(5, 11), b: rand(6, 11) * Math.min(1.3, s + 0.35), c: this.COLORS[i % this.COLORS.length], o: i % 5 === 0 };
+    });
+    let last = performance.now();
+    const step = (now) => {
+      const dt = Math.min(0.04, (now - last) / 1000);
+      last = now;
+      let alive = false;
+      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+      for (const q of this.bits) {
+        q.t += dt;
+        if (q.t < 0) { alive = true; continue; }
+        if (q.y > h + 20) continue;
+        alive = true;
+        // Luftwiderstand bremst den Schuss, danach segelt es flatternd herab
+        const d = Math.exp(-dt * 1.9);
+        q.vx *= d; q.vy = q.vy * d + 520 * dt;
+        q.x += (q.vx + Math.sin(q.t * q.f) * 34) * dt; q.y += q.vy * dt; q.r += q.vr * dt;
+        const sy = Math.cos(q.t * q.f * 1.3), c = Math.cos(q.r) * k, n = Math.sin(q.r) * k;
+        ctx.setTransform(c, n, -n * sy, c * sy, q.x * k, q.y * k);
+        ctx.fillStyle = q.c;
+        if (q.o) { ctx.beginPath(); ctx.arc(0, 0, q.b * 0.45, 0, TAU); ctx.fill(); } else ctx.fillRect(-q.b * 0.5, -q.b * 0.3, q.b, q.b * 0.6);
+      }
+      if (alive) this.raf = requestAnimationFrame(step); else this.stop();
+    };
+    this.raf = requestAnimationFrame(step);
+  },
+  stop() { cancelAnimationFrame(this.raf); this.raf = 0; this.bits = []; $('#confetti').hidden = true; },
 };
 
 // Arschtritt-Serie: Abstand in Sekunden Spielzeit und Meilensteine mit Jubel
@@ -779,7 +997,8 @@ const COMBO_TEXT = ['Das hat gesessen!', 'Tritt auf Tritt!', 'Nicht zu bremsen!'
 // Kartenarten, die die Vorher-nachher-Zeile kennen; alle anderen gelten als Sonderkarte
 const KNOWN_CARDS = ['newWeapon', 'weaponUp', 'tome', 'blessing', 'gold', 'heal'];
 const numDe = (v, d) => v.toFixed(d).replace('.', ',');
-const pctDe = (v) => `${Math.round(v * 100)} %`;
+const numShort = (v) => String(Math.round(v * 100) / 100).replace('.', ','); // höchstens zwei Stellen: 3 · 1,25
+const pctDe = (v) => `${Math.round(v * 100)}\u00a0%`;
 // Schlüssel mit dem größten Wert (z. B. meistbesiegter Gegner)
 function topEntryKey(obj) {
   let best = null;

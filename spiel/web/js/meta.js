@@ -56,14 +56,14 @@ function dailyRewards() {
     P.last = d.key; P.count++; P.best = Math.max(P.best, P.streak);
     const bonus = Math.min(DAILY.streakMax, DAILY.streakStars * P.streak);
     out.stars += DAILY.stars + bonus;
-    R.push({ title: 'Tagesaufgabe geschafft!', text: `+${DAILY.stars} Sterne · ${P.streak} ${P.streak === 1 ? 'Tag' : 'Tage'} in Folge: +${bonus} Sterne` });
+    R.push({ icon: 'calendar', title: 'Tagesaufgabe geschafft!', text: `+${DAILY.stars} Sterne · ${P.streak} ${P.streak === 1 ? 'Tag' : 'Tage'} in Folge: +${bonus} Sterne` });
   }
   if (G.victory && P.won !== d.key) {
     P.won = d.key; out.stars += DAILY.winStars;
-    R.push({ title: 'Tagesaufgabe gewonnen!', text: `+${DAILY.winStars} Sterne` });
+    R.push({ icon: 'calendar', title: 'Tagesaufgabe gewonnen!', text: `+${DAILY.winStars} Sterne` });
   }
   if (!out.stars) {
-    R.push({ title: 'Tagesaufgabe', text: already ? 'Heute schon geschafft – morgen wartet eine neue.' : 'Halte mindestens 5 Minuten durch, dann ist sie geschafft.' });
+    R.push({ icon: 'calendar', title: 'Tagesaufgabe', text: already ? 'Heute schon geschafft – morgen wartet eine neue.' : 'Halte mindestens 5 Minuten durch, dann ist sie geschafft.' });
   }
   return out;
 }
@@ -100,7 +100,7 @@ function addFame(id, n) {
   Profile.heroXp[id] = heroFame(id) + n;
   const after = heroRank(id);
   for (let r = before + 1; r <= after; r++) {
-    if (G) G.extraRewards.push({ title: `${c.name} erreicht Rang ${r}!`, text: `Neuer Bonus: ${HERO_RANKS[r - 1].text}` });
+    if (G) G.extraRewards.push({ icon: 'medal', title: `${c.name} erreicht Rang ${r}!`, text: `Neuer Bonus: ${HERO_RANKS[r - 1].text}` });
   }
 }
 
