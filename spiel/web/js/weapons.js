@@ -262,8 +262,9 @@ const WeaponTypes = {
     w.timer = st.cooldown;
     const base = tgt ? Math.atan2(tgt.x - p.x, tgt.z - p.z) : p.facing;
     const n = st.amount, kind = w.id === 'shieldThrow' ? 'shield' : 'dragon';
+    const s = w.state.seite = -(w.state.seite || -1); // die erste Klinge fliegt genau aufs Ziel, die übrigen fächern abwechselnd auf
     for (let k = 0; k < n; k++) {
-      const a = base + (n > 1 ? (k - (n - 1) / 2) * (TAU / Math.max(n, 5)) : 0);
+      const a = base + Math.ceil(k / 2) * (k % 2 ? s : -s) * (TAU / Math.max(n, 5));
       const h = handPos();
       Projectiles.list.push({
         mode: 'boomerang', kind, x: h.x, y: h.y, z: h.z, vx: Math.sin(a) * st.speed, vz: Math.cos(a) * st.speed,
