@@ -634,6 +634,7 @@ const Post = {
 };
 
 function renderFrame() {
+  if (W.renderer.getContext().isContextLost()) return; // Grafikspeicher gerade entzogen: three.js würde mitten im Bild scheitern
   Farbton.jeBild(); // Stimmung des Bildes (farbton.js)
   Licht.jeBild(); // Kontaktschatten und Spiegelbild der Seen
   if (GFX.bloom && Post.ready) Post.render(W.scene, W.camera);

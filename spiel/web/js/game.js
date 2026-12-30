@@ -1622,7 +1622,7 @@ const Warmup = {
     const g = new THREE.Group();
     g.visible = false; // compile() erfasst auch Unsichtbares, gezeichnet wird es nie
     for (const fn of this.makers) {
-      try { const o = fn(); if (o && o.isObject3D) g.add(o); } catch (_) { /* Erbauer passt nicht (mehr): überspringen */ }
+      try { const o = fn(); if (o && o.isObject3D) g.add(o); } catch (e) { console.warn('Warmup:', e); } // Erbauer passt nicht (mehr): überspringen
     }
     return g;
   },
@@ -1638,7 +1638,7 @@ const Warmup = {
       R.setRenderTarget(GFX.bloom && Post.ready ? Post.rtScene : Schaerfe.rt);
       mats = R.compile(W.scene, W.camera);
       Licht.vorwaermen(mats);
-    } catch (_) { mats = null; } finally { R.setRenderTarget(null); }
+    } catch (e) { mats = null; console.warn('Warmup:', e); } finally { R.setRenderTarget(null); } // nie still: three.js käme danach aus dem Tritt
     W.scene.remove(g);
     // Mit KHR_parallel_shader_compile übersetzt der Treiber im Hintergrund: warten, bis alle fertig sind
     // (höchstens maxMs). Ohne die Erweiterung wird nicht gewartet – die ersten Bilder hinter dem

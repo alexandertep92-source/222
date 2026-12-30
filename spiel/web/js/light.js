@@ -963,7 +963,7 @@ const Licht = {
     for (const m of [SchirmAO.m, SchirmAO.glatt, Strahlen.m, Strahlen.glatt, Leuchten.hell, Leuchten.runter, Leuchten.hoch, Post.comp]) {
       if (!m) continue;
       q.material = m;
-      R.setRenderTarget(m === Post.comp ? Schaerfe.rt : Post.rtA); // aufs Ziel kommt es an: Nur der Schirm bekommt Tonwertkurve und sRGB
+      R.setRenderTarget(m === Post.comp ? Schaerfe.rt : Post.rtScene); // aufs Ziel kommt es an: Nur der Schirm bekommt Tonwertkurve und sRGB
       R.compile(Post.qScene, Post.qCam);
       mats.add(m);
     }
