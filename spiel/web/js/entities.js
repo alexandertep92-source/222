@@ -470,7 +470,7 @@ function renderPlayer(a, dt) {
   }
 }
 
-// KayKit-Figur: Skelett-Animation (models.js, HeroAnim) + Neigen, Stauchen und Salto
+// Skelett-Animation (models.js, HeroAnim) + Neigen, Stauchen und Salto
 const _heroAnimIn = { speed: 0, grounded: true, vy: 0, dashing: false, dead: false, victory: false };
 function renderKayHero(p, k, dt, ending, rdt, dashing) {
   const an = k.anim, inp = _heroAnimIn;
@@ -653,31 +653,15 @@ const ENEMY_COLORS = {
   wisp: 0x8ff7ff, bomber: 0xe8423a, bigSlime: 0x5aa9ff, boar: 0x8a5a38, frost: 0x9fe6ff, shaman: 0x7cc35a, shieldBearer: 0x9aa3b5,
   spider: 0x3a2a48, kobold: 0x9b6ae0, hedgehog: 0xc9a46a, lavaSlime: 0xff7a1a, troll: 0x7a8a5a, mimic: 0xffcf4a, treasure: 0xffcf33,
 };
-// Echte Skelett-Figuren (KayKit) für passende Gegnertypen: Modell, Waffen [Paket, Knochen], Clips, Aussehen.
-// Spielwerte und Trefferzonen bleiben die des Gegnertyps – nur das Bild ändert sich. Fehlt etwas
-// (keine Modelle, kein WebGL2), bleiben die Formen-Modelle aus models.js.
+// Gegner mit Skelett (Figuren: tools/formen/helden.mjs, SKELETTE; Bewegungen: KayKit): Clips und Größe. Spielwerte und
+// Trefferzonen bleiben die des Gegnertyps – nur das Bild ändert sich. Fehlt etwas (kein WebGL2, keine Bewegungen), bleiben die
+// einfachen Formen-Modelle aus models.js.
 const ENEMY_SKINS = {
-  skeleton: { model: 'skel_minion', run: 'Running_C', atk: '1H_Melee_Attack_Chop', size: 1.06, look: {} },
-  darkKnight: {
-    model: 'skel_rogue', gear: [['skel_axe', 'handslotr']], run: 'Running_C', atk: '1H_Melee_Attack_Slice_Diagonal', size: 1.04,
-    look: { tint: [0.7, 0.64, 0.84], recolor: [0.36, 0.2, 0.62, 1], eyes: 0xff4a3a },
-  },
-  shieldBearer: {
-    model: 'skel_warrior', gear: [['skel_blade', 'handslotr'], ['skel_shield', 'handslotl']], need: ['skel_shield'],
-    run: 'Run_Block', atk: '1H_Melee_Attack_Chop', block: 'Block_Hit', size: 1.0, look: { eyes: 0xffb347 },
-  },
-  frost: {
-    model: 'skel_mage', gear: [['skel_staff', 'handslotr']], run: 'Running_C', atk: 'Spellcast_Shoot', cast: 'Spellcast_Shoot', size: 1.06,
-    tip: 'skel_staff', look: { tint: [0.92, 0.98, 1.08], recolor: [0.32, 0.64, 1.0, 1], eyes: 0x8fe3ff },
-  },
+  skeleton: { run: 'Running_C', atk: '1H_Melee_Attack_Chop', size: 1.08 },
+  darkKnight: { run: 'Running_C', atk: '1H_Melee_Attack_Slice_Diagonal', size: 1.17 },
+  shieldBearer: { run: 'Run_Block', atk: '1H_Melee_Attack_Chop', block: 'Block_Hit', size: 1.12 },
+  frost: { run: 'Running_C', atk: 'Spellcast_Shoot', cast: 'Spellcast_Shoot', size: 1.17 },
 };
-// Die Waffen-Pakete (klein) schon beim Laden der Seite parallel zu den Figuren holen: Dann findet
-// Enemies.init meist alles vor und backt alle Skelett-Typen noch hinter dem Ladebildschirm.
-if (typeof Assets !== 'undefined') {
-  const gear = [];
-  for (const id in ENEMY_SKINS) for (const gr of ENEMY_SKINS[id].gear || []) if (!gear.includes(gr[0])) gear.push(gr[0]);
-  Assets.load(gear);
-}
 // Einmal-Animationen der Skelette (Art -> Vorrang; höherer Vorrang unterbricht niedrigeren)
 const EA_SPAWN = 1, EA_HIT = 2, EA_ATK = 3, EA_CAST = 4, EA_BLOCK = 5, EA_DEATH = 6, EA_CHEER = 7;
 const ENEMY_ANIM_PRIO = [0, 4, 1, 3, 3, 1, 9, 5];
@@ -692,13 +676,13 @@ const ENEMY_GAIT = {
 // Querformat und beim Boss gleich aussieht): Bis Kameraabstand × Faktor der Grafikstufe zeigt ein
 // Gegner sein volles Modell mit Umriss, dahinter ein einfaches ohne. Der Wechsel hat `band` Meter
 // Spielraum, damit nichts hin und her springt, und der Umriss wird davor über `fade` Meter dünner –
-// beim Wechsel ist er schon weg. Skelett-Figuren: Dreiecke beider Stufen (im Hintergrund vereinfacht).
+// beim Wechsel ist er schon weg.
 // Bei sehr vielen Gegnern hält ein Dreiecks-Budget je Grafikstufe die Last in Grenzen: Wird es
 // überschritten, rückt die Schwelle langsam näher (die Hintersten werden zuerst einfacher).
 // Die einfache Stufe eines Typs kostet einen eigenen Draw-Call: Sie kommt erst zum Zug, wenn sie
 // mindestens `batch` Dreiecke spart (darunter zeichnen die paar Fernen mit dem vollen Modell).
 const ENEMY_LOD = {
-  low: 1.8, mid: 1.8, high: 2.0, band: 0.6, fade: 3, skinNear: 900, skinFar: 550, batch: 2500,
+  low: 1.8, mid: 1.8, high: 2.0, band: 0.6, fade: 3, batch: 2500,
   budget: { low: 170000, mid: 310000, high: 560000 }, // Regler kommt ein Bild zu spät: Luft bis 200k/350k
 };
 // Trefferfunken und Todeswolken (hitFx/deathPuffFx) im Takt: Bei Hunderten Gegnern wäre es sonst ein
@@ -754,7 +738,7 @@ const Enemies = {
   init() {
     // Formen-Modelle mit Teile-Animation (Beine, Flügel, Ohren …) im Vertex-Shader
     const hi = Settings.quality === 'high';
-    const outline = GFX.outline ? Crowd.outlineMaterial('rig', 0.022) : null;
+    const outline = GFX.outline ? Crowd.outlineMaterial(0.022) : null;
     for (const id of Object.keys(ENEMIES)) {
       const ghost = id === 'ghost', wisp = id === 'wisp';
       const m = this.formMaterial(id);
@@ -772,20 +756,11 @@ const Enemies = {
     if (typeof Warmup !== 'undefined') Warmup.add(() => new THREE.Mesh(Effects.wallGeo, shockwaveMat()));
     this.shadows = new Instancer(new THREE.CircleGeometry(0.5, 14).rotateX(-Math.PI / 2),
       amBoden(new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false })), CONFIG.MAX_ENEMIES + 80);
-    // Skelett-Figuren: was schon geladen ist, sofort backen; Fehlendes (Waffen, ggf. Modelle)
-    // nachladen und dann umsteigen – meist noch im Hauptmenü.
+    // Gegner mit Skelett: Sind die Bewegungen geladen, sofort umstellen, sonst nachholen (meist noch im Hauptmenü)
     Crowd.init();
     if (Crowd.ok) {
-      const names = [];
-      for (const id in ENEMY_SKINS) {
-        const s = ENEMY_SKINS[id];
-        if (!names.includes(s.model)) names.push(s.model);
-        for (const gr of s.gear || []) if (!names.includes(gr[0])) names.push(gr[0]);
-      }
-      this.applySkins(false);
-      Crowd.loadGear(names, () => {
-        try { this.applySkins(true); } catch (err) { console.warn('Skelett-Gegner nicht umgestellt:', err && err.message); }
-      });
+      this.applySkins();
+      if (!Assets.has('anim_skel')) Assets.load(['anim_skel']).then(() => { if (Assets.has('anim_skel')) this.applySkins(); }).catch((err) => console.warn('Skelett-Gegner nicht umgestellt:', err && err.message));
     }
   },
   formMaterial(id) {
@@ -804,15 +779,12 @@ const Enemies = {
     if (L) CROWD_BODEN.value.set(L.colors.grassMid);
     this.blitz = schnee ? 1.9 : 1;
   },
-  // Baut für jeden Skelett-Typ die gebackene Figur und tauscht das Formen-Modell aus.
-  // final: auch ohne Waffen bauen, die endgültig fehlen (sonst auf sie warten).
-  applySkins(final) {
+  // Baut für jeden Gegner mit Skelett die gebackene Figur und tauscht das Formen-Modell aus.
+  applySkins() {
     const hi = Settings.quality === 'high';
     for (const id in ENEMY_SKINS) {
       if (this.skins[id] || !ENEMIES[id]) continue;
-      const cfg = ENEMY_SKINS[id];
-      if (!final && (cfg.gear || []).some((gr) => !Assets.has(gr[0]) && !Assets.failed[gr[0]])) continue;
-      const T = Crowd.build(cfg);
+      const cfg = ENEMY_SKINS[id], T = Crowd.build(id);
       if (!T) continue;
       const one = [];
       one[EA_SPAWN] = T.clips.Spawn_Ground_Skeletons; one[EA_HIT] = T.clips.Hit_A; one[EA_ATK] = T.clips[cfg.atk];
@@ -820,38 +792,28 @@ const Enemies = {
       one[EA_DEATH] = T.clips.Death_C_Skeletons; one[EA_CHEER] = T.clips.Cheer;
       const run = T.clips[cfg.run] || T.clips.Running_C, idle = T.clips.Idle;
       if (!run || !idle) continue;
-      const cm = new CrowdMesh(T.geo, Crowd.skinMaterial(T, cfg.look || {}), CONFIG.MAX_ENEMIES + 60, {
-        skin: true, shadow: hi, depth: hi ? Crowd.depthMaterial(T) : null,
-        outline: GFX.outline ? Crowd.outlineMaterial('skin', 0.02, T) : null,
+      const cm = new CrowdMesh(T.geo, Crowd.skinMaterial(T), CONFIG.MAX_ENEMIES + 60, {
+        skin: true, shadow: hi, depth: hi ? Crowd.depthMaterial(T) : null, outline: GFX.outline ? Crowd.outlineMaterial(0.02, T) : null,
       });
       const old = this.inst[id], oldFar = this.far[id];
-      // Clips, die diese Figur wirklich zeigt (auch die anderer Typen mit demselben Modell)
-      const clips = new Set(['Idle', 'Running_C', 'Spawn_Ground_Skeletons', 'Hit_A', 'Death_C_Skeletons', 'Cheer']);
-      for (const k in ENEMY_SKINS) { const c = ENEMY_SKINS[k]; if (c.model === cfg.model) for (const n of [c.run, c.atk, c.cast, c.block]) if (n) clips.add(n); }
       this.inst[id] = cm;
       if (cm.mesh.castShadow && !this.primed.includes('s')) { cm.prime(); this.primed += 's'; }
       if (!this.probe) { // Programme der Vertex-Animation schon jetzt übersetzen: Die fernen Fassungen kommen erst später
         const F = Crowd.vatLeer();
-        this.probe = new CrowdMesh(T.geo, Crowd.skinMaterial(T, {}, F), 1, { skin: true, shadow: hi, depth: hi ? Crowd.depthMaterial(T, F) : null });
+        this.probe = new CrowdMesh(T.geo, Crowd.skinMaterial(T, F), 1, { skin: true, shadow: hi, depth: hi ? Crowd.depthMaterial(T, F) : null });
         this.probe.prime();
       }
       if (old) old.dispose();
-      // bis die vereinfachten Fassungen fertig sind, zeigen alle das volle Modell
-      this.far[id] = null;
       if (oldFar) oldFar.dispose();
-      const useLod = (L) => {
+      // Ferne Fassung als Vertex-Animation: wird nebenbei berechnet, bis dahin zeigen alle das volle Modell
+      this.far[id] = null;
+      const useLod = (F) => {
         if (this.inst[id] !== cm) return;
-        cm.setGeometry(L[0]);
-        const F = L[1]; // Vertex-Animation, eigenes Material (die Programme sind schon vorbereitet, siehe unten)
-        this.far[id] = new CrowdMesh(F.geo, Crowd.skinMaterial(T, cfg.look || {}, F), CONFIG.MAX_ENEMIES + 60,
-          { skin: true, shadow: cm.mesh.castShadow, depth: hi ? Crowd.depthMaterial(T, F) : null });
+        this.far[id] = new CrowdMesh(F.geo, Crowd.skinMaterial(T, F), CONFIG.MAX_ENEMIES + 60, { skin: true, shadow: cm.mesh.castShadow, depth: hi ? Crowd.depthMaterial(T, F) : null });
       };
-      if (T.lod) useLod(T.lod);
-      else Crowd.lods(T, [ENEMY_LOD.skinNear, ENEMY_LOD.skinFar], (L) => Crowd.later(Crowd.vat(T, L[1], clips), (F) => { T.lod = [L[0], F]; T.pose = null; useLod(T.lod); }));
-      this.skins[id] = {
-        T, cfg, run, idle, one, scale: (ENEMIES[id].h / T.height) * (cfg.size || 1),
-        speed: Math.max(0.05, run.stride / run.dur), tip: cfg.tip && T.tips[cfg.tip],
-      };
+      const clips = new Set(['Idle', 'Spawn_Ground_Skeletons', 'Hit_A', 'Death_C_Skeletons', 'Cheer', cfg.run, cfg.atk, cfg.cast, cfg.block].filter(Boolean));
+      if (T.lod) useLod(T.lod); else Crowd.later(Crowd.vat(T, T.fern, clips), (F) => { T.lod = F; T.pose = null; useLod(F); });
+      this.skins[id] = { T, cfg, run, idle, one, scale: (ENEMIES[id].h / T.height) * (cfg.size || 1), speed: Math.max(0.05, run.stride / run.dur), tip: T.tip };
     }
     Aufloesen.vorbereiten();
   },

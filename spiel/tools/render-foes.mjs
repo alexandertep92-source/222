@@ -62,9 +62,6 @@ const url = await page.evaluate(({ CELL, SS, COLS }) => {
       scene.add(model);
     } else {
       G.time = 1;
-      // Skelett-Gegner mit dem vollen Modell (im Spiel zeigen sie auch nah eine vereinfachte Fassung)
-      const sk = Enemies.skins && Enemies.skins[id], cm = Enemies.inst[id];
-      if (sk && cm.mesh.geometry.attributes.position !== sk.T.geo.attributes.position) cm.setGeometry(sk.T.geo);
       const e = Enemies.spawn(id, gx, gz, { instant: true });
       Object.assign(e, { spawnT: 0, px: gx, pz: gz, rot: 0.45, prot: 0.45, awake: true });
       if ('vrot' in e) { e.vrot = e.pvrot = 0.45; }

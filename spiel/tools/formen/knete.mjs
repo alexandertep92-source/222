@@ -357,9 +357,21 @@ export class Auge {
 
 // ---------- Figur ----------
 export class Figur {
-  constructor(id, o = {}) { this.id = id; this.stuecke = []; this.augen = []; Object.assign(this, o); }
+  constructor(id, o = {}) { this.id = id; this.stuecke = []; this.augen = []; this.fest = []; Object.assign(this, o); }
   stueck(o) { const s = new Stueck(o); this.stuecke.push(s); return s; }
   auge(c, r, o) { this.augen.push(new Auge(c, r, o)); return this; }
+  // Schlauch aus festen Ringen, für alles, was zum Kneten zu dünn ist (Bogensehne). P: [x, y, z, Halbmesser], o.knochen: je Ring einer
+  schlauch(P, seiten, o) {
+    const n = P.length, Q = [], N = [], I = [], kn = [...new Set(o.knochen)], W = new Float32Array(n * seiten * kn.length), C = lin(o.farbe);
+    for (let j = 0; j < n; j++) {
+      const a = P[Math.max(0, j - 1)], b = P[Math.min(n - 1, j + 1)], t = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], l = Math.hypot(...t), h = Math.abs(t[1]) > l * 0.9 ? [1, 0, 0] : [0, 1, 0];
+      let u = [t[1] * h[2] - t[2] * h[1], t[2] * h[0] - t[0] * h[2], t[0] * h[1] - t[1] * h[0]]; const m = Math.hypot(...u); u = u.map((v) => v / m);
+      const v = [t[1] * u[2] - t[2] * u[1], t[2] * u[0] - t[0] * u[2], t[0] * u[1] - t[1] * u[0]].map((q) => q / l);
+      for (let i = 0; i < seiten; i++) { const w = (i / seiten) * TAU, r = [0, 1, 2].map((q) => u[q] * Math.cos(w) + v[q] * Math.sin(w)); Q.push(...r.map((q, c) => P[j][c] + q * P[j][3])); N.push(...r); W[(j * seiten + i) * kn.length + kn.indexOf(o.knochen[j])] = 1; }
+      if (j) for (let i = 0; i < seiten; i++) { const c = (j - 1) * seiten + i, d = (j - 1) * seiten + ((i + 1) % seiten); I.push(c, d, d + seiten, c, d + seiten, c + seiten); }
+    }
+    this.fest.push({ P: Float32Array.from(Q), N: Float32Array.from(N), C: Float32Array.from({ length: Q.length }, (_, i) => C[i % 3]), G: new Int32Array(n * seiten), W: new Float32Array(n * seiten), I: Uint32Array.from(I), gelenke: [null], art: o.art, knochen: kn, K: W, teil: o.teil });
+  }
   augenPaar(c, r, o = {}) {
     for (const s of [1, -1]) this.auge([c[0] * s, c[1], c[2]], r, Object.assign({}, o, { blick: [(o.blick || [0, 0, 1])[0] * s, (o.blick || [0, 0, 1])[1], (o.blick || [0, 0, 1])[2]], kipp: (o.kipp || 0) * s }));
     return this;
@@ -368,7 +380,7 @@ export class Figur {
   bauen(stufen, h = 0.02) {
     const roh = this.stuecke.map((S) => vernetzen(S, S.o.fein || h, this));
     return stufen.map((st) => {
-      const augen = this.augen.map((a) => a.netz(...(st.augen || [3, 14]))), rest = st.dreiecke - augen.reduce((s, a) => s + a.I.length / 3, 0);
+      const augen = this.augen.map((a) => a.netz(...(st.augen || [3, 14]))).concat(this.fest), rest = st.dreiecke - augen.reduce((s, a) => s + a.I.length / 3, 0);
       const L = aufMenge(roh.filter((m) => m.S.o.wichtig >= (st.klein || 0) && !(st.klein ? m.S.o.nah : m.S.o.fern)), rest, st.klein ? 6 : 10), Z = zusammen(L.concat(augen));
       Z.fehler = L.fehler; return Z;
     });
@@ -384,7 +396,7 @@ export function zusammen(L) {
   for (const m of L) {
     const n = m.P.length / 3, map = m.gelenke.map((g) => { if (!g) return 0; const s = g.join(); let k = O.gelenke.findIndex((q) => q.join() === s); if (k < 0) { k = O.gelenke.length; O.gelenke.push(g); } return k; });
     O.P.set(m.P, v * 3); O.N.set(m.N, v * 3); O.C.set(m.C, v * 3); if (m.U) O.U.set(m.U, v * 3); O.W.set(m.W, v);
-    for (let q = 0; q < n; q++) { O.G[v + q] = map[m.G[q]]; O.A.push(m.art); O.T.push((m.S && m.S.o.teil) || ''); }
+    for (let q = 0; q < n; q++) { O.G[v + q] = map[m.G[q]]; O.A.push(m.art); O.T.push(m.teil || (m.S && m.S.o.teil) || ''); }
     if (m.K) { // die drei stärksten Knochen je Ecke
       const nk = m.knochen.length, kn = m.knochen.map((k) => { let j = O.knochen.indexOf(k); if (j < 0) { j = O.knochen.length; O.knochen.push(k); } return j; });
       for (let q = 0; q < n; q++) {

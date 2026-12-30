@@ -28,7 +28,7 @@ const stern = (a, b, n = 5, dreh = 0) =>
 // ---------- Bausteine ----------
 // Kopf mit Gesicht: große runde Kugel, Backen, Nase, Ohren. Liefert das Stück zurück (für treffer)
 function kopf(F, o) {
-  const S = F.stueck({ art: 'haut', k: 0.1, mischung: 0.03, farbe: o.haut, knochen: 'head', ao: 0.55, malen: ([x, y, z], n, c) => mische(c, lin(o.wange || 0xf08a78), 0.42 * stufe(0.13, 0.03, Math.hypot(Math.abs(x) - 0.27, (y - 1.545) * 1.25)) * stufe(0.1, 0.5, n[2])) });
+  const S = F.stueck({ art: 'haut', k: 0.1, mischung: 0.03, farbe: o.haut, knochen: 'head', ao: 0.3, malen: ([x, y, z], n, c) => mische(c, lin(o.wange || 0xf08a78), 0.42 * stufe(0.13, 0.03, Math.hypot(Math.abs(x) - 0.27, (y - 1.545) * 1.25)) * stufe(0.1, 0.5, n[2])) });
   S.dazu(K.ei([0, 1.7, 0], [0.47, 0.44, 0.44])).dazu(K.ei([0, 1.53, 0.07], [0.36, 0.24, 0.33]));
   if (o.ohr === 'spitz') S.paar(K.blatt([0.4, 1.64, -0.02], [0.36, 0.1, 0.045], { rot: [0, 0.45, -1.12], woelb: [-2.6, 0.3], form: [0.8, 1, 0.85, 0.55, 0.26, 0.05] }), { k: 0.05 });
   else if (o.ohr !== null) S.paar(K.ei([o.ohr || 0.455, 1.62, 0.0], [0.07, 0.115, 0.08], { rot: [0, 0.35, -0.1] }), { k: 0.05 });
@@ -39,13 +39,29 @@ function kopf(F, o) {
   }
   const ax = o.augex || 0.175, p = treffer(S, [ax, 1.69 + (o.augey || 0), 2], [0, 0, -1], 0.028).p;
   F.augenPaar(p, o.auge || [0.098, 0.122, 0.06], { blick: [0.3, 0.05, 1], lid: o.lid || o.haut, sorte: o.sorte || auge(0, 0, 6) });
-  if (o.wimpern) F.stueck({ art: 'haar', k: 0.01, farbe: o.wimpern, wichtig: 1, knochen: 'head' }).paar(K.kap([p[0] + 0.075, p[1] + 0.09, p[2] + 0.03], [p[0] + 0.145, p[1] + 0.13, p[2] - 0.005], 0.017, 0.006)).paar(K.kap([p[0] + 0.088, p[1] + 0.055, p[2] + 0.02], [p[0] + 0.152, p[1] + 0.07, p[2] - 0.015], 0.015, 0.006));
+  if (o.wimpern) { // Lidstrich: folgt dem oberen Rand des Auges und schwingt außen aus
+    const [rx, ry] = o.auge, b = (w, d, z) => [p[0] + Math.cos(w) * rx * d, p[1] + Math.sin(w) * ry * d, p[2] + z];
+    F.stueck({ art: 'leder', k: 0.01, farbe: o.wimpern, wichtig: 1.5, knochen: 'head', ao: 0, grat: 0 }).paar(K.kette([b(2.55, 0.98, 0.05), b(2.0, 1.04, 0.052), b(1.4, 1.07, 0.044), b(0.85, 1.1, 0.026), b(0.5, 1.2, 0.0), b(0.52, 1.5, -0.03)], [0.006, 0.012, 0.016, 0.019, 0.015, 0.004]));
+  }
   if (o.braue) {
     const B = F.stueck({ art: 'haar', k: 0.03, farbe: o.braue, wichtig: 1, knochen: 'head' }), h = 1.84 + (o.brauey || 0), r1 = o.brauer || 0.034, q = treffer(S, [ax - 0.085, h - (o.zorn || 0), 2], [0, 0, -1], -0.01).p, r = treffer(S, [ax + 0.085, h + (o.zorn || 0) * 0.4, 2], [0, 0, -1], -0.01).p;
     if (o.buschig) B.paar(K.kette([q, [ax, h + 0.03, (q[2] + r[2]) / 2 + 0.035], [ax + 0.15, h + 0.01 + o.buschig * 0.4, r[2] - 0.02], [ax + 0.22 + o.buschig * 0.5, h + o.buschig, r[2] - 0.07]], [r1, r1 * 1.25, r1 * 0.8, 0.006]));
     else B.paar(K.kap(q, r, r1, r1 * 0.7));
   }
   return S;
+}
+// Bartsträhnen: Ketten nebeneinander, unten spitz, dazwischen bleiben Rillen. L: [Abstand zur Mitte, unteres Ende, Dicke],
+// von oben (Höhe y, Tiefe z) abwärts; schwung: Bogen der Spitzen zur Seite
+function locken(S, L, y, z, schwung = 0) {
+  for (const [x, u, r] of L) for (const s of x ? [1, -1] : [1]) {
+    const t = (k) => z - x * k; S.dazu(K.kette([[s * x * 0.95, y, t(0.75)], [s * x * 1.1, mitte(y, u, 0.35), t(0.55) + 0.05], [s * x * 0.85 + schwung * 0.4, mitte(y, u, 0.72), t(0.45) + 0.04], [s * x * 0.7 + schwung, u, t(0.4) - 0.03]], [r * 0.7, r, r * 0.72, 0.012]), { k: 0.022 });
+  }
+}
+const mitte = (a, b, t) => a + (b - a) * t;
+// Schnauzbart aus zwei Strähnen je Seite, die obere (A) über der unteren (B)
+function schnauz(F, farbe, tief, A, B, r) {
+  const R = (n) => [0.75, 1.1, 0.95, 0.6, 0.1].slice(0, n - 1).concat(0.12).map((v) => v * r);
+  F.stueck({ art: 'haar', k: 0.022, farbe, knochen: 'head', wichtig: 1.2, ao: 0.4, malen: ([x, y, z], n, c) => mische(c, lin(tief), 0.45 * stufe(0.1, -0.75, n[1])) }).paar(K.kette(A, R(A.length))).paar(K.kette(B, R(B.length)));
 }
 // Hand mit Daumen (greift um die z-Achse)
 function hand(F, farbe, art = 'haut', r = 0.118) {
@@ -180,14 +196,16 @@ export const HELDEN = {
   // Zappo: alter Magier, weißer Bart bis zum Gürtel, geknickter Sternenhut
   mage() {
     const F = new Figur('hero_mage', { haut: true, gitter: 0.0175, iris: 0x8a55e0 }), lila = 0x8257dc, dunkel = 0x5a38ad, band = 0xffb43a, weiss = 0xf5f2fb, grau = 0xb9b2d8;
-    kopf(F, { haut: 0xf6c49c, braue: weiss, buschig: 0.075, brauer: 0.04, brauey: 0.0, sorte: auge(0, 0, 6), nase: [0.088, 0.09, 0.115], nasef: 0xf09a80, nasey: -0.03, ohr: 0.435 });
+    kopf(F, { haut: 0xf6c49c, braue: weiss, buschig: 0.075, brauer: 0.04, brauey: 0.0, sorte: auge(0, 0, 6), nase: [0.088, 0.09, 0.115], nasef: 0xf09a80, nasey: -0.03, ohr: null });
     const straehne = ([x, y, z], n, c) => mische(c, lin(grau), 0.5 * stufe(0.2, -0.8, Math.sin(x * 34 + Math.sin(y * 7) * 1.4)) * stufe(1.5, 1.3, y));
     const B = F.stueck({ art: 'haar', k: 0.09, farbe: weiss, knochen: bart, wichtig: 1.1, ao: 0.7, malen: straehne });
-    B.dazu(K.ei([0, 1.35, 0.22], [0.37, 0.18, 0.24])).dazu(K.kette([[0, 1.33, 0.33], [0, 1.12, 0.41], [0.01, 0.9, 0.42], [0.04, 0.7, 0.36]], [0.25, 0.225, 0.15, 0.015])).paar(K.kette([[0.17, 1.26, 0.34], [0.2, 1.08, 0.38], [0.15, 0.92, 0.41]], [0.13, 0.1, 0.02]), { k: 0.05 });
-    F.stueck({ art: 'haar', k: 0.03, farbe: 0xffffff, knochen: 'head', wichtig: 1.1, ao: 0.5 }).paar(K.kette([[0.03, 1.49, 0.5], [0.15, 1.485, 0.49], [0.28, 1.41, 0.42], [0.4, 1.44, 0.33]], [0.055, 0.072, 0.052, 0.01]));
+    B.dazu(K.ei([0, 1.35, 0.22], [0.37, 0.18, 0.24])).dazu(K.kette([[0, 1.33, 0.3], [0, 1.12, 0.36], [0.01, 0.9, 0.36], [0.03, 0.76, 0.33]], [0.23, 0.19, 0.1, 0.02]));
+    locken(B, [[0, 0.62, 0.1], [0.11, 0.73, 0.1], [0.21, 0.88, 0.095], [0.31, 1.06, 0.08]], 1.36, 0.46, 0.04);
+    schnauz(F, 0xffffff, grau, [[0.02, 1.5, 0.52], [0.14, 1.495, 0.54], [0.28, 1.43, 0.47], [0.42, 1.47, 0.35]], [[0.02, 1.455, 0.53], [0.13, 1.425, 0.55], [0.26, 1.33, 0.49], [0.35, 1.24, 0.42]], 0.05);
     const H = F.stueck({ art: 'haar', k: 0.06, farbe: weiss, knochen: 'head', malen: straehne, ohneSchatten: true });
     H.dazu(K.ei([0, 1.57, -0.06], [0.515, 0.32, 0.47])); for (let i = 0; i < 7; i++) { const a = Math.PI + (i - 3) * 0.52; H.dazu(K.kap([Math.sin(a) * 0.44, 1.42, Math.cos(a) * 0.39 - 0.04], [Math.sin(a) * 0.54, 1.2 + (i % 2) * 0.05, Math.cos(a) * 0.49 - 0.04], 0.12, 0.02)); }
     H.weg(K.kasten([0, 1.6, 0.52], [0.44, 0.7, 0.48], 0.1), 0.05);
+    haarkappe(F, 0xe6e2f2, 0xffffff);
     // Hut: breite Krempe, geknickte Spitze mit Goldstern, Sterne auf dem Stoff
     const hu = { knochen: 'head', teil: 'HelmSpitze', ohneSchatten: true }, M = F.stueck({ art: 'stoff', k: 0.13, farbe: lila, malen: ([x, y, z], n, c) => mische(c, lin(dunkel), 0.6 * stufe(2.0, 1.88, y)), ...hu });
     M.dazu(K.dreh([0, 1.93, -0.02], [[0, 0], [0.5, 0.0], [0.86, -0.02], [0.88, 0.0], [0.5, 0.07], [0, 0.08]], 0.022, { rot: [-0.13, 0, 0.05], bieg: [-0.14, 0.05] })).dazu(K.kette([[0, 1.98, -0.01], [0, 2.24, -0.05], [0.02, 2.52, -0.16], [0.05, 2.72, -0.4], [0.09, 2.62, -0.68]], [0.45, 0.37, 0.25, 0.145, 0.05]));
@@ -266,13 +284,14 @@ export const HELDEN = {
   // Grumbel: Zwerg und Bergmann, Helm mit Grubenlampe, Pulverfass auf dem Rücken, Spitzhacke und Bombe
   dwarf() {
     const F = new Figur('hero_dwarf', { haut: true, gitter: 0.0175, iris: 0x4f8f8a }), bar = 0xe6772b, barh = 0xffb469, eisen = 0x6b7486, messing = 0xe0a23c, hemd = 0xb5472c, hose = 0x44597f, haut = 0xf4b78f;
-    kopf(F, { haut, braue: bar, buschig: 0.03, brauer: 0.046, brauey: -0.01, zorn: 0.02, sorte: auge(0, 1, 6), nase: [0.115, 0.1, 0.115], nasef: 0xee8668, nasey: -0.02 });
+    kopf(F, { haut, braue: bar, buschig: 0.03, brauer: 0.046, brauey: -0.01, zorn: 0.02, sorte: auge(0, 1, 6), nase: [0.115, 0.1, 0.115], nasef: 0xee8668, nasey: -0.02, ohr: null });
     const str = ([x, y, z], n, c) => mische(mische(c, lin(barh), 0.55 * stufe(0.1, 0.9, n[1])), lin(0xb0501a), 0.5 * stufe(0.1, -0.9, Math.sin(x * 30 + Math.sin(y * 8) * 1.2)));
     const B = F.stueck({ art: 'haar', k: 0.1, farbe: bar, knochen: bart, wichtig: 1.1, ao: 0.7, malen: str });
-    B.dazu(K.ei([0, 1.37, 0.19], [0.47, 0.22, 0.31])).dazu(K.ei([0, 1.13, 0.31], [0.35, 0.28, 0.22])).dazu(K.kette([[0, 1.05, 0.42], [0, 0.86, 0.46], [0, 0.68, 0.42]], [0.17, 0.12, 0.012]), { k: 0.06 });
+    B.dazu(K.ei([0, 1.37, 0.19], [0.47, 0.22, 0.31])).dazu(K.ei([0, 1.13, 0.31], [0.35, 0.28, 0.22]));
+    locken(B, [[0, 0.62, 0.125], [0.13, 0.76, 0.115], [0.36, 1.02, 0.1]], 1.27, 0.5, 0.03);
     [[0.22, 0.99, 0.46, 0.085], [0.235, 0.88, 0.47, 0.08], [0.24, 0.72, 0.46, 0.065]].forEach(([x, y, z, r]) => B.paar(K.ei([x, y, z], [r, r * 0.95, r]), { k: 0.03 })); B.paar(K.kap([0.24, 0.7, 0.46], [0.245, 0.6, 0.45], 0.05, 0.012), { k: 0.03 });
     F.stueck({ art: 'gold', k: 0.01, farbe: GOLD, knochen: bart, wichtig: 1 }).paar(K.ring([0.24, 0.8, 0.465], 0.062, 0.032, { h: 1.3 })).dazu(K.ring([0, 0.8, 0.455], 0.072, 0.032, { h: 1.3 }));
-    F.stueck({ art: 'haar', k: 0.03, farbe: 0xf28b3d, knochen: 'head', wichtig: 1.1, ao: 0.5, malen: wie(0, 0xffc78a, 0.2, 0.9) }).paar(K.kette([[0.03, 1.48, 0.52], [0.17, 1.475, 0.52], [0.33, 1.39, 0.45], [0.46, 1.33, 0.35]], [0.065, 0.09, 0.07, 0.012]));
+    schnauz(F, 0xf79a4a, 0xc05a20, [[0.02, 1.52, 0.53], [0.15, 1.52, 0.565], [0.31, 1.43, 0.5], [0.44, 1.31, 0.39], [0.5, 1.3, 0.32]], [[0.02, 1.455, 0.545], [0.13, 1.42, 0.585], [0.27, 1.3, 0.535], [0.35, 1.14, 0.47], [0.35, 1.05, 0.46]], 0.062);
     const H = F.stueck({ art: 'haar', k: 0.06, farbe: bar, knochen: 'head', malen: str, ohneSchatten: true }); H.dazu(K.ei([0, 1.6, -0.06], [0.52, 0.36, 0.475])); for (let i = 0; i < 6; i++) { const a = Math.PI + (i - 2.5) * 0.55; H.dazu(K.kap([Math.sin(a) * 0.42, 1.42, Math.cos(a) * 0.38 - 0.04], [Math.sin(a) * 0.52, 1.23 + (i % 2) * 0.05, Math.cos(a) * 0.48 - 0.04], 0.12, 0.03)); } H.weg(K.kasten([0, 1.6, 0.54], [0.44, 0.7, 0.48], 0.1), 0.05);
     haarkappe(F, bar, barh);
     // Grubenhelm mit Lampe
@@ -323,20 +342,27 @@ function blattRing(a, rx, rz, y, l) {
   const x0 = s * rx, z0 = c * rz, n = Math.hypot(s / rx, c / rz), nx = s / rx / n, nz = c / rz / n, kipp = 0.22, ck = Math.cos(kipp), sk = Math.sin(kipp);
   return { box: [x0 - R, y - R, z0 - R, x0 + R, y + 0.1, z0 + R], d: (x, yy, z) => { const dx = x - x0, dy = y - yy, dz = z - z0, h = dx * nx + dz * nz, u = dx * nz - dz * nx; return k.d(u, dy * ck + h * sk, h * ck - dy * sk); } };
 }
-// Lyras Bogen im Bogenraum (js/models.js, BOW): x entlang des Bogens, y in Schussrichtung; Ursprung am Griff. Er liegt in der
-// Ruhepose am Knochen „bow“ = handslotl. Sehne und Pfeil hängen an eigenen Knochen.
+// Lyras Bogen im Bogenraum (js/models.js, BOW): x entlang des Bogens (oben +), y in Schussrichtung, z zur Seite; Ursprung am
+// Griff. Der Knochen „bow“ liegt in der Ruhepose auf handslotl, dessen Achsen zeigen nach −x, +z und +y. Sehne und Pfeil
+// hängen an eigenen Knochen.
 function bogen(F) {
-  const b = (x, y, z) => li(x, y, z), w = { teil: 'Bogen', wichtig: 1.1 };
+  const b = (x, y, z) => li(-x, z, y), w = { teil: 'Bogen', wichtig: 1.1, ohneSchatten: true, ao: 0 };
   const half = [[0.06, 0.012], [0.23, 0.01], [0.38, -0.04], [0.5, -0.115], [0.59, -0.18], [0.66, -0.205], [0.72, -0.175], [0.76, -0.11]], R = [0.046, 0.05, 0.047, 0.043, 0.038, 0.034, 0.03, 0.02];
   const S = F.stueck({ art: 'griff', k: 0.03, farbe: 0xa05f34, knochen: 'bow', malen: ([x, y, z], n, c) => mische(c, lin(0xd79a5a), 0.5 * stufe(0.45, 0.7, Math.abs(x - HAND[0]))), ...w });
   for (const s of [1, -1]) S.dazu(K.kette(half.map(([x, y]) => b(x * s, y, 0)), R));
   F.stueck({ art: 'leder', k: 0.02, farbe: 0x2c7a45, knochen: 'bow', ...w }).dazu(K.kap(b(-0.11, 0.008, 0), b(0.11, 0.008, 0), 0.062, 0.062));
   const G = F.stueck({ art: 'gold', k: 0.01, farbe: GOLD, knochen: 'bow', ...w }); for (const s of [1, -1]) G.dazu(K.ring(b(0.14 * s, 0.012, 0), 0.05, 0.022, { dir: [1, 0, 0] })).dazu(K.ei(b(0.765 * s, -0.095, 0), [0.036, 0.036, 0.036]));
-  const L = F.stueck({ art: 'blatt', k: 0.01, farbe: 0x67bd57, knochen: 'bow', ...w }); for (const s of [1, -1]) L.dazu(K.blatt(b(0.17 * s, 0.03, 0), [0.17, 0.05, 0.018], { dir: [s, 0.55, 0] }));
+  const L = F.stueck({ art: 'blatt', k: 0.01, farbe: 0x67bd57, knochen: 'bow', ...w }); for (const s of [1, -1]) L.dazu(K.blatt(b(0.17 * s, 0.03, 0), [0.17, 0.05, 0.018], { dir: [-s, 0, 0.55] }));
+  // Sehne: in der Mitte am Knochen „bowstring“, dort wird sie gezogen. Pfeil: Schaft, Spitze, Federn
+  const nock = 0.06, y0 = -0.2, y1 = y0 + 0.76, p = (x, y, r) => [...b(x, y, 0), r], pf = (n) => Array(n).fill('bowarrow');
+  F.schlauch([p(-0.68, y0 - 0.002, 0.011), p(nock, y0, 0.011), p(0.68, y0 - 0.002, 0.011)], 4, { farbe: 0xfff1d0, art: 'stoff', teil: 'Sehne', knochen: ['bow', 'bowstring', 'bow'] });
+  F.schlauch([p(nock, y0, 0.016), p(nock, y1 - 0.1, 0.016)], 6, { farbe: 0xc89a62, art: 'griff', teil: 'Pfeil', knochen: pf(2) });
+  F.schlauch([p(nock, y1 - 0.125, 0.004), p(nock, y1 - 0.115, 0.047), p(nock, y1, 0.002)], 6, { farbe: 0xdfe8f4, art: 'stahl', teil: 'Pfeil', knochen: pf(3) });
+  for (const [dx, dz] of [[1, 0], [0, 1]]) for (const s of [1, -1]) { const q = (y, r) => [...b(nock + dx * s * r, y, dz * s * r), 0.012]; F.schlauch([q(y0 + 0.02, 0.055), q(y0 + 0.2, 0.012)], 3, { farbe: s > 0 ? 0xf4524a : 0xffd34d, art: 'blatt', teil: 'Pfeil', knochen: pf(2) }); }
 }
 
 // ---------- Skelett-Gegner ----------
-// Sie kommen zu Dutzenden: wenige, große Formen. Nah etwa 2400, fern 520 Dreiecke
+// Sie kommen zu Dutzenden: wenige, große Formen. Nah etwa 2800, fern 560 Dreiecke
 const KNOCHEN = 0xfff0d2, HOEHLE = 0x33243f;
 function schaedel(F, o = {}) {
   const S = F.stueck({ art: 'knochen', k: 0.1, farbe: o.farbe || KNOCHEN, knochen: 'head', wichtig: 1.1, ao: 0.6, farbgenau: 2.2 });

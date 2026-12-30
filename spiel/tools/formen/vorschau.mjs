@@ -22,7 +22,7 @@ for (const n of namen) {
   const t = Date.now(), F = D[n](), st = dr.split('/').map((d, i) => ({ dreiecke: +d, augen: i ? [2, 6] : [3, 14], klein: i ? 0.65 : 0 })), M = F.bauen(st, F.gitter || 0.022 * (F.mass || 1));
   M.forEach((m, i) => {
     const Z = F.haut && haltungen.length ? haltungen.map((h) => [h, stellen(m, posen[h])]) : [['', m]];
-    for (const [h, q] of Z) L.push({ name: n + (i ? ' fern' : '') + ' ' + h, P: [...q.P], N: [...q.N], C: [...m.C], U: [...m.U], I: [...m.I].filter((e, k, A) => { const s = m.T[A[k - (k % 3)]]; return !(NURHUT ? /^Helm/.test(s) : s === 'NurHut'); }), iris: F.iris, glut: F.glut });
+    for (const [h, q] of Z) L.push({ name: n + (i ? ' fern' : '') + ' ' + h, P: [...q.P], N: [...q.N], C: [...m.C], U: [...m.U], I: [...m.I].filter((e, k, A) => { const s = m.T[A[k - (k % 3)]]; return s !== 'Pfeil' && !(NURHUT ? /^Helm/.test(s) : s === 'NurHut'); }), iris: F.iris, glut: F.glut });
     console.log(n, i, 'Dreiecke', m.I.length / 3, 'Ecken', m.P.length / 3, F.haut ? 'Knochen ' + m.knochen.length : 'Gelenke ' + (m.gelenke.length - 1), Date.now() - t + ' ms');
     if (process.env.TEILE) { const z = {}; for (let k = 0; k < m.I.length; k += 3) { const s = m.A[m.I[k]] + ' ' + m.T[m.I[k]]; z[s] = (z[s] || 0) + 1; } console.log('  ', JSON.stringify(z)); }
   });

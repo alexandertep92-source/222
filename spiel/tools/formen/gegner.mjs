@@ -42,9 +42,9 @@ export const GEGNER = {
     const S = F.stueck({ art: 'glut', k: 0.25, ao: 0.5, gelenk: kopf, farbe: 0xff7a1c, malen: ([x, y, z], n, c) => mische(mische(c, lin(0xffc94a), 0.85 * stufe(0.75, 1.2, y)), lin(0xd6431a), 0.7 * stufe(0.35, 0.02, y)) });
     S.dazu(K.ei([0, 0.58, 0], [0.74, 0.58, 0.71])).dazu(K.ei([0, 0.17, 0], [0.84, 0.18, 0.82])); for (let i = 0; i < 8; i++) { const a = (i / 8) * TAU + 0.25; S.dazu(K.ei([Math.sin(a) * 0.8, 0.09, Math.cos(a) * 0.78], [0.19, 0.1, 0.19]), { k: 0.13 }); }
     S.weg(K.ei([0, 0.45, 0.76], [0.23, 0.08, 0.2], { bieg: [-1.1, 0] }), 0.05, 0x6b1408);
-    // Schollen aus erkalteter Kruste, dazwischen leuchtet die Lava
-    const R = F.stueck({ art: 'fels', k: 0.02, gelenk: kopf, farbe: 0x4a3634, wichtig: 1.1, malen: ([x, y, z], n, c) => mische(c, lin(0x7a5a50), 0.6 * stufe(0.3, 0.95, n[1])) });
-    [[0, 0.95, 0.27], [1.2, 0.62, 0.3], [-1.15, 0.66, 0.29], [2.25, 0.6, 0.31], [-2.3, 0.58, 0.3], [3.2, 0.95, 0.25], [1.75, 0.08, 0.31], [-1.75, 0.1, 0.32], [2.75, 0.06, 0.29], [-2.75, 0.04, 0.31], [1.0, 0.0, 0.2], [-1.02, 0.02, 0.21]].forEach(([a, e, r], i) => { const c = Math.cos(e), d = [Math.sin(a) * c, Math.sin(e), Math.cos(a) * c], t = treffer(S, [d[0] * 2, 0.55 + d[1] * 2, d[2] * 2], d.map((v) => -v), 0.02); R.dazu(K.stein(t.p, [r, 0.1, r * (0.8 + (i % 3) * 0.1)], i + 3, { dir: t.n, n: 11, k: 0.3 })); });
+    // Schollen aus erkalteter Kruste: wie ein Panzer über Scheitel und Rücken, dazwischen leuchtet die Lava. Das Gesicht bleibt frei
+    const R = F.stueck({ art: 'fels', k: 0.02, gelenk: kopf, farbe: 0x6d4a40, wichtig: 1.1, malen: ([x, y, z], n, c) => mische(c, lin(0xb08468), 0.65 * stufe(0.25, 0.95, n[1])) });
+    [[0, 1.32, 0.23], [0.95, 0.98, 0.2], [-0.95, 1.0, 0.19], [2.0, 0.95, 0.24], [-2.05, 0.93, 0.23], [3.14, 0.9, 0.24], [1.6, 0.5, 0.2], [-1.6, 0.52, 0.21], [2.35, 0.42, 0.23], [-2.35, 0.4, 0.23], [3.14, 0.32, 0.24], [2.0, -0.02, 0.17], [-2.0, 0.0, 0.18], [2.75, -0.06, 0.18], [-2.75, -0.06, 0.18]].forEach(([a, e, r], i) => { const c = Math.cos(e), d = [Math.sin(a) * c, Math.sin(e), Math.cos(a) * c], t = treffer(S, [d[0] * 2, 0.55 + d[1] * 2, d[2] * 2], d.map((v) => -v), 0.0); R.dazu(K.stein(t.p, [r, 0.075, r * (0.82 + (i % 3) * 0.09)], i + 3, { dir: t.n, n: 11, k: 0.35 })); });
     F.stueck({ art: 'knochen', k: 0.01, farbe: 0xffe9c0, wichtig: 0.8, gelenk: kopf }).paar(K.kap([0.14, 0.37, 0.7], [0.145, 0.5, 0.74], 0.05, 0.012));
     F.augenPaar([0.215, 0.76, 0.6], [0.15, 0.165, 0.11], { blick: [0.3, 0.22, 1], lid: 0x5a2c20, sorte: auge(0, 3, 5), gelenk: kopf });
     return F;
@@ -270,9 +270,12 @@ export const GEGNER = {
     [[[0, 1.86], [-0.21, 1.62]], [[-0.21, 1.62], [0.02, 1.4]], [[0.02, 1.4], [0.21, 1.62]], [[0.21, 1.62], [0, 1.86]], [[0.02, 1.4], [0.02, 1.2]]].forEach(([a, b]) => { for (let i = 0; i < 4; i++) { const m = (u) => [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u]; R.dazu(K.kap(auf(m(i / 4)), auf(m((i + 1) / 4)), 0.034, 0.034)); } });
     const G3 = F.stueck({ art: 'glut', k: 0.02, farbe: 0xff8a24, ao: 0, wichtig: 0.6 }); G3.dazu(K.ei([0, 2.1, 0.14], [0.26, 0.14, 0.22])).paar(K.ei([0.68, 1.86, 0.02], [0.2, 0.2, 0.2])).paar(K.ei([0.38, 0.96, 0.02], [0.2, 0.14, 0.2]));
     F.stueck({ art: 'glut', k: 0.02, farbe: 0xff8a24, ao: 0, wichtig: 0.6 }).paar(K.ei([1.04, 1.66, 0.06], [0.2, 0.13, 0.2]), { gelenk: arme(0.95, 1.85, 0.1) }).paar(K.ei([1.12, 1.14, 0.12], [0.19, 0.12, 0.19]), { gelenk: arme(0.95, 1.85, 0.1) });
-    // Pilze und Halme auf den Schultern
-    const P = F.stueck({ art: 'haut', k: 0.01, farbe: 0xf3e7cf, wichtig: 0.6, gelenk: gel('arm', [-0.95, 1.85, 0.1], 0.5) }); P.dazu(K.kap([-0.98, 2.26, 0.02], [-1.0, 2.42, 0.02], 0.035, 0.03)).dazu(K.kap([-0.84, 2.26, 0.08], [-0.82, 2.35, 0.09], 0.028, 0.024));
-    F.stueck({ art: 'haut', k: 0.01, farbe: 0xe2574c, wichtig: 0.6, gelenk: gel('arm', [-0.95, 1.85, 0.1], 0.5) }).dazu(K.dreh([-1.0, 2.41, 0.02], [[0, 0], [0.12, 0], [0.08, 0.08], [0, 0.1]], 0.02)).dazu(K.dreh([-0.82, 2.34, 0.09], [[0, 0], [0.085, 0], [0.055, 0.055], [0, 0.07]], 0.016));
+    // Zwei runde Pilze auf der Schulter
+    const pi = { gelenk: gel('arm', [-0.95, 1.85, 0.1], 0.5), k: 0.01 };
+    for (const [x, y, z, r] of [[-1.04, 2.42, -0.02, 0.2], [-1.2, 2.3, 0.2, 0.13]]) {
+      F.stueck({ art: 'pilz', farbe: 0xf3e7cf, wichtig: 0.9, ...pi }).dazu(K.kap([x, y - 0.24, z], [x, y, z], r * 0.36, r * 0.3));
+      F.stueck({ art: 'pilz', farbe: 0xe2574c, wichtig: 1.4, ...pi }).dazu(K.ei([x, y, z], [r, r * 0.78, r])).weg(K.kasten([x, y - r, z], [r * 1.3, r, r * 1.3], 0.01), 0.02);
+    }
     return F;
   },
   spitter() {

@@ -1,12 +1,10 @@
 // Welche Modelle aus welchen KayKit-Dateien gebaut werden, mit welchen Teilen und Animationen.
 // Pfade relativ zum Ordner mit den Klonen (siehe build-assets.mjs).
 //
-// Alle KayKit-Figuren teilen dasselbe Skelett (41 Knochen, gleiche Namen). Deshalb stehen
-// die Animationen nur einmal je Gruppe in einem eigenen Paket (anim_*), die Figuren-Pakete
-// enthalten nur Gitter, Skelett und Textur. AnimationClips aus anim_* passen auf jede Figur.
+// Aus den KayKit-Figuren kommen nur die Animationen (anim_*). Die Figuren selbst sind eigene Modelle (formen/) und hängen
+// am selben Skelett.
 const ADV = 'KayKit-Character-Pack-Adventures-1.0/addons/kaykit_character_pack_adventures/Characters/gltf/';
 const SKEL = 'KayKit-Character-Pack-Skeletons-1.0/addons/kaykit_character_pack_skeletons/Characters/gltf/';
-const SKEL_GEAR = 'KayKit-Character-Pack-Skeletons-1.0/addons/kaykit_character_pack_skeletons/Assets/gltf/';
 
 // Helden: Bewegung, Sprung, Sprint, Treffer, Tod, Jubel und die Angriffe der fünf Helden
 // (Stich für die Lanze, Hieb in den Boden für das Erdbeben, erhobene Hände für Meteor & Co.)
@@ -55,26 +53,11 @@ const WORLD_PROPS = {
   torch: DUN + 'torch_lit.gltf.glb', skull: HAL + 'skull.gltf',
   // Frostgipfel braucht keine eigenen Modelle: Schnee und Eis färbt das Spiel auf die vorhandenen
 };
-const body = (p, extra) => [`${p}_ArmLeft`, `${p}_ArmRight`, `${p}_Body`, `${p}_LegLeft`, `${p}_LegRight`, ...extra];
 
 export const MODELS = {
-  // Animationen: alle fünf Helden haben dasselbe Skelett und teilen ein Paket
+  // Animationen: ein Paket für alle Helden, eins für die Skelett-Gegner
   anim_held: { src: ADV + 'Knight.glb', clips: HERO_CLIPS },
   anim_skel: { src: SKEL + 'Skeleton_Minion.glb', clips: SKEL_CLIPS },
 
-  hero_knight: { src: ADV + 'Knight.glb', anims: 'anim_held', meshes: body('Knight', ['Knight_Head', 'Knight_Helmet', 'Knight_Cape', '1H_Sword', 'Badge_Shield', 'Round_Shield']) },
-  hero_archer: { src: ADV + 'Rogue_Hooded.glb', anims: 'anim_held', meshes: body('Rogue', ['Rogue_Head_Hooded', 'Rogue_Cape', '2H_Crossbow', '1H_Crossbow', 'Knife']) },
-  hero_mage: { src: ADV + 'Mage.glb', anims: 'anim_held', meshes: body('Mage', ['Mage_Head', 'Mage_Hat', 'Mage_Cape', '2H_Staff', '1H_Wand', 'Spellbook_open']) },
-  hero_ninja: { src: ADV + 'Rogue.glb', anims: 'anim_held', meshes: body('Rogue', ['Rogue_Head', 'Rogue_Cape', 'Knife', 'Knife_Offhand', 'Throwable']) },
-  hero_dwarf: { src: ADV + 'Barbarian.glb', anims: 'anim_held', meshes: body('Barbarian', ['Barbarian_Head', 'Barbarian_Hat', 'Barbarian_Cape', '1H_Axe', '2H_Axe', 'Barbarian_Round_Shield', 'Mug']) },
-  skel_minion: { src: SKEL + 'Skeleton_Minion.glb', anims: 'anim_skel' },
-  skel_warrior: { src: SKEL + 'Skeleton_Warrior.glb', anims: 'anim_skel' },
-  skel_rogue: { src: SKEL + 'Skeleton_Rogue.glb', anims: 'anim_skel' },
-  skel_mage: { src: SKEL + 'Skeleton_Mage.glb', anims: 'anim_skel' },
-  // Waffen der Skelett-Gegner: werden beim Backen fest an die Hand-Knochen gehängt (js/crowd.js)
-  skel_blade: { src: SKEL_GEAR + 'Skeleton_Blade.gltf' },
-  skel_axe: { src: SKEL_GEAR + 'Skeleton_Axe.gltf' },
-  skel_shield: { src: SKEL_GEAR + 'Skeleton_Shield_Large_A.gltf' },
-  skel_staff: { src: SKEL_GEAR + 'Skeleton_Staff.gltf' },
   props_world: { props: WORLD_PROPS, credit: 'KayKit Medieval Hexagon, Halloween Bits und Dungeon Remastered von Kay Lousberg (www.kaylousberg.com), CC0' },
 };

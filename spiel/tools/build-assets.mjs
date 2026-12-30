@@ -37,7 +37,6 @@ const io = new NodeIO().registerExtensions(ALL_EXTENSIONS)
   .registerDependencies({ 'meshopt.encoder': MeshoptEncoder, 'meshopt.decoder': MeshoptDecoder });
 const only = process.argv.slice(3);
 const report = [];
-const manifest = {}; // Figur -> Animationspaket
 
 // Animation samt Kanälen und Samplern entfernen (sonst bleiben die Daten im Puffer)
 const dropAnim = (a) => { for (const c of a.listChannels()) c.dispose(); for (const sm of a.listSamplers()) sm.dispose(); a.dispose(); };
@@ -150,24 +149,13 @@ for (const [name, m] of Object.entries(MODELS)) {
   const root = doc.getRoot();
   for (const a of root.listAnimations()) dropAnim(a); // stehen in den Animationspaketen
 
-  // Teile: nur die gelisteten Meshes behalten
-  if (m.meshes) {
-    const keep = new Set(m.meshes);
-    const have = new Set(root.listNodes().filter((n) => n.getMesh()).map((n) => n.getName()));
-    for (const c of keep) if (!have.has(c)) throw new Error(`${name}: Teil ${c} fehlt`);
-    for (const n of root.listNodes()) if (n.getMesh() && !keep.has(n.getName())) n.dispose();
-  }
-
   await doc.transform(resample({ tolerance: 1e-4 }), dedup(), prune({ keepLeaves: true }));
   // Meshopt: quantisiert und komprimiert Gitter und Animationen (Dekoder in js/vendor/three-addons.js)
   await doc.transform(meshopt({ encoder: MeshoptEncoder, level: m.props ? 'high' : 'medium' }));
   const glb = await io.writeBinary(doc);
   const js = `/* ${m.credit || 'KayKit von Kay Lousberg (www.kaylousberg.com), CC0'} – erzeugt von spiel/tools/build-assets.mjs */\n` +
     `(window.RUMMS_ASSETS = window.RUMMS_ASSETS || {})[${JSON.stringify(name)}] = "${Buffer.from(glb).toString('base64')}";\n`;
-  if (m.anims) manifest[name] = m.anims;
   fs.writeFileSync(path.join(OUT, `${name}.js`), js);
-  report.push({ name, anims: m.anims || '', props: m.props ? Object.keys(m.props).length : '', glbKB: Math.round(glb.byteLength / 1024), jsKB: Math.round(js.length / 1024), clips: root.listAnimations().length, meshes: root.listMeshes().length });
+  report.push({ name, props: m.props ? Object.keys(m.props).length : '', glbKB: Math.round(glb.byteLength / 1024), jsKB: Math.round(js.length / 1024), clips: root.listAnimations().length, meshes: root.listMeshes().length });
 }
 console.table(report);
-// Übersicht für js/assets.js: welche Figur welches Animationspaket braucht
-if (!only.length) fs.writeFileSync(path.join(OUT, 'manifest.js'), `/* erzeugt von spiel/tools/build-assets.mjs */\nwindow.RUMMS_ASSET_ANIMS = ${JSON.stringify(manifest)};\n`);

@@ -339,8 +339,8 @@ const SURF_ARTEN = {
   // Figuren (Kacheln je Meter in der Ruhelage)
   haut:     ['wolken', 1, 0, 0.58, -0.4, 0.3, 0.05, 0, 0.9],
   haar:     ['wolken', 1, 0, 0.62, -0.12, 0.25, -0.6, 0, 0.8],
-  stoff:    ['stoff', 2.4, 0.35, 0.9, -0.15, 0.6, 0, 0.2, 0.55],
-  umhang:   ['stoff', 2.4, 0.35, 0.85, -0.35, 0.8, 0, 0, 0.12], // dünn: das Licht scheint durch
+  stoff:    ['stoff', 2.4, 0.16, 0.9, -0.15, 0.6, 0, 0.2, 0.55],
+  umhang:   ['stoff', 2.4, 0.16, 0.85, -0.35, 0.8, 0, 0, 0.12], // dünn: das Licht scheint durch
   leder:    ['blech', 2.2, 0.3, 0.55, 0, 0, 0.35, 0.4, 0.9],
   stahl:    ['blech', 1.0, 0.16, 0.3, 0.55, 0, 0.85, 1, 1],
   griff:    ['holz', 2.2, 0.35, 0.62, 0, 0, 0.3, 0.5, 1],
@@ -743,37 +743,6 @@ Surf.tag = function (geo, key) {
   geo.setAttribute('aArt', new THREE.BufferAttribute(art, 1));
   return this.kanten(geo, this.krone(geo, art));
 };
-// Figuren mit Farbpalette (KayKit, 8 × 4 Felder): Jedes Feld ist eine Sache. Ein Buchstabe je Feld, zeilenweise
-const SURF_ZEICHEN = { h: 'haut', r: 'haar', a: 'auge', s: 'stoff', l: 'leder', m: 'stahl', g: 'griff', j: 'juwel', k: 'knochen', f: 'fell', o: 'gold' };
-const SURF_PALETTE = {
-  knight: 'hramlllm' + 'smmmmggl' + '........' + '........',
-  archer: 'hramlll.' + 'ssmmgggl' + 's..lllss' + '........',
-  mage:   'hrammllm' + 'sssmmggs' + 'jljlllgh' + '........',
-  dwarf:  'hramlllf' + 'sssmmggf' + 'mmmllllf' + '.gllllll',
-  skel:   'hramms.l' + 'kkkmmkkk' + 'jjssllll' + 'mmmmmmmm',
-};
-SURF_PALETTE.ninja = SURF_PALETTE.archer;
-Surf.tagPalette = function (geo, key) {
-  const P = SURF_PALETTE[key];
-  if (!this.on || !P || !geo.attributes.uv || geo.attributes.aArt) return geo;
-  const uv = geo.attributes.uv, n = uv.count, art = new Float32Array(n), I = geo.index, feld = new Int8Array(n).fill(-1);
-  // Feld aus der Mitte des Dreiecks: Ecken liegen oft genau auf der Grenze zum Nachbarfeld
-  for (let t = 0, c = I ? I.count : n; t < c; t += 3) {
-    const a = I ? I.getX(t) : t, b = I ? I.getX(t + 1) : t + 1, d = I ? I.getX(t + 2) : t + 2;
-    const u = (uv.getX(a) + uv.getX(b) + uv.getX(d)) / 3, v = (uv.getY(a) + uv.getY(b) + uv.getY(d)) / 3;
-    const k = clamp(Math.floor((u - Math.floor(u)) * 8), 0, 7) + clamp(Math.floor((v - Math.floor(v)) * 4), 0, 3) * 8;
-    if (feld[a] < 0) feld[a] = k;
-    if (feld[b] < 0) feld[b] = k;
-    if (feld[d] < 0) feld[d] = k;
-  }
-  for (let i = 0; i < n; i++) {
-    if (feld[i] < 0) feld[i] = clamp(Math.floor(uv.getX(i) * 8), 0, 7) + clamp(Math.floor(uv.getY(i) * 4), 0, 3) * 8;
-    art[i] = SURF_NR[SURF_ZEICHEN[P[feld[i]]]] || 0;
-  }
-  geo.setAttribute('aArt', new THREE.BufferAttribute(art, 1));
-  return geo;
-};
-
 // ---------- Baumkronen (Stylized Tree Shading) ----------
 // Kiefern, Laubbäume und Büsche bestehen aus wenigen groben Kegeln und Kugeln. Damit sie wie gemalte Kronen aussehen
 // statt wie Plastik, bekommt jede Ecke des Laubs zwei Dinge: eine Normale, die zur Hälfte weich vom Kern ihrer Etage

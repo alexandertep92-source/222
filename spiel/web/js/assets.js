@@ -1,43 +1,34 @@
 'use strict';
-// Arschhero – Laden der 3D-Modelle (KayKit-Figuren, CC0, Kay Lousberg).
+// Arschhero – Laden der Bewegungen und Requisiten (KayKit, CC0, Kay Lousberg). Die Figuren selbst: formen.js.
 //
-// Die Modelle liegen als Base64-GLB in assets/*.js (erzeugt von spiel/tools/build-assets.mjs)
-// und werden über <script>-Tags geladen – das klappt auch in der Android-App unter
-// file:///android_asset/, wo fetch() auf .glb-Dateien nicht geht.
+// Sie liegen als Base64 in assets/*.js (erzeugt von spiel/tools/build-assets.mjs) und werden über <script>-Tags geladen –
+// das klappt auch in der Android-App unter file:///android_asset/, wo fetch() auf Dateien nicht geht.
 //
-// Benutzung:
-//   await Assets.load(['hero_knight', 'skel_minion'], (done, total) => …); // done/total nach Gewicht
-//   const fig = Assets.instance('hero_knight');   // { root, mixer, actions, clips, bones, parts }
-//   Assets.has('hero_knight')                      // true, wenn geladen und benutzbar
-// Schlägt das Laden fehl, bleibt Assets.has() false und das Spiel nutzt die eingebauten
-// Formen-Modelle aus models.js.
+//   await Assets.load(['anim_held', 'props_world'], (done, total) => …); // done/total nach Gewicht
+//   Assets.has('props_world')       // true, wenn geladen und benutzbar
+//   Assets.clips.anim_held.Idle     // Bewegung (AnimationClip)
+// Schlägt das Laden fehl, bleibt Assets.has() false und das Spiel nutzt die einfachen Formen-Modelle aus models.js.
 
 const Assets = {
   // Beim Start geladen (Ladebalken auf dem Startbildschirm)
-  PRELOAD: ['hero_knight', 'hero_archer', 'hero_mage', 'hero_ninja', 'hero_dwarf', 'skel_minion', 'skel_warrior', 'skel_rogue', 'skel_mage', 'props_world'],
+  PRELOAD: ['anim_held', 'anim_skel', 'props_world'],
   gltf: {},        // Name -> { scene, animations }
   clips: {},       // Animationspaket -> { Clipname: AnimationClip }
   failed: {},      // Name -> Fehlertext
   pending: {},     // Name -> Promise
   loader: null,
 
-  has(name) { return !!this.gltf[name]; },
+  has(name) { return !!(this.gltf[name] || this.clips[name]); },
 
-  // Lädt die Pakete (samt der nötigen Animationspakete); löst nie mit Fehler aus.
+  // Lädt die Pakete; löst nie mit Fehler aus. Fortschritt nach ungefährer Dateigröße
   load(names, onProgress) {
-    const anims = window.RUMMS_ASSET_ANIMS || {};
-    const all = [];
-    for (const n of names) { if (anims[n] && !all.includes(anims[n])) all.push(anims[n]); if (!all.includes(n)) all.push(n); }
-    // Fortschritt nach ungefährer Dateigröße: Animationspakete sind etwa halb so groß wie eine Figur
-    const weight = (n) => (n.startsWith('anim_') ? 0.5 : 1);
-    let done = 0, total = 0;
-    for (const n of all) total += weight(n);
-    const tick = (n) => () => { done += weight(n); if (onProgress) onProgress(done, total); };
-    return Promise.all(all.map((n) => { const t = tick(n); return this.loadOne(n).then(t, t); })).then(() => names.every((n) => this.has(n)));
+    const weight = (n) => (n.startsWith('anim_') ? 0.3 : 1), total = names.reduce((s, n) => s + weight(n), 0);
+    let done = 0;
+    return Promise.all(names.map((n) => { const t = () => { done += weight(n); if (onProgress) onProgress(done, total); }; return this.loadOne(n).then(t, t); })).then(() => names.every((n) => this.has(n)));
   },
 
   loadOne(name) {
-    if (this.gltf[name] || this.clips[name]) return Promise.resolve();
+    if (this.has(name)) return Promise.resolve();
     if (this.pending[name]) return this.pending[name];
     const p = this.script(name)
       .then(() => {
@@ -125,28 +116,5 @@ const Assets = {
       }
       return lage ? new THREE.VectorKeyframeTrack(bone + '.position', T, V) : new THREE.QuaternionKeyframeTrack(bone + '.quaternion', T, V);
     })));
-  },
-
-  // Animationen einer Figur (aus ihrem Animationspaket)
-  clipsFor(name) {
-    const anims = window.RUMMS_ASSET_ANIMS || {};
-    return this.clips[anims[name]] || {};
-  },
-
-  // Eigenständige Kopie einer Figur mit eigenem Skelett und AnimationMixer.
-  // parts: Meshes nach Namen (z. B. 'Knight_Helmet'), bones: Knochen nach Namen (z. B. 'head', 'handslot.r').
-  instance(name) {
-    const g = this.gltf[name];
-    if (!g) return null;
-    const root = window.THREE_ADDONS.SkeletonUtils.clone(g.scene);
-    const parts = {}, bones = {};
-    root.traverse((o) => {
-      if (o.isBone) bones[o.name] = o;
-      else if (o.isMesh) parts[o.name] = o;
-    });
-    const mixer = new THREE.AnimationMixer(root);
-    const clips = this.clipsFor(name), actions = {};
-    for (const k in clips) actions[k] = mixer.clipAction(clips[k]);
-    return { root, mixer, actions, clips, bones, parts };
   },
 };

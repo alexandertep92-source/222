@@ -149,337 +149,69 @@ function buildToyHero(id) {
   return root;
 }
 
-// ---------- Helden: KayKit-Figuren (CC0, Kay Lousberg) mit Skelett-Animation ----------
-// Alle Körperteile, Waffen und die Kopfbedeckung eines Helden werden zu EINEM SkinnedMesh
-// zusammengefügt: ein Material, ein Draw-Call, ein Schatten-Draw-Call. Starre Teile (Schwert,
-// Schild, Helm) hängen mit vollem Gewicht an ihrem Knochen. Die eingebaute Kopfbedeckung liegt
-// am Ende des Index-Puffers und wird unter einem Hut per drawRange weggelassen.
-//   parts: sichtbare Zusatzteile · headgear: eingebaute Kopfbedeckung · scale: Größe (Figur ≈ 2 hoch,
-//   wie das Formen-Modell) · hat: [Scheitelhöhe, Kopfbreite, Versatz nach vorn] für Hüte, im Raum des Kopfknochens · look: Umfärbung
-//   extra: selbst gebaute Teile, Liste aus { geo, space: Knochen, in dessen Raum geo liegt, bones: Knochen je
-//   Punkt (sonst space), hull: false = ohne Umriss, gear: verschwindet unter einem Hut }
-//   rig: zusätzliche Knochen · shoot: eigene Schussgeste statt der Armbrust-Bewegung
+// ---------- Helden mit Skelett ----------
+// Die Figuren sind geknetet (tools/formen/helden.mjs, js/formen.js) und hängen am Skelett der KayKit-Animationen (CC0, Kay
+// Lousberg). Körper, Waffen und Kopfbedeckung sind EIN SkinnedMesh: ein Material, ein Draw-Call, ein Schatten-Draw-Call.
+//   scale: Größe (Figur ≈ 2 hoch, wie das Formen-Modell) · hat: [Scheitelhöhe, Kopfbreite, Versatz nach vorn] für Hüte, im
+//   Raum des Kopfknochens · rig: zusätzliche Knochen · shoot: eigene Schussgeste statt der Armbrust-Bewegung
 const HERO_KAY = {
-  knight: { parts: ['Knight_Cape', '1H_Sword', 'Badge_Shield'], headgear: 'Knight_Helmet', scale: 0.86, hat: [1.08, 1.1, 0] },
-  archer: { parts: ['Rogue_Cape'], headgear: null, scale: 0.86, hat: [1.06, 1.05, -0.11], rig: bowRig, extra: bowParts, shoot: bowShoot },
-  mage: { parts: ['Mage_Cape', '2H_Staff'], headgear: 'Mage_Hat', scale: 0.86, hat: [0.95, 1, 0] },
-  ninja: { parts: ['Rogue_Cape', 'Knife', 'Knife_Offhand'], headgear: null, scale: 0.86, hat: [0.95, 1.01, 0], look: 'ninja', extra: ninjaGear },
-  dwarf: { parts: ['Barbarian_Cape', '1H_Axe', 'Barbarian_Round_Shield'], headgear: 'Barbarian_Hat', scale: [0.9, 0.79, 0.9], hat: [0.95, 1, 0] },
-};
-// Umfärbungen: Zellen [Spalte, Zeile] im 8×4-Farbraster der KayKit-Textur → neue Grundfarbe
-// (der Verlauf innerhalb der Zelle bleibt erhalten). Der Ninja wird dunkel mit roter Schärpe.
-const KAY_LOOKS = {
-  ninja: [[1, 0, 0x2a2833], [0, 1, 0x2e3658], [1, 1, 0x252b47], [1, 2, 0x252b47], [5, 0, 0xc0343f]],
+  knight: { scale: 0.86, hat: [0.93, 1.05, -0.03] },
+  archer: { scale: 0.86, hat: [0.93, 1.05, -0.03], rig: bowRig, shoot: bowShoot },
+  mage: { scale: 0.86, hat: [0.9, 1.04, -0.02] },
+  ninja: { scale: 0.86, hat: [0.93, 1.06, -0.02] },
+  dwarf: { scale: [0.9, 0.79, 0.9], hat: [0.93, 1.04, -0.03] },
 };
 
-function heroKayReady(id) {
-  return typeof Assets !== 'undefined' && !!HERO_KAY[id] && Assets.has('hero_' + id) && !!window.RUMMS_ASSET_ANIMS
-    && Object.keys(Assets.clipsFor('hero_' + id)).length > 0;
-}
+function heroKayReady(id) { return !!HERO_KAY[id] && Formen.da('hero_' + id) && typeof Assets !== 'undefined' && !!Assets.clips.anim_held; }
 function buildHero(id) {
-  if (heroKayReady(id) && !KAY_MERGED[id + ':fehler']) {
+  if (heroKayReady(id) && !HELD_DATEN[id + ':fehler']) {
     try { return buildKayHero(id); } catch (e) {
-      KAY_MERGED[id + ':fehler'] = true; // nur einmal versuchen und melden
-      console.warn('KayKit-Held nicht gebaut, nutze Formen-Modell:', id, e);
+      HELD_DATEN[id + ':fehler'] = true; // nur einmal versuchen und melden
+      console.warn('Held nicht gebaut, nutze Formen-Modell:', id, e);
     }
   }
   return buildToyHero(id);
 }
 
-// Zusammengefügtes Gitter je Held (nur einmal berechnet; jede Figur bekommt eigene GPU-Puffer
-// auf denselben Arrays, damit sie unabhängig freigegeben werden kann).
-const KAY_MERGED = {};
-const KAY_OUTLINE_MIN = 0.2; // Teile mit kleinerem Radius (in Figur-Einheiten) bekommen keinen Umriss
-function kayMergeData(id, f, cfg, added) {
-  if (KAY_MERGED[id]) return KAY_MERGED[id];
-  const skinned = [], rigid = [];
-  for (const n in f.parts) if (f.parts[n].isSkinnedMesh) skinned.push(f.parts[n]);
-  for (const n of cfg.parts) if (f.parts[n] && !f.parts[n].isSkinnedMesh) rigid.push(f.parts[n]);
-  const hg = cfg.headgear && f.parts[cfg.headgear];
-  if (hg && !hg.isSkinnedMesh) rigid.push(hg);
-  if (!skinned.length) throw new Error('kein Körper');
-  f.root.updateMatrixWorld(true);
-  // Selbst gebaute Teile; „gear“ kommt wie die Kopfbedeckung ans Ende
-  const own = cfg.extra ? cfg.extra(f).sort((a, b) => !!a.gear - !!b.gear) : [];
-  const ketten = f.schwung || [], gl = []; // Nachschwingen (schwung.js): Punkte weich auf die Glieder verteilen
-  const master = skinned[0], sk = master.skeleton, material = master.material;
-  const bones = sk.bones.slice(), inverses = sk.boneInverses.slice();
-  for (const b of added) { // Zusatzknochen: Ruhelage = jetzige Lage am Elternknochen
-    b.updateMatrix();
-    inverses.push(inverses[bones.indexOf(b.parent)].clone().invert().multiply(b.matrix).invert());
-    bones.push(b);
-  }
-  const boneIdx = new Map(bones.map((b, i) => [b, i]));
-  const bindInv = master.bindMatrix.clone().invert();
-  let nv = 0, ni = 0;
-  for (const m of skinned.concat(rigid)) {
-    if (m.material !== material) throw new Error('verschiedene Materialien');
-    const g = m.geometry;
-    nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count;
-  }
-  for (const { geo } of own) { nv += geo.attributes.position.count; ni += geo.index.count; }
-  const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), uv = new Float32Array(nv * 2);
-  const si = new Uint16Array(nv * 4), sw = new Float32Array(nv * 4), idx = new Uint16Array(ni);
-  if (nv > 65535) throw new Error('zu viele Punkte');
-  const v = new THREE.Vector3(), M = new THREE.Matrix4(), N = new THREE.Matrix3(), boneW = new THREE.Matrix4(), Y = new THREE.Matrix4();
-  let vo = 0, io = 0, nNoHead = ni;
-  const umhang = []; // Eckenbereiche dünner Stoffe
-  const put = (m, skinMap, bone, kette) => {
-    const kb = kette && kette.namen.map((n) => boneIdx.get(f.bones[n]));
-    const g = m.geometry, P = g.attributes.position, Nn = g.attributes.normal, U = g.attributes.uv;
-    N.getNormalMatrix(M);
-    for (let i = 0; i < P.count; i++) {
-      const o = vo + i;
-      v.fromBufferAttribute(P, i).applyMatrix4(M); pos[o * 3] = v.x; pos[o * 3 + 1] = v.y; pos[o * 3 + 2] = v.z;
-      if (Nn) { v.fromBufferAttribute(Nn, i).applyMatrix3(N).normalize(); nor[o * 3] = v.x; nor[o * 3 + 1] = v.y; nor[o * 3 + 2] = v.z; }
-      if (U) { uv[o * 2] = U.getX(i); uv[o * 2 + 1] = U.getY(i); }
-      if (skinMap) {
-        const SI = g.attributes.skinIndex, SW = g.attributes.skinWeight;
-        for (let k = 0; k < 4; k++) {
-          const w = SW.getComponent(i, k);
-          si[o * 4 + k] = w > 0 ? skinMap[SI.getComponent(i, k)] : 0;
-          sw[o * 4 + k] = w;
-        }
-      } else if (kette) {
-        Schwung.gewichte(kette, v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld), gl);
-        for (let k = 0; k < gl.length; k += 2) { si[o * 4 + k / 2] = gl[k] < 0 ? bone : kb[gl[k]]; sw[o * 4 + k / 2] = gl[k + 1]; }
-      } else { si[o * 4] = bone.length ? bone[i] : bone; sw[o * 4] = 1; }
-    }
-    const I = g.index;
-    if (I) for (let i = 0; i < I.count; i++) idx[io++] = vo + I.getX(i);
-    else for (let i = 0; i < P.count; i++) idx[io++] = vo + i;
-    vo += P.count;
-  };
-  for (const m of skinned) {
-    // Jedes Teil liegt in eigenen (gepackten) Koordinaten: Seine Bindung unterscheidet sich von der
-    // des ersten Teils um eine feste Matrix X = (B_M · bind_M)⁻¹ · (B_m · bind_m). Sie muss für alle
-    // benutzten Knochen gleich sein, sonst lässt sich das Teil nicht verlustfrei übernehmen.
-    const SI = m.geometry.attributes.skinIndex, SW = m.geometry.attributes.skinWeight, used = new Set();
-    for (let i = 0; i < SI.count; i++) for (let k = 0; k < 4; k++) if (SW.getComponent(i, k) > 0) used.add(SI.getComponent(i, k));
-    let first = true;
-    const map = m.skeleton.bones.map((b, j) => {
-      const i = boneIdx.get(b);
-      if (i === undefined) throw new Error('fremder Knochen');
-      if (used.has(j)) {
-        Y.multiplyMatrices(sk.boneInverses[i], master.bindMatrix).invert().multiply(boneW.multiplyMatrices(m.skeleton.boneInverses[j], m.bindMatrix));
-        if (first) { M.copy(Y); first = false; } else {
-          for (let k = 0; k < 16; k++) if (Math.abs(Y.elements[k] - M.elements[k]) > 1e-3) throw new Error('andere Bindung');
-        }
+// Geometrien je Held, einmal gebaut und von allen seinen Figuren benutzt (Spiel, Menü, Porträt, Silhouette, Nachbilder):
+// mit = eigene Kopfbedeckung, ohne = darunter die Haare, für einen Hut aus dem Laden; je [Figur, Umriss]. Beide zeigen nur
+// verschiedene Bereiche derselben Dreiecke.
+const HELD_DATEN = {};
+function heldDaten(id, f) {
+  if (HELD_DATEN[id]) return HELD_DATEN[id];
+  const g = Formen.geo('hero_' + id), K = Formen.kopf('hero_' + id), A = g.attributes, J = A.skinIndex.array, G = A.skinWeight.array;
+  // Nachschwingen: Punkte weich auf die Glieder ihrer Kette verteilen (schwung.js)
+  const nr = new Map(f.liste.map((b, i) => [b.name, i])), gl = [], v = new THREE.Vector3();
+  for (const kette of f.schwung) for (const [t, v0, vn] of K.t) {
+    if (!kette.c.teile.test(t)) continue;
+    for (let i = v0; i < v0 + vn; i++) {
+      Schwung.gewichte(kette, v.fromBufferAttribute(A.position, i), gl);
+      let rest = 255;
+      for (let k = 3; k >= 0; k--) {
+        const j = gl[k * 2], w = j === undefined ? 0 : k ? Math.round(gl[k * 2 + 1] * 255) : rest;
+        J[i * 4 + k] = w ? nr.get(j < 0 ? kette.an.name : kette.namen[j]) : 0; G[i * 4 + k] = w; rest -= w;
       }
-      return i;
-    });
-    if (first) M.identity();
-    put(m, map, 0);
-  }
-  for (const m of rigid) {
-    let b = m.parent;
-    while (b && !b.isBone) b = b.parent;
-    const bi = b ? boneIdx.get(b) : undefined;
-    if (bi === undefined) throw new Error('Teil ohne Knochen');
-    // v' = B⁻¹ · (Knochen in Ruhelage) · (Teil relativ zum Knochen) · v
-    boneW.copy(sk.boneInverses[bi]).invert();
-    M.copy(b.matrixWorld).invert().multiply(m.matrixWorld);
-    M.premultiply(boneW).premultiply(bindInv);
-    if (m === hg) nNoHead = io;
-    if (/_Cape$/.test(m.name)) umhang.push(vo, vo + m.geometry.attributes.position.count);
-    put(m, null, bi, ketten.find((K) => K.c.teile && K.c.teile.test(m.name)));
-  }
-  const noHull = new Uint8Array(nv);
-  for (const q of own) {
-    const bi = boneIdx.get(f.bones[q.space]);
-    if (bi === undefined) throw new Error('Knochen fehlt: ' + q.space);
-    M.copy(inverses[bi]).invert().premultiply(bindInv);
-    if (q.gear && nNoHead === ni) nNoHead = io;
-    if (q.hull === false) noHull.fill(1, vo, vo + q.geo.attributes.position.count);
-    const vo0 = vo;
-    put({ geometry: q.geo }, null, q.bones ? q.bones.map((n) => boneIdx.get(f.bones[n])) : bi);
-    if (q.gewichte) q.gewichte.forEach((w, i) => { for (let k = 0; k < w.length; k += 2) { si[(vo0 + i) * 4 + k / 2] = boneIdx.get(f.bones[q.kette.namen[w[k]]]); sw[(vo0 + i) * 4 + k / 2] = w[k + 1]; } });
-  }
-  // Geglättete Normalen für den Umriss (sonst reißt die Hülle an harten Kanten auf)
-  const onor = new Float32Array(nv * 3), acc = new Map();
-  for (let i = 0; i < nv; i++) {
-    const key = Math.round(pos[i * 3] * 2000) + ',' + Math.round(pos[i * 3 + 1] * 2000) + ',' + Math.round(pos[i * 3 + 2] * 2000);
-    let a = acc.get(key);
-    if (!a) { a = [0, 0, 0, []]; acc.set(key, a); }
-    a[0] += nor[i * 3]; a[1] += nor[i * 3 + 1]; a[2] += nor[i * 3 + 2]; a[3].push(i);
-  }
-  for (const a of acc.values()) {
-    const l = Math.hypot(a[0], a[1], a[2]) || 1;
-    for (const i of a[3]) { onor[i * 3] = a[0] / l; onor[i * 3 + 1] = a[1] / l; onor[i * 3 + 2] = a[2] / l; }
-  }
-  // Der Umriss lässt winzige lose Teile aus (Augen, Brauen, Knöpfe, Ohrringe): Ihre Hülle sticht sonst
-  // durch die Haut, und die Augen bekommen dunkle Ringe wie eine Brille. Zusammenhang per Vereinigen.
-  const par = new Int32Array(nv).map((_, i) => i);
-  const find = (i) => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; };
-  for (const a of acc.values()) for (const i of a[3]) par[find(i)] = find(a[3][0]);
-  for (let i = 0; i < ni; i += 3) { const r = find(idx[i]); par[find(idx[i + 1])] = r; par[find(idx[i + 2])] = r; }
-  const box = new Map();
-  for (let i = 0; i < nv; i++) {
-    const r = find(i);
-    let b = box.get(r);
-    if (!b) box.set(r, b = new THREE.Box3());
-    b.expandByPoint(v.fromArray(pos, i * 3));
-  }
-  // Maßstab der gepackten Koordinaten gegenüber der Figur
-  const unit = M.multiplyMatrices(sk.bones[0].matrixWorld, sk.boneInverses[0]).multiply(master.bindMatrix).getMaxScaleOnAxis();
-  const big = new Map();
-  for (const [r, b] of box) big.set(r, b.getSize(v).length() / 2 * unit > KAY_OUTLINE_MIN);
-  const oi = [];
-  let oNoHead = 0;
-  for (let i = 0; i < ni; i += 3) {
-    if (i === nNoHead) oNoHead = oi.length;
-    if (!noHull[idx[i]] && big.get(find(idx[i]))) oi.push(idx[i], idx[i + 1], idx[i + 2]);
-  }
-  if (nNoHead === ni) oNoHead = oi.length;
-  // Helle Kanten: verdoppelt Ecken (der Umriss nimmt weiter die ersten nv)
-  const D = { pos, nor, uv, si, sw, idx, kante: null };
-  const R = Surf.on && Surf.kantenRechnen(new THREE.BufferAttribute(pos, 3), new THREE.BufferAttribute(nor, 3), new THREE.BufferAttribute(idx, 1));
-  if (R && nv + R.quelle.length <= 65535) {
-    for (const [k, s] of [['pos', 3], ['nor', 3], ['uv', 2], ['si', 4], ['sw', 4]]) D[k] = Surf.kantenErweitern(D[k], s, R.quelle);
-    D.idx = R.idx; D.kante = R.kante;
-  }
-  const dopp = D.kante ? R.quelle : [];
-  return (KAY_MERGED[id] = { ...D, nv, dopp, onor: Surf.kantenErweitern(onor, 3, dopp), oidx: new Uint16Array(oi), oNoHead, nNoHead, nAll: ni, umhang, material, inverses, boneNames: bones.map((b) => b.name) });
-}
-
-// Kenjis Maske und rotes Stirnband. Beide schmiegen sich an die Kopfform an: Für mehrere Höhen wird
-// der Umriss des Kopfes bestimmt (konvexe Hülle der Schnittpunkte), die Bänder liegen knapp darüber.
-function ninjaGear(f) {
-  const head = f.parts.Rogue_Head, bone = f.bones.head;
-  if (!head || !bone) return [];
-  const inv = bone.matrixWorld.clone().invert(), P = head.geometry.attributes.position, I = head.geometry.index;
-  const V = [];
-  for (let i = 0; i < P.count; i++) {
-    const v = new THREE.Vector3().fromBufferAttribute(P, i);
-    if (head.isSkinnedMesh) head.applyBoneTransform(i, v);
-    V.push(v.applyMatrix4(head.matrixWorld).applyMatrix4(inv));
-  }
-  const rings = {};
-  const radius = (ang, y) => { // Abstand Kopfmitte–Hülle in Richtung ang (0 = Gesicht) auf Höhe y
-    const key = Math.round(y / 0.02);
-    let H = rings[key];
-    if (!H) {
-      const pts = [], yy = key * 0.02;
-      for (let i = 0; i < I.count; i += 3) {
-        for (let k = 0; k < 3; k++) {
-          const a = V[I.getX(i + k)], b = V[I.getX(i + (k + 1) % 3)];
-          if ((a.y - yy) * (b.y - yy) < 0) { const t = (yy - a.y) / (b.y - a.y); pts.push([lerp(a.x, b.x, t), lerp(a.z, b.z, t)]); }
-        }
-      }
-      pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-      const half = (list) => {
-        const h = [];
-        for (const q of list) {
-          while (h.length > 1) {
-            const a = h[h.length - 2], b = h[h.length - 1];
-            if ((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]) > 0) break;
-            h.pop();
-          }
-          h.push(q);
-        }
-        h.pop();
-        return h;
-      };
-      H = rings[key] = pts.length > 2 ? half(pts).concat(half(pts.reverse())) : [];
     }
-    const dx = Math.sin(ang), dz = Math.cos(ang);
-    let r = 0;
-    for (let i = 0; i < H.length; i++) {
-      const a = H[i], b = H[(i + 1) % H.length], ex = b[0] - a[0], ez = b[1] - a[1], det = ex * dz - ez * dx;
-      if (Math.abs(det) < 1e-9) continue;
-      const t = (dx * a[1] - dz * a[0]) / det, q = (ex * a[1] - ez * a[0]) / det;
-      if (t >= -1e-6 && t <= 1 + 1e-6 && q > r) r = q;
-    }
-    return r || 0.45;
-  };
-  // Gitter aus Reihen gleich vieler Punkte; u/v liegt in einer Farbzelle [Spalte, Zeile] der Textur
-  const grid = (rows, cols, fn, cell, closed) => {
-    const pos = [], uv = [], idx = [];
-    for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
-      pos.push(...fn(i, j));
-      uv.push((cell[0] + 0.5) / 8, (cell[1] + 0.65 - 0.3 * (j / (rows - 1))) / 4);
-    }
-    const n = closed ? cols : cols - 1;
-    for (let j = 0; j < rows - 1; j++) for (let i = 0; i < n; i++) {
-      const a = j * cols + i, b = j * cols + (i + 1) % cols, c = a + cols, d = b + cols;
-      idx.push(a, b, d, a, d, c);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    return g;
-  };
-  const at = (ang, y, r) => [Math.sin(ang) * r, y, Math.cos(ang) * r];
-  // Maske: vom Kinn bis unter die Augen, über der Nase etwas höher
-  const MC = 25, MR = 9, half = 1.2;
-  const mask = grid(MR, MC, (i, j) => {
-    const ang = -half + (2 * half * i) / (MC - 1), top = 0.285 + 0.075 * Math.exp(-((ang / 0.17) ** 2)) - 0.03 * (ang / half) ** 2;
-    const y = lerp(-0.07, top, j / (MR - 1));
-    return at(ang, y, Math.min(radius(ang, y), 0.54) + 0.018 + 0.03 * Math.exp(-((ang / 0.2) ** 2)));
-  }, [1, 2], false);
-  // Stirnband: vorn etwas höher als hinten, mit Knoten und zwei Zipfeln am Hinterkopf
-  const BC = 30, bandY = (ang) => 0.575 + 0.03 * Math.cos(ang);
-  const band = grid(4, BC, (i, j) => {
-    const ang = (i / BC) * TAU, y = bandY(ang) + (j < 2 ? -0.062 : 0.062);
-    return at(ang, y, radius(ang, y) + (j === 1 || j === 2 ? 0.032 : -0.03));
-  }, [5, 0], true);
-  const back = radius(Math.PI, 0.54), bits = [band];
-  const box = (w, h, d, x, y, z, rx, rz) => {
-    const b = new THREE.BoxGeometry(w, h, d).applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z),
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, 0, rz)), new THREE.Vector3(1, 1, 1)));
-    const u = b.attributes.uv;
-    for (let i = 0; i < u.count; i++) u.setXY(i, 5.5 / 8, (0.3 + 0.35 * (1 - u.getY(i))) / 4);
-    bits.push(b);
-  };
-  box(0.12, 0.12, 0.08, 0, 0.545, -back - 0.05, 0, 0.3);
-  const out = [{ geo: mask, space: 'head' }, { geo: mergeKayBits(bits), space: 'head', gear: true }];
-  // Zipfel: flache Streifen entlang ihrer Kette (schwung.js), sie wehen im Lauf
-  for (const K of f.schwung || []) {
-    if (!K.c.zipfel) continue;
-    const N = 7, pos = [], uv = [], idx = [], names = [], w = [];
-    for (let j = 0; j < N; j++) {
-      const s = (j / (N - 1)) * K.n, a = Math.min(K.n - 1, Math.floor(s)), q = K.p[a].clone().lerp(K.p[a + 1], s - a), b = 0.05 - 0.012 * (j / N);
-      for (let i = 0; i < 4; i++) {
-        pos.push(q.x + (i === 0 || i === 3 ? -b : b), q.y, q.z + (i < 2 ? 0.012 : -0.012));
-        uv.push(5.5 / 8, (0.3 + 0.35 * (j / N)) / 4);
-        const g = Math.max(0, Math.min(1, s - 0.5)); // Übergang vom ersten zum zweiten Glied
-        w.push([0, 1 - g, 1, g]);
-      }
-      if (j) for (let i = 0; i < 4; i++) { const c = (j - 1) * 4 + i, d = (j - 1) * 4 + (i + 1) % 4; idx.push(c, c + 4, d, d, c + 4, d + 4); }
-    }
-    const e = (N - 1) * 4; idx.push(e, e + 2, e + 1, e, e + 3, e + 2);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    g.setIndex(idx); g.computeVertexNormals();
-    out.push({ geo: g, space: 'head', gear: true, kette: K, gewichte: w });
   }
-  return out;
-}
-// Fügt einfache Geometrien (Position, Normale, UV, Index) aneinander
-function mergeKayBits(list) {
-  const pos = [], nor = [], uv = [], idx = [];
-  let o = 0;
-  for (const g of list) {
-    pos.push(...g.attributes.position.array); nor.push(...g.attributes.normal.array); uv.push(...g.attributes.uv.array);
-    for (let i = 0; i < g.index.count; i++) idx.push(o + g.index.getX(i));
-    o += g.attributes.position.count;
+  // Umriss: ohne Sehne und Pfeil (zu dünn, die Hülle wäre dicker als sie selbst) und ohne Augen (zöge Kreise aufs Gesicht)
+  const I = g.index.array, um = [], auge = (v) => v >= K.ea && v < K.ea + K.e;
+  let vorn = 0, helm = I.length, umVorn = 0, umHelm = 0;
+  for (const [t, , , i0, n] of K.t) {
+    if (/^Helm/.test(t)) { if (helm === I.length) { helm = i0; umHelm = um.length; } }
+    if (t !== 'Sehne' && t !== 'Pfeil') for (let i = i0; i < i0 + n; i += 3) if (!auge(I[i])) um.push(I[i], I[i + 1], I[i + 2]);
+    if (t === 'NurHut') { vorn = n; umVorn = um.length; }
   }
-  const r = new THREE.BufferGeometry();
-  r.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  r.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-  r.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  r.setIndex(idx);
-  return r;
+  if (helm === I.length) umHelm = um.length;
+  const ui = new THREE.BufferAttribute(new Uint16Array(um), 1);
+  const teil = (index, von, bis) => { const q = new THREE.BufferGeometry(); for (const k in A) q.setAttribute(k, A[k]); q.setIndex(index); q.setDrawRange(von, bis - von); q.boundingSphere = g.boundingSphere; return q; };
+  return (HELD_DATEN[id] = { iris: K.iris, mit: [teil(g.index, vorn, I.length), teil(ui, umVorn, um.length)], ohne: [teil(g.index, 0, helm), teil(ui, 0, umHelm)] });
 }
 
 // ---------- Lyras Bogen ----------
 // Bogenraum: x entlang des Bogens (oben +), y in Schussrichtung, z zur Seite; Ursprung am Griff.
 // Drei Zusatzknochen: bow (Bogen in der linken Hand), bowstring (Punkt der Sehne, an dem gezogen
 // wird), bowarrow (Pfeil, wird zum Verstecken auf fast null verkleinert).
-const BOW = { half: 0.7, rest: 0.2, nock: 0.06, draw: 0.38, arrow: 0.76 };
+const BOW = { rest: 0.2, nock: 0.06, draw: 0.38 }; // die Maße des Modells: tools/formen/helden.mjs, bogen()
 function bowRig(f) {
   const slot = f.bones.handslotl;
   if (!slot) throw new Error('Handknochen fehlt');
@@ -487,55 +219,6 @@ function bowRig(f) {
   const bow = add('bow', slot), string = add('bowstring', bow), arrow = add('bowarrow', string);
   string.position.set(BOW.nock, -BOW.rest, 0);
   return [bow, string, arrow];
-}
-function bowParts() {
-  // Schlauch entlang von Punkten [x, y, Halbmesser quer, Halbmesser in der Bogenebene]; Farbzelle der Textur
-  const tube = (P, sides, cell, k0, k1) => {
-    const pos = [], uv = [], idx = [], n = P.length;
-    for (let j = 0; j < n; j++) {
-      const a = P[Math.max(0, j - 1)], b = P[Math.min(n - 1, j + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
-      const tx = (b[0] - a[0]) / l, ty = (b[1] - a[1]) / l;
-      for (let i = 0; i < sides; i++) {
-        const w = (i / sides) * TAU, c = Math.cos(w) * P[j][3], q = Math.sin(w) * P[j][2];
-        pos.push(P[j][0] - ty * c, P[j][1] + tx * c, q);
-        uv.push((cell[0] + 0.45) / 8, (cell[1] + lerp(k0, k1, 0.5 - 0.5 * Math.cos(w))) / 4);
-      }
-    }
-    for (let j = 0; j < n - 1; j++) for (let i = 0; i < sides; i++) {
-      const a = j * sides + i, b = j * sides + (i + 1) % sides, c = a + sides, d = b + sides;
-      idx.push(a, b, d, a, d, c);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    return g;
-  };
-  const H = BOW.half, R = BOW.rest, N = BOW.nock, limbs = [];
-  // Wurfarme: vom Griff nach hinten geschwungen, die Enden wieder nach vorn (Recurve)
-  const half = [[0.1, 0.014, 0.06, 0.046], [0.23, 0.006, 0.064, 0.044], [0.36, -0.04, 0.06, 0.041], [0.48, -0.11, 0.053, 0.038], [0.57, -0.172, 0.046, 0.035], [0.64, -0.2, 0.04, 0.033], [H, -0.175, 0.034, 0.03], [H + 0.05, -0.12, 0.003, 0.003]];
-  const line = half.slice().reverse().map((q) => [-q[0], q[1], q[2], q[3]]).concat(half);
-  limbs.push(tube(line, 6, [5, 3], 0.1, 0.8));
-  limbs.push(tube([[-0.13, 0.012, 0.01, 0.01], [-0.12, 0.012, 0.074, 0.06], [0, 0.002, 0.066, 0.056], [0.12, 0.012, 0.074, 0.06], [0.13, 0.012, 0.01, 0.01]], 6, [6, 1], 0.3, 0.9));
-  for (const s of [-1, 1]) limbs.push(tube([[s * 0.6, -0.186, 0.005, 0.005], [s * 0.608, -0.189, 0.055, 0.047], [s * 0.656, -0.198, 0.05, 0.044], [s * 0.664, -0.196, 0.005, 0.005]].sort((a, b) => a[0] - b[0]), 6, [1, 3], 0.1, 0.35));
-  // Sehne: Enden am Bogen, Mitte am Knochen bowstring
-  const e = 0.63, th = 0.012;
-  const string = tube([[-e, -R, th, th], [N, -R, th, th], [e, -R, th, th]], 3, [0, 2], 0.05, 0.1);
-  // Pfeil: Schaft, Spitze, Federn
-  const y0 = -R, y1 = -R + BOW.arrow, shaft = tube([[N, y0, 0.015, 0.015], [N, y1 - 0.1, 0.015, 0.015]], 4, [5, 3], 0.1, 0.5);
-  const tip = tube([[N, y1 - 0.125, 0.002, 0.002], [N, y1 - 0.12, 0.045, 0.045], [N, y1, 0.002, 0.002]], 4, [3, 0], 0.05, 0.5);
-  const vane = (w, d) => {
-    const b = new THREE.BoxGeometry(w, 0.15, d).translate(N, y0 + 0.1, 0), u = b.attributes.uv;
-    for (let i = 0; i < u.count; i++) u.setXY(i, 4.45 / 8, 3.45 / 4);
-    return b;
-  };
-  const arrow = mergeKayBits([shaft, tip, vane(0.1, 0.012), vane(0.012, 0.1)]);
-  return [
-    { geo: mergeKayBits(limbs), space: 'bow' },
-    { geo: string, space: 'bow', bones: Array.from({ length: 9 }, (_, i) => (i > 2 && i < 6 ? 'bowstring' : 'bow')), hull: false },
-    { geo: arrow, space: 'bow', bones: Array(arrow.attributes.position.count).fill('bowarrow'), hull: false },
-  ];
 }
 // Bogenschuss. Im KayKit-Paket gibt es keinen, darum wird die Bewegung einmal auf dem Skelett berechnet:
 // Der linke Arm streckt den Bogen nach vorn, die rechte Hand folgt der Sehne (Zwei-Knochen-Rechnung für
@@ -549,10 +232,10 @@ const BOW_CARRY = {
   Jump_Idle: [[0.3, 0.55, 0.78], [0.55, -0.6, 0.5], [0.08, 0.05, 0.1]], Jump_Land: [[0.3, 0.55, 0.78], [0.55, -0.6, 0.5], [0.08, 0.05, 0.1]],
 };
 let _bowShoot = null;
-function bowShoot(name) {
+function bowShoot() {
   if (_bowShoot) return _bowShoot;
   const rel = 0.34, dur = 0.74, STEP = 0.02;
-  const f = Assets.instance(name), B = f.bones, V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
+  const f = Object.assign(Formen.skelett(), { clips: Assets.clips.anim_held }), B = f.bones, V = () => new THREE.Vector3(), Q = () => new THREE.Quaternion();
   bowRig(f);
   const names = ['spine', 'chest', 'head', 'upperarml', 'lowerarml', 'wristl', 'upperarmr', 'lowerarmr', 'wristr', 'bow'];
   const rest = {};
@@ -653,54 +336,33 @@ function bowShoot(name) {
   return (_bowShoot = { up: new THREE.AnimationClip('Bogenschuss:up', dur, tracks), dur, carry, yaw: new Float32Array(2), g: { bow: true, rel, t0: 0, t1: rel + 0.36, rate: 1 } });
 }
 
-// Textur umfärben (eigenes Bild, das Original bleibt unverändert)
-const KAY_TEX = {};
-function kayRecolor(id, map, look) {
-  if (KAY_TEX[id]) return KAY_TEX[id];
-  const img = map.image, w = img.width, h = img.height;
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  const g = c.getContext('2d', { willReadFrequently: true });
-  g.drawImage(img, 0, 0);
-  const cw = Math.floor(w / 8), ch = Math.floor(h / 4);
-  for (const [cx, cy, hex] of KAY_LOOKS[look]) {
-    const d = g.getImageData(cx * cw, cy * ch, cw, ch), a = d.data;
-    let sum = 0;
-    for (let i = 0; i < a.length; i += 4) sum += a[i] * 0.299 + a[i + 1] * 0.587 + a[i + 2] * 0.114;
-    const mean = Math.max(1, sum / (a.length / 4));
-    const tr = (hex >> 16) & 255, tg = (hex >> 8) & 255, tb = hex & 255;
-    for (let i = 0; i < a.length; i += 4) {
-      const k = (a[i] * 0.299 + a[i + 1] * 0.587 + a[i + 2] * 0.114) / mean;
-      a[i] = Math.min(255, tr * k); a[i + 1] = Math.min(255, tg * k); a[i + 2] = Math.min(255, tb * k);
-    }
-    g.putImageData(d, cx * cw, cy * ch);
-  }
-  const t = map.clone();
-  t.source = new THREE.Source(c); // eigene Bildquelle – clone() teilt sonst das Bild mit dem Original
-  t.needsUpdate = true;
-  return (KAY_TEX[id] = t);
+// Material je Figur (eigenes für Treffer-Blitz und Verlangsamung), Augen siehe formen.js. m.userData.lid: Lid zu (0…1)
+function heldMaterial(iris) {
+  const m = mat({ vertexColors: true, rim: 0.18, rand: 1, rough: 0.8 }), lid = m.userData.lid = { value: 0 };
+  return crowdPatch(m, 'held', (sh) => {
+    Object.assign(sh.uniforms, { uLid: lid, uIris: { value: new THREE.Color(iris) }, uBoden: CROWD_BODEN });
+    sh.vertexShader = 'attribute vec3 aAuge;\nuniform float uLid;\nvarying vec4 vAuge;\n' + sh.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAuge = vec4(aAuge, aAuge.z > 0.001 ? uLid : 0.25 * clamp(1.0 - position.y * 2.2, 0.0, 1.0));');
+    sh.fragmentShader = '#define AUGE_IRIS uIris\nuniform vec3 uIris; uniform vec3 uBoden; varying vec4 vAuge;\nvec3 augeGlut = vec3(0.0);\n' + sh.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + AUGEN_FRAG + FUSS_FRAG);
+  });
 }
 
-// Material je Figur (eigene Kopie für Treffer-Blitz und Verlangsamung); Lambert auf Niedrig
-function kayMaterial(id, data, cfg) {
-  const src = data.material, map = cfg.look ? kayRecolor(id, src.map, cfg.look) : src.map;
-  const m = GFX.hq ? new THREE.MeshStandardMaterial({ map, roughness: 0.8, metalness: 0 }) : new THREE.MeshLambertMaterial({ map });
-  addRim(m, 0.18, 1);
-  return Surf.figur(m, '', Array.isArray(cfg.scale) ? cfg.scale[1] : cfg.scale);
-}
-
-// Umriss für SkinnedMesh: wie outlineMaterial (gfx.js), aber mit Skelett-Verformung
-const _heroOutline = {};
-function heroOutlineMaterial(width) {
-  const key = width.toFixed(3);
-  if (_heroOutline[key]) return _heroOutline[key];
-  const m = new THREE.ShaderMaterial({
+// Umriss für SkinnedMesh: wie Crowd.outlineMaterial, mit Skelett-Verformung und im dunklen Ton der eigenen Farbe
+let _heroOutline = null;
+function heroOutlineMaterial() {
+  if (_heroOutline) return _heroOutline;
+  return (_heroOutline = new THREE.ShaderMaterial({
     side: THREE.BackSide, fog: true,
-    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { color: { value: new THREE.Color(0x1c1430) }, width: { value: width } }]),
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { width: { value: 0.024 } }]),
     vertexShader: `uniform float width;
+      attribute vec3 color;
+      varying vec3 vTon;
       #include <common>
       #include <skinning_pars_vertex>
       #include <fog_pars_vertex>
       void main(){
+        vTon = color;
         #include <skinbase_vertex>
         #include <beginnormal_vertex>
         #include <skinnormal_vertex>
@@ -711,64 +373,33 @@ function heroOutlineMaterial(width) {
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
-    fragmentShader: `uniform vec3 color;
+    fragmentShader: `varying vec3 vTon;
       #include <common>
       #include <fog_pars_fragment>
       void main(){
-        gl_FragColor = vec4(color, 1.0);
+        gl_FragColor = vec4(vTon * 0.2 + vec3(0.008, 0.006, 0.014), 1.0);
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
-  });
-  return (_heroOutline[key] = m);
+  }));
 }
 
-// Aufbau: root (Position/Blickrichtung) → tilt (Neigen, Stauchen) → flip (Salto) → fig (KayKit, skaliert)
+// Aufbau: root (Position/Blickrichtung) → tilt (Neigen, Stauchen) → flip (Salto) → fig (Skelett und Netz, skaliert)
 function buildKayHero(id) {
-  const cfg = HERO_KAY[id], name = 'hero_' + id;
-  const f = Assets.instance(name);
-  const data = kayMergeData(id, f, cfg, (cfg.rig ? cfg.rig(f) : []).concat(Schwung.knochen(id, f)));
-  let master = null;
-  for (const n in f.parts) if (f.parts[n].isSkinnedMesh) { master = f.parts[n]; break; }
-  const rigNode = master.parent;
-  const bones = data.boneNames.map((n) => f.bones[n]);
-  const skel = new THREE.Skeleton(bones, data.inverses.map((m) => m.clone()));
+  const cfg = HERO_KAY[id], f = Object.assign(Formen.skelett(), { clips: Assets.clips.anim_held });
+  if (cfg.rig) f.liste.push(...cfg.rig(f));
+  f.liste.push(...Schwung.knochen(id, f)); // die Figur steht noch in der Ruhepose
+  const data = heldDaten(id, f), skel = new THREE.Skeleton(f.liste), material = heldMaterial(data.iris), fig = f.root;
   if (f.bones.bowarrow) f.bones.bowarrow.scale.setScalar(0.001); // Pfeil nur beim Schießen sichtbar
-  for (const n in f.parts) { const m = f.parts[n]; if (m.parent) m.parent.remove(m); }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(data.pos, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(data.nor, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(data.uv, 2));
-  geo.setAttribute('skinIndex', new THREE.BufferAttribute(data.si, 4));
-  geo.setAttribute('skinWeight', new THREE.BufferAttribute(data.sw, 4));
-  if (data.kante) geo.setAttribute('aKante', new THREE.BufferAttribute(data.kante, 3, true));
-  geo.setIndex(new THREE.BufferAttribute(data.idx, 1));
-  Surf.tagPalette(geo, id);
-  const art = geo.attributes.aArt;
-  if (art) for (let i = 0; i < data.umhang.length; i += 2) art.array.fill(SURF_NR.umhang, data.umhang[i], data.umhang[i + 1]);
-  if (art) data.dopp.forEach((q, i) => { art.array[data.nv + i] = art.array[q]; }); // verdoppelte Ecken wie ihr Vorbild
-  const material = kayMaterial(id, data, cfg);
-  const mesh = new THREE.SkinnedMesh(geo, material);
-  mesh.name = name;
-  mesh.castShadow = GFX.shadows; mesh.receiveShadow = false; mesh.frustumCulled = false;
-  rigNode.add(mesh);
-  mesh.bind(skel, master.bindMatrix);
-  const geos = [geo];
-  let outline = null;
-  if (GFX.outline) {
-    const og = new THREE.BufferGeometry();
-    og.setAttribute('position', geo.attributes.position);
-    og.setAttribute('skinIndex', geo.attributes.skinIndex);
-    og.setAttribute('skinWeight', geo.attributes.skinWeight);
-    og.setAttribute('normal', new THREE.BufferAttribute(data.onor, 3));
-    og.setIndex(new THREE.BufferAttribute(data.oidx, 1));
-    outline = new THREE.SkinnedMesh(og, heroOutlineMaterial(0.028));
-    outline.castShadow = false; outline.frustumCulled = false; outline.userData.outline = true;
-    rigNode.add(outline);
-    outline.bind(skel, master.bindMatrix);
-    geos.push(og);
-  }
-  const fig = f.root;
+  const netz = (i, m) => {
+    const q = new THREE.SkinnedMesh(data.mit[i], m);
+    q.receiveShadow = q.castShadow = false; q.frustumCulled = false;
+    fig.add(q); q.bind(skel, new THREE.Matrix4());
+    return q;
+  };
+  const mesh = netz(0, material), outline = GFX.outline ? netz(1, heroOutlineMaterial()) : null;
+  mesh.name = 'hero_' + id; mesh.castShadow = GFX.shadows;
+  if (outline) outline.userData.outline = true;
   const S = Array.isArray(cfg.scale) ? cfg.scale : [cfg.scale, cfg.scale, cfg.scale];
   fig.scale.set(S[0], S[1], S[2]);
   const root = new THREE.Group(), tilt = new THREE.Group(), flip = new THREE.Group();
@@ -776,26 +407,26 @@ function buildKayHero(id) {
   flip.position.y = pivot; fig.position.y = -pivot;
   root.add(tilt); tilt.add(flip); flip.add(fig);
   const kay = {
-    id, cfg, mesh, outline, geos, tilt, flip, fig, scale: S[1], hasHeadgear: data.nNoHead < data.nAll,
-    schwung: f.schwung, head: f.bones.head, anim: new HeroAnim(f, (window.RUMMS_ASSET_ANIMS || {})[name] || name, S[2], cfg.shoot && cfg.shoot(name)),
-    // Kopfbedeckung ein-/ausblenden (Hut sitzt)
-    headgear(on) { geos.forEach((g, i) => g.setDrawRange(0, on ? Infinity : i ? data.oNoHead : data.nNoHead)); },
+    id, cfg, mesh, outline, tilt, flip, fig, scale: S[1],
+    schwung: f.schwung, head: f.bones.head, anim: new HeroAnim(f, 'anim_held', S[2], cfg.shoot && cfg.shoot()),
+    // eigene Kopfbedeckung ein-/ausblenden (Hut sitzt)
+    headgear(on) { const D = on ? data.mit : data.ohne; mesh.geometry = D[0]; if (outline) outline.geometry = D[1]; },
   };
+  kay.anim.lid = material.userData.lid;
   root.userData = { kay, head: f.bones.head, mats: [material], hat: null };
   return root;
 }
-// Gibt die GPU-Puffer einer nicht mehr gebrauchten KayKit-Figur frei
+// Gibt frei, was einer nicht mehr gebrauchten Figur allein gehört (die Geometrien teilen sich alle, siehe heldDaten)
 function disposeHero(model) {
   const k = model && model.userData.kay;
   if (!k) return;
-  for (const g of k.geos) g.dispose();
   k.mesh.skeleton.dispose();
   k.anim.mixer.stopAllAction();
   k.anim.mixer.uncacheRoot(k.fig);
   for (const mt of model.userData.mats) mt.dispose();
 }
 
-// ---------- Animation der KayKit-Helden ----------
+// ---------- Animation der Helden ----------
 // Aufbereitete Clips je Animationspaket: ohne IK-/Hilfsknochen, ohne Spuren, die nur die
 // Ruhelage wiederholen (spart über die Hälfte der Rechenarbeit), aufgeteilt in Unterkörper (lo)
 // und Oberkörper (up). So lassen sich Angriffe und Treffer nur auf den Oberkörper legen,
@@ -919,6 +550,7 @@ function HeroAnim(f, pack, stride, shoot) {
   this.speed = 0; this.vyPrev = 0; this.cheerLeft = 0;
   this.gest = null; this.gestAge = 9; this.gestW = 0; this.gestRate = 1; this.gestIn = 0.17; this.gestYaw0 = 0; this.hit = -1;
   this.twist = 0; this.twistV = 0; this.twistT = 0; this.spinYaw = 0;
+  this.lid = { value: 0 }; this.lidT = 1.5; // Augenlid: 0 offen, 1 zu (Uniform der Figur) · Zeit bis zum nächsten Blinzeln
   this.forced = true;
 }
 HeroAnim.prototype.act = function (clip) {
@@ -986,6 +618,10 @@ HeroAnim.prototype.update = function (dt, s) {
   if (!(dt > 0) && !this.forced) return;
   this.forced = false;
   const B = this.base, T = this.t;
+  // Blinzeln alle paar Sekunden, ab und zu doppelt. Getroffene kneifen die Augen zu, Besiegten fallen sie zu
+  this.lidT -= dt;
+  if (this.lidT < -0.15) this.lidT = fxRand(0, 1) < 0.2 ? 0.1 : fxRand(1.8, 4.8);
+  this.lid.value = this.cur === 'death' ? smoothstep(0.35, 0.8, T.death) : Math.max(this.lidT < 0 ? 1 - Math.abs(this.lidT / 0.075 + 1) : 0, this.hit >= 0 && this.hit < 0.22 ? 0.7 : 0);
   // --- Zustand wählen ---
   const air = !s.grounded;
   if (s.dead) this.go('death', 0.055);
@@ -1210,7 +846,7 @@ function hatModel(id) {
   }
   return g;
 }
-// Setzt (oder entfernt) den Hut eines Heldenmodells. KayKit-Figuren: Hut am Kopfknochen
+// Setzt (oder entfernt) den Hut eines Heldenmodells. Figuren mit Skelett: Hut am Kopfknochen
 // (nickt und wippt mit), eingebaute Kopfbedeckung (Helm, Zauberhut, Bärenfell) wird ausgeblendet.
 function attachHat(model, charId, hatId) {
   const u = model.userData;

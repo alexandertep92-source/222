@@ -118,34 +118,39 @@ const Schwung = {
 };
 
 // ---------- Helden: zusätzliche Knochen ----------
-// teile: Namen der Teile, deren Punkte an der Kette hängen · an: Knochen, der sie trägt · p: Gelenke in der Ruhepose der
-// Figur · achse/ab: So weit entlang der Achse [von, bis] geht ein Punkt vom Glied davor in dieses über.
-const SCHWUNG_UMHANG = {
-  teile: /_Cape$/, an: 'chest', p: [[0, 1.12, -0.24], [0, 0.75, -0.37], [0, 0.4, -0.365], [0, 0.08, -0.35]],
-  achse: [0, -1, 0], ab: [[-1.2, -0.98], [-0.86, -0.6], [-0.52, -0.26]],
-  was: { k: 58, luft: 1.5, reib: 3, fall: 7, flattern: 1, enge: 0.06, max: [1.25, 0.6, 0.6] },
-};
+// teile: Namen der Teile (tools/formen/helden.mjs), deren Punkte an der Kette hängen · an: Knochen, der sie trägt · p: Gelenke
+// in der Ruhepose der Figur (relativ: vom Knochen aus) · achse/ab: So weit entlang der Achse [von, bis] geht ein Punkt vom Glied
+// davor in dieses über.
+const SCHWUNG_UMHANG = (p, ab, was) => ({ teile: /^Umhang$/, an: 'chest', p, achse: [0, -1, 0], ab, was: Object.assign({ k: 58, luft: 1.5, reib: 3, fall: 7, flattern: 1, enge: 0.06, max: [1.25, 0.6, 0.6] }, was) });
+const SCHWUNG_LANG = SCHWUNG_UMHANG([[0, 1.12, -0.19], [0, 0.78, -0.38], [0, 0.47, -0.4], [0, 0.14, -0.38]], [[-1.2, -0.98], [-0.9, -0.66], [-0.58, -0.34]]);
 const SCHWUNG_WAFFE = (teile, an, laenge) => ({
   teile, an, p: [[0, 0, 0], [0, 0, laenge]], relativ: true, achse: [0, 0, 1], ab: [[-9, -8]],
   was: { k: 620, luft: 0.6, reib: 17, fall: 0, max: [0.3] },
 });
 const SCHWUNG_HELD = {
-  knight: [SCHWUNG_UMHANG, SCHWUNG_WAFFE(/^1H_Sword$/, 'handslotr', 1.4)],
-  archer: [SCHWUNG_UMHANG],
-  mage: [SCHWUNG_UMHANG, SCHWUNG_WAFFE(/^2H_Staff$/, 'handslotr', 1.25), {
-    teile: /^Mage_Hat$/, an: 'head', p: [[0, 2.14, -0.04], [0, 2.56, -0.42]], achse: [0, 1, -0.35], ab: [[2.2, 2.56]],
-    was: { k: 120, luft: 1.6, reib: 4.5, fall: 0, max: [0.75] },
+  knight: [SCHWUNG_LANG, SCHWUNG_WAFFE(/^Waffe$/, 'handslotr', 1.4)],
+  // Lyra: Über dem oberen Teil des Umhangs sitzt der Köcher, dort bleibt er fest
+  archer: [SCHWUNG_UMHANG([[0, 0.8, -0.37], [0, 0.5, -0.4], [0, 0.14, -0.39]], [[-0.92, -0.7], [-0.62, -0.38]], { max: [0.9, 0.6] })],
+  mage: [SCHWUNG_LANG, SCHWUNG_WAFFE(/^Waffe$/, 'handslotr', 1.25), { // Hutspitze: kippt nach hinten über und wippt
+    teile: /^HelmSpitze$/, an: 'head', p: [[0, 2.24, -0.06], [0.02, 2.58, -0.22], [0.08, 2.66, -0.7]], achse: [0, 1, -0.35], ab: [[2.3, 2.52], [2.62, 2.84]],
+    was: { k: 110, luft: 1.6, reib: 4.2, fall: 0, max: [0.5, 0.7] },
   }],
-  ninja: [SCHWUNG_UMHANG, SCHWUNG_WAFFE(/^Knife$/, 'handslotr', 0.9), SCHWUNG_WAFFE(/^Knife_Offhand$/, 'handslotl', 0.9)],
-  dwarf: [SCHWUNG_UMHANG, SCHWUNG_WAFFE(/^1H_Axe$/, 'handslotr', 1)],
+  // Kenji: Schalenden, beide Klingen und die zwei Zipfel des Stirnbands
+  ninja: [SCHWUNG_UMHANG([[0, 1.19, -0.34], [0, 0.87, -0.36], [0, 0.54, -0.385], [0, 0.21, -0.37]], [[-1.22, -1.04], [-0.97, -0.77], [-0.64, -0.44]], { k: 40, luft: 1.8, flattern: 1.3 }),
+    SCHWUNG_WAFFE(/^Waffe$/, 'handslotr', 0.9), SCHWUNG_WAFFE(/^Waffe2$/, 'handslotl', 0.9),
+    ...[1, -1].map((s) => ({
+      teile: s > 0 ? /^HelmZipfel1$/ : /^HelmZipfel2$/, an: 'head', p: [[s * 0.03, 1.88, -0.5], [s * 0.1, 1.6, -0.56], [s * 0.16, 1.3, -0.6]], achse: [0, -1, 0], ab: [[-1.9, -1.78], [-1.68, -1.5]],
+      was: { k: 34, luft: 1.9, reib: 2, fall: 5, flattern: 1.3, enge: 0.02, max: [1.5, 0.9] },
+    }))],
+  dwarf: [SCHWUNG_WAFFE(/^Waffe$/, 'handslotr', 1)],
 };
 
-// Legt die Zusatzknochen an (vor dem Zusammenfügen, die Figur steht in der Ruhepose). Rückgabe: neue Knochen.
+// Legt die Zusatzknochen an (die Figur steht in der Ruhepose). Rückgabe: neue Knochen.
 Schwung.knochen = function (id, f) {
   const neu = [];
   f.schwung = [];
   f.root.updateMatrixWorld(true);
-  for (const c of (SCHWUNG_HELD[id] || []).concat(id === 'ninja' ? NINJA_ZIPFEL : [])) {
+  for (const c of SCHWUNG_HELD[id] || []) {
     const an = f.bones[c.an];
     if (!an) continue;
     const o = _sv.setFromMatrixPosition(an.matrixWorld).clone();
@@ -181,11 +186,6 @@ Schwung.gewichte = function (K, v, out) {
   return out;
 };
 // Jedes Bild nach der Skelett-Animation. Die Füße stoßen den Umhang beim Laufen nach hinten weg.
-// Kenjis Stirnband-Zipfel (gebaut in ninjaGear, models.js): zwei Streifen im Raum des Kopfknochens
-const NINJA_ZIPFEL = [-1, 1].map((s) => ({
-  zipfel: s, an: 'head', relativ: true, p: [[s * 0.03, 0.54, -0.56], [s * 0.1, 0.35, -0.62], [s * 0.15, 0.13, -0.64]],
-  was: { k: 34, luft: 1.9, reib: 2, fall: 5, flattern: 1.3, enge: 0.02, max: [1.5, 0.9] },
-}));
 const _fuss = [new THREE.Vector3(), new THREE.Vector3()];
 Schwung.held = function (k, modell, dt) {
   if (!k.schwung) return;

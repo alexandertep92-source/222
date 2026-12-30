@@ -55,7 +55,7 @@ const Aufloesen = {
     let w = this.weg[type];
     if (w && w.vorlage === I.mesh.geometry) return w;
     if (w) w.dispose();
-    w = this.weg[type] = new CrowdMesh(I.mesh.geometry, this.material(S ? Crowd.skinMaterial(S.T, S.cfg.look || {}) : Enemies.formMaterial(type)), 6, { skin: !!S });
+    w = this.weg[type] = new CrowdMesh(I.mesh.geometry, this.material(S ? Crowd.skinMaterial(S.T) : Enemies.formMaterial(type)), 6, { skin: !!S });
     w.vorlage = I.mesh.geometry; w.end();
     w.mesh.material.userData.aufU.uAuf.value.z = 1 / Math.max(0.3, S ? S.T.height : ENEMIES[type].h);
     return w;
