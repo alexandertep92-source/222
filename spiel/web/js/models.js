@@ -875,14 +875,16 @@ function kayCadence(sp) {
   return sp < 1.6 ? 0.55 + 0.6 * sp : sp < 4.5 ? 1.51 + (sp - 1.6) * 0.09 : 1.771 + (sp - 4.5) * 0.115;
 }
 
-// Steuert Überblendungen, Schichten und Zeiten. Alle Uhren laufen mit der übergebenen Spielzeit
-// (Pause friert ein, Zeitlupe wirkt). Der Mixer wertet nur noch aus (update(0)).
+// Steuert Übergänge, Schichten und Zeiten. Alle Uhren laufen mit der übergebenen Spielzeit
+// (Pause friert ein, Zeitlupe wirkt). Der Mixer wertet nur noch aus (update(0)). Stehen, Gehen und Rennen mischen sich nach
+// Tempo; jeder andere Wechsel (Sprung, Landung, Sprint, Hieb, Treffer) gilt sofort und läuft weich ein (blende.js):
+// weich(h) meldet ihn an, h ist die Halbwertszeit in Sekunden.
 // stride: Maßstab der Figur in Laufrichtung (für die Schrittlänge) · shoot: eigene Schussgeste (Bogen)
 function HeroAnim(f, pack, stride, shoot) {
   this.C = kayClips(pack, f.clips, f.bones);
   if (shoot) this.C = shoot.carry(this.C);
   for (const n of ['Idle', 'Walking_A', 'Running_A', 'Jump_Start']) if (!this.C[n]) throw new Error('Animation fehlt: ' + n);
-  this.mixer = new THREE.AnimationMixer(f.root);
+  this.mixer = new THREE.AnimationMixer(f.root); this.acts = [];
   this.bones = f.bones; this.stride = stride;
   this.base = {};
   for (const n of HERO_BASE) {
@@ -900,23 +902,34 @@ function HeroAnim(f, pack, stride, shoot) {
   if (shoot) this.gestures.shoot = { g: shoot.g, cl: shoot, up: this.act(shoot.up) };
   this.hitCl = this.C.Hit_A || null;
   this.hitUp = this.hitCl ? this.act(this.hitCl.up) : null;
-  // Gruppen: move (Idle/Gehen/Rennen nach Tempo), jump, air, land, dodge, death, cheer
-  this.groups = { move: 1, jump: 0, air: 0, land: 0, dodge: 0, death: 0, cheer: 0 };
-  this.cur = 'move'; this.fade = 0.2;
+  // Zustände: move (Idle/Gehen/Rennen nach Tempo), jump, air, land, dodge, death, cheer
+  this.cur = 'move';
+  // Alle Knochen, die ein Clip bewegt
+  const gel = new Map();
+  for (const a of this.acts) for (const t of a.getClip().tracks) {
+    const d = t.name.lastIndexOf('.'), o = f.bones[t.name.slice(0, d)] || f.root.getObjectByName(t.name.slice(0, d)), e = gel.get(o) || { o, lage: false };
+    if (!o) continue;
+    if (t.name.endsWith('.position')) e.lage = true;
+    gel.set(o, e);
+  }
+  for (const n of ['spine', 'chest']) if (!gel.has(f.bones[n])) gel.set(f.bones[n], { o: f.bones[n] });
+  this.blende = new KnochenBlende([...gel.values()]);
+  this.dreh = new ZahlenBlende(1, 0); this.drehW = new Float32Array(1); // Drehattacke: Die ganze Figur dreht sich mit
   this.t = { idle: Math.random() * 2, phase: 0, jump: 0, air: 0, land: 0, dodge: 0, death: 0, cheer: 0 };
   this.speed = 0; this.vyPrev = 0; this.cheerLeft = 0;
   this.gest = null; this.gestAge = 9; this.gestW = 0; this.gestRate = 1; this.gestIn = 0.17; this.gestYaw0 = 0; this.hit = -1;
   this.twist = 0; this.twistV = 0; this.twistT = 0; this.spinYaw = 0;
-  this.saved = null; this.forced = true;
+  this.forced = true;
 }
 HeroAnim.prototype.act = function (clip) {
   const a = this.mixer.clipAction(clip);
-  a.play(); a.weight = 0;
+  a.play(); a.weight = 0; this.acts.push(a);
   return a;
 };
-HeroAnim.prototype.go = function (state, fade) {
+HeroAnim.prototype.weich = function (halb) { this.blende.weich(halb); this.dreh.weich(halb); };
+HeroAnim.prototype.go = function (state, halb) {
   if (this.cur === state) return;
-  this.cur = state; this.fade = fade;
+  this.cur = state; this.weich(halb);
   if (this.t[state] !== undefined && state !== 'move') this.t[state] = 0;
 };
 // Angriffsgeste (Oberkörper); gedrosselt, damit es nicht zappelt. true, wenn sie startet.
@@ -927,7 +940,7 @@ HeroAnim.prototype.gesture = function (kind) {
   // Eine gespannte Sehne wird nicht für eine andere Geste losgelassen
   if (this.gest && (this.gestAge < 0.42 || this.drawing())) return false;
   if (this.gest && this.gest !== G0) this.gest.up.weight = 0;
-  this.gest = G0; this.gestAge = 0; this.gestT = G0.g.t0;
+  this.gest = G0; this.gestAge = 0; this.gestT = G0.g.t0; this.weich(0.035);
   this.gestYaw0 = kayYawAt(G0.cl, G0.g.t0);
   return true;
 };
@@ -942,7 +955,7 @@ HeroAnim.prototype.draw = function (lead) {
   else {
     if (this.gest && this.gestAge < 0.3) return false;
     if (this.gest) this.gest.up.weight = 0;
-    this.gest = G0; this.gestAge = 0; this.gestW = 0; this.gestYaw0 = 0;
+    this.gest = G0; this.gestAge = 0; this.gestW = 0; this.gestYaw0 = 0; this.weich(0.05);
     this.gestT = g.rel - clamp(lead * 1.15, 0.06, g.rel);
     this.gestIn = clamp(lead * 0.6, 0.09, 0.17); // so lange dauert das Hochnehmen
   }
@@ -954,18 +967,19 @@ HeroAnim.prototype.loose = function (G0) {
   const g = G0.g;
   if (this.gest === G0) {
     if (this.gestT >= g.rel + 0.02) return false; // gerade erst geschossen
+    if (Math.abs(this.gestT - g.rel) > 0.03) this.weich(0.03);
     this.gestT = g.rel;
   } else {
     if (this.gest && this.gestAge < 0.42) return false;
     if (this.gest) this.gest.up.weight = 0;
-    this.gest = G0; this.gestAge = 0; this.gestW = 0; this.gestYaw0 = 0; this.gestT = g.rel - 0.05; this.gestIn = 0.09;
+    this.gest = G0; this.gestAge = 0; this.gestW = 0; this.gestYaw0 = 0; this.gestT = g.rel - 0.05; this.gestIn = 0.09; this.weich(0.04);
   }
   this.gestRate = 1;
   return true;
 };
-HeroAnim.prototype.hurt = function () { if (this.hitUp && this.cur !== 'death') this.hit = 0; };
+HeroAnim.prototype.hurt = function () { if (this.hitUp && this.cur !== 'death') { this.hit = 0; this.weich(0.03); } };
 // Einmal (oder n-mal) jubeln, danach zurück zur Fortbewegung (Menü)
-HeroAnim.prototype.cheer = function (n) { if (this.base.Cheer) { this.cheerLeft = n || 1; this.go('cheer', 0.25); } };
+HeroAnim.prototype.cheer = function (n) { if (this.base.Cheer) { this.cheerLeft = n || 1; this.go('cheer', 0.11); } };
 
 // s: { speed, grounded, vy, dashing, dead, victory }
 HeroAnim.prototype.update = function (dt, s) {
@@ -974,25 +988,20 @@ HeroAnim.prototype.update = function (dt, s) {
   const B = this.base, T = this.t;
   // --- Zustand wählen ---
   const air = !s.grounded;
-  if (s.dead) this.go('death', 0.12);
-  else if (s.victory) this.go('cheer', 0.3);
-  else if (s.dashing) this.go('dodge', 0.06);
+  if (s.dead) this.go('death', 0.055);
+  else if (s.victory) this.go('cheer', 0.12);
+  else if (s.dashing) this.go('dodge', 0.032);
   else if (air) {
-    if (this.cur !== 'jump' && this.cur !== 'air') this.go(s.vy > 2 ? 'jump' : 'air', s.vy > 2 ? 0.07 : 0.2);
-    else if (s.vy > this.vyPrev + 4) { this.cur = 'jump'; this.fade = 0.06; T.jump = 0; } // Doppelsprung
-  } else if (this.cur === 'jump' || this.cur === 'air') this.go('land', 0.06);
-  else if (this.cur === 'dodge') this.go('move', 0.14);
+    if (this.cur !== 'jump' && this.cur !== 'air') this.go(s.vy > 2 ? 'jump' : 'air', s.vy > 2 ? 0.035 : 0.085);
+    else if (s.vy > this.vyPrev + 4) { this.cur = 'jump'; this.weich(0.035); T.jump = 0; } // Doppelsprung
+  } else if (this.cur === 'jump' || this.cur === 'air') this.go('land', 0.035);
+  else if (this.cur === 'dodge') this.go('move', 0.06);
   else if (this.cur === 'land') {
     // Landen: im Stand ganz, im Laufen nur kurz einfedern
-    if (T.land > (this.speed > 1.5 ? 0.16 : 0.42)) this.go('move', this.speed > 1.5 ? 0.12 : 0.22);
-  } else if (this.cur === 'cheer' && !s.victory && this.cheerLeft <= 0) this.go('move', 0.35);
-  else if (this.cur === 'death' && !s.dead) this.go('move', 0.2);
+    if (T.land > (this.speed > 1.5 ? 0.16 : 0.42)) this.go('move', this.speed > 1.5 ? 0.055 : 0.09);
+  } else if (this.cur === 'cheer' && !s.victory && this.cheerLeft <= 0) this.go('move', 0.14);
+  else if (this.cur === 'death' && !s.dead) this.go('move', 0.09);
   this.vyPrev = s.vy;
-  // --- Gruppengewichte (linear überblenden, Summe = 1) ---
-  const gw = this.groups, step = dt / Math.max(0.01, this.fade);
-  let sum = 0;
-  for (const k in gw) { const target = k === this.cur ? 1 : 0; gw[k] += clamp(target - gw[k], -step, step); sum += gw[k]; }
-  if (sum <= 0) { gw.move = 1; sum = 1; }
   // --- Fortbewegung: Idle ↔ Gehen ↔ Rennen nach geglättetem Tempo, Schritte ohne Rutschen ---
   this.speed += (s.speed - this.speed) * (1 - Math.exp(-dt * 14));
   const sp = this.speed / this.stride; // in Figur-Einheiten
@@ -1005,54 +1014,52 @@ HeroAnim.prototype.update = function (dt, s) {
   const freq = clamp(sp / (lenW + runK * (lenR - lenW)), 0.55, 3.4);
   T.phase = (T.phase + dt * freq * (moveK > 0.01 ? 1 : 0)) % 1;
   T.idle += dt;
-  const gm = gw.move / sum;
-  const wts = this._w || (this._w = {});
+  const wts = this._w || (this._w = {}), gm = this.cur === 'move' ? 1 : 0;
   wts.Idle = gm * (1 - moveK); wts.Walking_A = gm * moveK * (1 - runK); wts.Running_A = gm * moveK * runK;
   I.time = T.idle % I.cl.dur; W.time = T.phase * W.cl.dur; R.time = ((T.phase + KAY_RUN_PHASE) % 1) * R.cl.dur;
   // --- Einmal-Zustände ---
   const one = (name, key, t0, rate, loop) => {
     const b = B[name];
     if (!b) return;
-    if (gw[key] > 0 || this.cur === key) T[key] += dt * rate;
+    if (this.cur === key) T[key] += dt * rate;
     const tt = t0 + T[key];
     b.time = loop ? tt % b.cl.dur : Math.min(tt, b.cl.dur - 1e-3);
-    wts[name] = gw[key] / sum;
+    wts[name] = this.cur === key ? 1 : 0;
   };
   one('Jump_Start', 'jump', 0.27, 1.25, false);
-  if (this.cur === 'jump' && 0.27 + T.jump >= B.Jump_Start.cl.dur - 0.02) this.go('air', 0.16);
+  if (this.cur === 'jump' && 0.27 + T.jump >= B.Jump_Start.cl.dur - 0.02) this.go('air', 0.07);
   one('Jump_Idle', 'air', 0, 1, true);
   one('Jump_Land', 'land', 0.16, 1.3, false);
   one('Dodge_Forward', 'dodge', 0.02, 1.25, false);
   one('Death_A', 'death', 0, 1, false);
-  // Jubeln: beim Sieg endlos, sonst n-mal und am Ende stehen bleiben, während zurückgeblendet wird
+  // Jubeln: beim Sieg endlos, sonst n-mal
   one('Cheer', 'cheer', 0, 1, s.victory || this.cheerLeft > 1);
   if (this.cur === 'cheer' && !s.victory && this.cheerLeft > 0 && T.cheer >= B.Cheer.cl.dur * 0.97) {
-    if (--this.cheerLeft > 0) T.cheer = 0; else this.go('move', 0.4);
+    if (--this.cheerLeft > 0) T.cheer = 0; else this.go('move', 0.16);
   }
   // --- Oberkörper-Schichten: Angriff (a) und Treffer (h) ---
-  let a = 0, h = 0, gyaw = 0;
-  this.spinYaw = 0;
+  let a = 0, h = 0, gyaw = 0, spin = 0;
   const gs = this.gest;
   if (gs) {
     const g = gs.g;
     this.gestAge += dt;
     this.gestT += dt * (g.bow ? this.gestRate : g.rate);
     const left = (g.t1 - this.gestT) / g.rate;
-    if (left <= 0 || this.cur === 'death' || this.cur === 'cheer') { gs.up.weight = 0; this.gest = null; } else {
+    if (left <= (g.bow ? 0 : 0.1) || this.cur === 'death' || this.cur === 'cheer') { gs.up.weight = 0; this.gest = null; this.weich(0.07); } else {
       if (g.bow) { // sanft hoch und wieder herunter; bleibt oben, wenn gleich der nächste Schuss folgt
         this.gestW = clamp(this.gestW + clamp((left > 0.2 ? 1 : 0) - this.gestW, -dt / 0.2, dt / this.gestIn), 0, 1);
         a = this.gestW * this.gestW * (3 - 2 * this.gestW);
-      } else a = Math.min(1, this.gestAge / 0.07) * Math.min(1, left / 0.16);
+      } else a = 1;
       gs.up.time = g.bow ? (this.gestT + gs.cl.dur) % gs.cl.dur : this.gestT;
       const dy = kayYawAt(gs.cl, this.gestT) - this.gestYaw0;
-      if (g.spin) this.spinYaw = dy * a; else gyaw = clamp(dy, -0.9, 0.9) * a;
+      if (g.spin) spin = dy; else gyaw = clamp(dy, -0.9, 0.9) * a;
     }
   }
   if (this.hit >= 0) {
     this.hit += dt * 1.25;
     const left = (0.42 - this.hit) / 1.25;
-    if (left <= 0 || this.cur === 'death') { this.hit = -1; this.hitUp.weight = 0; } else {
-      h = 0.8 * Math.min(1, this.hit / 0.05) * Math.min(1, left / 0.14);
+    if (left <= 0.08 || this.cur === 'death') { this.hit = -1; this.hitUp.weight = 0; this.weich(0.065); } else {
+      h = 0.8;
       this.hitUp.time = this.hit;
     }
   }
@@ -1060,21 +1067,23 @@ HeroAnim.prototype.update = function (dt, s) {
   for (const n in B) { const b = B[n], w = wts[n] || 0; b.lo.weight = w; b.up.weight = w * upK; b.lo.time = b.up.time = b.time || 0; }
   if (gs && this.gest) gs.up.weight = a * (1 - h);
   if (this.hitUp && this.hit >= 0) this.hitUp.weight = h;
-  // --- Auswerten; vorher die eigene Oberkörper-Drehung des letzten Bilds zurücknehmen ---
-  const sp0 = this.bones.spine, ch0 = this.bones.chest;
-  if (this.saved) { sp0.quaternion.copy(this.saved[0]); ch0.quaternion.copy(this.saved[1]); }
-  this.mixer.update(0);
   // --- Oberkörper zum Ziel drehen (Zielen beim Laufen) + Ausholbewegung des Angriffs ---
   const x0 = this.twist - this.twistT, e = Math.exp(-16 * dt), tmp = (this.twistV + 16 * x0) * dt;
   this.twistV = (this.twistV - 16 * tmp) * e;
   this.twist = this.twistT + (x0 + tmp) * e;
-  const tw = this.cur === 'death' ? 0 : this.twist * (this.cur === 'cheer' ? 0 : 1) + gyaw;
+  const tw = (this.cur === 'death' || this.cur === 'cheer' ? 0 : this.twist) + gyaw;
+  // --- Auswerten; danach klingt aus, was die neue Bewegung von der alten trennt ---
+  const Z = this.blende;
+  Z.vor();
+  this.mixer.update(0);
+  Z.merken();
   if (Math.abs(tw) > 1e-4) {
-    if (!this.saved) this.saved = [new THREE.Quaternion(), new THREE.Quaternion()];
-    this.saved[0].copy(sp0.quaternion); this.saved[1].copy(ch0.quaternion);
-    sp0.quaternion.multiply(_hq.setFromAxisAngle(_hy, tw * 0.45));
-    ch0.quaternion.multiply(_hq.setFromAxisAngle(_hy, tw * 0.55));
-  } else if (this.saved) { this.saved = null; }
+    this.bones.spine.quaternion.multiply(_hq.setFromAxisAngle(_hy, tw * 0.45));
+    this.bones.chest.quaternion.multiply(_hq.setFromAxisAngle(_hy, tw * 0.55));
+  }
+  Z.nach(dt);
+  this.drehW[0] = spin;
+  this.spinYaw = this.dreh.nach(this.drehW, dt)[0];
 };
 
 // ---------- Hüte (über Erfolge freigeschaltet) ----------

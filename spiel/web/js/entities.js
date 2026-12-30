@@ -739,7 +739,7 @@ function newEnemy() {
     // nur Darstellung (siehe animate/render)
     vrot: 0, pvrot: 0, gait: 0,
     castAt: -9, atkAt: -9, blockAt: -9, hitSeen: -9, castSeen: -9, atkSeen: -9, hitAnimAt: -9,
-    vrotV: 0, mv: 0, gaitR: 0, aT: 0, aR: 1, oK: 0, oT: 0, oR: 1, oW: 0, oOut: false, lod: 1, vis: 0, ol: 0,
+    vrotV: 0, mv: 0, gaitR: 0, aT: 0, aR: 1, oK: 0, oT: 0, oR: 1, oW: 0, oV: 1, oOut: false, vK: 0, vT: 0, vR: 1, vW: 0, nT: 0, nA: 0, lod: 1, vis: 0, ol: 0,
   };
 }
 const Enemies = {
@@ -853,12 +853,15 @@ const Enemies = {
     }
     Aufloesen.vorbereiten();
   },
+  gewicht(e) { return smoothstep(0, e.oV, e.oW) * e.oV; }, // der Einmal-Animation, weich an und aus
   // Einmal-Animation eines Skeletts starten (start: Clipzeit, rate: Tempo)
   play(e, S, k, start, rate) {
     if (!S.one[k]) return;
     if (e.oK && !e.oOut && ENEMY_ANIM_PRIO[e.oK] > ENEMY_ANIM_PRIO[k]) return;
-    if (e.oK !== k || e.oOut) e.oW = k === EA_DEATH || k === EA_SPAWN ? 1 : e.oK ? e.oW : 0;
-    e.oK = k; e.oT = start; e.oR = rate; e.oOut = false;
+    // Was noch läuft, rückt eine Ebene tiefer (v…) und verschwindet weich unter der neuen Bewegung
+    if (e.oK && e.oW > 0.04 && (!e.vK || e.oW > 0.5)) { e.vK = e.oK; e.vT = e.oT; e.vR = e.oR; e.vW = this.gewicht(e); }
+    e.oK = k; e.oT = start; e.oR = rate; e.oOut = false; e.oW = k === EA_SPAWN ? 1 : 0;
+    e.oV = k === EA_HIT && !e.vK ? 0.6 : 1; // Treffer: der Lauf scheint durch
   },
   spawn(typeId, x, z, opts = {}) {
     const def = ENEMIES[typeId];
@@ -889,7 +892,7 @@ const Enemies = {
     e.rootT = 0; e.confT = 0; e.confA = 0;
     // nur Darstellung (siehe animate/render)
     e.castAt = -9; e.atkAt = -9; e.blockAt = -9; e.hitSeen = -9; e.castSeen = -9; e.atkSeen = -9; e.hitAnimAt = -9;
-    e.vrotV = 0; e.mv = 0; e.gaitR = 0; e.aT = 0; e.aR = 1; e.oK = 0; e.oT = 0; e.oR = 1; e.oW = 0; e.oOut = false; e.lod = 1; e.vis = 0; e.ol = 0;
+    e.vrotV = 0; e.mv = 0; e.gaitR = 0; e.aT = 0; e.aR = 1; e.oK = 0; e.oT = 0; e.oR = 1; e.oW = 0; e.oV = 1; e.oOut = false; e.vK = 0; e.vT = 0; e.vR = 1; e.vW = 0; e.nT = 0; e.nA = 0; e.lod = 1; e.vis = 0; e.ol = 0;
     e.hitT.fill(0);
     // gleich in Richtung Held schauen, statt sich nach dem Auftauchen erst umzudrehen
     e.rot = e.prot = e.vrot = e.pvrot = Math.atan2(G.player.x - x, G.player.z - z);
@@ -1257,7 +1260,12 @@ const Enemies = {
         if (dx * dx + dz * dz < rr * rr) e.atkAt = t;
       }
       const S = this.skins[ty];
-      if (!S) continue;
+      if (!S) { // Haltung im Anlauf, im Ansturm und im Sprung: weich nachgeführt
+        const m = e.mode, k = Math.min(1, dt * 20);
+        const nt = ty === 'spider' && m === 3 ? -0.45 + 0.8 * smoothstep(0.2, 0.8, e.modeT / e.def.pounce.time) : m === 2 ? 0.28 : m === 1 ? -0.12 : 0.07 * Math.min(1, e.mv);
+        e.nT += (nt - e.nT) * k; e.nA += ((m === 1 ? 0.7 : m === 2 ? 0.6 : 0) - e.nA) * k;
+        continue;
+      }
       // Skelett: Lauf-Clip im Tempo der Bewegung (Füße rutschen möglichst wenig)
       const ms = sp / (S.scale * e.scale);
       e.aR = Math.min(2.1, Math.max(0.65, ms / S.speed));
@@ -1280,21 +1288,23 @@ const Enemies = {
       if (e.oK) {
         const k = e.oK, c = S.one[k];
         e.oT += e.oR * dt;
+        if (e.vK) e.vT += e.vR * dt;
         // wann ausblenden: Auftauchen nach dem Landen, Treffer nach dem Zucken, sonst kurz vor Clipende
         const end = k === EA_SPAWN ? 1.45 : k === EA_HIT || k === EA_BLOCK ? 0.5 : k === EA_DEATH ? 1e9 : k === EA_CHEER ? (cheer ? 1e9 : 0) : c.dur * 0.86;
         if (e.oT >= end) e.oOut = true;
-        if (e.oOut) { e.oW -= dt * 5; if (e.oW <= 0) { e.oK = 0; e.oW = 0; } }
-        else e.oW = Math.min(k === EA_HIT ? 0.6 : 1, e.oW + dt * 9);
+        if (e.oOut) { e.oW -= dt * 5; if (e.oW <= 0) { e.oK = 0; e.oW = 0; e.vK = 0; } }
+        else e.oW = Math.min(e.oV, e.oW + dt * (k === EA_DEATH ? 14 : k === EA_HIT ? 7 : 9));
+        if (e.oW >= 1) e.vK = 0; // ganz verdeckt
       }
     }
   },
   render(a) {
-    const t = G.time, da = a * SIM_DT, fr = Crowd.fr;
+    const t = G.time, da = a * SIM_DT;
     for (const k in this.inst) this.inst[k].begin();
     for (const k in this.far) { const f = this.far[k]; if (f) f.begin(); }
     for (const k in Aufloesen.weg) Aufloesen.weg[k].begin();
     if (this.probe) { this.probe.begin(); this.probe.end(); }
-    const q = Settings.quality, sh = this.shadows, blob = !GFX.bloom; // auf Hoch werfen Gegner echte Schatten
+    const q = Settings.quality, niedrig = q === 'low', sh = this.shadows, blob = !GFX.bloom; // auf Hoch werfen Gegner echte Schatten
     sh.begin();
     // Nur zeichnen, was im Bild ist: Kamera des letzten Bildes (sie wird erst danach nachgeführt),
     // darum mit Rand; auf Hoch größer, weil Gegner knapp außerhalb noch Schatten ins Bild werfen.
@@ -1391,14 +1401,12 @@ const Enemies = {
           // Körper am höchsten, wenn das Standbein senkrecht steht; dazu Watscheln
           y += Math.abs(Math.cos(ph)) * gt[1] * mv * e.scale;
           roll += s2 * gt[2] * mv;
-          tilt = 0.07 * mv;
-          if (e.mode === 2) { tilt = 0.28; act = 0.6; }
+          tilt = e.nT; act = Math.max(act, e.nA);
           if (e.mode === 1) {
-            roll = Math.sin(t * 34) * 0.07; tilt = -0.12; act = 0.7 + Math.sin(t * 30) * 0.2;
+            roll = Math.sin(t * 34) * 0.07 * e.nA / 0.7; act = e.nA * (1 + Math.sin(t * 30) * 0.28);
             const pu = 0.5 + 0.5 * Math.sin(t * 22);
             r = 1.3 + pu * 0.6; g = b = 0.75;
           }
-          if (ty === 'spider' && e.mode === 3) tilt = e.modeT / e.def.pounce.time < 0.5 ? -0.45 : 0.35;
           if (ty === 'treasure' && !e.dying) {
             const wp = enemyPoint(x, y, z, rot, e.scale, 0, 1.1, -0.65);
             FX.glow.add(wp.x, wp.y, wp.z, 2.4 + Math.sin(t * 5) * 0.3, 1, 0.78, 0.22, 0.4);
@@ -1464,31 +1472,34 @@ const Enemies = {
           const k = S.scale;
           if (!inst.add(x, y, z, tilt, rot, roll, sx * k, sy * k, sz * k, r, g, b)) continue;
           inst.fade(e.ol);
+          const stand = 1 - Math.min(1, mv * 1.8); // im Stand: in die Ruhe-Animation überblenden
           if (far) { // Vertex-Animation: nur der wichtigste Clip
-            const o = e.oK && e.oW > 0.5, ruhig = !o && mv < 0.28;
-            if (o) Crowd.frame(S.one[e.oK].fern, e.oT + e.oR * da, e.oK === EA_CHEER);
-            else if (ruhig) Crowd.frame(S.idle.fern, t * 0.9 + e.phase, true); else Crowd.frame(S.run.fern, e.aT + e.aR * da, true);
-            inst.anim(fr[0], fr[1], fr[2], 0, 0, 0, 0, fl);
+            const o = e.oK && e.oW > 0.5;
+            inst.anim(o ? Crowd.frame(S.one[e.oK].fern, e.oT + e.oR * da, e.oK === EA_CHEER)
+              : stand > 0.5 ? Crowd.frame(S.idle.fern, t * 0.9 + e.phase, true) : Crowd.frame(S.run.fern, e.aT + e.aR * da, true), 0, 0, 0, 0, fl);
           }
-          let w = 0, b0 = 0, b1 = 0, bf = 0;
-          if (!far || S.tip) Crowd.frame(S.run, e.aT + e.aR * da, true);
-          let a0 = fr[0], a1 = fr[1], af = fr[2];
-          if (far) { /* fertig, die Stabspitze unten folgt dem Laufen */ } else if (e.oK) {
-            Crowd.frame(S.one[e.oK], e.oT + e.oR * da, e.oK === EA_CHEER);
-            w = e.oW;
-          } else {
-            // im Stand: in die Ruhe-Animation überblenden
-            w = 1 - Math.min(1, mv * 1.8);
-            if (w > 0.01) Crowd.frame(S.idle, t * 0.9 + e.phase, true);
-          }
-          if (w > 0.01) { b0 = fr[0]; b1 = fr[1]; bf = fr[2]; }
-          if (w > 0.99) { a0 = b0; a1 = b1; af = bf; w = 0; }
-          if (!far) inst.anim(a0, a1, af, w, b0, b1, bf, fl);
-          // Leuchtende Stabspitze (Frostwicht): folgt der Hand
-          if (S.tip && !e.dying) {
-            const useB = w > 0.5, hp = Crowd.handPoint(S.T, useB ? b0 : a0, useB ? b1 : a1, useB ? bf : af, S.tip);
-            const wp = enemyPoint(x, y, z, rot, k * e.scale, hp[0], hp[1], hp[2]);
-            FX.glow.add(wp.x, wp.y, wp.z, 0.9 + act * 0.9, 0.55, 0.9, 1, 0.5);
+          if (!far || S.tip) {
+            // A: Laufen, B darüber: Stehen – oder die abgelöste Bewegung –, C darüber: Hieb, Treffer, Tod …
+            let A = Crowd.frame(S.run, e.aT + e.aR * da, true), B = 0, C = 0, wb = stand > 0.01 ? stand : 0, wc = 0;
+            if (wb > 0) B = Crowd.frame(S.idle, t * 0.9 + e.phase, true);
+            if (e.vK) {
+              if (wb > 0.5) A = B;
+              B = Crowd.frame(S.one[e.vK], e.vT + e.vR * da, false); wb = e.vW;
+            }
+            if (wb > 0.99) { A = B; wb = 0; }
+            if (e.oK) { C = Crowd.frame(S.one[e.oK], e.oT + e.oR * da, e.oK === EA_CHEER); wc = this.gewicht(e); }
+            if (wc > 0.99) { A = C; wb = wc = 0; }
+            if (niedrig) { // dort zeigt der Shader nur A: das Wichtigste
+              if (wc > 0.5 && e.oK !== EA_HIT) A = C; else if (wb > 0.5) A = B;
+              wb = wc = 0;
+            }
+            if (!far) inst.anim(A, B, wb, C, wc, fl);
+            // Leuchtende Stabspitze (Frostwicht): folgt der Hand
+            if (S.tip && !e.dying) {
+              const hp = Crowd.handPoint(S.T, A, B, wb, C, wc, S.tip);
+              const wp = enemyPoint(x, y, z, rot, k * e.scale, hp[0], hp[1], hp[2]);
+              FX.glow.add(wp.x, wp.y, wp.z, 0.9 + act * 0.9, 0.55, 0.9, 1, 0.5);
+            }
           }
         } else {
           if (!inst.add(x, y, z, tilt, rot, roll, sx, sy, sz, r, g, b)) continue;

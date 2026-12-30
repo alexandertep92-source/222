@@ -55,6 +55,7 @@ function spawnBoss(id) {
     px: x, pz: z, pvy: groundHeight(x, z), prot: 0, hitAt: -9, emitT: 0, circle: Math.random() < 0.5 ? -1 : 1,
     // nur Darstellung: Blickrichtung (Feder), Schritt, Auftritt, Landung, Tod
     vrot: 0, pvrot: 0, vrotV: 0, gait: 0, mv: 0, introT: 0, landAt: -9, deathFx: 0, schattenlos: false,
+    gaitD: 0, akt: '', blende: new ZahlenBlende(BOSS_HALTUNG, 6),
   };
   b.prot = b.vrot = b.pvrot = b.rot;
   mesh.userData.parts.rig.rotation.order = 'YXZ';
@@ -96,6 +97,7 @@ function updateBosses(dt) {
     if (b.dying) {
       // Taumeln (0–0,5 s), in die Knie gehen (bis 0,9 s), Aufprall, Zerfallen (bossZerfall) – Bild in renderBosses
       b.deathT += dt;
+      if (b.flash > 0) b.flash -= dt; // sonst bliebe er bis zuletzt weiß
       b.px = b.x; b.pz = b.z; b.pvy = b.y + b.lift; b.pvrot = b.vrot;
       if (b.lift > 0) b.lift = Math.max(0, b.lift - dt * (4 + b.deathT * 30)); // im Sprung besiegt: erst landen
       if (b.deathT < 0.9 && Math.random() < 0.5) spawnBurst(b.x + rand(-2, 2), b.y + rand(1, b.h), b.z + rand(-2, 2), 4, 0xffc93c, 6, 0.6);
@@ -302,7 +304,8 @@ function bossVisualStep(b, dt) {
   const gt = BOSS_GAIT[b.def.model] || BOSS_GAIT.golemLord;
   const mvd = b.state === 'slam' ? 0 : Math.hypot(b.x - b.px, b.z - b.pz);
   const g0 = b.gait;
-  b.gait += (mvd / gt[0]) * TAU;
+  b.gaitD = (mvd / gt[0]) * TAU;
+  b.gait += b.gaitD;
   bossTritt(b, g0);
   if (b.gait > 628.3185) b.gait -= 628.3185;
   b.mv += (Math.min(1.5, mvd / dt / Math.max(0.1, b.def.speed)) - b.mv) * Math.min(1, dt * 6);
@@ -329,6 +332,10 @@ function bossVisualStep(b, dt) {
 
 // Darstellung mit Zwischenwerten (flüssig auch bei 90/120 Hz). Alles hier ist nur Bild:
 // Gang (Beine, Arme, Wippen), Atmen, Ausholen vor Angriffen, Angriffs-Posen, Auftritt und Tod.
+// Die Haltung einer Aktion geht über ZahlenBlende (blende.js) weich in die nächste über; was schlagartig kommen soll
+// (Treffer, Landung) und was die Größe malnimmt (Auftritt, Verschwinden, Tod), liegt danach obenauf.
+const BOSS_HALTUNG = 14, _bh = new Float32Array(BOSS_HALTUNG); // Reihenfolge siehe renderBosses, 6: Drehung
+const BOSS_WEICH = { slam: 0.05, blink: 0.05, tod: 0.05, lauf: 0.06 }; // Halbwertszeit des Übergangs, sonst 0,085 s
 function bossJoint(o, rx, ry, rz) {
   if (!o) return;
   const r = o.userData.rest;
@@ -336,12 +343,12 @@ function bossJoint(o, rx, ry, rz) {
   o.rotation.set(r[3] + rx, r[4] + ry, r[5] + rz);
 }
 function renderBosses(a, dt) {
-  const t = G.time;
+  const t = G.time, da = a * SIM_DT; // da: noch nicht gerechneter Rest, steckt in G.time schon drin (siehe loop)
   for (const b of G.bosses) {
-    const m = b.mesh, P = m.userData.parts, rig = P.rig, model = b.def.model;
+    const m = b.mesh, P = m.userData.parts, rig = P.rig, model = b.def.model, st = b.stateT + da;
     m.position.set(ilerp(b.px, b.x, a), ilerp(b.pvy, b.y + b.lift, a), ilerp(b.pz, b.z, a));
     m.rotation.y = alerp(b.pvrot, b.vrot, a);
-    const mv = b.dying ? 0 : Math.min(1, b.mv), ph = b.gait, slime = model === 'slimeKing', witch = model === 'witch';
+    const mv = b.dying ? 0 : Math.min(1, b.mv), ph = b.gait + b.gaitD * a, slime = model === 'slimeKing', witch = model === 'witch';
     let ry = 0, sx = 1, sy = 1, sz = 1, tilt = 0, roll = 0, spin = 0;
     let aL = 0, aR = 0, aLz = 0, aRz = 0, lL = 0, lR = 0, hx = 0, hy = 0, glowK = 1;
     // Atmen
@@ -362,23 +369,14 @@ function renderBosses(a, dt) {
       tilt += 0.07 * mv;
       hx = Math.sin(ph * 2) * 0.04 * mv;
     }
-    if (witch) { aL = Math.sin(b.phase) * 0.3; aR = -0.3 - Math.sin(b.phase) * 0.2; roll += Math.sin(b.phase * 0.7) * 0.05; }
+    if (witch) { const f = b.phase + da * 5; aL = Math.sin(f) * 0.3; aR = -0.3 - Math.sin(f) * 0.2; roll += Math.sin(f * 0.7) * 0.05; }
     // in Kurven hineinlegen
     roll += clamp(-b.vrotV * 0.05, -0.16, 0.16);
-    // Treffer: kurz stauchen und zurückzucken
-    const hk = Math.exp(-(t - b.hitAt) * 16) * 0.05;
-    sx += hk; sy -= hk; sz += hk; tilt -= hk * 1.5;
-    // Landung (Sprung, Auftritt): kräftig stauchen und nachfedern
-    const ld = t - b.landAt;
-    if (ld >= 0 && ld < 0.8) {
-      const lk = Math.exp(-ld * 6) * Math.cos(ld * 16);
-      sy -= lk * 0.22; sx += lk * 0.12; sz += lk * 0.12;
-    }
     // Ankündigung: kurz vor dem nächsten Angriff sichtbar ausholen
     let wu = 0, next = '';
     if (b.state === 'walk' && !b.dying) {
       next = b.def.attacks[b.atkIdx % b.def.attacks.length];
-      wu = clamp(1 - b.atkCd / BOSS_WIND, 0, 1);
+      wu = clamp(1 - (b.atkCd - da) / BOSS_WIND, 0, 1);
       wu = wu * wu * (3 - 2 * wu);
     }
     if (wu > 0) {
@@ -390,13 +388,14 @@ function renderBosses(a, dt) {
       else if (next === 'homing' || next === 'puddles') { aR -= 1.5 * wu; hx -= 0.1 * wu; glowK += wu; }
       else { const pf = 0.08 * wu; sx += pf; sy += pf; sz += pf; aLz -= 0.9 * wu; aRz += 0.9 * wu; glowK += wu; }
     }
-    // Angriffs-Posen
-    const st = b.stateT;
+    // Angriffs-Posen: Jede beginnt, wo das Ausholen aufhört
+    let mal = 1; // Größe beim Verschwinden
     switch (b.dying ? '' : b.state) {
       case 'slam': {
         const k = Math.min(1, st), up = Math.sin(k * Math.PI);
         sy += 0.14 * up; sx -= 0.06 * up; sz -= 0.06 * up;
-        aL = aR = -2.5 * up - 0.2; lL = lR = -0.45 * up; tilt = 0.12 * (k - 0.5);
+        aL = aR = k < 0.5 ? -2.5 - 0.2 * up : -2.7 * up; // Arme bleiben oben und schlagen mit der Landung herunter
+        lL = lR = -0.45 * up; tilt = 0.12 * (k - 0.5);
         break;
       }
       case 'charge':
@@ -411,28 +410,59 @@ function renderBosses(a, dt) {
       }
       case 'rocks':
         // ausholen, werfen, zurückschwingen
-        if (st < 0.35) aR = 1.4 * (st / 0.35);
-        else { const u = st - 0.35; aR = u < 0.15 ? 1.4 - 3.0 * (u / 0.15) : -1.6 * Math.exp(-(u - 0.15) * 4); }
-        spin = st < 0.35 ? -0.25 * (st / 0.35) : -0.25 + 0.5 * Math.min(1, (st - 0.35) / 0.2);
+        aR = 1.3 + 0.1 * smoothstep(0, 0.25, st) - 3.0 * smoothstep(0.26, 0.46, st);
+        if (st > 0.46) aR *= Math.exp(-(st - 0.46) * (st - 0.46) * 11);
+        spin = -0.25 + 0.5 * smoothstep(0.26, 0.5, st);
         break;
       case 'summon': {
-        const up = Math.min(1, st / 0.3), pk = st > 0.5 ? Math.exp(-(st - 0.5) * 7) : 0;
-        aL = aR = -2.7 * up; sy += 0.06 * up + pk * 0.12; glowK += 1 + pk * 2;
+        const pk = st > 0.44 ? smoothstep(0.44, 0.5, st) * Math.exp(-Math.max(0, st - 0.5) * 7) : 0;
+        aL = aR = -2.7; sy += 0.06 + pk * 0.12; glowK += 1 + pk * 2;
         break;
       }
       case 'spiral':
-        // Hexe dreht sich beim Zaubern im Kreis
-        spin = st > 0.3 && st < 2.3 ? (st - 0.3) * 5 * b.circle : 0;
+        // Hexe dreht sich beim Zaubern zweimal im Kreis
+        spin = smoothstep(0.2, 2.4, st) * 2 * TAU * b.circle;
         aLz = -0.8; aRz = 0.8; aR = -1.2; glowK += 1;
         break;
-      case 'homing': aR = -2.0 + (st > 0.5 ? Math.min(1, (st - 0.5) * 4) * 1.2 : 0); glowK += 1.5; break;
-      case 'puddles': aR = st < 0.4 ? -1.4 : -1.4 + Math.min(1, (st - 0.4) * 6) * 1.6; hx = 0.15; break;
+      case 'homing': aR = -1.5 - 0.5 * smoothstep(0, 0.4, st) + 1.2 * smoothstep(0.48, 0.75, st); glowK += 1.5; break;
+      case 'puddles': aR = -1.5 + 1.7 * smoothstep(0.36, 0.6, st); hx = -0.1 + 0.25 * smoothstep(0, 0.4, st); break;
       case 'blink': {
-        const s = Math.max(0.02, st < 0.45 ? 1 - st / 0.45 : Math.min(1, (st - 0.45) / 0.45));
-        sx *= s; sy *= s; sz *= s; spin = (st < 0.45 ? st : 0.9 - st) * 14;
+        mal = Math.max(0.02, st < 0.45 ? 1 - st / 0.45 : Math.min(1, (st - 0.45) / 0.45));
+        spin = st < 0.45 ? 2.5 + st * st * 31 : (0.9 - Math.min(0.9, st)) ** 2 * 31; // wirbelt davon und wieder herein
         break;
       }
     }
+    // Tod: taumeln, in die Knie gehen (bzw. zerfließen/zerwirbeln), zerfallen
+    let blink = false, tx = 1, ty = 1;
+    if (b.dying) {
+      const d = b.deathT + da, k1 = Math.min(1, d / 0.5);
+      blink = d < 0.6 && Math.sin(d * 30) > 0.3;
+      roll += Math.sin(d * 38) * 0.1 * (1 - k1 * 0.6);
+      aL = -0.65 * (1 - Math.cos(d * 18)); aR = -0.65 * (1 + Math.cos(d * 18)); // rudert mit den Armen
+      const u = clamp((d - 0.5) / 0.4, 0, 1), e = u * u, h = 1 - Math.exp(-Math.max(0, d - 0.9) * 3); // h: danach zusammensacken
+      if (slime) { ty = 1 - 0.28 * e - 0.2 * h; tx = 1 + 0.2 * e + 0.2 * h; }
+      else if (witch) { spin = u * 5 + h * 6; ry += e * 0.8 + h * 0.8; hx = 0.4 * e; }
+      else {
+        ry -= b.h * (0.13 * e + 0.03 * h); lL = lR = -1.15 * e; tilt = 0.16 * e + 0.14 * h; hx = 0.35 * e + 0.25 * h;
+        aL = aL * (1 - e) + 0.35 * e; aR = aR * (1 - e) + 0.35 * e; aLz *= 1 - e; aRz *= 1 - e;
+      }
+    }
+    // --- Haltung weich weiterführen, wenn die Aktion wechselt ---
+    const akt = b.dying ? 'tod' : b.state === 'charge' && st >= 0.85 ? 'lauf' : b.state, H = _bh;
+    if (akt !== b.akt) { if (b.akt) b.blende.weich(BOSS_WEICH[akt] || 0.085); b.akt = akt; }
+    H[0] = ry; H[1] = sx; H[2] = sy; H[3] = sz; H[4] = tilt; H[5] = roll; H[6] = spin; H[7] = aL; H[8] = aR; H[9] = aLz; H[10] = aRz; H[11] = lL; H[12] = lR; H[13] = hx;
+    b.blende.nach(H, dt || 0);
+    ry = H[0]; sx = H[1]; sy = H[2]; sz = H[3]; tilt = H[4]; roll = H[5]; spin = H[6]; aL = H[7]; aR = H[8]; aLz = H[9]; aRz = H[10]; lL = H[11]; lR = H[12]; hx = H[13];
+    // Treffer: kurz stauchen und zurückzucken
+    const hk = Math.exp(-(t - b.hitAt) * 16) * 0.05;
+    sx += hk; sy -= hk; sz += hk; tilt -= hk * 1.5;
+    // Landung (Sprung, Auftritt): kräftig stauchen und nachfedern
+    const ld = t - b.landAt;
+    if (ld >= 0 && ld < 0.8) {
+      const lk = Math.exp(-ld * 6) * Math.cos(ld * 16) * Math.min(1, ld * 30);
+      sy -= lk * 0.22; sx += lk * 0.12; sz += lk * 0.12;
+    }
+    sx *= mal * tx; sy *= mal * ty; sz *= mal * tx;
     // Auftritt
     const kind = BOSS_INTRO[model], IT = BOSS_INTRO_T[kind];
     if (b.introT < IT && !b.dying) {
@@ -441,20 +471,7 @@ function renderBosses(a, dt) {
       else if (kind === 'rise') { ry -= b.h * 1.1 * (1 - k) * (1 - k); roll += Math.sin(t * 40) * 0.05 * (1 - k); tilt -= 0.25 * (1 - k); }
       else { const u = k - 1, s = Math.max(0.02, 1 + 2.7 * u * u * u + 1.7 * u * u); sx *= s; sy *= s; sz *= s; spin += (1 - k) * (1 - k) * 9; }
     }
-    // Tod: taumeln, in die Knie gehen (bzw. zerfließen/zerwirbeln), zerfallen
-    let blink = false;
     if (b.dying) {
-      const d = b.deathT, k1 = Math.min(1, d / 0.5);
-      blink = d < 0.6 && Math.sin(d * 30) > 0.3;
-      roll += Math.sin(d * 38) * 0.1 * (1 - k1 * 0.6);
-      aL = -1.3 * Math.abs(Math.sin(d * 9)); aR = -1.3 * Math.abs(Math.cos(d * 9));
-      const u = clamp((d - 0.5) / 0.4, 0, 1), e = u * u, h = 1 - Math.exp(-Math.max(0, d - 0.9) * 3); // h: danach zusammensacken
-      if (slime) { sy *= 1 - 0.28 * e - 0.2 * h; sx *= 1 + 0.2 * e + 0.2 * h; sz *= 1 + 0.2 * e + 0.2 * h; }
-      else if (witch) { spin = u * 5 + h * 6; ry += e * 0.8 + h * 0.8; hx = 0.4 * e; }
-      else {
-        ry -= b.h * (0.13 * e + 0.03 * h); lL = lR = -1.15 * e; tilt = 0.16 * e + 0.14 * h; hx = 0.35 * e + 0.25 * h;
-        aL = aL * (1 - e) + 0.35 * e; aR = aR * (1 - e) + 0.35 * e; aLz *= 1 - e; aRz *= 1 - e;
-      }
       const v = bossZerfall(b), A = m.userData.auf;
       A.uAuf.value.set(v, b.y, 1 / Math.max(1, slime ? b.h * 0.5 : b.h * 0.9), 0);
       if (v > 0.6 && !b.schattenlos) { b.schattenlos = true; m.traverse((o) => { if (o.isMesh) o.castShadow = false; }); }

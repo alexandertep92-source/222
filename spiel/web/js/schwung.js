@@ -90,6 +90,8 @@ const Schwung = {
       _sq2.copy(_sq).invert();
       for (let j = 0; j < n; j++) K.Q[j].premultiply(_sq2).multiply(_sq);
       K.hub = K.heben ? K.hy - K.P1.y : 0;
+    } else for (let j = 0; j < n; j++) {                                   // Zeit steht (schwerer Treffer): starr mitgehen, sonst gäbe es danach einen Schlag
+      _sv.copy(K.S1[j]).sub(K.S0[j]); K.X[j].add(_sv); K.T[j].add(_sv);
     }
     K.P0.copy(K.P1);
     for (let j = 0; j < n; j++) { K.R0[j].copy(K.R1[j]); K.S0[j].copy(K.S1[j]); }

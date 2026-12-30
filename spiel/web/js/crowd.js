@@ -72,28 +72,31 @@ const CROWD_SKIN_PARS = `
   uniform vec3 crowdRuhe[${CROWD_KNOCHEN}]; // Gelenke in der Ruhepose
   attribute vec4 crowdIdx;
   attribute vec4 crowdW;
-  attribute vec4 crowdA; // Clip A: Zeile Bild 1, Zeile Bild 2, Mischanteil, Gewicht von Clip B
-  attribute vec4 crowdB; // Clip B: Zeile Bild 1, Zeile Bild 2, Mischanteil, Treffer-Blitz
-  void crowdLage(int x, vec3 bild, out vec4 q, out vec3 c) {
+  attribute vec4 crowdA; // Clips A, B und C: Zeile des Bilds + Anteil des nächsten (eine Zeile tiefer) · Treffer-Blitz
+  attribute vec2 crowdB; // Gewicht von B über A und von C über beiden
+  void crowdLage(int x, float bild, out vec4 q, out vec3 c) {
   #ifdef CROWD_LOW
-    int z = int((bild.z < 0.5 ? bild.x : bild.y) + 0.5);
+    int z = int(bild + 0.5);
     q = texelFetch(crowdBones, ivec2(x, z), 0); c = texelFetch(crowdBones, ivec2(x + 1, z), 0).xyz;
   #else
-    int z0 = int(bild.x + 0.5), z1 = int(bild.y + 0.5);
-    q = mix(texelFetch(crowdBones, ivec2(x, z0), 0), texelFetch(crowdBones, ivec2(x, z1), 0), bild.z);
-    c = mix(texelFetch(crowdBones, ivec2(x + 1, z0), 0).xyz, texelFetch(crowdBones, ivec2(x + 1, z1), 0).xyz, bild.z);
+    int z = int(bild); float f = bild - float(z);
+    q = mix(texelFetch(crowdBones, ivec2(x, z), 0), texelFetch(crowdBones, ivec2(x, z + 1), 0), f);
+    c = mix(texelFetch(crowdBones, ivec2(x + 1, z), 0).xyz, texelFetch(crowdBones, ivec2(x + 1, z + 1), 0).xyz, f);
   #endif
+  }
+  void crowdDazu(int x, float bild, float w, inout vec4 q, inout vec3 c) {
+    if (w < 0.002) return;
+    vec4 q2; vec3 c2;
+    crowdLage(x, bild, q2, c2);
+    q = mix(q, dot(q, q2) < 0.0 ? -q2 : q2, w); c = mix(c, c2, w);
   }
   void crowdKnochen(float j, float w, vec3 p, vec3 n, inout vec3 P, inout vec3 N) {
     int k = int(j + 0.5);
     vec4 q; vec3 c;
-    crowdLage(k * 2, crowdA.xyz, q, c);
+    crowdLage(k * 2, crowdA.x, q, c);
   #ifndef CROWD_LOW
-    if (crowdA.w > 0.002) {
-      vec4 q2; vec3 c2;
-      crowdLage(k * 2, crowdB.xyz, q2, c2);
-      q = mix(q, dot(q, q2) < 0.0 ? -q2 : q2, crowdA.w); c = mix(c, c2, crowdA.w);
-    }
+    crowdDazu(k * 2, crowdA.y, crowdB.x, q, c);
+    crowdDazu(k * 2, crowdA.z, crowdB.y, q, c);
   #endif
     q = normalize(q); p -= crowdRuhe[k];
     P += (p + 2.0 * cross(q.xyz, cross(q.xyz, p) + q.w * p) + c) * w;
@@ -114,12 +117,12 @@ const CROWD_VAT_PARS = `
   uniform highp usampler2D crowdVat; uniform vec3 vatLo; uniform vec3 vatGr;
   attribute float crowdV;
   attribute vec4 crowdA;
-  attribute vec4 crowdB;
   void crowdSkin(vec3 p, vec3 n, out vec3 P, out vec3 N) {
-    int v = int(crowdV + 0.5);
-    uvec4 a = texelFetch(crowdVat, ivec2(v, int(crowdA.x + 0.5)), 0), b = texelFetch(crowdVat, ivec2(v, int(crowdA.y + 0.5)), 0);
-    P = mix(vec3(a.xyz), vec3(b.xyz), crowdA.z) / 65535.0 * vatGr + vatLo;
-    uint w = crowdA.z < 0.5 ? a.w : b.w;
+    int v = int(crowdV + 0.5), z = int(crowdA.x);
+    float f = crowdA.x - float(z);
+    uvec4 a = texelFetch(crowdVat, ivec2(v, z), 0), b = texelFetch(crowdVat, ivec2(v, z + 1), 0);
+    P = mix(vec3(a.xyz), vec3(b.xyz), f) / 65535.0 * vatGr + vatLo;
+    uint w = f < 0.5 ? a.w : b.w;
     N = vec3(vec2(float(w & 255u), float(w >> 8u)) / 127.5 - 1.0, 0.0); // Oktaeder-Kodierung
     N.z = 1.0 - abs(N.x) - abs(N.y);
     if (N.z < 0.0) N.xy = (1.0 - abs(N.yx)) * vec2(N.x < 0.0 ? -1.0 : 1.0, N.y < 0.0 ? -1.0 : 1.0);
@@ -515,7 +518,7 @@ const Crowd = {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\n' + (vat ? CROWD_VAT_PARS : CROWD_SKIN_PARS) + '\nattribute float crowdGlow;\nvarying float vCrowdGlow;\nvarying float vCrowdFlash;')
         .replace('#include <beginnormal_vertex>', 'vec3 crowdP, objectNormal;\ncrowdSkin(position, normal, crowdP, objectNormal);')
-        .replace('#include <begin_vertex>', 'vec3 transformed = crowdP;\nvCrowdGlow = crowdGlow; vCrowdFlash = crowdB.w;');
+        .replace('#include <begin_vertex>', 'vec3 transformed = crowdP;\nvCrowdGlow = crowdGlow; vCrowdFlash = crowdA.w;');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform vec3 crowdEye; uniform vec3 crowdTint; uniform vec4 crowdRecolor; uniform float rimStrength; uniform vec3 uBlitz;\nvarying float vCrowdGlow; varying float vCrowdFlash;')
         .replace('#include <map_fragment>', `#include <map_fragment>
@@ -1098,9 +1101,9 @@ class CrowdMesh {
     // eigene Instanz-Daten (Animation bzw. Pose); die Vertex-Daten werden nur geteilt
     this.inst = {};
     if (this.skin) {
-      this.a = new Float32Array(cap * 4); this.b = new Float32Array(cap * 4);
+      this.a = new Float32Array(cap * 4); this.b = new Float32Array(cap * 2);
       this.inst.crowdA = new THREE.InstancedBufferAttribute(this.a, 4).setUsage(THREE.DynamicDrawUsage);
-      this.inst.crowdB = new THREE.InstancedBufferAttribute(this.b, 4).setUsage(THREE.DynamicDrawUsage);
+      this.inst.crowdB = new THREE.InstancedBufferAttribute(this.b, 2).setUsage(THREE.DynamicDrawUsage);
     } else {
       this.p = new Float32Array(cap * 4);
       this.inst.rigPose = new THREE.InstancedBufferAttribute(this.p, 4).setUsage(THREE.DynamicDrawUsage);
@@ -1163,7 +1166,7 @@ class CrowdMesh {
     crowdMatrix(this.mat, i * 16, x, y, z, rx, ry, rz, sx, sy, sz);
     const c = this.col, k = i * 3;
     if (r !== undefined) { c[k] = r; c[k + 1] = g; c[k + 2] = b; } else { c[k] = c[k + 1] = c[k + 2] = 1; }
-    if (this.skin) { const a = this.a, o = i * 4; a[o] = a[o + 1] = a[o + 2] = a[o + 3] = 0; this.b[o + 3] = 0; }
+    if (this.skin) { const a = this.a, o = i * 4; a[o] = a[o + 1] = a[o + 2] = a[o + 3] = 0; this.b[i * 2] = this.b[i * 2 + 1] = 0; }
     else { const p = this.p, o = i * 4; p[o] = p[o + 1] = p[o + 2] = p[o + 3] = 0; }
     if (this.o) this.o[i] = 1;
     return true;
@@ -1172,11 +1175,11 @@ class CrowdMesh {
     const o = (this.n - 1) * 4, p = this.p;
     p[o] = phase; p[o + 1] = move; p[o + 2] = act; p[o + 3] = flash;
   }
-  // Clip A (Zeilen r0/r1, Mischanteil f), Clip B mit Gewicht w, Blitz
-  anim(a0, a1, af, w, b0, b1, bf, flash) {
-    const o = (this.n - 1) * 4, a = this.a, b = this.b;
-    a[o] = a0; a[o + 1] = a1; a[o + 2] = af; a[o + 3] = w;
-    b[o] = b0; b[o + 1] = b1; b[o + 2] = bf; b[o + 3] = flash;
+  // Bilder dreier Clips (Crowd.frame): B mit Gewicht wb über A, C mit Gewicht wc über beiden; Blitz
+  anim(a, b, wb, c, wc, flash) {
+    const i = this.n - 1, A = this.a, B = this.b, o = i * 4;
+    A[o] = a; A[o + 1] = b; A[o + 2] = c; A[o + 3] = flash;
+    B[i * 2] = wb; B[i * 2 + 1] = wc;
   }
   // Umriss der zuletzt hinzugefügten Instanz: 1 = voll, 0 = keiner
   fade(k) { if (this.o) this.o[this.n - 1] = k; }
@@ -1195,7 +1198,7 @@ class CrowdMesh {
     if (n === 0) return; // count 0 hieße beim Hochladen „alles“
     crowdUpload(this.mesh.instanceMatrix, n, 16);
     crowdUpload(this.mesh.instanceColor, n, 3);
-    for (const at of this.attrs) crowdUpload(at, n, 4);
+    for (const at of this.attrs) crowdUpload(at, n, at.itemSize);
     if (this.oAttr) crowdUpload(this.oAttr, n, 1);
   }
   // aus der Szene nehmen (z. B. wenn ein Typ auf gebackene Skelette umsteigt) und die GPU-Puffer
@@ -1235,8 +1238,7 @@ Crowd.later = function (gen, done) {
 };
 
 // Bildzeilen eines Clips zur Zeit t (loop: wiederholen, sonst am Ende stehen bleiben).
-// Schreibt in Crowd.fr = [Zeile 1, Zeile 2, Mischanteil] (keine Allokation).
-Crowd.fr = new Float32Array(3);
+// Ergebnis: Zeile des Bilds + Anteil des nächsten (das steht immer eine Zeile tiefer).
 Crowd.frame = function (clip, t, loop) {
   const n1 = clip.n - 1;
   let u = t / clip.dur;
@@ -1244,19 +1246,23 @@ Crowd.frame = function (clip, t, loop) {
   const f = u * n1;
   let i = Math.floor(f);
   if (i >= n1) i = n1 - 1;
-  const fr = this.fr;
-  fr[0] = clip.row + i; fr[1] = clip.row + i + 1; fr[2] = f - i;
-  return fr;
+  return clip.row + i + Math.min(f - i, 0.9999);
 };
 
-// Punkt p (Modellraum, Ruhepose, z. B. Stabspitze) an der rechten Hand zum Bild r0/r1/f.
+// Punkt p (Modellraum, Ruhepose, z. B. Stabspitze) an der rechten Hand, gemischt wie im Shader (siehe CrowdMesh.anim).
 // Schreibt in Crowd.hp (keine Allokation).
 Crowd.hp = new Float32Array(3);
-Crowd.handPoint = function (T, r0, r1, f, p) {
-  const H = T.hand, o0 = r0 * 12, o1 = r1 * 12, out = this.hp, g = 1 - f;
-  for (let k = 0; k < 3; k++) {
-    const q0 = o0 + k * 4, q1 = o1 + k * 4;
-    out[k] = (H[q0] * g + H[q1] * f) * p[0] + (H[q0 + 1] * g + H[q1 + 1] * f) * p[1] + (H[q0 + 2] * g + H[q1 + 2] * f) * p[2] + H[q0 + 3] * g + H[q1 + 3] * f;
+Crowd.handPoint = function (T, a, b, wb, c, wc, p) {
+  const H = T.hand, out = this.hp;
+  for (let s = 0; s < 3; s++) {
+    const w = s === 0 ? 1 : s === 1 ? wb : wc;
+    if (w < 0.002) continue;
+    const bild = s === 0 ? a : s === 1 ? b : c, r = Math.floor(bild), f = bild - r, g = 1 - f;
+    for (let k = 0; k < 3; k++) {
+      const q = r * 12 + k * 4, n = q + 12;
+      const v = (H[q] * g + H[n] * f) * p[0] + (H[q + 1] * g + H[n + 1] * f) * p[1] + (H[q + 2] * g + H[n + 2] * f) * p[2] + H[q + 3] * g + H[n + 3] * f;
+      out[k] = s === 0 ? v : out[k] + (v - out[k]) * w;
+    }
   }
   return out;
 };
