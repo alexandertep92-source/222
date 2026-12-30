@@ -1879,7 +1879,7 @@ function dropXp(x, z, value) {
     return;
   }
   const gx = x + rand(-0.3, 0.3), gz = z + rand(-0.3, 0.3);
-  list.push({ x: gx, z: gz, px: gx, pz: gz, v: value, att: false, sp: 0, t: Math.random() * 10, pop: 0.35 });
+  list.push({ x: gx, z: gz, px: gx, pz: gz, v: value, att: false, sp: 0, d0: 0, seite: 0, t: Math.random() * 10, pop: 0.35 });
 }
 // Münzen spritzen als kleine Fontäne aus dem Gegner und hüpfen einmal auf dem Boden
 function dropCoins(x, z, value) {
@@ -1888,13 +1888,13 @@ function dropCoins(x, z, value) {
   for (let i = 0; i < n; i++) {
     if (Pickups.coins.length >= COIN_CAP) { G.gold += value / n; G.goldEarned += value / n; continue; }
     const a = Math.random() * TAU, s = rand(1.5, 4.2);
-    Pickups.coins.push({ x, z, px: x, pz: z, vx: Math.sin(a) * s, vz: Math.cos(a) * s, v: value / n, att: false, sp: 0, t: Math.random() * 10, vy: rand(6, 9.5), y: 0.9, py: 0.9, bounce: 1 });
+    Pickups.coins.push({ x, z, px: x, pz: z, vx: Math.sin(a) * s, vz: Math.cos(a) * s, v: value / n, att: false, sp: 0, d0: 0, seite: 0, t: Math.random() * 10, vy: rand(6, 9.5), y: 0.9, py: 0.9, bounce: 1 });
   }
 }
 function dropItem(x, z, kind) {
   const mesh = kind === 'food' ? Pickups.foodModel.clone() : Pickups.magnetModel.clone();
   W.scene.add(mesh);
-  Pickups.items.push({ x, z, px: x, pz: z, kind, att: false, sp: 0, t: 0, mesh, life: 60 });
+  Pickups.items.push({ x, z, px: x, pz: z, kind, att: false, sp: 0, d0: 0, seite: 0, t: 0, mesh, life: 60 });
 }
 function initPickups() {
   const gemMat = GFX.hq ? Surf.figur(new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x404040, roughness: 0.15, metalness: 0.1, flatShading: true }), 'juwel')
@@ -1927,6 +1927,7 @@ function updatePickups(dt) {
     const dx = p.x - o.x, dz = p.z - o.z, d2 = dx * dx + dz * dz;
     if (!o.att && d2 < R2) o.att = true;
     if (o.att) {
+      if (!(o.d0 > 0)) { o.d0 = Math.sqrt(d2) + 0.01; o.seite = fxRand(0.6, 1.1); } // nur fürs Bild (sogKurve)
       o.sp = Math.min(o.sp + dt * 42, 40);
       const d = Math.sqrt(d2) || 0.01;
       const mv = Math.min(d, o.sp * dt);
@@ -1986,13 +1987,30 @@ function gemTier(v) {
   for (const tt of GEM_TIERS) if (v < tt.max) return tt;
   return GEM_TIERS[GEM_TIERS.length - 1];
 }
-// Schleppe aus drei schwächer werdenden Leuchtpunkten entgegen der Flugrichtung (dx/dz: Weg im letzten Schritt)
-function pickupTrail(x, y, z, dx, dz, size, r, g, b) {
-  const l2 = dx * dx + dz * dz;
-  if (l2 < 0.01) return;
+// Angesaugte Beute läuft in der Rechnung geradeaus zum Helden. Gezeichnet wird ein Bogen: zur Seite hinaus, hinauf zur
+// Brust und dort kleiner werdend hinein. Alle drehen in dieselbe Richtung – ein Strudel um den Helden.
+// d0: Abstand beim Loslaufen, seite: Stärke des Bogens (beide aus updatePickups).
+const _sog = { x: 0, y: 0, z: 0, k: 1, dx: 0, dy: 0, dz: 0 };
+function sogKurve(o, x, y, z, a) {
+  const p = G.player, tx = ilerp(p.px, p.x, a), tz = ilerp(p.pz, p.z, a), ty = ilerp(p.py, p.y, a) + 1;
+  const dx = tx - x, dz = tz - z, d = Math.hypot(dx, dz) || 0.01, weg = Math.max(0.3, o.d0 - 0.7);
+  const u = clamp(1 - (d - 0.7) / weg, 0, 1), w = Math.sin(u * Math.PI), e = u * u * u;
+  const q = o.seite * Math.min(1.9, weg * 0.34), nx = dz / d, nz = -dx / d;
+  _sog.x = x + nx * q * w + dx * e; _sog.z = z + nz * q * w + dz * e;
+  _sog.y = y + (ty - y) * u * u + w * 0.6;
+  _sog.k = 1 - 0.5 * smoothstep(0.7, 1, u);
+  // Flugrichtung im Bogen, für die Schleppe
+  const v = Math.hypot(o.x - o.px, o.z - o.pz), s = q * Math.PI * Math.cos(u * Math.PI) * v / weg;
+  _sog.dx = (dx / d) * v + nx * s; _sog.dz = (dz / d) * v + nz * s;
+  _sog.dy = ((ty - y) * 2 * u + Math.cos(u * Math.PI) * 0.6 * Math.PI) * v / weg;
+}
+// Schleppe aus drei schwächer werdenden Leuchtpunkten entgegen der Flugrichtung (aus sogKurve)
+function pickupTrail(size, r, g, b) {
+  const s = _sog;
+  if (s.dx * s.dx + s.dz * s.dz < 0.01) return;
   for (let k = 1; k <= 3; k++) {
     const f = k * 0.75;
-    FX.glow.add(x - dx * f, y, z - dz * f, size * (2.3 - k * 0.5), r, g, b, 0.3 / k);
+    FX.glow.add(s.x - s.dx * f, s.y - s.dy * f, s.z - s.dz * f, size * (2.3 - k * 0.5), r, g, b, 0.3 / k);
   }
 }
 function renderPickups(a) {
@@ -2000,26 +2018,27 @@ function renderPickups(a) {
   gi.begin();
   for (const g of Pickups.gems) {
     const tier = gemTier(g.v), c = tier.color;
-    const x = ilerp(g.px, g.x, a), z = ilerp(g.pz, g.z, a);
+    let x = ilerp(g.px, g.x, a), z = ilerp(g.pz, g.z, a), s = tier.size;
     const pop = g.pop > 0 ? Math.sin((1 - g.pop / 0.35) * Math.PI) * 0.8 : 0;
-    const y = groundHeight(x, z) + 0.5 + Math.sin(g.t * 3) * 0.12 + pop;
-    gi.add(x, y, z, 0, g.t * 2, 0, tier.size, tier.size * 1.35, tier.size, c.r * 1.3, c.g * 1.3, c.b * 1.3);
-    FX.glow.add(x, y, z, tier.size * 2.4, c.r, c.g, c.b, 0.32);
-    // Vom Magneten gezogen: leuchtende Schleppe hinter dem Kristall
-    if (g.att) pickupTrail(x, y, z, g.x - g.px, g.z - g.pz, tier.size, c.r, c.g, c.b);
+    let y = groundHeight(x, z) + 0.5 + Math.sin(g.t * 3) * 0.12 + pop;
+    // angesaugt: im Bogen zum Helden, mit leuchtender Schleppe
+    if (g.att && g.d0 > 0) { sogKurve(g, x, y, z, a); x = _sog.x; y = _sog.y; z = _sog.z; s *= _sog.k; pickupTrail(s, c.r, c.g, c.b); }
+    gi.add(x, y, z, 0, g.t * 2, 0, s, s * 1.35, s, c.r * 1.3, c.g * 1.3, c.b * 1.3);
+    FX.glow.add(x, y, z, s * 2.4, c.r, c.g, c.b, 0.32);
   }
   gi.end();
   const ci = Pickups.coinInst;
   ci.begin();
   for (const c of Pickups.coins) {
-    const x = ilerp(c.px, c.x, a), z = ilerp(c.pz, c.z, a), y = groundHeight(x, z) + ilerp(c.py, c.y, a) + Math.sin(c.t * 4) * 0.08;
-    ci.add(x, y, z, 0, c.t * 4, 0, 1, 1, 1);
+    let x = ilerp(c.px, c.x, a), z = ilerp(c.pz, c.z, a), y = groundHeight(x, z) + ilerp(c.py, c.y, a) + Math.sin(c.t * 4) * 0.08, s = 1;
+    if (c.att && c.d0 > 0) { sogKurve(c, x, y, z, a); x = _sog.x; y = _sog.y; z = _sog.z; s = _sog.k; pickupTrail(0.32 * s, 1, 0.78, 0.2); }
+    ci.add(x, y, z, 0, c.t * 4, 0, s, s, s);
     if (Math.sin(c.t * 5) > 0.97) FX.glow.add(x + 0.15, y + 0.2, z, 0.6, 1, 0.9, 0.5, 0.8);
-    if (c.att) pickupTrail(x, y, z, c.x - c.px, c.z - c.pz, 0.32, 1, 0.78, 0.2);
   }
   ci.end();
   for (const it of Pickups.items) {
-    const x = ilerp(it.px, it.x, a), z = ilerp(it.pz, it.z, a), y = groundHeight(x, z) + 0.75 + Math.sin(it.t * 3) * 0.15;
+    let x = ilerp(it.px, it.x, a), z = ilerp(it.pz, it.z, a), y = groundHeight(x, z) + 0.75 + Math.sin(it.t * 3) * 0.15;
+    if (it.att && it.d0 > 0) { sogKurve(it, x, y, z, a); x = _sog.x; y = _sog.y; z = _sog.z; it.mesh.scale.setScalar(_sog.k); }
     it.mesh.position.set(x, y, z);
     it.mesh.rotation.y = it.t * 2;
     const c = it.kind === 'food' ? [1, 0.55, 0.4] : [1, 0.3, 0.35];
