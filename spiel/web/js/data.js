@@ -399,17 +399,17 @@ const ENEMIES = {
     hp: 75, speed: 2.4, dmg: 14, xp: 8, r: 0.6, h: 2.2, mass: 1.6, lob: { range: 17, min: 5, cd: 4.6, dmg: 15, art: 'kuerbis' },
   },
   druid: {
-    name: 'Faulholz-Druide', info: 'Lässt verfluchtes Holz wieder zusammenwachsen. Den zuerst!', hint: 'Heilt alle Gegner um sich herum – zuerst ausschalten!', hp: 60, speed: 2.6, dmg: 9, xp: 6, r: 0.6, h: 2.2, mass: 1.3, keep: 10, noHorde: true,
+    name: 'Faulholz-Druide', info: 'Lässt verfluchtes Holz wieder zusammenwachsen. Den zuerst!', hint: 'Heilt alle Gegner um sich herum – zuerst ausschalten!', hp: 60, speed: 2.6, dmg: 9, xp: 6, r: 0.6, h: 2.4, mass: 1.3, keep: 10, noHorde: true,
     heal: { r: 8, cd: 3.2, pct: 0.25 },
   },
-  treant: { name: 'Baumschrat', info: 'Ein hohler Baum voller Hass. Langsam, aber kaum umzuhauen.', hp: 140, speed: 2.0, dmg: 19, xp: 11, r: 1.1, h: 2.8, mass: 4.5 },
+  treant: { name: 'Baumschrat', info: 'Ein hohler Baum voller Hass. Langsam, aber kaum umzuhauen.', hp: 140, speed: 2.0, dmg: 19, xp: 11, r: 1.1, h: 3.1, mass: 4.5 },
   bear: {
-    name: 'Grimmbär', info: 'Halb Bär, halb Wald. Stürmt los, sobald er dich riecht.', hint: 'Bleibt er mit „!“ stehen, stürmt er gleich los!', hp: 165, speed: 3.0, dmg: 22, xp: 13, r: 1.0, h: 2.0, mass: 3.8,
+    name: 'Grimmbär', info: 'Halb Bär, halb Wald. Stürmt los, sobald er dich riecht.', hint: 'Bleibt er mit „!“ stehen, stürmt er gleich los!', hp: 165, speed: 3.0, dmg: 22, xp: 13, r: 1.0, h: 2.15, mass: 3.8,
     charge: { min: 4, max: 11, windup: 0.7, speed: 13, time: 0.75, cd: 5.5 },
   },
 
   // ---------- Geistermoor: die Untoten ----------
-  crawler: { name: 'Kriechschädel', info: 'Ein Kopf, zu viele Finger. Krabbelt aus jedem Loch.', hp: 10, speed: 3.0, dmg: 6, xp: 1, r: 0.5, h: 0.8, mass: 0.9 },
+  crawler: { name: 'Kriechschädel', info: 'Ein Kopf, zu viele Finger. Krabbelt aus jedem Loch.', hp: 10, speed: 3.0, dmg: 6, xp: 1, r: 0.5, h: 0.95, mass: 0.9 },
   skeleton: { name: 'Knochenkrieger', info: 'Schon tot, trotzdem bewaffnet.', hp: 19, speed: 3.3, dmg: 8, xp: 2, r: 0.55, h: 1.8, mass: 1 },
   wisp: { name: 'Flammenschädel', info: 'Kommt im Schwarm und fliegt Schlangenlinien. Ein Treffer genügt.', hint: 'Kommen im Schwarm und fliegen Schlangenlinien.', hp: 5, speed: 6.0, dmg: 5, xp: 1, r: 0.4, h: 0.7, fly: 1.1, mass: 0.4, swarm: [5, 7], weave: 0.75, noElite: true },
   bat: { name: 'Blutfledermaus', info: 'Riecht dich, lange bevor du sie hörst.', hp: 8, speed: 5.0, dmg: 5, xp: 1, r: 0.5, h: 0.8, fly: 1.2, mass: 0.6 },
@@ -422,11 +422,11 @@ const ENEMIES = {
   },
   zombie: { name: 'Moorleiche', info: 'Zäh wie Torf. Fällt sie, bleibt eine Giftlache.', hint: 'Hinterlässt eine Giftlache, wenn sie fällt.', hp: 80, speed: 2.1, dmg: 15, xp: 6, r: 0.75, h: 2.0, mass: 2.6, lache: { r: 2.0, dmg: 9 } },
   nightmare: {
-    name: 'Nachtmahr', info: 'Ein totes Pferd mit brennenden Hufen. Weich zur Seite aus.', hint: 'Scharrt er mit „!“, weich zur Seite aus!', hp: 48, speed: 3.6, dmg: 14, xp: 5, r: 0.8, h: 1.8, mass: 2.0,
+    name: 'Nachtmahr', info: 'Ein totes Pferd mit brennenden Hufen. Weich zur Seite aus.', hint: 'Scharrt er mit „!“, weich zur Seite aus!', hp: 48, speed: 3.6, dmg: 14, xp: 5, r: 0.8, h: 2.0, mass: 2.0,
     charge: { min: 5, max: 16, windup: 0.7, speed: 18, time: 0.85, cd: 4.6 },
   },
   bogSlime: {
-    name: 'Seuchenschleim', info: 'Zieht eine Giftspur hinter sich her.', hint: 'Hinterlässt Giftpfützen – nicht hineinlaufen!', hp: 48, speed: 2.6, dmg: 12, xp: 4, r: 0.8, h: 1.3, mass: 1.8,
+    name: 'Seuchenschleim', info: 'Zieht eine Giftspur hinter sich her.', hint: 'Hinterlässt Giftpfützen – nicht hineinlaufen!', hp: 48, speed: 2.6, dmg: 12, xp: 4, r: 0.8, h: 1.45, mass: 1.8,
     trail: { every: 0.5, r: 1.2, life: 3.2, dmg: 7, art: 'gift' },
   },
   ghost: { name: 'Klagegeist', info: 'Schwebt durch Bäume und Felsen, als wären sie nicht da.', hint: 'Kommt durch Bäume und Felsen.', hp: 34, speed: 4.1, dmg: 10, xp: 4, r: 0.6, h: 1.8, fly: 0.35, phase: true, mass: 0.8 },
@@ -435,11 +435,11 @@ const ENEMIES = {
     raise: { into: 'skeleton', n: 2, cd: 5.5, r: 3 },
   },
   shieldBearer: { name: 'Gruftwächter', info: 'Sein Schild hält Treffer von vorn ab. Flächenschaden trifft voll.', hint: 'Blockt Treffer von vorn. Flächenschaden von oben trifft voll.', hp: 105, speed: 2.5, dmg: 18, xp: 9, r: 0.85, h: 2.2, mass: 3.5, shield: 0.65 },
-  darkKnight: { name: 'Schattenritter', info: 'Schnell, zäh und schlägt hart zu. Der Stolz der Untoten.', hp: 155, speed: 3.3, dmg: 22, xp: 12, r: 0.8, h: 2.3, mass: 3 },
+  darkKnight: { name: 'Schattenritter', info: 'Schnell, zäh und schlägt hart zu. Der Stolz der Untoten.', hp: 155, speed: 3.3, dmg: 22, xp: 12, r: 0.8, h: 2.45, mass: 3 },
 
   // ---------- Frostgipfel: der Eisclan ----------
-  frostling: { name: 'Eisling', info: 'Klein, spitz und in Lawinen unterwegs.', hp: 10, speed: 2.9, dmg: 7, xp: 1, r: 0.5, h: 1.0, mass: 1 },
-  snowWolf: { name: 'Frostwolf', info: 'Jagt im Rudel. Sein Atem gefriert zuerst.', hint: 'Kommt immer im Rudel.', hp: 16, speed: 4.6, dmg: 9, xp: 2, r: 0.55, h: 1.2, mass: 1.1, swarm: [3, 5] },
+  frostling: { name: 'Eisling', info: 'Klein, spitz und in Lawinen unterwegs.', hp: 10, speed: 2.9, dmg: 7, xp: 1, r: 0.5, h: 1.1, mass: 1 },
+  snowWolf: { name: 'Frostwolf', info: 'Jagt im Rudel. Sein Atem gefriert zuerst.', hint: 'Kommt immer im Rudel.', hp: 16, speed: 4.6, dmg: 9, xp: 2, r: 0.55, h: 1.3, mass: 1.1, swarm: [3, 5] },
   drake: { name: 'Eisdrache', info: 'Noch jung, aber schon bissig.', hp: 12, speed: 4.8, dmg: 7, xp: 2, r: 0.6, h: 1.0, fly: 1.1, mass: 0.8 },
   frost: {
     name: 'Frostmagier', info: 'Seine Eiskugeln bremsen dich für zwei Sekunden.', hint: 'Seine Eiskugeln verlangsamen dich.', hp: 30, speed: 2.6, dmg: 7, xp: 4, r: 0.6, h: 2.0, mass: 1.1,
@@ -454,21 +454,21 @@ const ENEMIES = {
     hp: 20, speed: 4.3, dmg: 10, xp: 2, r: 0.65, h: 0.9, mass: 0.9, pounce: { min: 3.5, max: 9.5, cd: 4.2, time: 0.55, height: 2.1 },
   },
   ibex: {
-    name: 'Sturmbock', info: 'Senkt die Hörner und kommt den ganzen Hang herunter.', hint: 'Scharrt er mit „!“, weich zur Seite aus!', hp: 45, speed: 3.2, dmg: 14, xp: 4, r: 0.8, h: 1.6, mass: 2.2,
+    name: 'Sturmbock', info: 'Senkt die Hörner und kommt den ganzen Hang herunter.', hint: 'Scharrt er mit „!“, weich zur Seite aus!', hp: 45, speed: 3.2, dmg: 14, xp: 4, r: 0.8, h: 1.85, mass: 2.2,
     charge: { min: 4.5, max: 15, windup: 0.75, speed: 16.5, time: 0.85, cd: 4.4 },
   },
-  iceGhost: { name: 'Frostgeist', info: 'Erfroren, aber nicht fertig. Schwebt durch Fels und Eis.', hint: 'Kommt durch Bäume und Felsen.', hp: 34, speed: 4.0, dmg: 10, xp: 4, r: 0.6, h: 1.8, fly: 0.35, phase: true, mass: 0.8 },
+  iceGhost: { name: 'Frostgeist', info: 'Erfroren, aber nicht fertig. Schwebt durch Fels und Eis.', hint: 'Kommt durch Bäume und Felsen.', hp: 34, speed: 4.0, dmg: 10, xp: 4, r: 0.6, h: 2.0, fly: 0.35, phase: true, mass: 0.8 },
   seer: {
     name: 'Runenseherin', info: 'Ihre Runen schließen jede Wunde des Clans. Die zuerst!', hint: 'Heilt alle Gegner um sich herum – zuerst ausschalten!', hp: 60, speed: 2.6, dmg: 9, xp: 6, r: 0.6, h: 2.0, mass: 1.3, keep: 10, noHorde: true,
     heal: { r: 8, cd: 3.1, pct: 0.25 },
   },
-  iceGolem: { name: 'Gletschergolem', info: 'Ein Stück Gletscher, das zuschlägt.', hp: 120, speed: 2.1, dmg: 18, xp: 9, r: 1.15, h: 2.5, mass: 4.2 },
+  iceGolem: { name: 'Gletschergolem', info: 'Ein Stück Gletscher, das zuschlägt.', hp: 120, speed: 2.1, dmg: 18, xp: 9, r: 1.15, h: 2.7, mass: 4.2 },
   yeti: {
     name: 'Yeti', info: 'Reißt Eisbrocken aus dem Boden und wirft sie nach dir.', hint: 'Wirft Eisbrocken – raus aus dem roten Kreis!',
-    hp: 165, speed: 2.3, dmg: 20, xp: 12, r: 1.1, h: 2.8, mass: 4.5, lob: { range: 18, min: 5, cd: 4.4, dmg: 16, art: 'eis' },
+    hp: 165, speed: 2.3, dmg: 20, xp: 12, r: 1.1, h: 3.1, mass: 4.5, lob: { range: 18, min: 5, cd: 4.4, dmg: 16, art: 'eis' },
   },
   draugr: { name: 'Draugr', info: 'Ein erfrorener Krieger, der seinen Schild nie losgelassen hat.', hint: 'Blockt Treffer von vorn. Flächenschaden von oben trifft voll.', hp: 105, speed: 2.5, dmg: 18, xp: 9, r: 0.85, h: 2.2, mass: 3.5, shield: 0.65 },
-  frostKnight: { name: 'Eisjarl', info: 'Anführer des Clans. Unter halber Kraft wird er erst richtig wütend.', hint: 'Unter halber Kraft rastet er aus.', hp: 160, speed: 3.1, dmg: 23, xp: 13, r: 0.85, h: 2.4, mass: 3.2, wut: 1.35 },
+  frostKnight: { name: 'Eisjarl', info: 'Anführer des Clans. Unter halber Kraft wird er erst richtig wütend.', hint: 'Unter halber Kraft rastet er aus.', hp: 160, speed: 3.1, dmg: 23, xp: 13, r: 0.85, h: 2.5, mass: 3.2, wut: 1.35 },
 
   // ---------- auf jeder Karte ----------
   mimic: {

@@ -18,10 +18,26 @@ function stellen(M, H) { // auf der CPU: Σ Gewicht · (Pose · Ruhe⁻¹) · Pu
   }
   return Object.assign({}, M, { P, N });
 }
+// Figuren aus Teilen (tiere.mjs) in Bewegung zeigen: RIG=<Schrittphase>,<Tempo 0…1>,<Aktion 0…1>, gerechnet wie rigDeform in js/crowd.js
+function bewegen(M, ph0, mv, act) {
+  const P = M.P.slice(), N = M.N.slice(), rot = (v, a, x) => { const c = Math.cos(a), s = Math.sin(a), [X, Y, Z] = v; return x === 0 ? [X, c * Y - s * Z, s * Y + c * Z] : x === 1 ? [c * X + s * Z, Y, c * Z - s * X] : [c * X - s * Y, s * X + c * Y, Z]; }, glatt = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  for (let i = 0; i < P.length / 3; i++) {
+    const q = M.gelenke[M.G[i]]; if (!q || q[3] < 0.5) continue;
+    const k = Math.floor(q[3] + 0.001), o = q[3] + 0.001 - k, g = M.W[i], ph = ph0 + o * Math.PI * 2, piv = q.slice(0, 3), side = piv[0] < -0.001 ? -1 : 1; let p = [P[i * 3], P[i * 3 + 1], P[i * 3 + 2]], n = [N[i * 3], N[i * 3 + 1], N[i * 3 + 2]], a = 0, ax = 0;
+    const l = Math.hypot(p[0] - piv[0], p[1] - piv[1], p[2] - piv[2]), um = (v, w, x) => rot(v.map((u, j) => u - piv[j]), w, x).map((u, j) => u + piv[j]);
+    if (k === 1) { const kn = piv[1] * 0.5, b = Math.max(-Math.cos(ph), 0) * 0.95 * mv * glatt(1.3, 0.7, p[1] / kn), K = [piv[0], kn, piv[2]]; p = rot(p.map((u, j) => u - K[j]), b, 0).map((u, j) => u + K[j]); n = rot(n, b, 0); a = Math.sin(ph) * 0.62 * mv; }
+    else if (k === 2) a = -Math.sin(ph) * 0.42 * mv - act * 1.25; else if (k === 3) { a = side * (Math.sin(ph - l * 1.1) * 0.95 + 0.12); ax = 2; } else if (k === 4) { a = side * (Math.sin(ph * 2 + 1.3 - l * 2.5) * (0.1 + 0.24 * mv) + act * 0.35); ax = 2; }
+    else if (k === 5) { a = Math.sin(ph * 2 - l * 3) * (0.22 + 0.4 * mv); ax = 1; } else if (k === 7) a = o > 0.25 ? act * 0.5 : -act * (0.75 + o * 8); else if (k === 9) a = Math.sin(ph * 2) * 0.07 * mv + act * 0.3;
+    else if (k === 11) { const s = Math.max(glatt(0.05, 0.4, mv), 0.001); p = p.map((u, j) => piv[j] + (u - piv[j]) * s); if (o > 0.25) a = (Math.sin(ph) - 0.85) * 0.28 * mv; else { a = Math.sin(ph - l * 3) * 0.4 * mv; ax = 1; } } else continue;
+    p = um(p, a * g, ax); n = rot(n, a * g, ax); P.set(p, i * 3); N.set(n, i * 3);
+  }
+  return Object.assign({}, M, { P, N });
+}
+const RIG = process.env.RIG ? process.env.RIG.split('/').map((r) => r.split(',').map(Number)) : null;
 for (const n of namen) {
   const t = Date.now(), F = D[n](), st = dr.split('/').map((d, i) => ({ dreiecke: +d, augen: i ? [2, 6] : [3, 14], klein: i ? 0.65 : 0 })), M = F.bauen(st, +process.env.GITTER || F.gitter || 0.022 * (F.mass || 1));
   M.forEach((m, i) => {
-    const Z = F.haut && haltungen.length ? haltungen.map((h) => [h, stellen(m, (posen[F.bau] || posen)[h])]) : [['', m]];
+    const Z = F.haut && haltungen.length ? haltungen.map((h) => [h, stellen(m, (posen[F.bau] || posen)[h])]) : RIG && !F.haut ? RIG.map((r) => ['', bewegen(m, ...r)]) : [['', m]];
     for (const [h, q] of Z) L.push({ name: n + (i ? ' fern' : '') + ' ' + h, P: [...q.P], N: [...q.N], C: [...m.C], U: [...m.U], I: [...m.I].filter((e, k, A) => { const s = m.T[A[k - (k % 3)]]; return s !== 'Pfeil' && !(NURHUT ? /^Helm/.test(s) : s === 'NurHut'); }), iris: F.iris, glut: F.glut });
     console.log(n, i, 'Dreiecke', m.I.length / 3, 'Ecken', m.P.length / 3, F.haut ? 'Knochen ' + m.knochen.length : 'Gelenke ' + (m.gelenke.length - 1), Date.now() - t + ' ms');
     if (process.env.TEILE) { const z = {}; for (let k = 0; k < m.I.length; k += 3) { const s = m.A[m.I[k]] + ' ' + m.T[m.I[k]]; z[s] = (z[s] || 0) + 1; } console.log('  ', JSON.stringify(z)); }

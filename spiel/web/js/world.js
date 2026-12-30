@@ -226,14 +226,14 @@ const Props = {
     this.cache[id] = out;
     return out;
   },
-  // Farbe umfärben (z. B. lila Gratistruhe): fn(hsl) ändert h/s/l des sRGB-Farbtons
+  // Farbe umfärben (z. B. violette Gratistruhe): fn(hsl, Ecke) ändert h/s/l des sRGB-Farbtons und meldet, ob es etwas geändert hat
   recolor(geo, fn) {
     const g = geo.clone(), c = g.attributes.color, col = new THREE.Color(), hsl = { h: 0, s: 0, l: 0 };
     g.userData = {}; // clone() teilt sonst userData (keep) mit dem Original
     for (let i = 0; i < c.count; i++) {
       col.setRGB(c.getX(i), c.getY(i), c.getZ(i));
       col.getHSL(hsl);
-      if (fn(hsl)) { col.setHSL(hsl.h, hsl.s, hsl.l); c.setXYZ(i, col.r, col.g, col.b); }
+      if (fn(hsl, i)) { col.setHSL(hsl.h, hsl.s, hsl.l); c.setXYZ(i, col.r, col.g, col.b); }
     }
     return g;
   },

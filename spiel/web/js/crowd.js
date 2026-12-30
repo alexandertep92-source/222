@@ -144,8 +144,8 @@ const CROWD_RIG_PARS = `
       float s1 = side * max(sin(ph), 0.0) * 0.5 * mv * g, s2 = cos(ph) * 0.38 * mv * side * g;
       p = rigRot(rigRot(p - piv, s1, 2), s2, 1) + piv; n = rigRot(rigRot(n, s1, 2), s2, 1);
       return;
-    } else if (k < 7.5) {   // Deckel und Oberkiefer klappen nach oben auf, Unterkiefer (Versatz ab 0.25) nach unten
-      a = fract(rest) > 0.25 ? act * 0.5 : -act * 0.75;
+    } else if (k < 7.5) {   // Deckel und Oberkiefer klappen nach oben auf (Versatz 0.1: ganz weit), Unterkiefer (ab 0.25) nach unten
+      a = fract(rest) > 0.25 ? act * 0.5 : -act * (0.75 + fract(rest) * 8.0);
     } else if (k < 8.5) {   // Schleppe/Schweif: wellt sich nach unten bzw. hinten stärker
       float d = clamp((piv.y - p.y) * 1.2 + (piv.z - p.z) * 1.5, 0.0, 1.5) * g;
       p.x += sin(ph * 1.7 + p.y * 3.0 + p.z * 2.0) * 0.1 * d;
@@ -153,6 +153,9 @@ const CROWD_RIG_PARS = `
       return;
     } else if (k < 9.5) {   // Kopf: nickt im Schritt, Aktion = vorschnellen
       a = sin(ph * 2.0) * 0.07 * mv + act * 0.3;
+    } else if (k > 10.5) {  // Zunge und Arme der Mimik: stecken in der Truhe, bis sie losläuft; Arme (Versatz ab 0.25) greifen nach vorn
+      p = piv + (p - piv) * max(smoothstep(0.05, 0.4, mv), 0.001);
+      if (fract(rest) > 0.25) a = (sin(ph) - 0.85) * 0.28 * mv; else { a = sin(ph - l * 3.0) * 0.4 * mv; ax = 1; }
     } else {                // Gelee: oben schwingt es nach, Wülste laufen durch den Leib
       float s1 = (0.3 + 0.7 * mv) * p.y;
       p.x += sin(ph - p.y * 1.5) * 0.06 * s1; p.z += cos(ph - p.y * 1.3) * 0.07 * s1;

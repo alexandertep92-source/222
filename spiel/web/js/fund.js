@@ -33,10 +33,11 @@ const Fund = {
   bauen() {
     if (this.teile) return;
     let T = null, S = null;
+    try { T = truheGeknetet(); } catch (e) { console.warn('Truhe nicht nutzbar:', e && e.message); T = truheFormen(); }
     if (Props.ok()) {
-      try { T = truheKK(); S = schreinKK(); } catch (e) { console.warn('Welt-Modelle nicht nutzbar:', e && e.message); Props.broken = true; T = null; }
+      try { S = schreinKK(); } catch (e) { console.warn('Welt-Modelle nicht nutzbar:', e && e.message); Props.broken = true; }
     }
-    if (!T) { T = truheFormen(); S = schreinFormen(); }
+    if (!S) S = schreinFormen();
     this.teile = {};
     this.angel = T.angel;
     for (const art of ['normal', 'gratis']) {
@@ -161,24 +162,21 @@ function fundPaar(a, b, h) {
   B.add(a, 0, 0, 0, 0, 1); B.add(b, h ? h.x : 0, h ? h.y : 0, h ? h.z : 0, 0, 1);
   return B.geometry();
 }
-// KayKit-Truhe (mit Goldmünzen darin): normale Truhen mit goldenen Beschlägen, Gratistruhen lila.
-// zu: geschlossen in einem Stück; unten + deckel: offen; fern: ohne Gold darin (halb so viele Dreiecke)
-function truheKK() {
-  const S = 0.82, unten = Props.geo('chest', S, { skip: 'chest_gold_lid' });
-  const lid0 = Props.geo('chest', S, { part: 'chest_gold_lid' }), bb = lid0.boundingBox;
-  const angel = new THREE.Vector3(0, bb.min.y + 0.04, bb.min.z + 0.04); // Scharnier: hinten unten am Deckel
-  const deckel = lid0.clone();
-  deckel.translate(0, -angel.y, -angel.z);
-  const gold = (h) => { if (h.s < 0.2 && h.l > 0.18 && h.l < 0.85) { h.h = 0.115; h.s = 0.85; h.l = Math.min(0.72, h.l * 1.1 + 0.05); return true; } return false; };
-  const lila = (h) => { if ((h.h < 0.095 || h.h > 0.96) && h.s > 0.2) { h.h = 0.77; h.s = Math.min(1, h.s * 1.15); h.l = Math.min(0.7, h.l * 1.1); return true; } return false; };
-  // Fehlt die ferne Fassung im Paket, nimmt sie die nahe Truhe
-  let fern;
-  try { fern = fundPaar(Props.geo('chestFar', S, { skip: 'chest_lid' }), Props.geo('chestFar', S, { part: 'chest_lid' })); } catch (_) { fern = fundPaar(unten, lid0); }
-  const satz = (f) => {
-    const u = Props.recolor(unten, f), d = Props.recolor(deckel, f);
-    return { unten: u, deckel: d, zu: fundPaar(u, d, angel), fern: Props.recolor(fern, f) };
+// Truhe (tools/formen/dinge.mjs): Eiche, Eisenbänder, Messing, als Schloss ein gehörnter Totenkopf; die Mimik ist aus
+// denselben Teilen. Gratistruhen: Beschläge aus violettem Metall, geschwärztes Holz.
+// zu: geschlossen; unten + deckel: offen, voller Gold; fern: geschlossen mit einem Fünftel der Dreiecke
+const TRUHE_ANGEL = [0, 0.6, -0.42]; // Scharnier (ANGEL in dinge.mjs)
+function truheGeknetet() {
+  const g = (id, stufe) => { const B = new SiteBatch(); B.add(Formen.geo('ding_' + id, stufe), 0, 0, 0, 0, 1); return B.geometry(); };
+  const T = { zu: g('truhe', 0), fern: g('truhe', 1), unten: g('truheAuf', 0), deckel: g('truheDeckel', 0) }, gratis = {};
+  const violett = (h) => {
+    if (h.h > 0.085 && h.h < 0.17 && h.s > 0.4) { h.h = 0.77; h.s = Math.min(1, h.s * 0.95); h.l = Math.min(0.75, h.l * 1.12); return true; }
+    if (h.h > 0.03 && h.h <= 0.085 && h.s > 0.2) { h.h = 0.74; h.s *= 0.45; h.l *= 0.8; return true; }
+    return false;
   };
-  return { normal: satz(gold), gratis: satz(lila), angel, umriss: 0.035, mat: mat({ vertexColors: true, rough: 0.55, metal: 0.15, rim: 0.2 }) };
+  const P = T.unten.attributes.position, innen = (i) => Math.abs(P.getX(i)) < 0.525 && Math.abs(P.getZ(i)) < 0.34 && P.getY(i) > 0.42; // das Gold darin bleibt Gold
+  for (const k in T) gratis[k] = Props.recolor(T[k], k === 'unten' ? (h, i) => !innen(i) && violett(h) : violett);
+  return { normal: T, gratis, angel: new THREE.Vector3(...TRUHE_ANGEL), umriss: 0.035, mat: mat({ vertexColors: true, rough: 0.55, metal: 0.15, rim: 0.2 }) };
 }
 // Schrein: Sockel mit Säulenstumpf, Kerzen und vier Eckpfosten (Abstand 3,4 – passend zu den Hindernissen aus game.js)
 function schreinKK() {

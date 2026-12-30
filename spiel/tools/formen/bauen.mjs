@@ -1,13 +1,13 @@
 // Arschhero – die gekneteten Figuren fürs Spiel verpacken: node bauen.mjs [name,name…]
 // Ohne Namen alle; mit Namen nur diese, der Rest bleibt, wie er in web/assets steht. Format: siehe js/formen.js.
-// formen.js: Helden, Waffen und was auf jeder Karte vorkommt; formen_<karte>.js: die Gegner einer Karte (erst geladen, wenn man
+// formen.js: Helden, Waffen, Truhen und was auf jeder Karte vorkommt; formen_<karte>.js: die Gegner einer Karte (erst geladen, wenn man
 // sie betritt). Gegner ohne Skelett (tiere.mjs) und mit Skelett (horde.mjs, im Spiel „skel_…“) haben zwei Stufen, nah und
 // fern, Helden eine.
 import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
 import { Worker, isMainThread, parentPort, workerData } from 'worker_threads';
 import { MeshoptEncoder } from 'meshoptimizer';
 import { bereit } from './knete.mjs';
-import { KNOCHEN, fuersSpiel } from './koerper.mjs'; import { HELDEN, WAFFEN } from './helden.mjs'; import { TIERE } from './tiere.mjs'; import { HORDE } from './horde.mjs';
+import { KNOCHEN, fuersSpiel } from './koerper.mjs'; import { HELDEN, WAFFEN } from './helden.mjs'; import { TIERE } from './tiere.mjs'; import { HORDE } from './horde.mjs'; import { DINGE } from './dinge.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), ziel = (paket) => path.resolve(here, '../../web/assets/formen' + (paket && '_' + paket) + '.js');
 const NAMEN = KNOCHEN.map((k) => k[0]).concat('bow', 'bowstring', 'bowarrow');
@@ -16,14 +16,16 @@ const NAH = [3, 14], FERN = [2, 6];
 export const SATZ = [
   ['hero_', HELDEN, [{ dreiecke: 12000, augen: [4, 18] }], ''],
   ['waffe_', WAFFEN, [{ dreiecke: 1100 }], ''],
+  ['ding_', DINGE, [{ dreiecke: 1500 }], ''], // Dinge der Welt (dinge.mjs); sie nennen ihre Stufen selbst
 ];
 for (const [vor, D, nah, fern] of [['', TIERE, 3000, 520], ['skel_', HORDE, 3300, 560]]) for (const karte in D) SATZ.push([vor, D[karte], [{ dreiecke: nah, augen: NAH }, { dreiecke: fern, augen: FERN, klein: 0.65 }], karte === 'alle' ? '' : karte]);
 // Reihenfolge der Teile: vorn, was nur unter einem Hut aus dem Laden zu sehen ist, hinten die eigene Kopfbedeckung. So ist
 // beides je ein Bereich der Dreiecke am Stück (setDrawRange)
 const rang = (t) => (t === 'NurHut' ? 0 : t === '' ? 1 : /^Helm/.test(t) ? 3 : 2);
 
-export function packen(M) {
-  const n = M.P.length / 3, haut = M.knochen.length > 0, istAuge = (i) => M.U[i * 3 + 2] > 0, teile = [...new Set(M.T)].sort((a, b) => rang(a) - rang(b) || (a < b ? -1 : 1));
+// haut: Figur mit Skelett (sonst bewegt der Shader ihre Teile um die Gelenke)
+export function packen(M, haut) {
+  const n = M.P.length / 3, istAuge = (i) => M.U[i * 3 + 2] > 0, teile = [...new Set(M.T)].sort((a, b) => rang(a) - rang(b) || (a < b ? -1 : 1));
   // je Teil eine Gruppe, die Augen danach für sich (nur sie tragen Augenwerte)
   const G = teile.flatMap((t) => [[t, 0, []], [t, 1, []]]);
   for (let k = 0; k < M.I.length; k += 3) { const v = M.I[k]; G[teile.indexOf(M.T[v]) * 2 + (istAuge(v) ? 1 : 0)][2].push(v, M.I[k + 1], M.I[k + 2]); }
@@ -64,7 +66,7 @@ export function packen(M) {
 if (!isMainThread) {
   await bereit;
   for (const [satz, name] of workerData) {
-    const [vor, D, stufen] = SATZ[satz], F = D[name](), t = Date.now(), L = F.bauen(stufen, F.gitter || 0.02 * (F.mass || 1)).map(packen);
+    const [vor, D, stufen] = SATZ[satz], F = D[name](), t = Date.now(), L = F.bauen(F.stufen || stufen, F.gitter || 0.02 * (F.mass || 1)).map((M) => packen(M, !!F.haut));
     if (F.bau) L[0].kopf.k = F.bau;
     for (const k of ['iris', 'glut', 'spitze']) if (F[k] !== undefined) L[0].kopf[k] = k === 'spitze' ? F[k].map((v) => +v.toFixed(4)) : F[k];
     parentPort.postMessage({ name: vor + name, L, ms: Date.now() - t });

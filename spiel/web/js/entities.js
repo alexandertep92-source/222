@@ -1337,8 +1337,8 @@ const Enemies = {
         const zerf = auf > 0 && inst.cap === 6;
         cost += inst.tri * (1 + shadowX + (pass === 1 && inst.outline ? 1 : 0));
         let sx = e.scale, sy = e.scale, sz = e.scale, tilt = 0, roll = 0, act = 0;
-        const mv = Math.min(1, e.mv), L = e.look, art = L.art, li = e.dying ? null : L.licht, rot = alerp(e.pvrot, e.vrot, a);
-        const ph = e.gait + e.gaitR * da;
+        let mv = Math.min(1, e.mv); const L = e.look, art = L.art, li = e.dying ? null : L.licht, rot = alerp(e.pvrot, e.vrot, a);
+        let ph = e.gait + e.gaitR * da;
         let r = 1, g = 1, b = 1;
         // Ausholen (Nahkampf) bzw. Zaubern/Schießen: 0 -> 1 -> 0
         const au = (t - Math.max(e.atkAt, e.castAt)) / 0.45;
@@ -1353,8 +1353,8 @@ const Enemies = {
             // Hüpft und schnappt: der Deckel geht beim Sprung auf und beim Landen zu
             const hp = Math.abs(Math.sin(t * 9 + e.phase));
             y += hp * 0.4; sy *= 0.9 + hp * 0.2; tilt = -0.12 + hp * 0.1;
-            act = 0.15 + hp * 0.85;
-          } else { sy *= 0.97; act = 0.05 + Math.sin(t * 1.6 + e.phase) * 0.05; }
+            act = 0.3 + hp * 0.7; ph = t * 9 + e.phase; mv = 1; // Zunge und Arme sind draußen
+          } else { sy *= 0.97; act = 0.025 + Math.sin(t * 1.6 + e.phase) * 0.025; mv = 0; } // atmet: Wer hinsieht, bemerkt den Spalt
         } else if (art === 'huepf') {
           // Hüpfen: im Sprung gestreckt, bei der Landung platt; im Stand nur wabbeln
           const s1 = Math.sin(ph), k = Math.min(1, e.mv * 1.4);

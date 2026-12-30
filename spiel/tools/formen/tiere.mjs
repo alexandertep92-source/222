@@ -3,8 +3,9 @@
 // Schleppe, Kopf, Gelee. Nach Karten geordnet wie horde.mjs; Vierbeiner teilen sich einen Bauplan.
 import { K, Figur, TAU, stufe, lin, treffer } from './knete.mjs';
 import { mische, mitte, auge, wie, unten, beide, flecken, kante, linie, alle, schaedel, fetzen, eis, kristalle, eiskamm, EIS, EIS2, EISHELL, FROSTGLUT, LEDER, LEDER2 } from './mensch.mjs';
+import { truhenkasten, truhendeckel, ANGEL } from './dinge.mjs';
 
-const ART = { leg: 1, arm: 2, wing: 3, ear: 4, tail: 5, spider: 6, lid: 7, wave: 8, head: 9, gelee: 10 };
+const ART = { leg: 1, arm: 2, wing: 3, ear: 4, tail: 5, spider: 6, lid: 7, wave: 8, head: 9, gelee: 10, zunge: 11 };
 // Kiefer („lid“): Oberkiefer und Deckel klappen auf, mit off 0.5 (Unterkiefer) nach unten
 const gel = (art, p, off = 0) => [p[0], p[1], p[2], ART[art] + off];
 const beine = (x, y, z, off = 0) => (s) => gel('leg', [x * s, y, z], (off + (s < 0 ? 0.5 : 0)) % 1);
@@ -463,7 +464,7 @@ function wolf(F, o) {
   F.stueck({ art: 'panzer', k: 0.01, farbe: 0x120c0c, gelenk: kopf, wichtig: 0.8 }).dazu(K.ei([0, 0.84, 1.315], [0.043, 0.036, 0.036])); F.augenPaar([0.098, 0.93, 1.0], [0.047, 0.033, 0.034], { blick: [0.5, 0.12, 1], lid: o.dunkel, sorte: auge(2, 3, 6), kipp: 0.36, gelenk: kopf });
   // Mähne: lange, wirre Büschel an Hals, Schultern und Rückgrat, Kehle und Läufe zottig
   const z = zufall(3), L = []; for (let i = 0; i < 54; i++) { const u = (i / 53) ** 1.3, a = (z() - 0.5) * 2.7 * (1 - u * 0.8), zz = mitte(0.74, -0.6, u), k = u < 0.3 ? kopf : null, h = u < 0.3 ? 0.9 : 0.8; L.push([[Math.sin(a) * 2, h + Math.cos(a) * 2, zz], [-Math.sin(a), -Math.cos(a), 0], [Math.sin(a) * 0.75, 0.42 * Math.cos(a) + 0.12, -0.75], (0.26 - u * 0.12) * (0.7 + z() * 0.6), 0.058 - u * 0.018, k]); }
-  for (let i = 0; i < 12; i++) { const x = (z() - 0.5) * 0.3, zz = 0.42 + z() * 0.3; L.push([[x, -1, zz], [0, 1, 0], [x * 1.5, -0.8, -0.35], 0.13 + z() * 0.07, 0.045, zz > 0.56 ? kopf : null]); } maehne(F, S, L, { farbe: o.maehne, malen: ([x, y, zz], n, c) => mische(c, lin(o.spitze), 0.85 * stufe(0.15, 0.85, n[1])) });
+  for (let i = 0; i < 12; i++) { const x = (z() - 0.5) * 0.3, zz = 0.5 + z() * 0.24; L.push([[x, 0.4, zz], [0, 1, 0], [x * 1.5, -0.8, -0.35], 0.13 + z() * 0.07, 0.045, zz > 0.56 ? kopf : null]); } maehne(F, S, L, { farbe: o.maehne, malen: ([x, y, zz], n, c) => mische(c, lin(o.spitze), 0.85 * stufe(0.15, 0.85, n[1])) });
   const zb = F.stueck({ art: 'haar', k: 0.02, farbe: o.maehne, wichtig: 0.8, malen: wie(o.spitze, 0, 1) }), hb = beine(0.15, 0.64, -0.54, 0.5), vb = beine(0.185, 0.64, 0.36); for (const [p, d, g] of [[[0.2, 0.46, -0.52], [0.15, -0.5, -0.8], hb], [[0.18, 0.36, -0.6], [0.1, -0.4, -0.8], hb], [[0.21, 0.54, 0.28], [0.15, -0.5, -0.75], vb], [[0.21, 0.42, 0.29], [0.1, -0.6, -0.7], vb]]) zb.paar(K.kap(p, p.map((v, i) => v + d[i] * 0.15), 0.042, 0.004), { gelenk: g });
   F.stueck({ art: 'haar', k: 0.03, farbe: o.maehne, gelenk: gel('tail', [0, 0.84, -0.74]), wichtig: 1, malen: wie(o.spitze, 0, 1) }).dazu(K.kette([[0, 0.84, -0.74], [0, 0.78, -0.98], [0, 0.6, -1.17], [0, 0.38, -1.24]], [0.06, 0.1, 0.095, 0.01])).dazu(K.kap([0.04, 0.74, -1.02], [0.1, 0.52, -1.22], 0.06, 0.005)).dazu(K.kap([-0.04, 0.78, -0.98], [-0.1, 0.58, -1.18], 0.06, 0.005));
   if (o.narbe !== null) F.stueck({ art: 'haut', k: 0.004, farbe: 0xa04c40, gelenk: kopf, wichtig: 0.6, nah: true, ao: 0 }).dazu(K.kette([[0.07, 1.04, 0.98], [0.1, 0.96, 1.02], [0.095, 0.88, 1.06]].map((p) => treffer(S, [p[0], p[1], 2], [0, 0, -1], 0.002).p), [0.004, 0.01, 0.004])); return S;
@@ -486,6 +487,33 @@ function spinne(F, o) {
 const n3 = (u, v, y) => { if (y < 0.56) return 1; const kopf = Math.hypot(u / 1.0, (v + 0.1) / 0.95) - 0.135, kiefer = Math.max(Math.abs(u) - 0.075, Math.abs(v - 0.06) - 0.07), augen = Math.hypot(u - 0.058, (v + 0.075) * 1.0) - 0.04, nase = Math.hypot(u, (v - 0.0) * 0.8) - 0.016; return Math.max(Math.min(kopf, kiefer), -augen, -nase); };
 const mischHex = (a, b, t) => [16, 8, 0].reduce((s, k) => s | (Math.round(((a >> k) & 255) * (1 - t) + ((b >> k) & 255) * t) << k), 0);
 
+// ================================ auf jeder Karte ================================
+export const ALLE = {
+  // Mimik: von der echten Truhe nicht zu unterscheiden (dinge.mjs), bis der Deckel aufreißt: Reißzähne, Augen im Gaumen, eine
+  // Zunge bis zum Boden und zwei Arme, die sie vorwärtsziehen. Zunge und Arme stecken im Kasten, solange sie schläft
+  mimic() {
+    const F = new Figur('mimic', { glut: 0xffb42a }), lid = gel('lid', ANGEL, 0.1), zunge = gel('zunge', [0, 0.55, 0.06]), arm = (s) => gel('zunge', [0.4 * s, 0.56, 0.2], s > 0 ? 0.3 : 0.8), rot = 0x7a1a26, rd = 0x1e0508, rh = 0xd0605a, fl = beide(wie(rh, 0.2, 0.9, 0.5), flecken(rd, 0.35, 0.6, 1.8));
+    truhenkasten(F); truhendeckel(F, { gelenk: lid });
+    // Schlund und Zahnfleisch
+    F.stueck({ art: 'haut', k: 0.03, farbe: rot, wichtig: 1, malen: beide(fl, ([x, y, z], n, c) => mische(c, lin(0x080203), 0.95 * stufe(0.36, 0.14, Math.hypot(x * 0.75, z + 0.04)))) }).dazu(K.kasten([0, 0.47, 0], [0.545, 0.09, 0.355], 0.03)).weg(K.ei([0, 0.6, -0.04], [0.34, 0.2, 0.2]), 0.06).dazu(K.kap([-0.5, 0.585, 0.325], [0.5, 0.585, 0.325], 0.04)).paar(K.kap([0.515, 0.585, 0.3], [0.515, 0.585, -0.3], 0.04));
+    const G = F.stueck({ art: 'haut', k: 0.03, farbe: rot, gelenk: lid, wichtig: 1, malen: beide(fl, linie(rd, 0.012, (x, y, z) => alle(z + 0.5 * x * x, 0.085), (x, y, z) => 0.13 - Math.abs(z - 0.2))) }).dazu(K.kasten([0, 0.655, 0], [0.545, 0.05, 0.35], 0.03)).dazu(K.kap([-0.5, 0.615, 0.325], [0.5, 0.615, 0.325], 0.04)).paar(K.kap([0.515, 0.615, 0.3], [0.515, 0.615, -0.3], 0.04)).paar(K.kap([0.05, 0.6, 0.1], [0.34, 0.6, 0.035], 0.05, 0.035));
+    // Zähne greifen ineinander: unten 9, oben 8, dazu vier Hauer
+    const zahn = ([x, y, z], n, c) => mische(c, lin(0x6a4228), 0.75 * stufe(0.055, 0.01, Math.abs(y - 0.6))), U = F.stueck({ art: 'knochen', k: 0.003, farbe: 0xe0d2ac, wichtig: 1.2, grat: 0, ao: 0.4, malen: zahn }), O = F.stueck({ art: 'knochen', k: 0.003, farbe: 0xe0d2ac, wichtig: 1.2, grat: 0, ao: 0.4, gelenk: lid, malen: zahn });
+    for (let i = 0; i < 9; i++) { const x = (i - 4) * 0.118, l = i % 2 ? 0.13 : 0.21; U.dazu(K.kap([x, 0.585, 0.33], [x * 1.02, 0.585 + l, 0.315], 0.043, 0.003)); } for (const z of [0.16, -0.02, -0.2]) { U.paar(K.kap([0.515, 0.585, z], [0.5, 0.74, z], 0.038, 0.003)); O.paar(K.kap([0.512, 0.615, z + 0.09], [0.5, 0.47, z + 0.09], 0.036, 0.003)); }
+    for (let i = 0; i < 8; i++) { const x = (i - 3.5) * 0.118, h = i === 1 || i === 6; O.dazu(K.kap([x, 0.615, 0.33], [x * (h ? 1.05 : 1), 0.615 - (h ? 0.34 : i % 2 ? 0.14 : 0.19), h ? 0.3 : 0.325], h ? 0.055 : 0.042, 0.003)); }
+    // Augen im Gaumen: Sie schauen nach unten, klappt der Deckel auf, nach vorn
+    F.augenPaar([0.2, 0.592, 0.0], [0.125, 0.07, 0.085], { blick: [0.16, -1, 0.22], lid: 0x4a0f18, sorte: auge(3, 3, 6), kipp: 0.24, gelenk: lid }); F.augenPaar([0.41, 0.59, 0.06], [0.055, 0.045, 0.04], { blick: [0.3, -1, 0.2], lid: 0x4a0f18, sorte: auge(3, 2, 6), kipp: 0.2, gelenk: lid }); F.auge([0.02, 0.585, -0.16], [0.06, 0.045, 0.045], { blick: [0, -1, 0.2], lid: 0x4a0f18, sorte: auge(3, 1, 6), gelenk: lid });
+    // Zunge mit Widerhaken
+    const Z = F.stueck({ art: 'haut', k: 0.05, farbe: 0x9c2a42, gelenk: zunge, wichtig: 1.1, malen: beide(wie(0xe8808a, 0.3, 1, 0.55), flecken(0x4a0c1c, 0.4, 0.5, 2)) }), W = [[0, 0.52, 0.0], [0.0, 0.66, 0.24], [0.03, 0.64, 0.46], [0.07, 0.4, 0.62], [0.1, 0.17, 0.76], [0.2, 0.06, 0.92], [0.27, 0.1, 1.04]]; for (const s of [-1, 0, 1]) Z.dazu(K.kette(W.map(([x, y, z], i) => [x + s * [0.05, 0.085, 0.09, 0.075, 0.06, 0.04, 0.0][i], y - Math.abs(s) * 0.012, z]), [0.05, 0.07, 0.07, 0.06, 0.048, 0.036, 0.005]));
+    const H = F.stueck({ art: 'knochen', k: 0.003, farbe: 0xd8c8a0, gelenk: zunge, wichtig: 0.8 }); for (const [x, y, z, s] of [[0.0, 0.7, 0.44, -1], [0.12, 0.62, 0.55, 1], [0.03, 0.44, 0.66, -1], [0.14, 0.3, 0.73, 1], [0.09, 0.16, 0.83, -1]]) H.dazu(K.kap([x, y, z], [x + s * 0.03, y + 0.07, z + 0.06], 0.026, 0.002));
+    // Arme: sehnig, mit Knochendornen und langen Klauen
+    const A = F.stueck({ art: 'haut', k: 0.03, farbe: 0x5a1c24, wichtig: 1.1, malen: beide(wie(0xa8504a, 0.3, 1, 0.5), flecken(rd, 0.35, 0.6, 1.4), ([x, y, z], n, c) => mische(c, lin(0x1c0a0c), 0.7 * stufe(0.35, 0.08, y))) }), Kn = F.stueck({ art: 'knochen', k: 0.004, farbe: 0x2a201c, wichtig: 1, malen: wie(0xb8a684, 0.4, 1, 0.6) });
+    for (const s of [1, -1]) { const g = { gelenk: arm(s) }, q = (x, y, z) => [x * s, y, z]; A.dazu(K.kette([q(0.38, 0.54, 0.16), q(0.5, 0.74, 0.36), q(0.66, 0.84, 0.5)], [0.06, 0.068, 0.06]), g).dazu(K.kette([q(0.66, 0.84, 0.5), q(0.68, 0.56, 0.72), q(0.58, 0.24, 0.9)], [0.062, 0.058, 0.042]), g).dazu(K.ei(q(0.56, 0.16, 0.96), [0.085, 0.05, 0.1], { rot: [0.35, 0, 0] }), g);
+      Kn.dazu(K.kap(q(0.67, 0.86, 0.5), q(0.74, 1.04, 0.44), 0.034, 0.003), g).dazu(K.kap(q(0.7, 0.68, 0.64), q(0.82, 0.74, 0.62), 0.026, 0.003), g); for (const a of [-0.7, -0.2, 0.3, 0.85]) { const u = Math.sin(a), v = Math.cos(a); Kn.dazu(K.kette([q(0.56 + u * 0.06, 0.14, 0.99 + v * 0.05), q(0.56 + u * 0.13, 0.15, 1.02 + v * 0.13), q(0.56 + u * 0.18, 0.015, 1.03 + v * 0.22)], [0.032, 0.028, 0.004]), g); } }
+    return F;
+  },
+};
+
 // Nach Karten; „alle“ kommt überall vor
-export const TIERE = { hills: HUEGEL, autumn: HERBST, moor: MOOR, frost: FROST };
+export const TIERE = { hills: HUEGEL, autumn: HERBST, moor: MOOR, frost: FROST, alle: ALLE };
 export const EINZELN = Object.assign({}, ...Object.values(TIERE));
