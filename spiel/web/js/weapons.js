@@ -218,7 +218,7 @@ const WeaponTypes = {
     const p = G.player;
     const tgt = nearestEnemy(p.x, p.z, st.area * 1.7);
     const base = tgt ? Math.atan2(tgt.x - p.x, tgt.z - p.z) : p.facing;
-    const offs = [0, Math.PI, Math.PI / 2, -Math.PI / 2, Math.PI / 4, -Math.PI / 4];
+    const offs = [0, Math.PI, Math.PI / 2, -Math.PI / 2, Math.PI / 4, -Math.PI / 4, Math.PI * 0.75];
     const n = Math.min(st.amount, offs.length), half = w.def.arc / 2 + 0.15;
     for (let k = 0; k < n; k++) {
       const a = base + offs[k];
@@ -311,7 +311,7 @@ const WeaponTypes = {
     if (!ts.length) { w.timer = 0.2; return; }
     w.timer = st.cooldown;
     for (const c of ts) {
-      const ticks = Math.round(4 * st.duration);
+      const ticks = Math.floor(4 * st.duration + Math.random()); // im Mittel genau, sonst wären manche „Dauer“-Karten wirkungslos
       Projectiles.zones.push({
         kind: 'rain', x: c.x, z: c.z, r: st.area, ticks, t: 0.35, interval: 0.25, w, dmg: st.damage,
         fx: Effects.add('ring', c.x, c.z, { color: 0x9df59d, dur: 0.35 + ticks * 0.25, r0: st.area, r1: st.area, op: 0.6 }),
@@ -367,13 +367,15 @@ const WeaponTypes = {
     w.state.prevAngle = w.state.angle || 0;
     w.state.angle = w.state.prevAngle + st.speed * G.stats.attackSpeed * dt;
     const n = st.amount, R = st.area, size = 0.7 + 0.25 * (st.area / 3);
+    // Trefferpause höchstens drei Viertel der Zeit bis zur nächsten Klinge: So zählt jede weitere Klinge
+    const pause = Math.min(st.cooldown, 0.75 * TAU / (n * st.speed * G.stats.attackSpeed));
     w.state.n = n; w.state.R = R; w.state.size = size;
     for (let k = 0; k < n; k++) {
       const a = w.state.angle + (k / n) * TAU;
       const bx = p.x + Math.sin(a) * R, bz = p.z + Math.cos(a) * R;
       Grid.query(bx, bz, 0.55 * size, (e) => {
         if (e.hitT[w.slot] > G.time) return;
-        e.hitT[w.slot] = G.time + st.cooldown;
+        e.hitT[w.slot] = G.time + pause;
         const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz) || 1;
         damageEnemy(e, st.damage, w, dx / d, dz / d, st.knockback);
         Sound.hit();
@@ -442,7 +444,7 @@ const WeaponTypes = {
     if (!tgt) { w.timer = 0.1; return; }
     w.timer = st.cooldown;
     const base = Math.atan2(tgt.x - p.x, tgt.z - p.z);
-    const offs = [0, 0.5, -0.5, 1.0, -1.0];
+    const offs = [0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5];
     for (let k = 0; k < Math.min(st.amount, offs.length); k++) {
       const a = base + offs[k], dx = Math.sin(a), dz = Math.cos(a);
       lineQuery(p.x, p.z, dx, dz, len, wd, (e) => {
@@ -468,7 +470,7 @@ const WeaponTypes = {
       const a = a0 + (k / n) * TAU;
       Projectiles.list.push({
         mode: 'spiral', kind: 'hammer', a, av: st.speed, t: 0, T, R1: w.def.range * (0.75 + 0.25 * st.area),
-        x: p.x + Math.sin(a), y: p.y + 1, z: p.z + Math.cos(a), w, dmg: st.damage, r: 0.85 * st.area, size: st.area, knock: st.knockback, spin: 0,
+        x: p.x + Math.sin(a), y: p.y + 1, z: p.z + Math.cos(a), w, dmg: st.damage, r: 0.85 * st.area, size: st.area, knock: st.knockback, spin: 0, hit: new Set(),
       });
     }
     heroAttack(w); // Held-Animation
@@ -495,7 +497,7 @@ const WeaponTypes = {
     if (!ts.length) { w.timer = 0.2; return; }
     w.timer = st.cooldown;
     for (const c of ts) {
-      const ticks = Math.round(5 * st.duration), interval = 0.4, r = st.area;
+      const ticks = Math.floor(5 * st.duration + Math.random()), interval = 0.4, r = st.area;
       const spikes = [];
       const n = Math.round(6 + r * 1.6);
       for (let i = 0; i < n; i++) {
@@ -607,7 +609,7 @@ const WeaponTypes = {
       smokeBurst(x, groundHeight(x, z) + 0.3, z, 6, 0xd8c9a8, 1.1, 2.5);
     }
     const ts = Projectiles.list.filter((pr) => pr.mode === 'turret' && pr.w === w && !pr.done);
-    for (let i = 0; i < ts.length - (st.amount + 1); i++) ts[i].life = 0;
+    for (let i = 0; i < ts.length - (st.amount + 2); i++) ts[i].life = 0;
     Sound.attack(w);
     Sound.stomp();
   },
@@ -839,8 +841,8 @@ function hitStraight(e) {
 }
 function hitSpiral(e) {
   const pr = _hp, p = G.player;
-  if (e.hitT[pr.w.slot] > G.time) return;
-  e.hitT[pr.w.slot] = G.time + 0.35;
+  if (pr.hit.has(e)) return; // jeder Hammer trifft jeden Gegner einmal
+  pr.hit.add(e);
   const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz) || 1;
   damageEnemy(e, pr.dmg, pr.w, dx / d, dz / d, pr.knock);
   sparkBurst(e.x, e.y + e.h * 0.6, e.z, 3, 0xffe27a, 4, 0.3);
