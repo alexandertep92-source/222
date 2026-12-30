@@ -475,7 +475,7 @@ function renderBosses(a) {
     const pulse = wu * (0.6 + 0.4 * Math.sin(t * 18)) * 0.4, magic = BOSS_MAGIC[next];
     for (const mt of m.userData.mats) {
       if (!mt.userData.baseEmissive) mt.userData.baseEmissive = mt.emissive.clone();
-      if (b.flash > 0) mt.emissive.setRGB(0.35, 0.35, 0.35);
+      if (b.flash > 0) mt.emissive.copy(CROWD_BLITZ.value).multiplyScalar(0.36 * Enemies.blitz); // Farbe je Karte wie bei den Gegnern
       else if (blink) mt.emissive.setRGB(0.3, 0.27, 0.22);
       else if (b.state === 'charge' && b.stateT < 0.85) mt.emissive.setRGB(0.7, 0.05, 0.05);
       else {

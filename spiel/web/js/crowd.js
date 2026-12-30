@@ -145,8 +145,10 @@ const CROWD_RIG_PARS = `
 
 // Fragment: Blitz bei Treffern (weiß aufhellen + leuchten), optional Augenglühen
 const CROWD_FLASH_FRAG = `
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0, 0.97, 0.92), vCrowdFlash * 0.45);
+  diffuseColor.rgb = mix(diffuseColor.rgb, uBlitz, vCrowdFlash * 0.45);
 `;
+// Farbe des Trefferblitzes, eine für alle Gegner (je Karte, siehe Enemies.karte)
+const CROWD_BLITZ = { value: new THREE.Color().setRGB(1, 0.97, 0.92) };
 
 // ---------- Gemeinsame Materialien ----------
 const Crowd = {
@@ -468,13 +470,14 @@ const Crowd = {
       sh.uniforms.crowdTint = { value: tint };
       sh.uniforms.crowdRecolor = { value: new THREE.Vector4(...rec) };
       sh.uniforms.rimStrength = { value: 0.26 };
+      sh.uniforms.uBlitz = CROWD_BLITZ;
       if (low) sh.vertexShader = '#define CROWD_LOW\n' + sh.vertexShader;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\n' + CROWD_SKIN_PARS + '\nattribute float crowdGlow;\nvarying float vCrowdGlow;\nvarying float vCrowdFlash;')
         .replace('#include <beginnormal_vertex>', 'mat4 crowdM = crowdSkin();\nvec3 objectNormal = mat3(crowdM) * vec3(normal);')
         .replace('#include <begin_vertex>', 'vec3 transformed = (crowdM * vec4(position, 1.0)).xyz;\nvCrowdGlow = crowdGlow; vCrowdFlash = crowdB.w;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform vec3 crowdEye; uniform vec3 crowdTint; uniform vec4 crowdRecolor; uniform float rimStrength;\nvarying float vCrowdGlow; varying float vCrowdFlash;')
+        .replace('#include <common>', '#include <common>\nuniform vec3 crowdEye; uniform vec3 crowdTint; uniform vec4 crowdRecolor; uniform float rimStrength; uniform vec3 uBlitz;\nvarying float vCrowdGlow; varying float vCrowdFlash;')
         .replace('#include <map_fragment>', `#include <map_fragment>
           {
             // Umfärben: kräftig rote Stoffe (Umhang, Hut) in die Typfarbe, Knochen bleiben
@@ -487,7 +490,7 @@ const Crowd = {
             diffuseColor.rgb = mix(diffuseColor.rgb, crowdEye * 0.35, vCrowdGlow);
           }
           ${CROWD_FLASH_FRAG}`)
-        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += crowdEye * vCrowdGlow * 2.2 + vec3(1.0, 0.92, 0.85) * vCrowdFlash * 0.3;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += crowdEye * vCrowdGlow * 2.2 + uBlitz * uBlitz * vCrowdFlash * 0.3;')
         .replace('#include <tonemapping_fragment>', Surf.on ? '#include <tonemapping_fragment>' : `
           #ifdef USE_MAP
           {
@@ -561,14 +564,15 @@ const Crowd = {
   rigMaterial(m) {
     const lit = !m.isMeshBasicMaterial;
     return crowdPatch(m, 'crowdRig' + (lit ? '' : 'B'), (sh) => {
+      sh.uniforms.uBlitz = CROWD_BLITZ;
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\n' + CROWD_RIG_PARS + '\nvarying float vCrowdFlash;')
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvec3 rigPos = position;\nrigDeform(rigPos, objectNormal);')
         .replace('#include <begin_vertex>', lit ? 'vec3 transformed = rigPos;\nvCrowdFlash = rigPose.w;' : 'vec3 rigPos = position, rigN = vec3(0.0, 1.0, 0.0);\nrigDeform(rigPos, rigN);\nvec3 transformed = rigPos;\nvCrowdFlash = rigPose.w;');
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nvarying float vCrowdFlash;')
+        .replace('#include <common>', '#include <common>\nuniform vec3 uBlitz; varying float vCrowdFlash;')
         .replace('#include <color_fragment>', '#include <color_fragment>\n' + CROWD_FLASH_FRAG);
-      if (lit) sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += vec3(1.0, 0.92, 0.85) * vCrowdFlash * 0.6;');
+      if (lit) sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uBlitz * uBlitz * vCrowdFlash * 0.6;');
     });
   },
   rigDepthMaterial() {
