@@ -173,15 +173,15 @@ function explode(x, z, r, dmg, w, knock, color, quiet) {
   if (quiet) {
     ringFx(x, z, r, color, 0.25);
     sparkBurst(x, gy + 0.5, z, 6, color, 5, 0.35);
-    smokeBurst(x, gy + 0.5, z, 2, 0x9a8f86, r * 0.8, 2);
+    if (!knallBild(x, gy, z, r, true)) smokeBurst(x, gy + 0.5, z, 2, 0x9a8f86, r * 0.8, 2);
     Sound.hit();
     return;
   }
   ringFx(x, z, r, color, 0.35);
   Effects.add('disc', x, z, { color, dur: 0.22, r0: r * 0.5, r1: r, op: 0.45, ease: true });
-  spawnSpark(x, gy + 0.8, z, 0, 0, 0, 0.18, r * 2.4, 0xfff0c0, 0);
+  spawnSpark(x, gy + 0.8, z, 0, 0, 0, 0.18, r * (Film.an ? 1.6 : 2.4), 0xfff0c0, 0);
   sparkBurst(x, gy + 0.5, z, 14, color, 7, 0.45);
-  smokeBurst(x, gy + 0.6, z, 6, 0x9a8f86, r * 0.9, 2.5);
+  if (!knallBild(x, gy, z, r, false, color === 0xc58bff ? 1 : 0)) smokeBurst(x, gy + 0.6, z, 6, 0x9a8f86, r * 0.9, 2.5);
   spawnBurst(x, gy + 0.5, z, 6, 0x6a5a4a, 6, 0.35);
   Sound.boom();
   G.shake = Math.min(1, G.shake + 0.12);
@@ -341,6 +341,7 @@ const WeaponTypes = {
         pts.push({ x: cur.x, y: cur.y + cur.h * 0.6, z: cur.z });
         const dx = cur.x - pts[pts.length - 2].x, dz = cur.z - pts[pts.length - 2].z, d = Math.hypot(dx, dz) || 1;
         damageEnemy(cur, st.damage, w, dx / d, dz / d, 1.5);
+        Spuren.setzen('brand', cur.x, cur.z, 0.75, BLITZ_SPUR);
         cur = nearestEnemy(cur.x, cur.z, 7.5, hit);
       }
       beamFx(pts, 0x7fe9ff);
@@ -416,6 +417,7 @@ const WeaponTypes = {
     });
     ringFx(p.x, p.z, st.area, 0xffa94d, 0.4, 0.15);
     Effects.add('disc', p.x, p.z, { color: 0xd9a066, dur: 0.3, r0: st.area * 0.3, r1: st.area, op: 0.4, ease: true });
+    Spuren.setzen('riss', p.x, p.z, st.area * 0.8, BEBEN_SPUR); Film.staub(p.x, p.z, st.area * 1.3, 7, staubFarbe(), 0.7, 0.42, 0.5);
     spawnBurst(p.x, p.y + 0.2, p.z, 16, 0xb08a5a, 9, 0.5);
     heroAttack(w); // Held-Animation
     Sound.stomp();
@@ -721,6 +723,7 @@ function evoOnHit(e, w, amount, dirX, dirZ) {
     if (evoMine(c, e)) { c.t = F.time; return; }
     c = { e, sig: e.phase, t: F.time, on: true };
     e.evoChill = c; Evo.chills.push(c);
+    Spuren.setzen('reif', e.x, e.z, e.r * 1.7);
     sparkBurst(e.x, e.y + e.h * 0.6, e.z, 3, 0xbff4ff, 3, 0.3);
   } else if (fx === 'funken') {
     if (Evo.n >= EVO_MAX_PER_STEP || Math.random() >= EVO_FX.funken.chance) return;
@@ -746,7 +749,7 @@ function evoOnKill(e, w) {
   if (Evo.n <= 2) ringFx(x, z, F.r, 0xffc93c, 0.25);
   spawnSpark(x, gy + 0.8, z, 0, 0, 0, 0.14, F.r * 1.8, 0xfff0c0, 0);
   sparkBurst(x, gy + 0.6, z, 6, 0xffb13a, 6, 0.38);
-  smokeBurst(x, gy + 0.5, z, 1, 0x9a8f86, 1.4, 2);
+  if (!knallBild(x, gy, z, F.r * 0.8, true)) smokeBurst(x, gy + 0.5, z, 1, 0x9a8f86, 1.4, 2);
   Sound.hit();
 }
 
@@ -818,6 +821,7 @@ function renderEvo(a) {
     if (++n > max) break;
     const fl = 0.8 + Math.random() * 0.4;
     glow.add(gx(e), gy(e), gz(e), e.r * 3 * fl, 1, 0.45, 0.12, 0.5);
+    if (n < 10) Film.flamme(gx(e), gy(e) + e.h * 0.25, gz(e), e.h * 1.1 + 0.5, e.phase, Math.min(1, b.t * 2));
   }
   n = 0;
   for (const c of Evo.chills) {

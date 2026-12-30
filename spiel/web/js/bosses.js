@@ -101,7 +101,7 @@ function updateBosses(dt) {
       if (b.deathT >= 1.1 && !(b.deathFx & 2)) {
         b.deathFx |= 2;
         const purple = b.def.model === 'witch';
-        smokeBurst(b.x, b.y + 1, b.z, 14, purple ? 0x6a4a8a : 0xb0a58f, b.r * 1.2, 3);
+        if (!bossKrachen(b, 2.1, 9)) smokeBurst(b.x, b.y + 1, b.z, 14, purple ? 0x6a4a8a : 0xb0a58f, b.r * 1.2, 3);
         spawnBurst(b.x, b.y + 1.5, b.z, 30, purple ? 0xc58bff : 0xffc93c, 11, 0.7);
         ringFx(b.x, b.z, b.r + 4, purple ? 0xc58bff : 0xffd27a, 0.5, 0.2);
         Sound.stomp(); vibrate(80);
@@ -147,6 +147,7 @@ function updateBosses(dt) {
           if (d < b.r + 1.6 && p.y - groundHeight(p.x, p.z) < 1) hurtPlayer(b.dmg, 'boss', b.x, b.z);
           ringFx(b.x, b.z, b.r + 3, 0xd9a066, 0.5, 0.2);
           spawnBurst(b.x, b.y + 0.3, b.z, 24, 0xb08a5a, 10, 0.8);
+          bossKrachen(b, 1.8, 7);
           Sound.stomp(); vibrate(60);
           G.shake = Math.max(G.shake, 0.5); Wucht.stoss(0, 0, 0.8, -1);
           b.landAt = G.time;
@@ -292,7 +293,9 @@ function updateBosses(dt) {
 function bossVisualStep(b, dt) {
   const gt = BOSS_GAIT[b.def.model] || BOSS_GAIT.golemLord;
   const mvd = b.state === 'slam' ? 0 : Math.hypot(b.x - b.px, b.z - b.pz);
+  const g0 = b.gait;
   b.gait += (mvd / gt[0]) * TAU;
+  bossTritt(b, g0);
   if (b.gait > 628.3185) b.gait -= 628.3185;
   b.mv += (Math.min(1.5, mvd / dt / Math.max(0.1, b.def.speed)) - b.mv) * Math.min(1, dt * 6);
   b.pvrot = b.vrot;
@@ -307,7 +310,7 @@ function bossVisualStep(b, dt) {
     if (kind === 'rise' && Math.random() < dt * 12) smokeBurst(b.x + rand(-1.5, 1.5), b.y + 0.3, b.z + rand(-1.5, 1.5), 1, 0x8a7a66, 1.4, 2);
     if (b.introT >= T && kind !== 'poof') {
       b.landAt = G.time;
-      smokeBurst(b.x, b.y + 0.4, b.z, 12, 0xd8c9a8, b.r * 1.1, 3);
+      if (!bossKrachen(b, 2, 8)) smokeBurst(b.x, b.y + 0.4, b.z, 12, 0xd8c9a8, b.r * 1.1, 3);
       spawnBurst(b.x, b.y + 0.4, b.z, 16, kind === 'rise' ? 0x8a8e97 : 0xb08a5a, 8, 0.6);
       ringFx(b.x, b.z, b.r + 3.5, 0xffd27a, 0.45, 0.2);
       Sound.stomp(); vibrate(60);

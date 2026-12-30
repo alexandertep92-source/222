@@ -231,7 +231,7 @@ function cleanupRun() {
   EnemyShots.list.length = 0; EnemyShots.waves.length = 0; EnemyShots.rocks.length = 0;
   EnemyShots.blasts.length = 0; EnemyShots.pools.length = 0; EnemyShots.fires.length = 0; Enemies.queue.length = 0;
   Particles.list.length = 0; Particles.sparks.length = 0; Particles.smoke.length = 0; Popups.list.length = 0;
-  Effects.clear();
+  Effects.clear(); Spuren.leeren(); Film.leeren();
   for (const e of G.enemies) Enemies.pool.push(e);
   G.enemies.length = 0;
   G = null;
@@ -1222,6 +1222,7 @@ function loop(now) {
   W.camera.updateProjectionMatrix();
   const scaleU = W.renderer.getPixelRatio() * View.h / (2 * Math.tan((W.camera.fov * Math.PI) / 360));
   FX.glow.uniforms.scale.value = scaleU; FX.soft.uniforms.scale.value = scaleU;
+  Spuren.jeBild(vdt); Film.jeBild(vdt, dt);
   FX.glow.end(); FX.soft.end();
   const tr = performance.now();
   renderFrame();
@@ -1635,6 +1636,7 @@ function boot() {
   initPickups();
   initParticles();
   Effects.init();
+  Spuren.init(); Film.init();
   initWeaponVisuals();
   Overlay.init(document.getElementById('overlay'));
   Input.init(document.getElementById('touch'));

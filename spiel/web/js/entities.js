@@ -1548,6 +1548,7 @@ function killEnemy(e, w, dx, dz) {
   }
   const col = ENEMY_COLORS[e.type];
   const cy = e.y + e.h * 0.5;
+  gegnerSpur(e);
   spawnBurst(e.x, cy, e.z, e.elite ? 14 : 5, col, 5, 0.38);
   smokeBurst(e.x, cy, e.z, e.elite ? 6 : 2, 0xf4efe6, 1.2, 2);
   sparkBurst(e.x, cy, e.z, e.elite ? 10 : 3, 0xfff2b0, 5, 0.3);
@@ -1677,7 +1678,7 @@ function bomberBlast(e) {
   Effects.add('disc', e.x, e.z, { color: 0xff7a3a, dur: 0.25, r0: r * 0.4, r1: r, op: 0.5, ease: true });
   spawnSpark(e.x, gy + 0.8, e.z, 0, 0, 0, 0.18, r * 2.4, 0xffe0a0, 0);
   sparkBurst(e.x, gy + 0.6, e.z, 14, 0xff7a3a, 7, 0.45);
-  smokeBurst(e.x, gy + 0.6, e.z, 6, 0x8a7a70, r * 0.9, 2.5);
+  if (!knallBild(e.x, gy, e.z, r)) smokeBurst(e.x, gy + 0.6, e.z, 6, 0x8a7a70, r * 0.9, 2.5);
   spawnBurst(e.x, gy + 0.6, e.z, 6, 0xe8423a, 6, 0.35);
   Sound.boom();
   G.shake = Math.min(1, G.shake + 0.15);
@@ -1786,6 +1787,7 @@ function updateEnemyShots(dt) {
         pl.on = true;
         pl.fx = Effects.add('warn', pl.x, pl.z, { color: 0x4fd62f, dur: pl.life - pl.warn, r0: pl.r, r1: pl.r, op: 0.8, halt: true });
         smokeBurst(pl.x, groundHeight(pl.x, pl.z) + 0.3, pl.z, 4, 0x6adf4a, 1.4, 1.5);
+        Spuren.setzen('klecks', pl.x, pl.z, pl.r * 1.08, GIFT_SPUR);
       }
       if (Math.random() < 0.25) {
         const a = Math.random() * TAU, d = Math.sqrt(Math.random()) * pl.r;
@@ -1825,7 +1827,7 @@ function updateEnemyShots(dt) {
       if (Math.hypot(p.x - r.tx, p.z - r.tz) < r.r + 0.4 && p.y - groundHeight(p.x, p.z) < 2) hurtPlayer(r.dmg, r.src);
       ringFx(r.tx, r.tz, r.r, 0x9a8a78, 0.35);
       spawnBurst(r.tx, groundHeight(r.tx, r.tz) + 0.3, r.tz, 10, 0x8a8478, 6, 0.55);
-      smokeBurst(r.tx, groundHeight(r.tx, r.tz) + 0.4, r.tz, 6, 0xc9bfae, 2, 3);
+      if (!krachen(r.tx, r.tz, r.r * 0.95, 3)) smokeBurst(r.tx, groundHeight(r.tx, r.tz) + 0.4, r.tz, 6, 0xc9bfae, 2, 3);
       Sound.boom();
       G.shake = Math.min(1, G.shake + 0.2);
       r.warn.done = true;
@@ -1869,6 +1871,7 @@ function renderEnemyShots(a) {
     const fl = 0.85 + Math.sin(GFX.time * 9 + f.x) * 0.15, s = f.r * (0.8 + 0.2 * fade);
     fi.add(f.x, gy + 0.06, f.z, 0, f.x, 0, s, 1, s, 1.0 * fade * fl, 0.24 * fade * fl, 0.03 * fade);
     FX.glow.add(f.x, gy + 0.25, f.z, f.r * 1.4 * fade, 1, 0.5, 0.12, 0.35 * fade);
+    if ((Math.round(f.x * 7 + f.z * 13) & 1) && (f.x - G.player.x) ** 2 + (f.z - G.player.z) ** 2 < 500) Film.flamme(f.x, gy + f.r * 0.62, f.z, f.r * 1.7, f.x, fade); // jede zweite lodert
   }
   fi.end();
   const ri = Effects.rockInst;

@@ -87,6 +87,7 @@ function clearDeco() {
   for (const m of [Deco.blobMesh, Deco.poolMesh]) if (m) { S.remove(m); m.geometry.dispose(); m.dispose(); }
   Deco.types.length = 0; Deco.sites.length = 0; Deco.extra.length = 0;
   Deco.blobs.length = 0; Deco.glows.length = 0; Deco.pools.length = 0; Deco.spin.length = 0;
+  Film.dauer.length = 0; // Fackeln und Lagerfeuer
   Deco.blobMesh = null; Deco.poolMesh = null; Deco.ranges = []; Deco.tileBox = null;
   Deco.lastX = 1e9; Deco.lastZ = 1e9;
   W.obstacles.length = 0; W.ruins = [];
@@ -147,6 +148,7 @@ function applyLook(L) {
   setupWeather(L.weather);
   atmosKarte(L); // Bodennebel, Lichtstrahlen, Leuchten und Bildton (atmos.js)
   Enemies.karte(L);
+  Spuren.karte(L);
 }
 
 // ---------- Hilfen für Modelle aus Grundformen ----------
@@ -806,6 +808,7 @@ function buildGrass() {
         #include <fog_fragment>
       }`,
   });
+  if (Bilder.spuren) Spuren.gras(m); // Brandflecken und Druckwellen (effekte.js)
   Surf.gras(m);
   const mesh = new THREE.Mesh(geo, m);
   mesh.frustumCulled = false;
@@ -2588,6 +2591,7 @@ const MAP_SITES = {
       decoAdd(t, x, gh(x, z) - 0.05, z, rng() * TAU, 1, 1, 1);
       addObstacle(x, z, 0.25, 99);
       C.glow(x, gh(x, z) + 2.75, z, 2.4, 0xffa040, 0.65, 0.35);
+      Film.feuerstelle(x, gh(x, z) + 3.0, z, 1.15);
       decoPool(x, z, 4.5, 0.85);
       placed++;
     }
@@ -2631,6 +2635,7 @@ const MAP_SITES = {
       addObstacle(cx, cz, 1.2, 0.6);
       C.glow(cx, gh(cx, cz) + 0.7, cz, 3.2, 0xff8a2a, 0.75, 0.45);
       C.glow(cx, gh(cx, cz) + 1.3, cz, 1.6, 0xffd36a, 0.6, 0.5);
+      Film.feuerstelle(cx, gh(cx, cz) + 1.2, cz, 2.7);
       decoPool(cx, cz, 6.5, 1.0);
       for (const [lx, lz, r] of [[-3.6, -2.2, 0.5], [3.4, -2.6, -0.4]]) {
         const [x, z] = L(lx, lz);
@@ -2697,6 +2702,7 @@ function torchAt(C, B, x, z) {
   B.add(C.torch(), x, C.gh(x, z) - 0.05, z, 0, 1);
   addObstacle(x, z, 0.25, 99);
   C.glow(x, C.gh(x, z) + 2.75, z, 2.4, 0xffa040, 0.65, 0.35);
+  Film.feuerstelle(x, C.gh(x, z) + 3.0, z, 1.15);
   decoPool(x, z, 4.5, 0.85);
 }
 

@@ -25,3 +25,6 @@ komprimiert mit meshoptimizer). Erzeugt mit spiel/tools/build-assets.mjs.
 Bei den Welt-Modellen sind die Farben der Textur in Eckpunktfarben umgerechnet
 (keine Bilddateien) und alle Teile in einer Datei zusammengefasst. Herbstlaub, Schnee,
 Dachfarben und gelbe Kürbisse entstehen im Spiel durch Umfärben dieser Modelle.
+
+effekte.js (Bildfolgen für Explosion, Staub und Feuer, Spuren am Boden): eigene Bilder, berechnet mit
+spiel/tools/effekte.py. Es steckt kein fremdes Material darin.

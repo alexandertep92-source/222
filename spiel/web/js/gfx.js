@@ -509,9 +509,9 @@ class PointCloud {
     g.setAttribute('color', new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('size', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
     this.uniforms = { map: { value: GFX.dotTex }, scale: { value: 300 } };
-    const weich = !additive && Sonne.an, schein = additive && Dunst.an; // Rauch läuft am Boden weich aus, Schein behält seine Farbe (atmos.js)
+    const weich = Sonne.an, schein = additive && Dunst.an; // Rauch und großer Schein laufen am Boden weich aus, Schein behält seine Farbe (atmos.js)
     const m = new THREE.ShaderMaterial(Object.assign({
-      uniforms: Object.assign({}, THREE.UniformsLib.fog, this.uniforms, weich ? Object.assign({ uTime: GFX.timeUniform, uWolkeTex: { value: Sonne.wolkeTex } }, groundUniforms()) : {}),
+      uniforms: Object.assign({}, THREE.UniformsLib.fog, this.uniforms, weich ? Object.assign({ uTime: GFX.timeUniform }, additive ? {} : { uWolkeTex: { value: Sonne.wolkeTex } }, groundUniforms()) : {}),
       transparent: true, depthWrite: false, fog: true,
       vertexShader: `attribute float size; attribute vec4 color; varying vec4 vCol; uniform float scale;
         #include <fog_pars_vertex>
@@ -526,7 +526,7 @@ class PointCloud {
         }`,
       fragmentShader: `uniform sampler2D map; varying vec4 vCol;
         #include <fog_pars_fragment>
-        ${weich ? WEICH_FRAG : ''}
+        ${weich ? (additive ? WEICH_SCHEIN : WEICH_FRAG) : ''}
         void main(){
           vec4 t = texture2D(map, gl_PointCoord);
           ${weich ? 't.a *= weich();' : ''}

@@ -118,6 +118,7 @@ const MAP_LOOKS = {
     clouds: { color: 0x5a5a88, emissive: 0x2c2c58, glow: 0.6 }, cloudShade: 0,
     blob: [0.02, 0.02, 0.06],
     dust: [0.42, 0.42, 0.58], ring: 0x8f8fc0,
+    tritt: { farbe: [0.1, 0.1, 0.12], deck: 0.5, relief: 2, dauer: 11 }, // Fußspuren (effekte.js)
     weather: { kind: 2, count: 70, colors: [0xc8ff6a, 0x9dff8a, 0xfff07a], size: 0.42 },
     mist: { color: [0.36, 0.36, 0.66], alpha: 0.2, count: 34 },
     pools: { color: [1.0, 0.55, 0.22], player: [0.22, 0.22, 0.3] },
@@ -164,6 +165,7 @@ const MAP_LOOKS = {
     clouds: { color: 0xf7faff, emissive: 0xdde8f5, glow: 0.78 }, cloudShade: 0.36,
     blob: [0.1, 0.14, 0.24],
     dust: [0.93, 0.95, 1.0], ring: 0xf2f6ff,
+    tritt: { farbe: [0.6, 0.7, 0.86], deck: 0.6, relief: 2.8, dauer: 16 },
     weather: { kind: 3, count: 120, colors: [0xffffff, 0xeef4ff, 0xdde9ff], size: 0.13 },
     mist: null,
     pools: { color: [1.0, 0.6, 0.28], player: null },

@@ -296,6 +296,7 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/surface.js` | Oberflächen: Rauschmuster, Relief, Rauheit, durchscheinendes Laub, Randlicht |
 | `web/js/light.js` | Licht: weiche Schatten, Verdeckung, Spiegelung und Lichtnetz der Seen, Sparen bei Last |
 | `web/js/atmos.js` | Luft und Bild: Bodennebel, Lichtstrahlen, Leuchten, Farbstimmung |
+| `web/js/effekte.js` | Spuren am Boden (Brandflecken, Risse, Kleckse, Fußspuren) und Bildfolgen für Explosion, Staub und Feuer |
 | `web/js/maps.js` | Aussehen der vier Karten: Boden, Farben, Himmel, Licht, Wetter, Bäume und Orte |
 | `web/js/world.js` | Landschaft, Teiche, Gras, Deko, Truhen und Schreine; baut die Karte um (`setMap`) |
 | `web/js/models.js` | Helden, Gegner, Bosse und Porträts |
@@ -318,8 +319,9 @@ Die Rundenlänge steht in `web/js/data.js` (`CONFIG.ROUND_SECONDS`).
 
 ### Grafik
 
-Alle Effekte entstehen im Code, ohne zusätzliche Bilddateien. *Niedrig* zeichnet
-wie früher; dort laufen nur Filmkurve und Belichtung.
+Fast alle Effekte entstehen im Code. Nur die Bildfolgen und Bodenspuren kommen aus `assets/effekte.js`;
+`tools/effekte.py` rechnet sie selbst aus (Rauch und Feuer Bild für Bild), ohne fremde Bilder. Auf *Niedrig*
+laufen nur Filmkurve, Belichtung, Brandspuren und die neuen Explosionen.
 
 | Effekt | Mittel | Hoch | Wo |
 |---|---|---|---|
@@ -327,6 +329,8 @@ wie früher; dort laufen nur Filmkurve und Belichtung.
 | Relief (Normal Mapping) und Rauheit je Oberfläche | ja | ja, feiner; dazu Moos und Schnee auf Fels | `surface.js` |
 | Durchscheinendes Licht in Laub, Gras und Schleimen | ja | ja | `surface.js` |
 | Randlicht (Fresnel) in der Farbe der Karte | ja | ja | `surface.js` |
+| Spuren am Boden (Decals) mit Relief und Glut, dazu verbranntes Gras | ja | ja, mehr davon | `effekte.js` |
+| Explosion, Staub und Feuer als Bildfolge (Flipbook) | ja | ja, mehr davon | `effekte.js` |
 | Weiche Sonnenschatten, ziehende Wolkenschatten | ja | ja, am Fuß scharf und oben weich | `light.js` |
 | Umgebungsverdeckung | je Ecke gerechnet, Kontaktschatten | dazu aus der Tiefe des Bildes | `light.js` |
 | Seen spiegeln die Welt | ja | ja, größer | `light.js` |

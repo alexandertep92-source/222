@@ -311,6 +311,7 @@
 <script src="js/three.min.js"></script>
 <script src="js/vendor/three-addons.js"></script>
 <script src="assets/manifest.js"></script>
+<script src="assets/effekte.js"></script>
 <script src="js/assets.js"></script>
 <script src="js/data.js"></script>
 <script src="js/core.js"></script>
@@ -320,6 +321,7 @@
 <script src="js/atmos.js"></script>
 <script src="js/maps.js"></script>
 <script src="js/world.js"></script>
+<script src="js/effekte.js"></script>
 <script src="js/models.js"></script>
 <script src="js/entities.js"></script>
 <script src="js/weapons.js"></script>
@@ -404,7 +406,8 @@
       var t = setTimeout(run, 150);
       requestAnimationFrame(function () { setTimeout(function () { clearTimeout(t); run(); }, 0); });
     }
-    var ready = Promise.all([fonts.catch(function () {}), assets.catch(function () {})]);
+    var bilder = typeof Bilder !== 'undefined' ? Bilder.laden() : Promise.resolve(); // Explosionen und Bodenspuren (effekte.js)
+    var ready = Promise.all([fonts.catch(function () {}), assets.catch(function () {}), bilder]);
     Promise.race([ready, wait(15000)]).then(go, go);
   })();
 </script>

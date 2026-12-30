@@ -346,6 +346,13 @@ const WEICH_FRAG = `
     float a = smoothstep(0.0, 1.0, (vBoden.x + vBoden.y * q.x + vBoden.z * q.y) * vBoden.w);
     return a * mix(1.0, smoothstep(0.25, 0.75, texture2D(uWolkeTex, vWolk.xy + q * vWolk.z).r) * 1.25, vWolk.w);
   }`;
+// Dasselbe für großen Schein (Mündungsblitz, Explosion): Er verläuft am Boden, statt dort waagerecht abgeschnitten zu sein
+const WEICH_SCHEIN = `
+  varying vec4 vBoden; varying vec4 vWolk;
+  float weich() {
+    vec2 q = vec2(gl_PointCoord.x, 1.0 - gl_PointCoord.y) * 2.0 - 1.0;
+    return mix(1.0, smoothstep(0.0, 1.0, (vBoden.x + vBoden.y * q.x + vBoden.z * q.y) * vBoden.w), smoothstep(2.0, 4.0, vWolk.z * 22.0));
+  }`;
 // Lichtsäule über Truhen: unten hell, nach oben und zu den Rändern weich auslaufend, mit langsam ziehenden Schlieren.
 // opacity stellt das Spiel ein (Puls, geöffnet = 0). Sie ist ein Wegweiser für die Ferne: Aus der Nähe wird sie schwach
 // und lässt unten die Truhe frei; im Nebel verblasst sie, statt zum hellen Rechteck zu werden.
