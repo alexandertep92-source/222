@@ -334,6 +334,8 @@ laufen nur Filmkurve, Belichtung, Brandspuren und die neuen Explosionen.
 | Relief (Normal Mapping) und Rauheit je Oberfläche | ja | ja, feiner; dazu Moos und Schnee auf Fels | `surface.js` |
 | Durchscheinendes Licht in Laub, Gras und Schleimen | ja | ja | `surface.js` |
 | Randlicht (Fresnel) in der Farbe der Karte | ja | ja | `surface.js` |
+| Eigenes Lichtmodell (Stylized PBR, Custom BRDF): satte Schattenkante, klare Glanzlichter auf Stahl und Schleim, Glanzband im Haar, Samtschimmer auf Tuch | ja | ja | `surface.js` |
+| Helle, abgewetzte Kanten an Stein, Holz und Metall (Stylized Edge Highlights) | ja | ja | `surface.js` |
 | Spuren am Boden (Decals) mit Relief und Glut, dazu verbranntes Gras | ja | ja, mehr davon | `effekte.js` |
 | Explosion, Staub und Feuer als Bildfolge (Flipbook) | ja | ja, mehr davon | `effekte.js` |
 | Hochrechnung (Super Resolution) auf feine Anzeigen | ja | ja | `schaerfe.js` |

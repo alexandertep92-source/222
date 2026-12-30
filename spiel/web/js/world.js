@@ -252,7 +252,7 @@ class SiteBatch {
     let nv = 0, ni = 0;
     for (const it of this.items) { const g = it.geo; nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count; }
     const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3);
-    const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni), art = Surf.on ? new Float32Array(nv) : null;
+    const idx = nv > 65535 ? new Uint32Array(ni) : new Uint16Array(ni), art = Surf.on ? new Float32Array(nv) : null, kante = art && new Uint8Array(nv * 3);
     const m = new THREE.Matrix4(), nm = new THREE.Matrix3(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ');
     const p = new THREE.Vector3(), sc = new THREE.Vector3(), v = new THREE.Vector3();
     let vo = 0, io = 0;
@@ -270,12 +270,13 @@ class SiteBatch {
         col[(vo + i) * 3] = (C ? C.getX(i) : 1) * tr; col[(vo + i) * 3 + 1] = (C ? C.getY(i) : 1) * tg; col[(vo + i) * 3 + 2] = (C ? C.getZ(i) : 1) * tb;
       }
       if (art && g.attributes.aArt) art.set(g.attributes.aArt.array, vo);
+      if (art && g.attributes.aKante) kante.set(g.attributes.aKante.array, vo * 3);
       if (I) for (let i = 0; i < I.count; i++) idx[io++] = vo + I.getX(i);
       else for (let i = 0; i < P.count; i++) idx[io++] = vo + i;
       vo += P.count;
     }
     const g = new THREE.BufferGeometry();
-    if (art) g.setAttribute('aArt', new THREE.BufferAttribute(art, 1));
+    if (art) { g.setAttribute('aArt', new THREE.BufferAttribute(art, 1)); g.setAttribute('aKante', new THREE.BufferAttribute(kante, 3, true)); }
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));

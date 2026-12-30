@@ -32,6 +32,7 @@ const Surf = {
     this.fine = this.on && Settings.quality === 'high';
     if (!this.on) return;
     this.tex = SURF_U.uRausch.value = surfTexture();
+    for (const k in GEO) this.kanten(GEO[k]); // Grundformen, aus denen die Bosse gebaut sind
   },
 };
 
@@ -315,40 +316,43 @@ function surfNoise() {
 // Rauheit -1: so lassen, wie es das Material vorgibt. Die Nummer (Reihenfolge) steht je Ecke in aArt; fehlt
 // das Attribut, liest der Shader 0 = neutral.
 // Durchlicht 0,55–1: Laub (leuchtet in der Laubfarbe der Karte, uDurch), sonst in der eigenen Farbe.
+// Dahinter, wie es das eigene Lichtmodell (STIL) behandelt; ohne Angabe [0, 0.3, 0.5, 1]:
+// [Tuchglanz: Samtschimmer in der eigenen Farbe, Rand des Glanzlichts (0 weich … 1 gestochen; < 0: Haar, Glanzband quer
+//  zur Strähne), helle Kanten, Randlicht]
 const SURF_ARTEN = {
   neutral:  ['wolken', 1, 0, -1, 0],
   // Requisiten (Kacheln je Meter in der Welt)
-  nadeln:   ['gras', 0.55, 1.5, 0.75, -0.6],
-  blaetter: ['laub', 0.6, 1.3, 0.62, -0.75],
-  halm:     ['holz', 0.5, 0.4, 0.55, -0.8],
-  fels:     ['fels', 0.36, 1.5, 0.82, 0],
-  mauer:    ['fels', 0.6, 1.2, 0.8, 0],
-  rinde:    ['holz', 0.75, 1.5, 0.85, 0],
-  brett:    ['holz', 1.0, 0.8, 0.7, 0],
-  eisen:    ['blech', 1.6, 0.8, 0.5, 0.5],
-  gold:     ['blech', 1.2, 0.25, 0.32, 0.7],
-  dach:     ['holz', 1.3, 1.1, 0.75, 0],
+  nadeln:   ['gras', 0.55, 1.5, 0.75, -0.6, 0.3, 0, 0, 1],
+  blaetter: ['laub', 0.6, 1.3, 0.62, -0.75, 0.3, 0.2, 0, 1],
+  halm:     ['holz', 0.5, 0.4, 0.55, -0.8, 0.2, 0, 0, 1],
+  fels:     ['fels', 0.36, 1.5, 0.82, 0, 0, 0.1, 0.9, 1],
+  mauer:    ['fels', 0.6, 1.2, 0.8, 0, 0, 0.1, 1, 1],
+  rinde:    ['holz', 0.75, 1.5, 0.85, 0, 0, 0, 0, 1],
+  brett:    ['holz', 1.0, 0.8, 0.7, 0, 0, 0.2, 0.9, 1],
+  eisen:    ['blech', 1.6, 0.8, 0.5, 0.5, 0, 0.7, 1, 1],
+  gold:     ['blech', 1.2, 0.25, 0.32, 0.7, 0, 0.85, 0.8, 1],
+  dach:     ['holz', 1.3, 1.1, 0.75, 0, 0, 0.1, 0.8, 1],
   kuerbis:  ['blech', 0.5, 0.35, 0.42, -0.5],
   pilz:     ['blech', 0.6, 0.3, 0.45, -0.5],
   knochen:  ['blech', 1.2, 0.5, 0.55, -0.3],
   schnee:   ['schnee', 0.5, 1.0, 0.7, -0.35],
   // Figuren (Kacheln je Meter in der Ruhelage)
-  haut:     ['blech', 1.2, 0.12, 0.5, -0.4],
-  haar:     ['holz', 1.6, 0.7, 0.6, -0.12],
-  stoff:    ['stoff', 2.4, 0.9, 0.9, -0.15],
-  umhang:   ['stoff', 2.4, 0.9, 0.9, -0.3], // dünn: das Licht scheint durch
-  leder:    ['blech', 2.2, 0.7, 0.5, 0],
-  stahl:    ['blech', 1.0, 0.26, 0.3, 0.55],
-  griff:    ['holz', 2.2, 0.7, 0.6, 0],
-  juwel:    ['wolken', 1, 0, 0.15, -0.2],
-  auge:     ['wolken', 1, 0, 0.15, 0],
-  fell:     ['holz', 1.8, 0.8, 0.8, -0.1],
-  panzer:   ['blech', 1.4, 0.5, 0.32, -0.12],
-  moos:     ['gras', 1.2, 1.2, 0.9, -0.4],
+  haut:     ['blech', 1.2, 0.12, 0.5, -0.4, 0.25, 0.1, 0, 0.9],
+  haar:     ['holz', 1.6, 0.7, 0.6, -0.12, 0.2, -0.6, 0, 0.8],
+  stoff:    ['stoff', 2.4, 0.9, 0.9, -0.15, 0.6, 0, 0.3, 0.55],
+  umhang:   ['stoff', 2.4, 0.9, 0.9, -0.3, 0.8, 0, 0, 0.12], // dünn: das Licht scheint durch
+  leder:    ['blech', 2.2, 0.7, 0.5, 0, 0, 0.4, 0.7, 0.9],
+  stahl:    ['blech', 1.0, 0.26, 0.3, 0.55, 0, 0.85, 1, 1],
+  griff:    ['holz', 2.2, 0.7, 0.6, 0, 0, 0.3, 0.7, 1],
+  juwel:    ['wolken', 1, 0, 0.15, -0.2, 0, 1, 1, 1],
+  auge:     ['wolken', 1, 0, 0.15, 0, 0, 1, 0, 0.6],
+  fell:     ['holz', 1.8, 0.8, 0.8, -0.1, 0.5, -0.3, 0, 0.8],
+  panzer:   ['blech', 1.4, 0.5, 0.32, -0.12, 0, 0.8, 0.5, 1],
+  moos:     ['gras', 1.2, 1.2, 0.9, -0.4, 0.5, 0, 0, 1],
   glut:     ['wolken', 1, 0, 0.6, 1.9],
   leuchtpilz: ['wolken', 1, 0, 0.45, 1.55],
   // Gelee: Durchlicht über 1 heißt, dass Licht im Inneren weiterläuft und die Schattenseite leuchtet
-  gelee:    ['wolken', 1, 0, 0.12, -1.9],
+  gelee:    ['wolken', 1, 0, 0.12, -1.9, 0, 1, 0, 1],
   geist:    ['wolken', 1, 0, 0.5, -1.7],
 };
 const SURF_NR = {}; // Name → Nummer
@@ -360,6 +364,7 @@ const SURF_U = {
   uRausch: { value: null },
   // Lage und Kacheln je Meter stecken zusammen in x (ganze Zahl = Lage, Nachkommateil = Kacheln / 8)
   uArten: { value: Object.values(SURF_ARTEN).map((a) => new THREE.Vector4(SURF_LAGEN.indexOf(a[0]) + a[1] / 8, a[2], a[3], a[4])) },
+  uGlanz: { value: Object.values(SURF_ARTEN).map((a) => new THREE.Vector4(...(a.length > 5 ? a.slice(5) : [0, 0.3, 0.5, 1]))) },
   uHimmel: { value: [new THREE.Color(0x3f8fe0), new THREE.Color(0xcbe8fb), new THREE.Color(0x3a4a28)] }, // oben, Horizont, Boden
   uDurch: { value: new THREE.Vector4(0.5, 0.6, 0.1, 1) }, // Farbe durchleuchteter Blätter und Halme, w: Verstärkung für Bäume und Büsche
   // Boden: Grundlage (Gras oder Schnee), Erde, Laub bzw. Torf, Fels – je (Lage + Kacheln / 8, Relief, Rauheit, Fleckigkeit)
@@ -382,6 +387,48 @@ vec3 surfHimmel(vec3 r, float rauh) {
   float y = dot(r, viewMatrix[1].xyz), w = 0.05 + rauh * 0.7;
   return mix(uHimmel[2], mix(uHimmel[1], uHimmel[0], smoothstep(0.0, 0.7, y)), smoothstep(-w, w, y));
 }`;
+// ---------- Eigenes Lichtmodell (Stylized PBR, Custom BRDF) ----------
+// Ersetzt das Modell von three auf Boden, Requisiten und Figuren. Rauheit und Metall wirken wie dort, aber gezeichnet
+// statt fotografiert – und mit weniger Rechenschritten je Punkt:
+// - Streulicht: klare Lichtfläche mit kurzer, satter Schattenkante statt langem Verlauf (surfS.w: wie stark)
+// - Glanz: GGX in der sparsamen Form für Handys (Karis 2015, wie in Unity); harte Stoffe wie Stahl, Gold, Juwelen und
+//   Gelee bekommen einen gestochenen Rand (surfS.y), Haar und Fell ein Glanzband quer zu den Strähnen (surfS.y < 0)
+// - Tuch: Samtschimmer am Rand in der eigenen Farbe (surfS.x)
+const SURF_STIL = `
+vec4 surfS = vec4(0.0, 0.3, 0.0, 0.0);
+void RE_Direct_Stil(const in IncidentLight directLight, const in vec3 pos, const in vec3 n, const in vec3 v, const in vec3 cn, const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
+  vec3 l = directLight.direction, h = normalize(l + v), c = material.diffuseColor;
+  float nl = saturate(dot(n, l)), nh = saturate(dot(n, h)), lh = saturate(dot(l, h));
+  float stufe = smoothstep(0.03, 0.62, nl), d = mix(nl, stufe * (0.72 + 0.23 * nl), surfS.w);
+  float saum = stufe * (1.0 - stufe) * surfS.w; // satter Saum an der Schattenkante
+  c *= 1.0 + saum * (c / (max(c.r, max(c.g, c.b)) + 0.02) * 1.6 - 0.7);
+  float tuch = 1.0 - saturate(dot(n, v));
+  c *= 1.0 + surfS.x * tuch * tuch * 1.8;
+  reflectedLight.directDiffuse += directLight.color * (d * RECIPROCAL_PI) * c;
+  float glanz;
+  if (surfS.y < 0.0) {
+    vec3 t = normalize(viewMatrix[1].xyz - n * (dot(viewMatrix[1].xyz, n) - 0.12));
+    float th = dot(t, h), s = 1.0 - th * th; s *= s; s *= s; s *= s; s *= s;
+    glanz = s * s * smoothstep(0.0, 0.5, nl) * -surfS.y * 6.0;
+  } else {
+    // Gezeichnete Glanzlichter haben eine Mindestgröße: Auf Schleim und Helm soll ein klarer Fleck sitzen, kein Pünktchen
+    float a = max(material.roughness * material.roughness, surfS.y * 0.19), a2 = a * a, q = a2 / (nh * nh * (a2 - 1.0) + 1.0001);
+    q *= q; // Form des Glanzlichts: 1 in der Mitte
+    q = mix(q, smoothstep(0.3, 0.62, q), surfS.y);
+    glanz = nl * q * (1.0 + surfS.y) * min(1.0 / (a2 * max(0.1, lh * lh) * (a * 4.0 + 2.0)), 60.0);
+  }
+  reflectedLight.directSpecular += directLight.color * material.specularColor * (glanz * RECIPROCAL_PI);
+}
+void RE_IndirectSpecular_Stil(const in vec3 radiance, const in vec3 irradiance, const in vec3 ccRadiance, const in vec3 pos, const in vec3 n, const in vec3 v, const in vec3 cn, const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
+  vec4 r = material.roughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+  float a = min(r.x * r.x, exp2(-9.28 * saturate(dot(n, v)))) * r.x + r.y;
+  reflectedLight.indirectSpecular += radiance * (material.specularColor * (-1.04 * a + r.z) + 1.04 * a + r.w);
+}
+#undef RE_Direct
+#undef RE_IndirectSpecular
+#define RE_Direct RE_Direct_Stil
+#define RE_IndirectSpecular RE_IndirectSpecular_Stil
+`;
 // Zwischenwerte: Durchlicht (Weite, Farbe, Stärke) und Randlicht (Stärke mal Fresnel)
 const SURF_WERTE = '\nuniform vec4 uRand;\nvec3 surfW = vec3(0.0), surfT = vec3(0.0); float surfD = 0.0, surfR = 0.0;\n';
 // Licht der Sonne (nach dem Schatten, vor bzw. nach dem normalen Licht): Es läuft um die Schattenkante
@@ -467,7 +514,7 @@ Surf.terrain = function (m) {
           surfR = (1.0 - smoothstep(0.4, 1.2, korn)) * smoothstep(0.8, 1.0, sin(h.z * 40.0 + dot((cameraPosition - vGPos) / weit, vec3(23.0, 11.0, 17.0)))) * smoothstep(34.0, 10.0, weit) * (1.0 - max(w.x, w.y)) * (0.3 + 3.7 * h.x * h.y) * uNass.z;
         }
       }`);
-    f = f.replace('#include <lights_fragment_begin>', surfLicht());
+    f = surfPut(f.replace('#include <lights_fragment_begin>', surfLicht()), 'lights_physical_pars_fragment', SURF_STIL);
     f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; radiance += surfHimmel(reflect(-geometryViewDir, normal), material.roughness) * gl * gl * 1.4; }`);
     sh.fragmentShader = f;
   });
@@ -531,24 +578,32 @@ const surfArtFrag = (welt, moos) => `
           diffuseColor.rgb = mix(diffuseColor.rgb, uMoos.rgb * (0.65 + 0.7 * D.a), m);
           roughnessFactor = mix(roughnessFactor, 0.9, m);
         }` : ''}
+        { // Helle, etwas abgewetzte Kanten: vKante ist an der Kante 1; die Steigung macht daraus den Abstand in Pixeln
+          vec3 kl = 1.0 - vKante, kn = kl / max(fwidth(kl), vec3(1e-4));
+          float px = min(length(dFdx(vViewPosition)), length(dFdy(vViewPosition))), kb = ${welt ? '0.05' : '0.024'} * (0.35 + 1.3 * D.a) / px;
+          float kante = (1.0 - smoothstep(kb - 0.6, kb + 0.8, min(kn.x, min(kn.y, kn.z)))) * min(kb, 1.0) * vGlanz.z;
+          kante *= (0.7 + 0.4 * dot(nonPerturbedNormal, viewMatrix[1].xyz)) * smoothstep(0.18, 0.5, D.b);
+          diffuseColor.rgb += (diffuseColor.rgb * 0.9 + 0.09) * max(kante, 0.0);
+        }
         totalEmissiveRadiance += diffuseColor.rgb * (max(vArt.w - 1.0, 0.0) * uGlut);
         float fres = 1.0 - saturate(dot(nonPerturbedNormal, normalize(vViewPosition)));
-        surfR = fres * fres * fres * ${welt ? '0.22' : 'uFigur.z'};
+        surfR = fres * fres * fres * ${welt ? '0.22' : 'uFigur.z'} * vGlanz.w;
+        surfS = vec4(vGlanz.xyz, 0.75);
         diffuseColor.rgb *= 1.0 + 0.7 * metalnessFactor; // Metall spiegelt mehr, als die Farbpalette hergibt: gleich hell wie vorher
         surfD = max(-vArt.w, 0.0);
         surfW = min(surfD, 1.0) * 0.7 * diffuseColor.rgb / (max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) + 0.05);
         surfT = diffuseColor.rgb;
         if (surfD > 0.55 && surfD <= 1.0) surfT = surfT * 1.1 + uDurch.rgb * uDurch.w * dot(surfT, vec3(0.3, 0.5, 0.2));
       }`;
-const SURF_ART_PARS = 'uniform sampler2DArray uRausch;\nuniform vec4 uDurch;\nuniform float uGlut;\nflat varying vec4 vArt;\n' + SURF_HIMMEL + SURF_WERTE;
+const SURF_ART_PARS = 'uniform sampler2DArray uRausch;\nuniform vec4 uDurch;\nuniform float uGlut;\nflat varying vec4 vArt;\nflat varying vec4 vGlanz;\nvarying vec3 vKante;\n' + SURF_HIMMEL + SURF_WERTE;
 function surfArt(sh, welt, moos) {
-  surfUse(sh, ['uRausch', 'uHimmel', 'uRand', 'uArten', 'uDurch', 'uGlut']);
-  sh.vertexShader = `attribute float aArt;\nuniform vec4 uArten[${SURF_U.uArten.value.length}];\nflat varying vec4 vArt;\n${welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n'}`
-    + surfPut(sh.vertexShader, 'project_vertex', welt ? 'vArt = uArten[int(aArt + 0.5)];' : `vArt = uArten[int(aArt + uFigur.x + 0.5)];
+  surfUse(sh, ['uRausch', 'uHimmel', 'uRand', 'uArten', 'uGlanz', 'uDurch', 'uGlut']);
+  sh.vertexShader = `attribute float aArt;\nattribute vec3 aKante;\nvarying vec3 vKante;\nuniform vec4 uArten[${SURF_U.uArten.value.length}];\nuniform vec4 uGlanz[${SURF_U.uArten.value.length}];\nflat varying vec4 vArt;\nflat varying vec4 vGlanz;\n${welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n'}`
+    + surfPut(sh.vertexShader, 'project_vertex', welt ? 'vKante = aKante; int nr = int(aArt + 0.5); vArt = uArten[nr]; vGlanz = uGlanz[nr];' : `vKante = aKante; int nr = int(aArt + uFigur.x + 0.5); vArt = uArten[nr]; vGlanz = uGlanz[nr];
       vRuhe = position * (uFigur.y > 0.0 ? vec3(uFigur.y) : vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz)));`);
   if (moos) surfUse(sh, ['uMoos']);
   let f = SURF_ART_PARS + (welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n') + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
-  f = f.replace('#include <lights_fragment_begin>', surfLicht());
+  f = surfPut(f.replace('#include <lights_fragment_begin>', surfLicht()), 'lights_physical_pars_fragment', SURF_STIL);
   f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; vec3 h = surfHimmel(reflect(-geometryViewDir, normal), material.roughness);
     // Metall spiegelt die Helligkeit des Himmels, kaum seine Farbe: Unter blauem Himmel würde Gold sonst oliv
     radiance += mix(h, vec3(dot(h, vec3(0.32, 0.56, 0.12))), metalnessFactor) * gl * (0.4 + 1.2 * metalnessFactor);
@@ -634,7 +689,7 @@ Surf.tag = function (geo, key) {
     art[i] = n;
   }
   geo.setAttribute('aArt', new THREE.BufferAttribute(art, 1));
-  return geo;
+  return this.kanten(geo);
 };
 // Figuren mit Farbpalette (KayKit, 8 × 4 Felder): Jedes Feld ist eine Sache. Ein Buchstabe je Feld, zeilenweise
 const SURF_ZEICHEN = { h: 'haut', r: 'haar', a: 'auge', s: 'stoff', l: 'leder', m: 'stahl', g: 'griff', j: 'juwel', k: 'knochen', f: 'fell', o: 'gold' };
@@ -665,6 +720,78 @@ Surf.tagPalette = function (geo, key) {
   }
   geo.setAttribute('aArt', new THREE.BufferAttribute(art, 1));
   return geo;
+};
+
+// ---------- Helle Kanten (Stylized Edge Highlights) ----------
+// Sucht die harten, nach außen gewölbten Kanten eines Modells (die Normalen der Nachbardreiecke weichen ab) und hängt
+// jeder Dreiecksecke drei Werte an (aKante): Für eine harte Seite sind die beiden Ecken an ihr 1 und die gegenüber 0,
+// weiche Seiten stehen auf 0. Der Shader kennt so an jedem Punkt den Abstand zur nächsten harten Kante. Ecken, an
+// denen verschiedene Werte zusammentreffen, werden verdoppelt; die Reihenfolge der Dreiecke bleibt.
+const _kA = new THREE.Vector3(), _kB = new THREE.Vector3(), _kC = new THREE.Vector3();
+Surf.kanten = function (geo) {
+  if (!this.on || !geo.attributes.normal || geo.attributes.aKante) return geo;
+  const R = this.kantenRechnen(geo.attributes.position, geo.attributes.normal, geo.index);
+  if (!R) return geo;
+  if (R.quelle.length) {
+    for (const k in geo.attributes) geo.setAttribute(k, new THREE.BufferAttribute(this.kantenErweitern(geo.attributes[k].array, geo.attributes[k].itemSize, R.quelle), geo.attributes[k].itemSize, geo.attributes[k].normalized));
+    geo.setIndex(new THREE.BufferAttribute(R.idx, 1));
+  }
+  geo.setAttribute('aKante', new THREE.BufferAttribute(R.kante, 3, true));
+  return geo;
+};
+// Werte der verdoppelten Ecken hinten anhängen
+Surf.kantenErweitern = function (A, s, quelle) {
+  const n = A.length / s, o = new A.constructor((n + quelle.length) * s);
+  o.set(A);
+  for (let i = 0; i < quelle.length; i++) for (let k = 0; k < s; k++) o[(n + i) * s + k] = A[quelle[i] * s + k];
+  return o;
+};
+Surf.kantenRechnen = function (P, N, I) {
+  const n = P.count, nt = (I ? I.count : n) / 3, ort = new Int32Array(n), orte = new Map(), at = (t, c) => (I ? I.getX(t * 3 + c) : t * 3 + c);
+  let gr = 1e-6;
+  for (let i = 0; i < n; i++) gr = Math.max(gr, Math.abs(P.getX(i)), Math.abs(P.getY(i)), Math.abs(P.getZ(i)));
+  const f = 30000 / gr; // gleicher Ort: auf 1/30000 der Größe genau, als eine Zahl (3 × 16 Bit)
+  for (let i = 0; i < n; i++) {
+    const k = ((Math.round(P.getX(i) * f) + 32768) * 65536 + Math.round(P.getY(i) * f) + 32768) * 65536 + Math.round(P.getZ(i) * f) + 32768;
+    let o = orte.get(k);
+    if (o === undefined) orte.set(k, o = orte.size);
+    ort[i] = o;
+  }
+  const F = new Float32Array(nt * 3), seiten = new Map(), hart = new Uint8Array(nt), m = orte.size;
+  let any = false;
+  for (let t = 0; t < nt; t++) {
+    _kA.fromBufferAttribute(P, at(t, 0)); _kB.fromBufferAttribute(P, at(t, 1)).sub(_kA); _kC.fromBufferAttribute(P, at(t, 2)).sub(_kA);
+    _kB.cross(_kC).normalize().toArray(F, t * 3);
+    for (let e = 0; e < 3; e++) { // Seite e liegt der Ecke e gegenüber
+      const a = at(t, (e + 1) % 3), b = at(t, (e + 2) % 3), x = ort[a], y = ort[b];
+      if (x === y) continue;
+      const k = x < y ? x * m + y : y * m + x, s = seiten.get(k);
+      if (s === undefined) { seiten.set(k, t * 3 + e); continue; }
+      const t2 = Math.floor(s / 3), e2 = s % 3, cos = F[t * 3] * F[t2 * 3] + F[t * 3 + 1] * F[t2 * 3 + 1] + F[t * 3 + 2] * F[t2 * 3 + 2];
+      if (cos > 0.93 || cos < -0.98) continue; // unter 21° bzw. Rückseite
+      // nach außen gewölbt? Die dritte Ecke des Nachbarn liegt dann hinter der eigenen Fläche
+      _kA.fromBufferAttribute(P, at(t2, e2)).sub(_kB.fromBufferAttribute(P, a));
+      if (_kA.x * F[t * 3] + _kA.y * F[t * 3 + 1] + _kA.z * F[t * 3 + 2] > -1e-5) continue;
+      // hart? An der gemeinsamen Ecke zeigen die Normalen auseinander
+      const a2 = ort[at(t2, (e2 + 1) % 3)] === x ? at(t2, (e2 + 1) % 3) : at(t2, (e2 + 2) % 3);
+      if (N.getX(a) * N.getX(a2) + N.getY(a) * N.getY(a2) + N.getZ(a) * N.getZ(a2) > 0.94) continue;
+      hart[t] |= 1 << e; hart[t2] |= 1 << e2; any = true;
+    }
+  }
+  if (!any) return null;
+  // Muster je Dreiecksecke; eine Ecke mit mehreren Mustern wird verdoppelt
+  const muster = new Int16Array(n).fill(-1), neu = new Map(), quelle = [], wert = [], idx = new Uint32Array(nt * 3);
+  for (let t = 0; t < nt; t++) for (let c = 0; c < 3; c++) {
+    const i = at(t, c), w = hart[t] & ~(1 << c);
+    if (muster[i] < 0 || muster[i] === w) { muster[i] = w; idx[t * 3 + c] = i; continue; }
+    const k = i * 8 + w;
+    let j = neu.get(k);
+    if (j === undefined) { neu.set(k, j = n + quelle.length); quelle.push(i); wert.push(w); }
+    idx[t * 3 + c] = j;
+  }
+  const kante = new Uint8Array((n + quelle.length) * 3);
+  for (let i = 0; i < n + quelle.length; i++) { const w = i < n ? Math.max(0, muster[i]) : wert[i - n]; for (let e = 0; e < 3; e++) if (w & (1 << e)) kante[i * 3 + e] = 255; }
+  return { kante, quelle, idx: n + quelle.length > 65535 ? idx : new Uint16Array(idx) };
 };
 
 // ---------- Karte ----------

@@ -331,7 +331,15 @@ function kayMergeData(id, f, cfg, added) {
     if (!noHull[idx[i]] && big.get(find(idx[i]))) oi.push(idx[i], idx[i + 1], idx[i + 2]);
   }
   if (nNoHead === ni) oNoHead = oi.length;
-  return (KAY_MERGED[id] = { pos, nor, uv, si, sw, idx, onor, oidx: new Uint16Array(oi), oNoHead, nNoHead, nAll: ni, umhang, material, inverses, boneNames: bones.map((b) => b.name) });
+  // Helle Kanten: verdoppelt Ecken (der Umriss nimmt weiter die ersten nv)
+  const D = { pos, nor, uv, si, sw, idx, kante: null };
+  const R = Surf.on && Surf.kantenRechnen(new THREE.BufferAttribute(pos, 3), new THREE.BufferAttribute(nor, 3), new THREE.BufferAttribute(idx, 1));
+  if (R && nv + R.quelle.length <= 65535) {
+    for (const [k, s] of [['pos', 3], ['nor', 3], ['uv', 2], ['si', 4], ['sw', 4]]) D[k] = Surf.kantenErweitern(D[k], s, R.quelle);
+    D.idx = R.idx; D.kante = R.kante;
+  }
+  const dopp = D.kante ? R.quelle : [];
+  return (KAY_MERGED[id] = { ...D, nv, dopp, onor: Surf.kantenErweitern(onor, 3, dopp), oidx: new Uint16Array(oi), oNoHead, nNoHead, nAll: ni, umhang, material, inverses, boneNames: bones.map((b) => b.name) });
 }
 
 // Kenjis Maske und rotes Stirnband. Beide schmiegen sich an die Kopfform an: Für mehrere Höhen wird
@@ -733,10 +741,12 @@ function buildKayHero(id) {
   geo.setAttribute('uv', new THREE.BufferAttribute(data.uv, 2));
   geo.setAttribute('skinIndex', new THREE.BufferAttribute(data.si, 4));
   geo.setAttribute('skinWeight', new THREE.BufferAttribute(data.sw, 4));
+  if (data.kante) geo.setAttribute('aKante', new THREE.BufferAttribute(data.kante, 3, true));
   geo.setIndex(new THREE.BufferAttribute(data.idx, 1));
   Surf.tagPalette(geo, id);
   const art = geo.attributes.aArt;
   if (art) for (let i = 0; i < data.umhang.length; i += 2) art.array.fill(SURF_NR.umhang, data.umhang[i], data.umhang[i + 1]);
+  if (art) data.dopp.forEach((q, i) => { art.array[data.nv + i] = art.array[q]; }); // verdoppelte Ecken wie ihr Vorbild
   const material = kayMaterial(id, data, cfg);
   const mesh = new THREE.SkinnedMesh(geo, material);
   mesh.name = name;
