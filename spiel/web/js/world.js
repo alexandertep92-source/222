@@ -86,6 +86,7 @@ function clearDeco() {
   for (const m of Deco.sites) { S.remove(m); dropGeo(m.geometry); }
   for (const m of Deco.extra) { S.remove(m); m.traverse((o) => { if (o.geometry) dropGeo(o.geometry); }); }
   for (const m of [Deco.blobMesh, Deco.poolMesh]) if (m) { S.remove(m); m.geometry.dispose(); m.dispose(); }
+  Schacht.weg();
   Deco.types.length = 0; Deco.sites.length = 0; Deco.extra.length = 0;
   Deco.blobs.length = 0; Deco.glows.length = 0; Deco.pools.length = 0; Deco.spin.length = 0;
   Film.dauer.length = 0; // Fackeln und Lagerfeuer
@@ -1210,6 +1211,7 @@ function finalizeDeco() {
     W.scene.add(Deco.casterSwitch);
   }
   buildBlobs();
+  Schacht.bauen(); // Lichtbahnen an den Bäumen (atmos.js)
 }
 // Kontaktschatten (dunkel, normal gemischt) und Lichtkreise unter Fackeln und Laternen (additiv) teilen sich
 // einen Shader: ein Programm, nur Farbe, Stärke, Reichweite und Mischung sind verschieden.

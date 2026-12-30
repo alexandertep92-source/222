@@ -344,6 +344,7 @@ laufen nur Filmkurve, Belichtung, Brandspuren und die neuen Explosionen.
 | Farbstimmung über eine Farbtafel (3D-LUT), mit Boss-, Not- und Siegstimmung | ja (mit Hochrechnung) | ja | `farbton.js` |
 | Weiche Sonnenschatten, ziehende Wolkenschatten | ja | ja, am Fuß scharf und oben weich | `light.js` |
 | Umgebungsverdeckung | je Ecke gerechnet, Kontaktschatten | dazu aus der Tiefe des Bildes | `light.js` |
+| Lichtbahnen an Bäumen und durch Wolkenlücken, vorgetäuscht (Fake Volumetric Lighting) | ja | ja, zu den echten Strahlen dazu | `atmos.js` |
 | Seen spiegeln die Welt | ja | ja, größer | `light.js` |
 | Lichtnetz auf dem Seegrund (Kaustik) | ja | ja, mit Farbsäumen | `light.js` |
 | Bodennebel in Senken, zieht und leuchtet zur Sonne | ja | ja | `atmos.js` |

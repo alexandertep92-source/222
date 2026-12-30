@@ -4,6 +4,7 @@
 //
 //   Dunst     Nebel, der in den Senken liegt, in Schwaden zieht und zur Sonne hin leuchtet (Mittel und Hoch)
 //   Strahlen  Lichtstrahlen im Dunst: Die Schatten der Bäume und Wolken schneiden durch die Luft (nur Hoch)
+//   Schacht   Lichtbahnen durch die Baumkronen, vorgetäuscht mit weichen Flächen (Mittel und Hoch)
 //   Leuchten  Bloom aus fünf Stufen: Was selbst leuchtet, bekommt einen weichen Schein (nur Hoch)
 //   Bildton   ACES-Filmkurve (Belichtung je Karte) mit Kontrast, Sättigung und Wärme je Karte (Mittel und Hoch)
 //
@@ -222,6 +223,96 @@ const STRAHLEN_MISCHEN = `
   }
 `;
 
+// ---------- Schacht: vorgetäuschte Lichtbahnen (Fake Volumetric Lighting, Mittel und Hoch) ----------
+// Neben den Kronen der Bäume und an Säulen fällt Licht in schrägen Bahnen auf den Boden, in der Ferne auch durch
+// Lücken in den Wolken. Jede Bahn ist eine einzige weiche Fläche, die entlang der Sonne liegt und sich um diese Achse
+// zur Kamera dreht – fast geschenkt im Vergleich zu den echten Strahlen oben, die es nur auf Hoch gibt. Zieht eine
+// Wolke darüber, geht die Bahn aus; dicht vor der Kamera verblasst sie, damit sie nie das Spielfeld verschleiert.
+const Schacht = {
+  mesh: null, m: null, aus: false, sonne: new THREE.Vector3(0, 1, 0),
+  uFarbe: { value: new THREE.Vector4(1, 1, 1, 0) }, // Farbe, Stärke
+  karte(L) {
+    const r = L.rays, c = _schachtF.setRGB(r.color[0], r.color[1], r.color[2]);
+    if (!GFX.bloom) c.convertLinearToSRGB(); // auf Mittel wird erst nach der Filmkurve gemischt
+    this.uFarbe.value.set(c.r, c.g, c.b, r.fake * (GFX.bloom ? 1.5 : 1));
+    this.sonne.fromArray(L.sun.dir).normalize();
+  },
+  material() {
+    return this.m || (this.m = new THREE.ShaderMaterial(Object.assign({
+      transparent: true, depthWrite: false, fog: true, side: THREE.DoubleSide, forceSinglePass: true,
+      uniforms: Object.assign({}, THREE.UniformsLib.fog, Sonne.werte(true), { uFarbe: this.uFarbe, uAchse: { value: this.sonne }, uTime: GFX.timeUniform }),
+      vertexShader: `attribute vec4 aFuss; attribute vec4 aBahn; uniform vec4 uFarbe; uniform vec3 uAchse; uniform mat4 uSonneM;
+        varying vec3 vB; varying float vA;
+        #include <fog_pars_vertex>
+        ${SONNE_WOLKEN}
+        void main(){
+          // aFuss: Fußpunkt, Breite · aBahn: Länge, Zufall, Stärke, fern (1: Bahn durch die Wolken)
+          vec3 k = cameraPosition - aFuss.xyz, q = k - uAchse * clamp(dot(k, uAchse), 0.0, aBahn.x);
+          float d = length(q), fern = aBahn.w;
+          vA = aBahn.z * uFarbe.w * smoothstep(mix(4.0, 26.0, fern), mix(10.0, 48.0, fern), d) * (1.0 - smoothstep(mix(40.0, 100.0, fern), mix(62.0, 150.0, fern), d));
+          vA *= smoothstep(0.45, 0.95, wolkenLicht((uSonneM * vec4(aFuss.xyz, 1.0)).xy));
+          vec3 r = normalize(k);
+          vA *= 0.75 + 0.7 * pow(max(-dot(r, uAchse), 0.0), 2.0);
+          vB = vec3(uv.x * 2.0 - 1.0, uv.y, aBahn.y);
+          vec3 p = aFuss.xyz + uAchse * (aBahn.x * uv.y) + normalize(cross(uAchse, r)) * (vB.x * aFuss.w * (1.0 - 0.25 * uv.y));
+          vec4 mvPosition = viewMatrix * vec4(p, 1.0);
+          gl_Position = vA < 0.004 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mvPosition;
+          #include <fog_vertex>
+        }`,
+      fragmentShader: `uniform vec4 uFarbe; uniform float uTime; varying vec3 vB; varying float vA;
+        #include <fog_pars_fragment>
+        void main(){
+          float s = 1.0 - vB.x * vB.x, x = vB.x * 5.0 + vB.z * 40.0;
+          s *= s * (0.62 + 0.38 * sin(x + uTime * 0.31) * sin(x * 2.3 - uTime * 0.23)); // Schlieren ziehen quer durch die Bahn
+          s *= smoothstep(0.0, 0.25, vB.y) * (1.0 - smoothstep(0.5, 1.0, vB.y));
+          gl_FragColor = vec4(uFarbe.rgb, s * vA);
+          ${SCHEIN_ENDE}
+        }`,
+    }, SCHEIN_MISCHUNG)));
+  },
+  // Aus finalizeDeco: Bahnen an die Bäume und Säulen der Karte hängen (ohne den Zufall des Spiels)
+  bauen() {
+    if (!Dunst.an || !Sonne.an) return;
+    const F = [], B = [], S = this.sonne, qx = -S.z / Math.hypot(S.x, S.z), qz = S.x / Math.hypot(S.x, S.z);
+    const zz = (a, b) => { const v = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return v - Math.floor(v); };
+    const bahn = (x, y, z, breite, ueber, zufall, kraft, fern) => { // durch den Punkt (x, y, z), bis zum Boden hinunter
+      let t = (y - groundHeight(x, z)) / S.y;
+      for (let i = 0; i < 3; i++) t = (y - groundHeight(x - S.x * t, z - S.z * t)) / S.y;
+      if (!(t > 1) || t > 80) return;
+      F.push(x - S.x * t, y - S.y * t, z - S.z * t, breite); B.push(t + ueber, zufall, kraft, fern);
+    };
+    for (const t of Deco.types) {
+      if (!t.shadow) continue;
+      const bb = t.geo.boundingBox, rad = Math.max(bb.max.x, bb.max.z);
+      for (const it of t.items) {
+        const h = bb.max.y * it.sy, z0 = zz(it.x, it.z);
+        if (h < 3 || z0 > 0.62 || F.length > 2800) continue;
+        for (let i = 0; i < 2; i++) {
+          const a = zz(it.x + i * 3.1, it.z - 7), b = zz(it.z, it.x + i * 5.7), o = (i ? -1 : 1) * rad * it.sx * (0.55 + 0.7 * a);
+          if (i && a > 0.6) continue;
+          bahn(it.x + qx * o, it.y + h * (0.55 + 0.3 * b), it.z + qz * o, 0.6 + 1.0 * b, 5 + 4 * a, a, 0.65 + 0.35 * b, 0);
+        }
+      }
+    }
+    // große Bahnen durch die Wolken, rundum verteilt
+    for (let i = 0; i < 16; i++) {
+      const w = (i + zz(i, 3) * 0.8) / 16 * TAU, d = 34 + 58 * zz(i, 9), x = Math.cos(w) * d, z = Math.sin(w) * d;
+      bahn(x, groundHeight(x, z) + 26, z, 3 + 4 * zz(i, 5), 12, zz(i, 1), 0.4 + 0.3 * zz(i, 2), 1);
+    }
+    const g = new THREE.InstancedBufferGeometry().copy(new THREE.PlaneGeometry(1, 1));
+    g.deleteAttribute('normal');
+    g.setAttribute('aFuss', new THREE.InstancedBufferAttribute(new Float32Array(F), 4));
+    g.setAttribute('aBahn', new THREE.InstancedBufferAttribute(new Float32Array(B), 4));
+    g.instanceCount = F.length / 4;
+    const m = this.mesh = new THREE.Mesh(g, this.material());
+    m.frustumCulled = false; m.matrixAutoUpdate = false; m.renderOrder = 6; m.visible = !this.aus;
+    W.scene.add(m);
+  },
+  weg() { if (this.mesh) { W.scene.remove(this.mesh); this.mesh.geometry.dispose(); this.mesh = null; } },
+  schalten(aus) { if (!this.mesh || this.aus === aus) return false; this.aus = aus; this.mesh.visible = !aus; return true; },
+};
+const _schachtF = new THREE.Color();
+
 // ---------- Leuchten: Bloom aus fünf Stufen (nur Hoch) ----------
 // Was heller als Weiß ist – Kristalle, Augen, Feuer, Magie, Mond und Sonne –, strahlt weich in die Umgebung. Das Bild
 // wird fünfmal halbiert und beim Hochrechnen wieder aufaddiert: enger Kern und sehr weiter, ruhiger Schein für weniger
@@ -431,6 +522,7 @@ function atmosAufbau(renderer) {
     weniger() { return Strahlen.an && !Strahlen.aus && (Strahlen.aus = true); },
     mehr() { if (!Strahlen.aus) return false; Strahlen.aus = false; return true; },
   });
+  Licht.stufen.push({ weniger() { return Schacht.schalten(true); }, mehr() { return Schacht.schalten(false); } });
 }
 // Aus applyLook: alle Werte der Karte
-function atmosKarte(L) { Dunst.karte(L); Strahlen.karte(L); Leuchten.karte(L); Bildton.karte(L); }
+function atmosKarte(L) { Dunst.karte(L); if (Dunst.an) Schacht.karte(L); Strahlen.karte(L); Leuchten.karte(L); Bildton.karte(L); }
