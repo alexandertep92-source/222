@@ -37,6 +37,9 @@ node build-assets.mjs <Ordner>        # -> web/assets/*.js
 - **`render-foes.mjs`** zeichnet mit dem Spiel selbst die Bilder für das Gegnerbuch
   (`web/assets/foes.webp`). Nach Änderungen an den Gegnermodellen neu aufrufen; braucht
   Playwright mit Chromium.
+- **`render-helden.mjs`** zeichnet ebenso die Porträts der Helden ohne Hut
+  (`web/assets/hero_<id>.webp`). So muss der Start nicht auf sie warten; nur mit Hut zeichnet
+  das Spiel sie selbst.
 
 ## Ton (`audio/`)
 

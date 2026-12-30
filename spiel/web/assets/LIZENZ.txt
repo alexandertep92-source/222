@@ -26,5 +26,12 @@ Bei den Welt-Modellen sind die Farben der Textur in Eckpunktfarben umgerechnet
 (keine Bilddateien) und alle Teile in einer Datei zusammengefasst. Herbstlaub, Schnee,
 Dachfarben und gelbe Kürbisse entstehen im Spiel durch Umfärben dieser Modelle.
 
+foes.webp und hero_*.webp (Bilder für Gegnerbuch und Menü): mit dem Spiel selbst gezeichnet
+(spiel/tools/render-foes.mjs und render-helden.mjs), die Figuren darauf sind die oben genannten von KayKit
+und eigene.
+
 effekte.js (Bildfolgen für Explosion, Staub und Feuer, Spuren am Boden): eigene Bilder, berechnet mit
 spiel/tools/effekte.py. Es steckt kein fremdes Material darin.
+
+schaerfe.js (Gewichte fürs scharfe Hochrechnen): eigene Werte, mit spiel/tools/schaerfe.py nur aus Bildern
+dieses Spiels gelernt.

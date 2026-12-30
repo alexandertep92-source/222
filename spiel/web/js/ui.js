@@ -182,6 +182,7 @@ const UI = {
     document.getElementById('app').classList.remove('booting');
     if (this.entered) return; // wird zur Sicherheit zweimal gerufen (index.html und startLoop)
     this.entered = true;
+    setTimeout(() => Portraet.vorbereiten(), 1500);
     const s = RunSave.load();
     if (s && s.neustart) this.askResume(s.neustart);
   },
@@ -189,7 +190,7 @@ const UI = {
   showScreen(name) {
     document.querySelectorAll('.screen').forEach((s) => { s.hidden = s.id !== `scr-${name}`; });
     this.screen = name;
-    if (name === 'title') this.refreshTitle();
+    if (name === 'title') { this.refreshTitle(); if (this.entered) setTimeout(() => Portraet.vorbereiten(), 600); }
     if (name === 'title' || name === 'select') {
       App.state = name;
       showPreview();
@@ -230,8 +231,8 @@ const UI = {
   },
 
   portraitImg(id, cls = '') {
-    const src = Portraits[id];
-    return src ? `<img class="portrait ${cls}" src="${src}" alt="">` : `<span class="portrait ${cls}">${CHARACTERS.find((c) => c.id === id).icon}</span>`;
+    if (Portraet.offen(id)) Portraet.neu(id);
+    return `<img class="portrait ${cls}" src="${Portraits[id]}" alt="">`;
   },
 
   // ---------- Unterbrochene Runde (save.js) ----------
@@ -350,7 +351,7 @@ const UI = {
     const next = list[(list.indexOf(cur) + 1) % list.length];
     Profile.hats[id] = next; saveProfile();
     if (Menu.heroes[id]) attachHat(Menu.heroes[id], id, next);
-    renderPortraits([id]);
+    Portraet.neu(id);
     this.buildHeroList();
     this.showHero(id);
     this.heroNote(next === 'none' ? 'Ohne Hut' : `Hut: ${HATS[next].name}`);

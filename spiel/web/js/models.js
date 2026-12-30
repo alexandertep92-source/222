@@ -1909,15 +1909,18 @@ function buildBossModel(model) {
 }
 
 // ---------- Porträts für Menüs und HUD ----------
-// Rendert jeden Helden einmal und speichert das Bild.
+// Ohne Hut liegen sie als fertige Bilder bei (tools/render-helden.mjs): Der Start muss darauf nicht warten. Mit Hut
+// zeichnet sie der Renderer des Spiels in einen Zwischenpuffer. Ein eigener WebGL-Kontext müsste bei jedem
+// Hutwechsel alle Shader neu übersetzen und hinge über geteilte Materialien im Speicher fest.
+const portraetBild = (id) => `assets/hero_${id}.webp`, hatAuf = (id) => !!(Profile.hats[id] && Profile.hats[id] !== 'none');
 const Portraits = {};
-// Gezeichnet wird mit dem Renderer des Spiels in einen Zwischenpuffer. Ein eigener WebGL-Kontext müsste
-// bei jedem Hutwechsel alle Shader neu übersetzen und hinge über geteilte Materialien im Speicher fest.
-function renderPortraits(only) {
-  const r = W.renderer, px = 192, big = px * 2;
-  if (!r) return;
-  let P = renderPortraits.kit;
-  if (!P) {
+for (const c of CHARACTERS) Portraits[c.id] = portraetBild(c.id);
+const Portraet = {
+  kit: null, bereit: false, stumm: false,
+  // Kleine Bühne mit eigenem Licht. px: Kantenlänge
+  buehne(px) {
+    const K = this.kit, big = px * 2;
+    if (K && K.px === px) return K;
     const rt = new THREE.WebGLRenderTarget(big, big, { internalFormat: 'RGBA8', colorSpace: THREE.SRGBColorSpace });
     rt.isXRRenderTarget = true; // wie fürs Bild auf dem Schirm: mit Tonwertkurve und sRGB statt linear
     const scene = new THREE.Scene();
@@ -1926,22 +1929,27 @@ function renderPortraits(only) {
     const back = new THREE.DirectionalLight(0x9fd0ff, 2.0); back.position.set(-3, 2, -3); scene.add(back);
     const raw = document.createElement('canvas'), out = document.createElement('canvas');
     raw.width = raw.height = big; out.width = out.height = px;
-    P = renderPortraits.kit = { rt, scene, cam: new THREE.PerspectiveCamera(28, 1, 0.1, 50), raw, out, clear: new THREE.Color() };
-  }
-  const { rt, scene, cam, raw, out } = P, rc = raw.getContext('2d'), oc = out.getContext('2d');
-  const img = rc.createImageData(big, big), bytes = new Uint8Array(img.data.buffer);
-  const tone = r.toneMapping, expo = r.toneMappingExposure, auto = r.autoClear, alpha = r.getClearAlpha();
-  r.getClearColor(P.clear);
-  r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.1; r.autoClear = true;
-  r.setClearColor(0x000000, 0);
-  r.setRenderTarget(rt);
-  for (const ch of CHARACTERS) {
-    if (only && !only.includes(ch.id)) continue;
-    const h = buildHero(ch.id);
-    attachHat(h, ch.id, Profile.hats[ch.id]);
+    return (this.kit = { px, rt, scene, cam: new THREE.PerspectiveCamera(28, 1, 0.1, 50), raw, out, clear: new THREE.Color() });
+  },
+  // fn mit dem Zeichenzustand der Bühne ausführen (Puffer, Tonwertkurve, durchsichtiger Grund)
+  dabei(K, fn) {
+    const r = W.renderer, tone = r.toneMapping, expo = r.toneMappingExposure, auto = r.autoClear, alpha = r.getClearAlpha();
+    r.getClearColor(K.clear);
+    r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.1; r.autoClear = true;
+    r.setClearColor(0x000000, 0);
+    r.setRenderTarget(K.rt);
+    try { return fn(r); } finally {
+      r.setRenderTarget(null);
+      r.toneMapping = tone; r.toneMappingExposure = expo; r.autoClear = auto;
+      r.setClearColor(K.clear, alpha);
+    }
+  },
+  held(K, id, hut) {
+    const h = buildHero(id);
+    attachHat(h, id, hut);
     h.rotation.y = -0.35;
-    scene.add(h);
-    const k = h.userData.kay, hat = h.userData.hat ? 1 : 0;
+    K.scene.add(h);
+    const k = h.userData.kay, hat = h.userData.hat ? 1 : 0, cam = K.cam;
     if (k) {
       // KayKit: Ruhepose (erstes Bild der Idle-Animation), Ausschnitt um die Kopfmitte,
       // damit das Gesicht im runden Rahmen sitzt; hohe Kopfbedeckungen dürfen angeschnitten sein
@@ -1956,23 +1964,38 @@ function renderPortraits(only) {
       cam.position.set(0.55, hy + 0.15 + hat * 0.1, 3.0 + hat * 0.35);
       cam.lookAt(0, hy - 0.12 + hat * 0.12, 0);
     }
-    r.render(scene, cam);
-    r.readRenderTargetPixels(rt, 0, 0, big, big, bytes);
-    // Bildmitte leer: Auslesen klappt auf diesem Gerät nicht, dann bleibt es beim Symbol des Helden
-    if (bytes[(big + 1) * big * 2 + 3]) {
-      rc.putImageData(img, 0, 0);
-      // auf halbe Größe (Kantenglättung) und umgedreht: WebGL liest von unten nach oben
-      oc.setTransform(1, 0, 0, -1, 0, px);
-      oc.clearRect(0, 0, px, px);
-      oc.imageSmoothingEnabled = true;
-      oc.drawImage(raw, 0, 0, px, px);
-      Portraits[ch.id] = out.toDataURL('image/png');
-    }
-    scene.remove(h);
+    return h;
+  },
+  zeichne(id, hut, px, typ) {
+    const K = this.buehne(px), big = px * 2, rc = K.raw.getContext('2d'), oc = K.out.getContext('2d');
+    const img = rc.createImageData(big, big), bytes = new Uint8Array(img.data.buffer), h = this.held(K, id, hut);
+    this.dabei(K, (r) => { r.render(K.scene, K.cam); r.readRenderTargetPixels(K.rt, 0, 0, big, big, bytes); });
+    K.scene.remove(h);
     disposeHero(h);
-  }
-  r.setRenderTarget(null);
-  rt.dispose();
-  r.toneMapping = tone; r.toneMappingExposure = expo; r.autoClear = auto;
-  r.setClearColor(P.clear, alpha);
-}
+    // Bildmitte leer: Auslesen klappt auf diesem Gerät nicht, dann bleibt es beim Bild ohne Hut
+    if (!bytes[(big + 1) * big * 2 + 3]) { this.stumm = true; return null; }
+    rc.putImageData(img, 0, 0);
+    // auf halbe Größe (Kantenglättung) und umgedreht: WebGL liest von unten nach oben
+    oc.setTransform(1, 0, 0, -1, 0, px);
+    oc.clearRect(0, 0, px, px);
+    oc.imageSmoothingEnabled = true;
+    oc.drawImage(K.raw, 0, 0, px, px);
+    return K.out.toDataURL(typ, 0.92);
+  },
+  // Bild eines Helden, wie er gerade aussieht. Mit neuem Hut wird es sofort gezeichnet
+  neu(id) { Portraits[id] = (hatAuf(id) && !this.stumm && W.renderer && this.zeichne(id, Profile.hats[id], 192, 'image/png')) || portraetBild(id); },
+  offen(id) { return hatAuf(id) && !this.stumm && !Portraits[id].startsWith('data:'); },
+  // Im Titelbild, sobald der Spieler einen Hut hat: Shader der Bühne im Hintergrund übersetzen, dann die Helden mit
+  // Hut zeichnen, einen nach dem anderen. Wer schneller im Menü ist, bekommt sein Bild trotzdem (UI.portraitImg)
+  vorbereiten() {
+    const hut = Object.keys(HATS).find(hatUnlocked);
+    if (this.bereit || !hut || !W.renderer) return;
+    this.bereit = true;
+    const mit = CHARACTERS.map((c) => c.id).filter(hatAuf), id = mit[0] || CHARACTERS[0].id, K = this.buehne(192);
+    const h = this.muster = this.held(K, id, hut); // bleibt: An seinen Materialien hängen die fertigen Programme
+    let mats = null;
+    try { mats = this.dabei(K, (r) => r.compile(K.scene, K.cam)); } catch (e) { console.warn('Porträts:', e); }
+    K.scene.remove(h);
+    Warmup.warten(mats).then(() => mit.forEach((x, k) => setTimeout(() => { if ((App.state === 'title' || App.state === 'select') && this.offen(x)) this.neu(x); }, 200 * k)));
+  },
+};

@@ -2349,7 +2349,7 @@ const Effects = {
     // Sie folgen dem Gelände (amBoden): Am Hang reichen sie über ihre eigentliche Hülle hinaus
     for (const g of [this.geos.ring, this.geos.disc, wall]) { g.computeBoundingSphere(); g.boundingSphere.radius *= 1.35; }
     this.beams = new Instancer(GEO.box, new THREE.MeshBasicMaterial({ color: 0xffffff }), 260, true);
-    this.rockInst = new Instancer(GEO.dodeca, mat({ color: 0x8a8478, flat: true, art: 'fels' }), 64, false, true);
+    this.rockInst = new Instancer(GEO.dodeca, mat({ color: 0x8a8478, flat: true, art: 'fels' }), 64, true, true); // Farbe nur fürs gemeinsame Programm (Kristalle)
     // Feuerspur: Glut mit weichem Rand. Deckkraft = Helligkeit, damit sie auch auf Schnee leuchtet
     const glut = new THREE.RingGeometry(0, 1, 14, 3).rotateX(-Math.PI / 2), gp = glut.attributes.position, gc = [];
     for (let i = 0; i < gp.count; i++) { const f = 1 - smoothstep(0.55, 1, Math.hypot(gp.getX(i), gp.getZ(i))); gc.push(f, f, f); }

@@ -1572,7 +1572,6 @@ function boot() {
   initWeaponVisuals();
   Overlay.init(document.getElementById('overlay'));
   Input.init(document.getElementById('touch'));
-  renderPortraits();
   applyResolution();
   window.addEventListener('resize', applyResolution);
   window.addEventListener('orientationchange', () => setTimeout(applyResolution, 200));
@@ -1640,13 +1639,15 @@ const Warmup = {
       Licht.vorwaermen(mats);
     } catch (e) { mats = null; console.warn('Warmup:', e); } finally { R.setRenderTarget(null); } // nie still: three.js käme danach aus dem Tritt
     W.scene.remove(g);
-    // Mit KHR_parallel_shader_compile übersetzt der Treiber im Hintergrund: warten, bis alle fertig sind
-    // (höchstens maxMs). Ohne die Erweiterung wird nicht gewartet – die ersten Bilder hinter dem
-    // Ladebildschirm warten dann den Rest ab. (has() statt get(): get() warnt in der Konsole.)
-    const par = mats && R.properties && R.extensions && R.extensions.has('KHR_parallel_shader_compile');
+    return this.warten(mats, maxMs).then(() => { this.ms = Math.round(performance.now() - t0); });
+  },
+  // Mit KHR_parallel_shader_compile übersetzt der Treiber im Hintergrund: warten, bis alle fertig sind
+  // (höchstens maxMs). Ohne die Erweiterung wird nicht gewartet – die ersten Bilder hinter dem
+  // Ladebildschirm warten dann den Rest ab. (has() statt get(): get() warnt in der Konsole.)
+  warten(mats, maxMs = 6000) {
+    const R = W.renderer, t0 = performance.now();
+    if (!mats || !R.properties || !R.extensions || !R.extensions.has('KHR_parallel_shader_compile')) return Promise.resolve();
     return new Promise((resolve) => {
-      const end = () => { this.ms = Math.round(performance.now() - t0); resolve(); };
-      if (!par) { end(); return; }
       const poll = () => {
         try {
           for (const m of mats) {
@@ -1654,7 +1655,7 @@ const Warmup = {
             if (!prog || prog.isReady()) mats.delete(m);
           }
         } catch (_) { mats.clear(); }
-        if (mats.size === 0 || performance.now() - t0 > maxMs) end(); else setTimeout(poll, 16);
+        if (mats.size === 0 || performance.now() - t0 > maxMs) resolve(); else setTimeout(poll, 16);
       };
       poll();
     });

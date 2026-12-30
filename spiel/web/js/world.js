@@ -1604,7 +1604,6 @@ function buildDecorationsProps() {
   const tint = new THREE.Color();
   const jitter = (base) => tint.setRGB(base * (0.88 + rng() * 0.24), base * (0.9 + rng() * 0.2), base * (0.88 + rng() * 0.24));
   // Je Windstärke ein Material (gleicher Shader für alle Requisiten, Farben aus den Vertex-Farben)
-  // (gleiche Windstärke und Rauheit = gleiches Shader-Programm; die Reichweite ist nur ein Uniform)
   const nearR = decoReach('klein'), midR = decoReach('mittel');
   const windMat = (amount, rough, far) => decoMat(amount, rough || 0.9, far);
   const still = windMat(0, 0.9, midR), stillNear = windMat(0, 0.9, nearR), treeMat = windMat(0.03, 0.85, decoReach('weit'));
@@ -2719,14 +2718,9 @@ function torchAt(C, B, x, z) {
 // stehen (Windstärken, mit/ohne Instanzen, Kontaktschatten, Lichtkreise, Wasser, Wetter)
 function mapProgramProbe() {
   const g = new THREE.Group(), far = decoReach('mittel');
-  const amounts = Props.ok() ? [0, 0.02, 0.03, 0.1] : [0, 0.02, 0.03, 0.035, 0.045, 0.1, 0.12];
-  const box = GEO.box;
-  for (const a of amounts) {
-    const m = decoMat(a, 0.9, far);
-    const im = new THREE.InstancedMesh(box, m, 1);
-    im.setColorAt(0, _white);
-    g.add(im, new THREE.Mesh(box, m));
-  }
+  const box = GEO.box, dm = decoMat(0, 0.9, far), di = new THREE.InstancedMesh(box, dm, 1);
+  di.setColorAt(0, _white);
+  g.add(di, new THREE.Mesh(box, dm));
   if (!Props.ok()) {
     // Grüne Hügel aus Grundformen: Felsen mit harten Kanten
     const m = mat({ vertexColors: true, rough: 0.95, flat: true, art: false });

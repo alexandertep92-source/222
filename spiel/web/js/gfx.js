@@ -297,31 +297,33 @@ function addOutline(root, width, see) {
 // Dazu der Durchblick auf die Spielfigur (SEE_FRAG).
 // far (m): Exemplare schrumpfen auf den letzten 12 m vor dieser Entfernung zur Kamera weich weg – so
 // tauchen kleine Dinge, deren Deko-Kachel gerade dazukommt oder wegfällt, nie schlagartig auf.
+// Windstärke und Reichweite sind Uniforms: Baum, Busch, Schilf, Stein und Haus teilen sich ein Programm
 function addWind(m, amount, far) {
-  const farU = { value: new THREE.Vector2(far || 1e6, 12) };
+  const farU = { value: new THREE.Vector3(far || 1e6, 12, amount) };
   // Mit Oberflächen (surface.js) ist vWPos die Ruhelage vor dem Wiegen: Das Muster klebt so am Baum
   const rest = Surf.on ? SEE_VERT : '';
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = GFX.timeUniform;
     sh.uniforms.uFocus = GFX.focusUniform;
     sh.uniforms.uFar = farU;
-    sh.vertexShader = 'uniform float uTime;\nuniform vec2 uFar;\nvarying vec3 vWPos;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
+    sh.vertexShader = 'uniform float uTime;\nuniform vec3 uFar;\nvarying vec3 vWPos;\n' + sh.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>${rest}
       #ifdef USE_INSTANCING
         vec2 wp = instanceMatrix[3].xz;
       #else
         vec2 wp = vec2(0.0);
       #endif
-      float hgt = max(position.y - 1.0, 0.0);
-      float sway = sin(uTime * 1.4 + wp.x * 0.21 + wp.y * 0.17) + 0.4 * sin(uTime * 2.7 + wp.x * 0.5);
-      transformed.x += sway * ${amount.toFixed(3)} * hgt;
-      transformed.z += cos(uTime * 1.1 + wp.y * 0.23) * ${(amount * 0.6).toFixed(3)} * hgt;
+      if (uFar.z > 0.0) {
+        float hgt = max(position.y - 1.0, 0.0) * uFar.z;
+        transformed.x += (sin(uTime * 1.4 + wp.x * 0.21 + wp.y * 0.17) + 0.4 * sin(uTime * 2.7 + wp.x * 0.5)) * hgt;
+        transformed.z += cos(uTime * 1.1 + wp.y * 0.23) * 0.6 * hgt;
+      }
       #ifdef USE_INSTANCING
         transformed *= 1.0 - smoothstep(uFar.x - uFar.y, uFar.x, distance(wp, cameraPosition.xz));
       #endif`).replace('#include <project_vertex>', '#include <project_vertex>' + (rest ? '' : SEE_VERT));
     sh.fragmentShader = 'uniform vec3 uFocus;\nvarying vec3 vWPos;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + SEE_FRAG);
   };
-  m.customProgramCacheKey = () => 'wind' + amount;
+  m.customProgramCacheKey = () => 'wind';
   Surf.props(m); // Relief, Rauheit und Durchlicht nach Art des Teils (surface.js)
 }
 

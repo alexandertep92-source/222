@@ -49,7 +49,6 @@ button:focus-visible { outline: 3px solid var(--xp); outline-offset: 2px; }
 .small { font-size: 13px; }
 .ico { width: 100%; height: 100%; display: block; overflow: visible; filter: drop-shadow(0 2px 0 rgba(0, 0, 0, 0.35)); }
 .portrait { display: block; width: 100%; height: 100%; object-fit: cover; }
-span.portrait { display: grid; place-items: center; font-size: 28px; }
 
 /* ---------- Knöpfe ---------- */
 .btn {
