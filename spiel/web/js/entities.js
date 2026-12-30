@@ -503,6 +503,7 @@ function renderKayHero(p, k, dt, ending, rdt, dashing) {
   p.stossK *= Math.exp(-fdt * 8.5);
   const ss = Math.sin(p.yaw), sc = Math.cos(p.yaw), sk = p.stossK * 0.42;
   k.tilt.rotation.set(p.lean + (p.stossX * ss + p.stossZ * sc) * sk, 0, p.bank - (p.stossX * sc - p.stossZ * ss) * sk);
+  Schwung.held(k, p.model, fdt);
   Nachbild.jeBild(p, dt, dashing && !ending);
 }
 

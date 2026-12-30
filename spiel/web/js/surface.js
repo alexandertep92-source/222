@@ -336,6 +336,7 @@ const SURF_ARTEN = {
   haut:     ['blech', 1.2, 0.12, 0.5, -0.4],
   haar:     ['holz', 1.6, 0.7, 0.6, -0.12],
   stoff:    ['stoff', 2.4, 0.9, 0.9, -0.15],
+  umhang:   ['stoff', 2.4, 0.9, 0.9, -0.3], // dünn: das Licht scheint durch
   leder:    ['blech', 2.2, 0.7, 0.5, 0],
   stahl:    ['blech', 1.0, 0.26, 0.3, 0.55],
   griff:    ['holz', 2.2, 0.7, 0.6, 0],

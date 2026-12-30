@@ -332,9 +332,10 @@ function bossVisualStep(b, dt) {
 function bossJoint(o, rx, ry, rz) {
   if (!o) return;
   const r = o.userData.rest;
+  o.position.y = r[1];
   o.rotation.set(r[3] + rx, r[4] + ry, r[5] + rz);
 }
-function renderBosses(a) {
+function renderBosses(a, dt) {
   const t = G.time;
   for (const b of G.bosses) {
     const m = b.mesh, P = m.userData.parts, rig = P.rig, model = b.def.model;
@@ -467,7 +468,10 @@ function renderBosses(a) {
     if (P.crown) bossJoint(P.crown, -tilt * 0.4 + Math.sin(t * 3.1) * 0.04, 0, -roll * 0.8);
     if (P.hem) bossJoint(P.hem, -0.12 * mv + Math.sin(t * 2.1) * 0.05, 0, Math.sin(t * 1.7) * 0.06);
     if (P.eyes) for (const e of P.eyes) e.scale.y = b.dying ? 0.3 : Math.sin(t * 0.7) > 0.985 ? 0.15 : 1;
+    if (P.club) { bossJoint(P.club, 0, 0, 0); }
+    if (P.hat) { bossJoint(P.hat, 0, 0, 0); bossJoint(P.tip, 0, 0, 0); bossJoint(P.zopfL, 0, 0, 0); bossJoint(P.zopfR, 0, 0, 0); }
     m.updateMatrixWorld();
+    for (const K of P.schwung) { Schwung.teilSchwingen(K, dt || 0); K.o.updateMatrixWorld(true); }
     const alive = !b.dying;
     if (witch && alive) {
       P.staff.localToWorld(_bv.set(0, 2.45, 0));

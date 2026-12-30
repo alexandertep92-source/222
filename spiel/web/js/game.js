@@ -1080,7 +1080,7 @@ function updateMenuScene(dt) {
       }
       h.position.set(x, y, z);
       h.rotation.y = ry;
-      if (h.visible) an.update(dt, Menu.animIn);
+      if (h.visible) { an.update(dt, Menu.animIn); Schwung.held(u.kay, h, dt); }
     } else {
       // kleiner Freudensprung im Titelbild
       const hop = select ? 0 : Math.max(0, Math.sin(t * 2.2 + u.phase * 2.1)) ** 8 * 0.6;
@@ -1107,7 +1107,7 @@ function updateMenuScene(dt) {
 
 function renderGameObjects(a, dt) {
   renderPlayer(a, dt);
-  renderBosses(a);
+  renderBosses(a, dt);
   Enemies.render(a);
   renderPickups(a);
   renderProjectiles(a);
@@ -1196,6 +1196,7 @@ function loop(now) {
     }
   } else if (G) { vdt = 0; alpha = App.alpha; } // Pause/Kartenwahl: Bild bleibt genau stehen, kein Sprung
   FX.dt = SIM_DT;
+  Schwung.jeBild(G ? vdt : dt);
   if (G) {
     updateParticles(vdt);
     Effects.update(vdt);

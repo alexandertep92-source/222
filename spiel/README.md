@@ -299,6 +299,7 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/effekte.js` | Spuren am Boden (Brandflecken, Risse, Kleckse, Fußspuren) und Bildfolgen für Explosion, Staub und Feuer |
 | `web/js/schaerfe.js`, `web/assets/schaerfe.js` | Hochrechnung (Super Resolution): kleiner zeichnen, mit gelernter Kantentabelle scharf vergrößern |
 | `web/js/aufloesen.js` | Auflösen (Dissolve): besiegte Bosse, Elite-Gegner, Trolle, Mimiks und der Schatzkobold zerfallen mit glühendem Rand |
+| `web/js/schwung.js` | Nachschwingen (Secondary Motion): Umhänge, Hüte, Stirnband, Waffen und lose Teile der Bosse hängen an Federn |
 | `web/js/farbton.js` | Farbstimmung (Color Grading): Farbtafel je Karte und Stimmungen für Boss, wenig Leben, Sieg und Niederlage |
 | `web/js/maps.js` | Aussehen der vier Karten: Boden, Farben, Himmel, Licht, Wetter, Bäume und Orte |
 | `web/js/world.js` | Landschaft, Teiche, Gras, Deko, Truhen und Schreine; baut die Karte um (`setMap`) |
@@ -337,6 +338,7 @@ laufen nur Filmkurve, Belichtung, Brandspuren und die neuen Explosionen.
 | Explosion, Staub und Feuer als Bildfolge (Flipbook) | ja | ja, mehr davon | `effekte.js` |
 | Hochrechnung (Super Resolution) auf feine Anzeigen | ja | ja | `schaerfe.js` |
 | Auflösen besiegter Bosse und Elite-Gegner (Dissolve), auch auf Niedrig | ja | ja | `aufloesen.js` |
+| Nachschwingen von Umhang, Hut, Waffe, Krone (Secondary Motion), auch auf Niedrig | ja | ja | `schwung.js` |
 | Farbstimmung über eine Farbtafel (3D-LUT), mit Boss-, Not- und Siegstimmung | ja (mit Hochrechnung) | ja | `farbton.js` |
 | Weiche Sonnenschatten, ziehende Wolkenschatten | ja | ja, am Fuß scharf und oben weich | `light.js` |
 | Umgebungsverdeckung | je Ecke gerechnet, Kontaktschatten | dazu aus der Tiefe des Bildes | `light.js` |

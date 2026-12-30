@@ -201,6 +201,7 @@ function kayMergeData(id, f, cfg, added) {
   f.root.updateMatrixWorld(true);
   // Selbst gebaute Teile; „gear“ kommt wie die Kopfbedeckung ans Ende
   const own = cfg.extra ? cfg.extra(f).sort((a, b) => !!a.gear - !!b.gear) : [];
+  const ketten = f.schwung || [], gl = []; // Nachschwingen (schwung.js): Punkte weich auf die Glieder verteilen
   const master = skinned[0], sk = master.skeleton, material = master.material;
   const bones = sk.bones.slice(), inverses = sk.boneInverses.slice();
   for (const b of added) { // Zusatzknochen: Ruhelage = jetzige Lage am Elternknochen
@@ -222,7 +223,9 @@ function kayMergeData(id, f, cfg, added) {
   if (nv > 65535) throw new Error('zu viele Punkte');
   const v = new THREE.Vector3(), M = new THREE.Matrix4(), N = new THREE.Matrix3(), boneW = new THREE.Matrix4(), Y = new THREE.Matrix4();
   let vo = 0, io = 0, nNoHead = ni;
-  const put = (m, skinMap, bone) => {
+  const umhang = []; // Eckenbereiche dünner Stoffe
+  const put = (m, skinMap, bone, kette) => {
+    const kb = kette && kette.namen.map((n) => boneIdx.get(f.bones[n]));
     const g = m.geometry, P = g.attributes.position, Nn = g.attributes.normal, U = g.attributes.uv;
     N.getNormalMatrix(M);
     for (let i = 0; i < P.count; i++) {
@@ -237,6 +240,9 @@ function kayMergeData(id, f, cfg, added) {
           si[o * 4 + k] = w > 0 ? skinMap[SI.getComponent(i, k)] : 0;
           sw[o * 4 + k] = w;
         }
+      } else if (kette) {
+        Schwung.gewichte(kette, v.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld), gl);
+        for (let k = 0; k < gl.length; k += 2) { si[o * 4 + k / 2] = gl[k] < 0 ? bone : kb[gl[k]]; sw[o * 4 + k / 2] = gl[k + 1]; }
       } else { si[o * 4] = bone.length ? bone[i] : bone; sw[o * 4] = 1; }
     }
     const I = g.index;
@@ -275,7 +281,8 @@ function kayMergeData(id, f, cfg, added) {
     M.copy(b.matrixWorld).invert().multiply(m.matrixWorld);
     M.premultiply(boneW).premultiply(bindInv);
     if (m === hg) nNoHead = io;
-    put(m, null, bi);
+    if (/_Cape$/.test(m.name)) umhang.push(vo, vo + m.geometry.attributes.position.count);
+    put(m, null, bi, ketten.find((K) => K.c.teile && K.c.teile.test(m.name)));
   }
   const noHull = new Uint8Array(nv);
   for (const q of own) {
@@ -284,7 +291,9 @@ function kayMergeData(id, f, cfg, added) {
     M.copy(inverses[bi]).invert().premultiply(bindInv);
     if (q.gear && nNoHead === ni) nNoHead = io;
     if (q.hull === false) noHull.fill(1, vo, vo + q.geo.attributes.position.count);
+    const vo0 = vo;
     put({ geometry: q.geo }, null, q.bones ? q.bones.map((n) => boneIdx.get(f.bones[n])) : bi);
+    if (q.gewichte) q.gewichte.forEach((w, i) => { for (let k = 0; k < w.length; k += 2) { si[(vo0 + i) * 4 + k / 2] = boneIdx.get(f.bones[q.kette.namen[w[k]]]); sw[(vo0 + i) * 4 + k / 2] = w[k + 1]; } });
   }
   // Geglättete Normalen für den Umriss (sonst reißt die Hülle an harten Kanten auf)
   const onor = new Float32Array(nv * 3), acc = new Map();
@@ -322,7 +331,7 @@ function kayMergeData(id, f, cfg, added) {
     if (!noHull[idx[i]] && big.get(find(idx[i]))) oi.push(idx[i], idx[i + 1], idx[i + 2]);
   }
   if (nNoHead === ni) oNoHead = oi.length;
-  return (KAY_MERGED[id] = { pos, nor, uv, si, sw, idx, onor, oidx: new Uint16Array(oi), oNoHead, nNoHead, nAll: ni, material, inverses, boneNames: bones.map((b) => b.name) });
+  return (KAY_MERGED[id] = { pos, nor, uv, si, sw, idx, onor, oidx: new Uint16Array(oi), oNoHead, nNoHead, nAll: ni, umhang, material, inverses, boneNames: bones.map((b) => b.name) });
 }
 
 // Kenjis Maske und rotes Stirnband. Beide schmiegen sich an die Kopfform an: Für mehrere Höhen wird
@@ -417,9 +426,29 @@ function ninjaGear(f) {
     bits.push(b);
   };
   box(0.12, 0.12, 0.08, 0, 0.545, -back - 0.05, 0, 0.3);
-  box(0.085, 0.36, 0.022, -0.095, 0.375, -back - 0.1, 0.16, -0.42);
-  box(0.085, 0.3, 0.022, 0.085, 0.4, -back - 0.095, 0.2, 0.36);
-  return [{ geo: mask, space: 'head' }, { geo: mergeKayBits(bits), space: 'head', gear: true }];
+  const out = [{ geo: mask, space: 'head' }, { geo: mergeKayBits(bits), space: 'head', gear: true }];
+  // Zipfel: flache Streifen entlang ihrer Kette (schwung.js), sie wehen im Lauf
+  for (const K of f.schwung || []) {
+    if (!K.c.zipfel) continue;
+    const N = 7, pos = [], uv = [], idx = [], names = [], w = [];
+    for (let j = 0; j < N; j++) {
+      const s = (j / (N - 1)) * K.n, a = Math.min(K.n - 1, Math.floor(s)), q = K.p[a].clone().lerp(K.p[a + 1], s - a), b = 0.05 - 0.012 * (j / N);
+      for (let i = 0; i < 4; i++) {
+        pos.push(q.x + (i === 0 || i === 3 ? -b : b), q.y, q.z + (i < 2 ? 0.012 : -0.012));
+        uv.push(5.5 / 8, (0.3 + 0.35 * (j / N)) / 4);
+        const g = Math.max(0, Math.min(1, s - 0.5)); // Übergang vom ersten zum zweiten Glied
+        w.push([0, 1 - g, 1, g]);
+      }
+      if (j) for (let i = 0; i < 4; i++) { const c = (j - 1) * 4 + i, d = (j - 1) * 4 + (i + 1) % 4; idx.push(c, c + 4, d, d, c + 4, d + 4); }
+    }
+    const e = (N - 1) * 4; idx.push(e, e + 2, e + 1, e, e + 3, e + 2);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    g.setIndex(idx); g.computeVertexNormals();
+    out.push({ geo: g, space: 'head', gear: true, kette: K, gewichte: w });
+  }
+  return out;
 }
 // Fügt einfache Geometrien (Position, Normale, UV, Index) aneinander
 function mergeKayBits(list) {
@@ -690,7 +719,7 @@ function heroOutlineMaterial(width) {
 function buildKayHero(id) {
   const cfg = HERO_KAY[id], name = 'hero_' + id;
   const f = Assets.instance(name);
-  const data = kayMergeData(id, f, cfg, cfg.rig ? cfg.rig(f) : []);
+  const data = kayMergeData(id, f, cfg, (cfg.rig ? cfg.rig(f) : []).concat(Schwung.knochen(id, f)));
   let master = null;
   for (const n in f.parts) if (f.parts[n].isSkinnedMesh) { master = f.parts[n]; break; }
   const rigNode = master.parent;
@@ -706,6 +735,8 @@ function buildKayHero(id) {
   geo.setAttribute('skinWeight', new THREE.BufferAttribute(data.sw, 4));
   geo.setIndex(new THREE.BufferAttribute(data.idx, 1));
   Surf.tagPalette(geo, id);
+  const art = geo.attributes.aArt;
+  if (art) for (let i = 0; i < data.umhang.length; i += 2) art.array.fill(SURF_NR.umhang, data.umhang[i], data.umhang[i + 1]);
   const material = kayMaterial(id, data, cfg);
   const mesh = new THREE.SkinnedMesh(geo, material);
   mesh.name = name;
@@ -736,7 +767,7 @@ function buildKayHero(id) {
   root.add(tilt); tilt.add(flip); flip.add(fig);
   const kay = {
     id, cfg, mesh, outline, geos, tilt, flip, fig, scale: S[1], hasHeadgear: data.nNoHead < data.nAll,
-    head: f.bones.head, anim: new HeroAnim(f, (window.RUMMS_ASSET_ANIMS || {})[name] || name, S[2], cfg.shoot && cfg.shoot(name)),
+    schwung: f.schwung, head: f.bones.head, anim: new HeroAnim(f, (window.RUMMS_ASSET_ANIMS || {})[name] || name, S[2], cfg.shoot && cfg.shoot(name)),
     // Kopfbedeckung ein-/ausblenden (Hut sitzt)
     headgear(on) { geos.forEach((g, i) => g.setDrawRange(0, on ? Infinity : i ? data.oNoHead : data.nNoHead)); },
   };
@@ -1689,6 +1720,17 @@ function enemyGeometry(type, lod = 0) {
 // ---------- Bosse ----------
 // Aufbau: root (Position, Blickrichtung) -> rig (Wippen, Stauchen, Kippen, Fallen) -> Teile.
 // Beine, Arme und Kopf sind eigene Gruppen mit Drehpunkt am Gelenk (siehe renderBosses).
+// Lose Teile der Bosse: [Teil, freies Ende, Feder] – schwer und träge beim Golem, wippend bei Krone und Hut
+const BOSS_ARM = { k: 85, luft: 0.5, reib: 6, fall: 0, max: [0.42] };
+const BOSS_SCHWUNG = {
+  slimeKing: [['rig', [0, 3.4, 0], { k: 95, luft: 1.1, reib: 5, fall: 0, max: [0.24] }], ['crown', [0, 1.6, 0], { k: 130, luft: 0.8, reib: 5, fall: 0, max: [0.3], heben: 0.7 }]],
+  golemLord: [['armL', [0, -2.8, 0], BOSS_ARM], ['armR', [0, -2.8, 0], BOSS_ARM], ['head', [0, 1.2, 0], { k: 190, luft: 0.4, reib: 9, fall: 0, max: [0.2] }]],
+  witch: [['hem', [0, -1.2, 0], { k: 40, luft: 1.4, reib: 3, fall: 4, flattern: 0.6, max: [0.42] }], ['armL', [0, -1.1, 0.2], BOSS_ARM], ['armR', [0, -1.1, 0.2], BOSS_ARM],
+    ['zopfL', [0, -0.9, 0], { k: 40, luft: 1.2, reib: 2.5, fall: 6, max: [0.6] }], ['zopfR', [0, -0.9, 0], { k: 40, luft: 1.2, reib: 2.5, fall: 6, max: [0.6] }],
+    ['hat', [0, 1.8, 0], { k: 170, luft: 0.6, reib: 7, fall: 0, max: [0.16] }], ['tip', [0, 0.75, -0.5], { k: 75, luft: 1.2, reib: 3.4, fall: 0, max: [0.7] }]],
+  finalBoss: [['armL', [0, -2.6, 0], BOSS_ARM], ['armR', [0, -2.6, 0], BOSS_ARM], ['club', [0, 0, 3.4], { k: 150, luft: 0.3, reib: 7, fall: 0, max: [0.25] }],
+    ['head', [0, 1.4, 0], { k: 210, luft: 0.4, reib: 9, fall: 0, max: [0.16] }], ['crown', [0, 1, 0], { k: 160, luft: 0.6, reib: 6, fall: 0, max: [0.2], heben: 0.35 }]],
+};
 function buildBossModel(model) {
   const root = new THREE.Group(), g = new THREE.Group();
   root.add(g);
@@ -1755,8 +1797,9 @@ function buildBossModel(model) {
     const head = new THREE.Group(); head.position.set(0, 3.85, 0.05); g.add(head);
     part(head, GEO.ball3, skin, 1.3, 1.2, 1.2, 0, 0, 0);
     part(head, GEO.ball2, hair, 1.6, 1.35, 1.05, 0, -0.05, -0.3);
-    part(head, GEO.capsule, hair, 0.32, 0.6, 0.3, -0.62, -0.75, -0.05);
-    part(head, GEO.capsule, hair, 0.32, 0.6, 0.3, 0.62, -0.75, -0.05);
+    const zopfL = new THREE.Group(), zopfR = new THREE.Group();
+    zopfL.position.set(-0.62, -0.35, -0.05); zopfR.position.set(0.62, -0.35, -0.05); head.add(zopfL, zopfR);
+    for (const Z of [zopfL, zopfR]) part(Z, GEO.capsule, hair, 0.32, 0.6, 0.3, 0, -0.4, 0);
     part(head, GEO.cone12, skin, 0.24, 0.62, 0.24, 0, -0.05, 0.78, 1.35, 0, 0);
     part(head, GEO.ball1, M(0x6a9a44), 0.1, 0.1, 0.1, 0.08, 0.02, 0.88);
     part(head, GEO.ball2, eye, 0.26, 0.18, 0.1, -0.27, 0.17, 0.56, 0, 0, 0.25);
@@ -1766,9 +1809,10 @@ function buildBossModel(model) {
     part(head, GEO.ball1, M(0x2a1430), 0.46, 0.1, 0.1, 0, -0.38, 0.54);
     // Hut
     const hat = new THREE.Group(); hat.position.set(0, 0.45, -0.05); hat.rotation.x = -0.12; head.add(hat);
+    const tip = new THREE.Group(); tip.position.set(0, 1.75, -0.02); hat.add(tip);
     part(hat, GEO.cyl12, hatM, 2.7, 0.1, 2.7, 0, 0, 0);
     part(hat, GEO.cone12, hatM, 1.35, 2.0, 1.35, 0, 1.0, 0);
-    part(hat, GEO.cone12, hatM, 0.5, 0.9, 0.5, 0, 2.15, -0.25, -0.7, 0, 0);
+    part(tip, GEO.cone12, hatM, 0.5, 0.9, 0.5, 0, 0.4, -0.23, -0.7, 0, 0);
     part(hat, GEO.cyl12, band, 1.3, 0.24, 1.3, 0, 0.2, 0);
     box(hat, gold, 0.34, 0.3, 0.08, 0, 0.2, 0.64);
     const armL = new THREE.Group(), armR = new THREE.Group();
@@ -1787,7 +1831,7 @@ function buildBossModel(model) {
     g.add(armL, armR);
     parts.glowPts = [[-0.27, 0.17, 0.6], [0.27, 0.17, 0.6]]; // im Kopf
     parts.orbPt = [0.75, 3.6, 0.4];
-    Object.assign(parts, { armL, armR, head, staff, glowAt: head });
+    Object.assign(parts, { armL, armR, head, staff, hat, tip, zopfL, zopfR, glowAt: head });
   } else if (model === 'finalBoss') {
     const skin = M(0x8e3b8f, { rough: 0.55, art: 'haut' }), skin2 = M(0xa94ca8, { rough: 0.55, art: 'haut' }), belly = M(0xe6a3c9, { rough: 0.6, art: 'haut' }), dark = M(0x2a1a2e, { art: 'leder' });
     const horn = M(0xf6efd8, { rough: 0.4, art: 'knochen' }), gold = M(0xffcf4a, { metal: 0.55, rough: 0.3, emissive: 0x4a3000, art: 'gold' });
@@ -1830,15 +1874,17 @@ function buildBossModel(model) {
     for (let i = 0; i < 6; i++) part(club, GEO.cone12, horn, 0.3, 0.6, 0.3, Math.cos(i) * 0.95, Math.sin(i) * 0.95, 3.4, Math.sin(i), 0, Math.cos(i));
     g.add(armL, armR);
     parts.glowPts = [[-0.55, 0.25, 1.05], [0.55, 0.25, 1.05]]; // im Kopf
-    Object.assign(parts, { armL, armR, legL, legR, head, glowAt: head });
+    Object.assign(parts, { armL, armR, legL, legR, head, crown, club, glowAt: head });
   }
   const mats = new Set();
   g.traverse((o) => { if (o.material && o.material.emissive) mats.add(o.material); });
   // Grundhaltung der Gelenke merken (die Animation setzt relativ dazu)
-  for (const k of ['armL', 'armR', 'legL', 'legR', 'head', 'crown', 'hem', 'staff']) {
+  for (const k of ['armL', 'armR', 'legL', 'legR', 'head', 'crown', 'hem', 'staff', 'hat', 'tip', 'zopfL', 'zopfR', 'club']) {
     const o = parts[k];
     if (o) o.userData.rest = [o.position.x, o.position.y, o.position.z, o.rotation.x, o.rotation.y, o.rotation.z];
   }
+  // Nachschwingen (schwung.js), in der Reihenfolge vom Rumpf nach außen
+  parts.schwung = (BOSS_SCHWUNG[model] || []).map(([k, spitze, was]) => Schwung.teil(parts[k], was, spitze));
   root.userData = { parts, mats: [...mats] };
   return root;
 }
