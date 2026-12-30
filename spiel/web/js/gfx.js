@@ -23,7 +23,7 @@ function setupRenderer(canvas) {
   GFX.bloom = q === 'high';
   GFX.outline = q !== 'low';
   const renderer = new THREE.WebGLRenderer({
-    canvas, antialias: q !== 'low' && !GFX.bloom, powerPreference: 'high-performance', stencil: false,
+    canvas, antialias: !Schaerfe.waehlen() && q !== 'low' && !GFX.bloom, powerPreference: 'high-performance', stencil: false,
   });
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.05;
@@ -33,6 +33,7 @@ function setupRenderer(canvas) {
   renderer.setClearColor(0x9fd6ff);
   W.renderer = renderer;
   W.maxAniso = renderer.capabilities.getMaxAnisotropy();
+  Schaerfe.aufbau(renderer); // Hochrechnung auf die Anzeige (schaerfe.js)
   Licht.aufbau(renderer); // weiche Schatten, Spiegelung, AO (light.js): vor dem ersten Material
   atmosAufbau(renderer); // Nebel mit Höhe, Leuchten (atmos.js): ebenfalls vor dem ersten Material
 }
@@ -620,12 +621,16 @@ const Post = {
     Strahlen.jeBild(camera, this.rtScene.depthTexture);
     this.comp.uniforms.bloom.value = Leuchten.jeBild(this.rtScene.texture);
     this.comp.uniforms.tex.value = this.rtScene.texture;
-    this.pass(this.comp, null);
+    this.pass(this.comp, Schaerfe.an ? Schaerfe.rt : null);
   },
 };
 
 function renderFrame() {
   Licht.jeBild(); // Kontaktschatten und Spiegelbild der Seen
   if (GFX.bloom && Post.ready) Post.render(W.scene, W.camera);
-  else W.renderer.render(W.scene, W.camera);
+  else {
+    if (Schaerfe.an) W.renderer.setRenderTarget(Schaerfe.rt);
+    W.renderer.render(W.scene, W.camera);
+  }
+  if (Schaerfe.an) Schaerfe.zeichnen();
 }

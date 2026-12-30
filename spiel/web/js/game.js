@@ -4,7 +4,7 @@
 let G = null; // Zustand der laufenden Runde
 const App = { state: 'loading', lastT: 0, menuT: 0, fps: 60, frameAcc: 0, frames: 0, autoQ: 0, acc: 0, slowAcc: 0, slowState: null, redraw: false,
   steady: 0, resT: 0, lowN: 0, highN: 0, upBlock: 0, lastUp: false, zuLahm: 0,
-  alpha: 1, cpuAcc: 0, cpuMs: 0, downBlock: 0, probe: null, resKey: '', running: false };
+  alpha: 1, cpuAcc: 0, cpuMs: 0, downBlock: 0, probe: null, pr: 1, resKey: '', running: false };
 
 // ---------- Bildschirm: Querformat erzwingen, auch wenn die App im Hochformat bleibt ----------
 // Im erzwungenen Querformat wird #app um 90° gedreht. Alle Koordinaten im Spiel
@@ -1220,7 +1220,7 @@ function loop(now) {
   W.sky.position.copy(W.camera.position);
   W.camera.aspect = View.w / Math.max(1, View.h);
   W.camera.updateProjectionMatrix();
-  const scaleU = W.renderer.getPixelRatio() * View.h / (2 * Math.tan((W.camera.fov * Math.PI) / 360));
+  const scaleU = App.pr * View.h / (2 * Math.tan((W.camera.fov * Math.PI) / 360));
   FX.glow.uniforms.scale.value = scaleU; FX.soft.uniforms.scale.value = scaleU;
   Spuren.jeBild(vdt); Film.jeBild(vdt, dt);
   FX.glow.end(); FX.soft.end();
@@ -1303,7 +1303,7 @@ function ausgereizt() {
 // Pixeldichte der 3D-Zeichenfläche für eine Stufe der automatischen Anpassung
 function targetPixelRatio(autoQ) {
   const q = QUALITY[Settings.quality] || QUALITY.mid;
-  const base = Math.min(window.devicePixelRatio || 1, q.pixelRatio);
+  const base = Math.min(window.devicePixelRatio || 1, Schaerfe.an ? q.klein : q.pixelRatio);
   let pr = Math.max(Math.min(base, q.minPR || 0.5), base * (1 + autoQ));
   // Retro-Pixel-Look (wahlweise): höchstens ~320 Bildzeilen, kantig hochskaliert (spart nebenbei Leistung)
   if (Settings.pixel === true) pr = Math.min(pr, Math.max(0.25, 320 / Math.max(1, View.h)));
@@ -1317,10 +1317,13 @@ function applyResolution() {
   const pr = targetPixelRatio(App.autoQ);
   W.renderer.domElement.classList.toggle('retro', Settings.pixel === true);
   document.body.classList.toggle('q-low', Settings.quality === 'low');
-  const key = `${View.w}x${View.h}@${pr}`;
+  // Mit Hochrechnung behält die Zeichenfläche ihre feine Auflösung, nur das Zwischenbild ändert sich
+  const aus = Schaerfe.an && Settings.pixel !== true ? Schaerfe.ziel : pr;
+  const key = `${View.w}x${View.h}@${pr}/${aus}`;
   if (key !== App.resKey) {
-    App.resKey = key;
-    W.renderer.setDrawingBufferSize(View.w, View.h, pr);
+    App.resKey = key; App.pr = pr;
+    W.renderer.setDrawingBufferSize(View.w, View.h, aus);
+    Schaerfe.groesse(View.w, View.h, pr, aus > pr * 1.01);
     Post.resize(View.w, View.h, pr);
     Licht.groesse(View.w, View.h, pr);
     App.redraw = true; // Zeichenfläche ist jetzt leer: im nächsten Bild sofort neu zeichnen
@@ -1703,7 +1706,7 @@ const Warmup = {
     let mats = null;
     try {
       // Stufe Hoch zeichnet die Szene erst in einen Zwischenpuffer (Bloom): für genau dieses Ziel übersetzen
-      R.setRenderTarget(GFX.bloom && Post.ready ? Post.rtScene : null);
+      R.setRenderTarget(GFX.bloom && Post.ready ? Post.rtScene : Schaerfe.rt);
       mats = R.compile(W.scene, W.camera);
       Licht.vorwaermen(mats);
     } catch (_) { mats = null; } finally { R.setRenderTarget(null); }

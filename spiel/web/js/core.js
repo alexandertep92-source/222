@@ -187,8 +187,9 @@ function saveProfile() { Store.set(PROFILE_KEY, Profile); }
 // minPR: so weit darf die automatische Auflösung höchstens sinken (darunter wird es nur noch matschig)
 const QUALITY = {
   low: { pixelRatio: 0.85, minPR: 0.6, particles: 160, numbers: 24, grass: 0, glow: 500 },
-  mid: { pixelRatio: 1.5, minPR: 0.9, particles: 300, numbers: 40, grass: 4200, glow: 1200 },
-  high: { pixelRatio: 2, minPR: 1.1, particles: 480, numbers: 60, grass: 8000, glow: 1800 },
+  // klein/scharf: mit Hochrechnung (schaerfe.js) zeichnet die Welt mit „klein“ und kommt mit „scharf“ auf den Schirm
+  mid: { pixelRatio: 1.5, klein: 1.35, scharf: 2, minPR: 0.9, particles: 300, numbers: 40, grass: 4200, glow: 1200 },
+  high: { pixelRatio: 2, klein: 1.65, scharf: 2.5, minPR: 1.1, particles: 480, numbers: 60, grass: 8000, glow: 1800 },
 };
 
 // ---------- Grafikstufe beim ersten Start passend zum Gerät ----------
