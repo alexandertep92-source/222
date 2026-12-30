@@ -210,7 +210,7 @@ const WEAPONS = {
     name: 'Minen', icon: '🧨', type: 'mine',
     desc: 'Legt Minen, die hochgehen, sobald Gegner darauf treten.',
     damage: 38, cooldown: 2.2, area: 3.5, amount: 1, duration: 14, knockback: 9,
-    upgrades: ['damage', 'damage', 'cooldown', 'amount', 'area', 'duration'], maxAmount: 5,
+    upgrades: ['damage', 'damage', 'cooldown', 'amount', 'area'], maxAmount: 5,
   },
   turret: {
     name: 'Kanonenturm', type: 'turret',
