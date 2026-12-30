@@ -214,3 +214,32 @@ export function totenkopf(F, p, r, n, o) {
   S.dazu(K.ei(q(0, 0.12, 0), [r, r * 0.92, r * 0.95])).dazu(K.ei(q(0, -0.62, 0.22), [r * 0.55, r * 0.42, r * 0.55]));
   for (const s of [1, -1]) S.weg(K.ei(q(0.4 * s, 0.0, 0.86), [r * 0.3, r * 0.3, r * 0.34]), 0.08 * r, 0x1d1418); return S.weg(K.ei(q(0, -0.36, 0.88), [r * 0.13, r * 0.16, r * 0.2]), 0.05 * r, 0x1d1418).weg(K.kasten(q(0, -0.78, 0.8), [r * 0.4, r * 0.06, r * 0.3], 0.02 * r), 0.04 * r, 0x1d1418);
 }
+// Totenschädel als Kopf (Maße wie kopf(): Gelenk bei 1,6, Oberkante 2,13): Stirnwulst im Zorn, leere Höhlen mit Glut, Zähne.
+// an: woran er hängt ({ knochen } oder { gelenk }), kiefer: dasselbe für den Unterkiefer, zahnl: Länge der Zähne
+export function schaedel(F, o = {}) {
+  const f = o.farbe || 0xcdbd94, d = o.dunkel || 0x4c3d29, tief = 0x0b0806, an = { knochen: 'head', teil: o.teil, ...(o.an || {}) }, uk = o.kiefer ? { ...an, knochen: undefined, ...o.kiefer } : an, l = o.zahnl || 0.05, auf = o.auf || 0;
+  // Riss vom Scheitel zur linken Braue, verästelt
+  const R = [[[0.03, 2.13], [0.062, 2.06]], [[0.062, 2.06], [0.04, 2.02]], [[0.04, 2.02], [0.085, 1.955]], [[0.062, 2.06], [0.115, 2.035]]].map(([a, b]) => strecke(a, b)), riss = kante(0x1a120c, 0.0075, (x, y, z) => (z < 0 ? 1 : Math.min(...R.map((f) => f(x, y, z)))));
+  if (an.gelenk) delete an.knochen; if (uk.gelenk) delete uk.knochen;
+  const S = F.stueck({ art: 'knochen', k: 0.032, farbe: f, wichtig: 1.5, fein: 0.014, ao: 0.7, ...an, malen: beide(flecken(d, 0.3, 0.55, 1.05), ([x, y, z], n, c) => mische(c, lin(d), 0.8 * stufe(0.105, 0.05, Math.hypot(Math.abs(x) - 0.08, (y - 1.868) * 1.15)) * stufe(0.1, 0.5, n[2])), ([x, y, z], n, c) => mische(c, lin(0xf0e4c0), 0.45 * stufe(0.2, 0.9, n[1]) * stufe(1.9, 2.05, y)), ...(o.riss === null ? [] : [riss]), ...(o.malen ? [o.malen] : [])) });
+  S.dazu(K.ei([0, 1.94, -0.025], [0.2, 0.19, 0.225])).dazu(K.ei([0, 1.835, 0.075], [0.142, 0.1, 0.138])).paar(K.kap([0.095, 1.79, 0.135], [0.185, 1.835, 0.0], 0.036, 0.022)).paar(K.kap([0.018, 1.9, 0.212], [0.165, 1.975, 0.13], 0.037, 0.022), { k: 0.022 }).dazu(K.kasten([0, 1.758, 0.118], [0.078, 0.038, 0.066], 0.03), { k: 0.03 });
+  S.wegPaar(K.ei([0.082, 1.863, 0.215], [0.06, 0.043, 0.09], { rot: [0, 0, 0.34] }), 0.012, tief).wegPaar(K.kap([0.009, 1.836, 0.27], [0.026, 1.8, 0.25], 0.011, 0.017), 0.007, tief).wegPaar(K.ei([0.24, 1.9, 0.055], [0.06, 0.075, 0.09]), 0.03);
+  const T = F.stueck({ art: 'knochen', k: 0.003, farbe: o.zahn || 0xb8a67e, wichtig: 0.95, grat: 0, ao: 0.5, ...an }), n = o.zaehne || 7; for (let i = 0; i < n; i++) { const t = (i / (n - 1)) * 2 - 1, x = 0.076 * t, z = 0.188 - 0.05 * t * t, e = l * (i === 1 || i === n - 2 ? 1.5 : 1); T.dazu(K.kap([x, 1.742, z], [x * 1.02, 1.738 - e, z + 0.004], 0.0145, 0.005)); }
+  const U = F.stueck({ art: 'knochen', k: 0.022, farbe: f, wichtig: 1.1, ao: 0.6, ...uk, malen: beide(flecken(d, 0.3, 0.6, 1.1), unten(d, 1.68, 1.58, 0.6)) }), y = 1.628 - auf; U.paar(K.kette([[0.158, 1.815, -0.01], [0.15, 1.69 - auf * 0.5, 0.02], [0.082, y, 0.13]], [0.026, 0.034, 0.03])).dazu(K.kap([-0.075, y, 0.138], [0.075, y, 0.138], 0.031)).dazu(K.ei([0, y - 0.014, 0.17], [0.05, 0.036, 0.03]));
+  const Z = F.stueck({ art: 'knochen', k: 0.003, farbe: o.zahn || 0xb8a67e, wichtig: 0.85, grat: 0, ao: 0.5, ...uk }); for (let i = 0; i < n - 1; i++) { const t = (i / (n - 2)) * 2 - 1, x = 0.066 * t, z = 0.172 - 0.04 * t * t; Z.dazu(K.kap([x, y + 0.02, z], [x, y + 0.026 + l * 0.85, z + 0.004], 0.0135, 0.004)); }
+  F.augenPaar([0.082, 1.862, 0.15], o.auge || [0.04, 0.03, 0.03], { blick: [0.12, 0, 1], lid: tief, sorte: o.sorte || auge(2, 2, 6), kipp: 0.36, teil: o.teil, gelenk: an.gelenk });
+  return S;
+}
+
+// ---------- Eis (Frostgipfel) ----------
+export const EIS = 0x2466a4, EIS2 = 0x092440, EISHELL = 0xb0e8ff, FROSTGLUT = 0x7fe0ff;
+// Eis: jede Fläche anders hell, oben Reif
+export const eis = (dunkel = EIS2, hell = EISHELL, s = 0.55) => ([x, y, z], n, c) => mische(mische(c, lin(dunkel), 0.6 * stufe(-0.5, 0.7, Math.sin(n[0] * 5 + n[1] * 3 + n[2] * 7 + 1))), lin(hell), s * stufe(0.45, 1, n[1]));
+// Kristalle: L = [[Fuß, Richtung, Länge, Halbmesser, Gelenk?], …], am Fuß dunkel, zur Spitze hell. paar: beide Seiten; Figuren mit
+// Skelett geben den Knochen in o an
+export function kristalle(F, L, o = {}) {
+  const S = F.stueck({ art: 'eis', k: 0.003, farbe: EIS, wichtig: 0.9, ao: 0.5, malen: ([x, y, z], n, c) => mische(c, lin(0x1a5a94), 0.5 * stufe(-0.4, 0.8, Math.sin(n[0] * 6 + n[1] * 4 + n[2] * 8))), ...o });
+  L.forEach(([p, d, l, r, g], i) => S[o.paar ? 'paar' : 'dazu'](K.kristall(p, [l, r], { dir: d, seed: i + (o.seed || 1), kanten: 5 + (i % 2) }), { farbe: o.fuss || 0x175a9a, farbe2: o.spitze || EISHELL, ...(g ? { gelenk: g } : {}) })); return S;
+}
+// Kristalle, die auf der Fläche S sitzen: [[Punkt außen, Blick zur Fläche, Richtung, Länge, Halbmesser, Gelenk?], …]
+export const eiskamm = (F, S, L, o) => kristalle(F, L.map(([a, r, d, l, w, g]) => { const t = treffer(S, a, r, w * 0.9); return Math.hypot(...t.p) < 6 && [t.p, d, l, w, g]; }).filter(Boolean), o);

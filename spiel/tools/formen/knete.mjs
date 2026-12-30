@@ -174,9 +174,21 @@ export const K = {
       return d * m;
     });
   },
+  // Kristall: kantiger Zapfen (Eis, Edelstein). Fuß bei c, m = [Länge, Halbmesser]. dir: Wuchsrichtung, kanten: Zahl der Flächen,
+  // spitz: Anteil der Spitze an der Länge, fuss: Halbmesser am Fuß (Anteil), k: Kantenrundung (Anteil), seed: ungleiche Flächen
+  kristall(c, [L, R], o = {}) {
+    const n = o.kanten || 5, q = o.fuss === undefined ? 0.8 : o.fuss, ys = L * (1 - (o.spitz || 0.64)), b1 = 1 / Math.hypot(1, (R * (1 - q)) / ys), b2 = 1 / Math.hypot(1, R / (L - ys)), k = (o.k === undefined ? 0.05 : o.k) * R;
+    const D = o.dir || [0, 1, 0], l = Math.hypot(...D), e = D.map((v) => v / l), h = L / 2, E = []; let s = (o.seed || 1) * 9301 + 49297; const zu = () => ((s = (s * 16807) % 2147483647) & 0xfffff) / 0x100000;
+    for (let i = 0; i < n; i++) { const w = ((i + (zu() - 0.5) * 0.45) / n) * Math.PI * 2; E.push([Math.cos(w), Math.sin(w), R * (0.78 + zu() * 0.22), R * (0.85 + zu() * 0.3)]); }
+    return Object.assign(lage(c.map((v, i) => v + e[i] * h), { dir: e, roll: o.roll }, [R * 1.25, h, R * 1.25], (x, y, z) => {
+      y += h; let d = -y;
+      for (const [a, b, r, r2] of E) { const u = x * a + z * b; for (const v of [(u - r * (q + ((1 - q) * y) / ys)) * b1, (u - (r2 * (L - y)) / (L - ys)) * b2]) { const g = Math.max(k - Math.abs(d - v), 0) / (k || 1); d = Math.max(d, v) + g * g * k * 0.25; } }
+      return d;
+    }), { t: (x, y, z) => clamp(((x - c[0]) * e[0] + (y - c[1]) * e[1] + (z - c[2]) * e[2]) / L, 0, 1) });
+  },
 };
 // dick: wie dünn ein Körper ist. Danach richtet sich das Gitter (Stueck.gitter), damit Platten, Ringe und Federn nicht zerfransen
-for (const [n, f] of Object.entries({ ei: (c, r) => 2 * Math.min(...r), kap: (a, b, r, r2 = r) => 2 * Math.max(r, r2), kette: (P, R) => 2 * Math.max(...R), kasten: (c, h) => 2 * Math.min(...h), ring: (c, R, r) => 2 * r, platte: (c, P, d) => d, blatt: (c, m) => 1.7 * m[2] })) { const g = K[n]; K[n] = (...a) => Object.assign(g(...a), { dick: f(...a) }); }
+for (const [n, f] of Object.entries({ ei: (c, r) => 2 * Math.min(...r), kap: (a, b, r, r2 = r) => 2 * Math.max(r, r2), kette: (P, R) => 2 * Math.max(...R), kasten: (c, h) => 2 * Math.min(...h), ring: (c, R, r) => 2 * r, platte: (c, P, d) => d, blatt: (c, m) => 1.7 * m[2], kristall: (c, m) => 0.95 * m[1] })) { const g = K[n]; K[n] = (...a) => Object.assign(g(...a), { dick: f(...a) }); }
 const smin = (a, b, k) => { if (k <= 0) return Math.min(a, b); const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
 
 // ---------- Versetzter Raum ----------

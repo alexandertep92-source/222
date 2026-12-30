@@ -284,9 +284,9 @@ const Crowd = {
         // w: beim Auge, wie weit das Lid zu ist (Blinzeln, bei Treffern zugekniffen), sonst die Tönung der Füße
         vAuge = vec4(aAuge, aAuge.z > 0.001 ? max(smoothstep(0.972, 0.992, sin(${takt} + instanceMatrix[3].x * 0.2)), step(0.3, ${blitz}) * 0.8) : uFuss * clamp(1.0 - position.y * 2.2, 0.0, 1.0));
         #include <project_vertex>`);
-    sh.fragmentShader = 'uniform vec3 uAugenGlut;\n#define AUGE_GLUT uAugenGlut\nuniform vec3 uBlitz; uniform vec3 uBoden; varying float vCrowdFlash; varying vec4 vAuge;\nvec3 augeGlut = vec3(0.0);\n' + sh.fragmentShader
+    sh.fragmentShader = 'uniform vec3 uAugenGlut;\n#define AUGE_GLUT uAugenGlut\nuniform vec3 uBlitz; uniform vec3 uBoden; varying float vCrowdFlash; varying vec4 vAuge;\nvec3 augeGlut = vec3(0.0); float augeZu = 0.0;\n' + sh.fragmentShader
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + AUGEN_FRAG + FUSS_FRAG + CROWD_FLASH_FRAG)
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uBlitz * uBlitz * vCrowdFlash * 0.6 + augeGlut * 0.9;');
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uBlitz * uBlitz * vCrowdFlash * 0.6 + augeGlut * 0.9;' + LID_FRAG);
   },
   // Lichtmaterial (wie die übrigen Figuren) mit gebackener Skelett-Animation
   // vat: Vertex-Animation für ferne Skelette (Crowd.vat) statt der Knochen-Textur

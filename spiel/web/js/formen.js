@@ -194,8 +194,14 @@ const AUGEN_FRAG = `
     }
     float rand = smoothstep(w * 2.5, 0.0, abs(e.y - lidU) - 0.05);
     c = mix(mix(c, diffuseColor.rgb * 0.18, rand * 0.9), diffuseColor.rgb * (1.0 - 0.7 * rand), zu);
-    diffuseColor.rgb = c; augeGlut = c * (glut * (1.0 - zu) * (1.0 - rand));
+    diffuseColor.rgb = c; augeGlut = c * (glut * (1.0 - zu) * (1.0 - rand)); augeZu = max(zu, rand);
   }`;
+// Ein Lid ist Haut und glänzt nicht wie der Augapfel (sonst sehen geschlossene Augen wie Knöpfe aus); kommt hinter
+// <emissivemap_fragment>, da steht die Rauheit fest. Auf Niedrig rechnet das Licht ohne Rauheit.
+const LID_FRAG = `
+  #ifdef STANDARD
+  roughnessFactor = mix(roughnessFactor, 0.72, augeZu);
+  #endif`;
 // Gleich hinter AUGEN_FRAG: Was kein Auge ist, bekommt unten einen Hauch der Bodenfarbe (vAuge.w: wie viel, uBoden: Farbe der
 // Karte). So steht die Figur auf der Wiese und klebt nicht davor.
 const FUSS_FRAG = `

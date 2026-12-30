@@ -355,6 +355,8 @@ const SURF_ARTEN = {
   // Gelee: Durchlicht über 1 heißt, dass Licht im Inneren weiterläuft und die Schattenseite leuchtet
   gelee:    ['wolken', 1, 0, 0.12, -1.9, 0, 1, 0, 1],
   geist:    ['wolken', 1, 0, 0.5, -1.7],
+  // Eis: glatt, mit Schlieren und Rissen; das Licht läuft im Inneren weiter (wie beim Gelee, nur schwächer)
+  eis:      ['fels', 0.7, 0.55, 0.16, -1.35, 0, 1, 1, 1],
 };
 const SURF_NR = {}; // Name → Nummer
 Object.keys(SURF_ARTEN).forEach((k, i) => { SURF_NR[k] = i; });

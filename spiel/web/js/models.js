@@ -345,11 +345,11 @@ function heldMaterial(iris) {
     Object.assign(sh.uniforms, { uLid: lid, uIris: { value: new THREE.Color(iris) }, uBoden: CROWD_BODEN });
     sh.vertexShader = 'attribute vec3 aAuge;\nuniform float uLid;\nvarying vec4 vAuge;\n' + sh.vertexShader
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAuge = vec4(aAuge, aAuge.z > 0.001 ? uLid : 0.25 * clamp(1.0 - position.y * 2.2, 0.0, 1.0));');
-    sh.fragmentShader = '#define AUGE_IRIS uIris\n#define AUGE_GLUT uIris\nuniform vec3 uIris; uniform vec3 uBoden; varying vec4 vAuge;\nvec3 augeGlut = vec3(0.0);\n' + sh.fragmentShader
+    sh.fragmentShader = '#define AUGE_IRIS uIris\n#define AUGE_GLUT uIris\nuniform vec3 uIris; uniform vec3 uBoden; varying vec4 vAuge;\nvec3 augeGlut = vec3(0.0); float augeZu = 0.0;\n' + sh.fragmentShader
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + AUGEN_FRAG + FUSS_FRAG)
       // Zieht ein Knie die Robe weit nach vorn, passen die mitgedrehten Normalen nicht mehr zur Fläche: dann zählt die Fläche
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n{ vec3 fl = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); normal = normalize(mix(normal, fl, smoothstep(0.6, 0.1, dot(normal, fl)))); nonPerturbedNormal = normal; }')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += augeGlut * 0.9 + diffuseColor.rgb * 0.085;'); // etwas Eigenlicht: Von hinten bleibt der Held lesbar
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += augeGlut * 0.9 + diffuseColor.rgb * 0.085;' + LID_FRAG); // etwas Eigenlicht: Von hinten bleibt der Held lesbar
   });
 }
 
