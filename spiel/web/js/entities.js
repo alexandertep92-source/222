@@ -173,6 +173,8 @@ function createPlayer(charDef) {
     animT: 0, blinkT: 2, airArm: 0, lean: 0,
     // Stauchen/Strecken als Feder (feder, federV), Zurückweichen beim Treffer (Richtung in der Welt, 1 → 0), Sprint (0…1)
     feder: 0, federV: 0, stossX: 0, stossZ: 0, stossK: 0, dashK: 0,
+    // letzte Treffer: Richtung zur Quelle und bis wann der Bogen zu sehen ist (Overlay.trefferBogen)
+    treffer: [{ x: 0, z: 0, bis: 0 }, { x: 0, z: 0, bis: 0 }, { x: 0, z: 0, bis: 0 }], trefferN: 0,
     // Darstellung: Blickrichtung als Winkelfeder (yaw, yawV), Laufrichtung, Neigung, Ziel der Angriffsgeste
     yaw: 0, yawV: 0, moveYaw: 0, bank: 0, spd: 0, acc: 0, aimYaw: 0, aimT: 0, bowLook: 0, hitN: 0, hitSeen: 0, flipT: 0, lastJumps: 0, realT: 0,
     model, shadow, ring, ghost, cover: 0,
@@ -573,7 +575,8 @@ function heroAttack(w, aim) {
   if (yaw !== null && isFinite(yaw)) { p.aimYaw = yaw; p.aimT = 0.5; }
 }
 
-function hurtPlayer(amount, src) {
+// qx/qz: Ort, von dem der Treffer kommt (fehlt bei Feuer und Gift unter den Füßen)
+function hurtPlayer(amount, src, qx, qz) {
   const p = G.player;
   if (p.iframes > 0 || p.dashT > 0 || G.god || G.state !== 'playing') return;
   if (Math.random() < G.stats.evasion) {
@@ -586,6 +589,7 @@ function hurtPlayer(amount, src) {
   G.damageTaken += dmg;
   if (src) G.hurtBy[src] = (G.hurtBy[src] || 0) + dmg;
   G.shake = Math.min(1, G.shake + 0.35);
+  heldGetroffen(p, dmg / G.stats.maxHp, qx, qz);
   Sound.hurt(); vibrate(35);
   UI.hurtFlash();
   addNumber(p.x, p.y + 2.3, p.z, dmg, false, '#ff5a6a', true);
@@ -594,6 +598,22 @@ function hurtPlayer(amount, src) {
     if (G.revives > 0) { G.revives--; revivePlayer(); return; }
     p.hp = 0; endRun(false);
   }
+}
+
+// Treffer spüren: Der Held wird gestaucht und weicht zurück, die Kamera bekommt einen Stoß, ein Bogen zeigt, woher es
+// kam. anteil: Schaden im Verhältnis zum vollen Leben – ab einem Zehntel steht die Welt kurz still.
+function heldGetroffen(p, anteil, qx, qz) {
+  p.federV -= 4 + Math.min(5, anteil * 25);
+  let dx = 0, dz = 0;
+  if (qx !== undefined) {
+    dx = p.x - qx; dz = p.z - qz;
+    const l = Math.hypot(dx, dz) || 1;
+    dx /= l; dz /= l;
+    p.stossX = dx; p.stossZ = dz; p.stossK = Math.min(1, 0.55 + anteil * 3);
+    const t = p.treffer[p.trefferN++ % p.treffer.length];
+    t.x = -dx; t.z = -dz; t.bis = performance.now() + 800;
+  }
+  if (anteil < 0.1 || !Wucht.schlag(0.045, 1.2, dx, dz, 0.8)) Wucht.stoss(dx, dz, 0.35);
 }
 
 // Zweites Leben aus der Werkstatt: aufstehen, Gegner wegstoßen, kurz unverwundbar
@@ -1145,7 +1165,7 @@ const Enemies = {
       const d2 = dx * dx + dz * dz;
       if (d2 < (rr + 0.12) * (rr + 0.12)) {
         if (p.y < e.y + e.h - 0.05 && p.y + 1.7 > e.y) {
-          hurtPlayer(e.mode === 2 ? e.dmg * 1.4 : e.dmg, e.type);
+          hurtPlayer(e.mode === 2 ? e.dmg * 1.4 : e.dmg, e.type, e.x, e.z);
           if (!e.def.fly && d2 < rr * rr * 0.8) {
             const d = Math.sqrt(d2) || 0.01, push = (rr * 0.9 - d) / d * 0.3;
             e.x += dx * push; e.z += dz * push;
@@ -1475,6 +1495,8 @@ function damageEnemy(e, amount, w, dirX, dirZ, knock) {
   } else if (crit) sparkBurst(e.x, e.y + e.h * 0.6, e.z, 4, 0xffd23f, 4, 0.3);
   // Meisterwaffen: Glut, Frost, Funken
   if (w && w.evo) evoOnHit(e, w, amount, dirX, dirZ);
+  // schwerer Schlag gegen einen Boss: kleiner Kamerastoß
+  if (e.boss && dealt > e.maxHp * 0.02) Wucht.schlag(crit ? 0.03 : 0, 0.4, dirX || 0, dirZ || 0, 0.3);
   if (e.hp <= 0) killEnemy(e, w, dirX, dirZ);
   else if (e.def.loot) Treasure.hit(e);
 }
@@ -1499,6 +1521,11 @@ function killEnemy(e, w, dx, dz) {
   const l = Math.hypot(dx || 0, dz || 0) || 1, fling = 11 / Math.sqrt(Math.max(1, e.mass));
   e.kvx = ((dx || 0) / l) * fling + rand(-2.5, 2.5); e.kvz = ((dz || 0) / l) * fling + rand(-2.5, 2.5);
   Sound.bonk();
+  // Elite und schwere Brocken: kurzer Stillstand, Kamerastoß in Schlagrichtung und ein Ring am Boden
+  if (e.vis && (e.elite || e.mass >= 2.4)) {
+    if (e.elite) Wucht.schlag(0.055, 0.4, dx || 0, dz || 0, 1); else Wucht.schlag(0.035, 2.5, dx || 0, dz || 0, 0.55);
+    Effects.zier('ring', e.x, e.z, { color: e.elite ? 0xffd76a : 0xfff1d0, dur: 0.32, r0: e.r * 0.8, r1: e.r * 3.2, op: 0.8, ease: true });
+  }
   const col = ENEMY_COLORS[e.type];
   const cy = e.y + e.h * 0.5;
   spawnBurst(e.x, cy, e.z, e.elite ? 14 : 5, col, 5, 0.38);
@@ -1623,7 +1650,7 @@ const Treasure = {
 
 function bomberBlast(e) {
   const fu = e.def.fuse, r = fu.r * e.scale, p = G.player, gy = groundHeight(e.x, e.z);
-  if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60) * G.diff.dmg, 'bomber');
+  if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60) * G.diff.dmg, 'bomber', e.x, e.z);
   e.alive = false; e.dead = true;
   if (e.warn) { e.warn.done = true; e.warn = null; }
   ringFx(e.x, e.z, r, 0xff5a3a, 0.35);
@@ -1713,7 +1740,7 @@ function updateEnemyShots(dt) {
     let hit = false;
     const dx = s.x - p.x, dz = s.z - p.z;
     if (dx * dx + dz * dz < (s.r + 0.45) ** 2 && p.y < s.y + s.r && p.y + 1.7 > s.y - s.r) {
-      hurtPlayer(s.dmg, s.src || (s.slow ? 'frost' : 'spitter')); hit = true;
+      hurtPlayer(s.dmg, s.src || (s.slow ? 'frost' : 'spitter'), p.x - s.vx, p.z - s.vz); hit = true;
       if (s.slow && p.dashT <= 0) { p.slowT = Math.max(p.slowT, s.slowT); p.slowAmt = s.slow; }
     }
     if (hit || s.life <= 0 || s.y < gh - 0.2) {
@@ -1764,7 +1791,7 @@ function updateEnemyShots(dt) {
     w.R += w.speed * dt;
     const d = Math.hypot(p.x - w.x, p.z - w.z);
     const feet = p.y - groundHeight(p.x, p.z);
-    if (!w.hit && w.R < w.maxR * 0.94 && Math.abs(d - w.R) < 0.9 && feet < 0.9) { w.hit = true; hurtPlayer(w.dmg, 'boss'); }
+    if (!w.hit && w.R < w.maxR * 0.94 && Math.abs(d - w.R) < 0.9 && feet < 0.9) { w.hit = true; hurtPlayer(w.dmg, 'boss', w.x, w.z); }
     w.mesh.scale.set(w.R, 1, w.R);
     w.mesh.position.set(w.x, bodenHoehe(w.x, w.z) + 0.4, w.z);
     w.mesh.material.opacity = Math.min(1, (1 - w.R / w.maxR) * 4);
@@ -1852,7 +1879,7 @@ function dropXp(x, z, value) {
     return;
   }
   const gx = x + rand(-0.3, 0.3), gz = z + rand(-0.3, 0.3);
-  list.push({ x: gx, z: gz, px: gx, pz: gz, v: value, att: false, sp: 0, t: Math.random() * 10, pop: 0.35 });
+  list.push({ x: gx, z: gz, px: gx, pz: gz, v: value, att: false, sp: 0, d0: 0, seite: 0, t: Math.random() * 10, pop: 0.35 });
 }
 // Münzen spritzen als kleine Fontäne aus dem Gegner und hüpfen einmal auf dem Boden
 function dropCoins(x, z, value) {
@@ -1861,13 +1888,13 @@ function dropCoins(x, z, value) {
   for (let i = 0; i < n; i++) {
     if (Pickups.coins.length >= COIN_CAP) { G.gold += value / n; G.goldEarned += value / n; continue; }
     const a = Math.random() * TAU, s = rand(1.5, 4.2);
-    Pickups.coins.push({ x, z, px: x, pz: z, vx: Math.sin(a) * s, vz: Math.cos(a) * s, v: value / n, att: false, sp: 0, t: Math.random() * 10, vy: rand(6, 9.5), y: 0.9, py: 0.9, bounce: 1 });
+    Pickups.coins.push({ x, z, px: x, pz: z, vx: Math.sin(a) * s, vz: Math.cos(a) * s, v: value / n, att: false, sp: 0, d0: 0, seite: 0, t: Math.random() * 10, vy: rand(6, 9.5), y: 0.9, py: 0.9, bounce: 1 });
   }
 }
 function dropItem(x, z, kind) {
   const mesh = kind === 'food' ? Pickups.foodModel.clone() : Pickups.magnetModel.clone();
   W.scene.add(mesh);
-  Pickups.items.push({ x, z, px: x, pz: z, kind, att: false, sp: 0, t: 0, mesh, life: 60 });
+  Pickups.items.push({ x, z, px: x, pz: z, kind, att: false, sp: 0, d0: 0, seite: 0, t: 0, mesh, life: 60 });
 }
 function initPickups() {
   const gemMat = GFX.hq ? Surf.figur(new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0x404040, roughness: 0.15, metalness: 0.1, flatShading: true }), 'juwel')
@@ -1900,6 +1927,7 @@ function updatePickups(dt) {
     const dx = p.x - o.x, dz = p.z - o.z, d2 = dx * dx + dz * dz;
     if (!o.att && d2 < R2) o.att = true;
     if (o.att) {
+      if (!(o.d0 > 0)) { o.d0 = Math.sqrt(d2) + 0.01; o.seite = fxRand(0.6, 1.1); } // nur fürs Bild (sogKurve)
       o.sp = Math.min(o.sp + dt * 42, 40);
       const d = Math.sqrt(d2) || 0.01;
       const mv = Math.min(d, o.sp * dt);
@@ -1959,13 +1987,30 @@ function gemTier(v) {
   for (const tt of GEM_TIERS) if (v < tt.max) return tt;
   return GEM_TIERS[GEM_TIERS.length - 1];
 }
-// Schleppe aus drei schwächer werdenden Leuchtpunkten entgegen der Flugrichtung (dx/dz: Weg im letzten Schritt)
-function pickupTrail(x, y, z, dx, dz, size, r, g, b) {
-  const l2 = dx * dx + dz * dz;
-  if (l2 < 0.01) return;
+// Angesaugte Beute läuft in der Rechnung geradeaus zum Helden. Gezeichnet wird ein Bogen: zur Seite hinaus, hinauf zur
+// Brust und dort kleiner werdend hinein. Alle drehen in dieselbe Richtung – ein Strudel um den Helden.
+// d0: Abstand beim Loslaufen, seite: Stärke des Bogens (beide aus updatePickups).
+const _sog = { x: 0, y: 0, z: 0, k: 1, dx: 0, dy: 0, dz: 0 };
+function sogKurve(o, x, y, z, a) {
+  const p = G.player, tx = ilerp(p.px, p.x, a), tz = ilerp(p.pz, p.z, a), ty = ilerp(p.py, p.y, a) + 1;
+  const dx = tx - x, dz = tz - z, d = Math.hypot(dx, dz) || 0.01, weg = Math.max(0.3, o.d0 - 0.7);
+  const u = clamp(1 - (d - 0.7) / weg, 0, 1), w = Math.sin(u * Math.PI), e = u * u * u;
+  const q = o.seite * Math.min(1.9, weg * 0.34), nx = dz / d, nz = -dx / d;
+  _sog.x = x + nx * q * w + dx * e; _sog.z = z + nz * q * w + dz * e;
+  _sog.y = y + (ty - y) * u * u + w * 0.6;
+  _sog.k = 1 - 0.5 * smoothstep(0.7, 1, u);
+  // Flugrichtung im Bogen, für die Schleppe
+  const v = Math.hypot(o.x - o.px, o.z - o.pz), s = q * Math.PI * Math.cos(u * Math.PI) * v / weg;
+  _sog.dx = (dx / d) * v + nx * s; _sog.dz = (dz / d) * v + nz * s;
+  _sog.dy = ((ty - y) * 2 * u + Math.cos(u * Math.PI) * 0.6 * Math.PI) * v / weg;
+}
+// Schleppe aus drei schwächer werdenden Leuchtpunkten entgegen der Flugrichtung (aus sogKurve)
+function pickupTrail(size, r, g, b) {
+  const s = _sog;
+  if (s.dx * s.dx + s.dz * s.dz < 0.01) return;
   for (let k = 1; k <= 3; k++) {
     const f = k * 0.75;
-    FX.glow.add(x - dx * f, y, z - dz * f, size * (2.3 - k * 0.5), r, g, b, 0.3 / k);
+    FX.glow.add(s.x - s.dx * f, s.y - s.dy * f, s.z - s.dz * f, size * (2.3 - k * 0.5), r, g, b, 0.3 / k);
   }
 }
 function renderPickups(a) {
@@ -1973,26 +2018,27 @@ function renderPickups(a) {
   gi.begin();
   for (const g of Pickups.gems) {
     const tier = gemTier(g.v), c = tier.color;
-    const x = ilerp(g.px, g.x, a), z = ilerp(g.pz, g.z, a);
+    let x = ilerp(g.px, g.x, a), z = ilerp(g.pz, g.z, a), s = tier.size;
     const pop = g.pop > 0 ? Math.sin((1 - g.pop / 0.35) * Math.PI) * 0.8 : 0;
-    const y = groundHeight(x, z) + 0.5 + Math.sin(g.t * 3) * 0.12 + pop;
-    gi.add(x, y, z, 0, g.t * 2, 0, tier.size, tier.size * 1.35, tier.size, c.r * 1.3, c.g * 1.3, c.b * 1.3);
-    FX.glow.add(x, y, z, tier.size * 2.4, c.r, c.g, c.b, 0.32);
-    // Vom Magneten gezogen: leuchtende Schleppe hinter dem Kristall
-    if (g.att) pickupTrail(x, y, z, g.x - g.px, g.z - g.pz, tier.size, c.r, c.g, c.b);
+    let y = groundHeight(x, z) + 0.5 + Math.sin(g.t * 3) * 0.12 + pop;
+    // angesaugt: im Bogen zum Helden, mit leuchtender Schleppe
+    if (g.att && g.d0 > 0) { sogKurve(g, x, y, z, a); x = _sog.x; y = _sog.y; z = _sog.z; s *= _sog.k; pickupTrail(s, c.r, c.g, c.b); }
+    gi.add(x, y, z, 0, g.t * 2, 0, s, s * 1.35, s, c.r * 1.3, c.g * 1.3, c.b * 1.3);
+    FX.glow.add(x, y, z, s * 2.4, c.r, c.g, c.b, 0.32);
   }
   gi.end();
   const ci = Pickups.coinInst;
   ci.begin();
   for (const c of Pickups.coins) {
-    const x = ilerp(c.px, c.x, a), z = ilerp(c.pz, c.z, a), y = groundHeight(x, z) + ilerp(c.py, c.y, a) + Math.sin(c.t * 4) * 0.08;
-    ci.add(x, y, z, 0, c.t * 4, 0, 1, 1, 1);
+    let x = ilerp(c.px, c.x, a), z = ilerp(c.pz, c.z, a), y = groundHeight(x, z) + ilerp(c.py, c.y, a) + Math.sin(c.t * 4) * 0.08, s = 1;
+    if (c.att && c.d0 > 0) { sogKurve(c, x, y, z, a); x = _sog.x; y = _sog.y; z = _sog.z; s = _sog.k; pickupTrail(0.32 * s, 1, 0.78, 0.2); }
+    ci.add(x, y, z, 0, c.t * 4, 0, s, s, s);
     if (Math.sin(c.t * 5) > 0.97) FX.glow.add(x + 0.15, y + 0.2, z, 0.6, 1, 0.9, 0.5, 0.8);
-    if (c.att) pickupTrail(x, y, z, c.x - c.px, c.z - c.pz, 0.32, 1, 0.78, 0.2);
   }
   ci.end();
   for (const it of Pickups.items) {
-    const x = ilerp(it.px, it.x, a), z = ilerp(it.pz, it.z, a), y = groundHeight(x, z) + 0.75 + Math.sin(it.t * 3) * 0.15;
+    let x = ilerp(it.px, it.x, a), z = ilerp(it.pz, it.z, a), y = groundHeight(x, z) + 0.75 + Math.sin(it.t * 3) * 0.15;
+    if (it.att && it.d0 > 0) { sogKurve(it, x, y, z, a); x = _sog.x; y = _sog.y; z = _sog.z; it.mesh.scale.setScalar(_sog.k); }
     it.mesh.position.set(x, y, z);
     it.mesh.rotation.y = it.t * 2;
     const c = it.kind === 'food' ? [1, 0.55, 0.4] : [1, 0.3, 0.35];
@@ -2265,8 +2311,8 @@ const Effects = {
     m.userData.fuell = fuell;
     return m;
   },
-  get(kind) {
-    const pool = this.pools[kind] || (this.pools[kind] = []);
+  get(kind, vorrat = kind) {
+    const pool = this.pools[vorrat] || (this.pools[vorrat] = []);
     let m = pool.find((x) => !x.visible);
     if (!m) {
       m = new THREE.Mesh(this.geos[kind === 'warn' ? 'disc' : kind], kind === 'warn' ? this.warnkreis() : kind !== 'slash' ? this.flaeche()
@@ -2279,8 +2325,10 @@ const Effects = {
     m.visible = true;
     return m;
   },
-  add(kind, x, z, opts) {
-    const m = this.get(kind);
+  // Zusätzliche Zier-Effekte: eigener Vorrat und eigener Zufall – der Spielzufall bleibt unberührt
+  zier(kind, x, z, opts) { return ohneSpielzufall(() => this.add(kind, x, z, opts, 'zier-' + kind)); },
+  add(kind, x, z, opts, vorrat) {
+    const m = this.get(kind, vorrat);
     m.material.color.set(opts.color);
     if (kind === 'slash') m.material.color.multiplyScalar(1.4); // heller als Weiß: strahlt auf Hoch
     const fx = Object.assign({ mesh: m, x, z, t: 0, dur: 0.3, r0: 1, r1: 1, op: 0.7, rot: 0, y: 0.12, follow: null }, opts);

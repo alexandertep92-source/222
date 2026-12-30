@@ -164,6 +164,7 @@ function handPos() {
 }
 
 function explode(x, z, r, dmg, w, knock, color, quiet) {
+  const vorher = G.kills;
   Grid.query(x, z, r, (e) => {
     const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz) || 1;
     damageEnemy(e, dmg, w, dx / d, dz / d, knock);
@@ -184,6 +185,8 @@ function explode(x, z, r, dmg, w, knock, color, quiet) {
   spawnBurst(x, gy + 0.5, z, 6, 0x6a5a4a, 6, 0.35);
   Sound.boom();
   G.shake = Math.min(1, G.shake + 0.12);
+  // Volltreffer in die Menge: kurzer Stillstand, die Druckwelle schiebt die Kamera weg
+  if (G.kills - vorher >= 5) Wucht.schlag(0.04, 2.5, G.player.x - x, G.player.z - z, 0.5);
 }
 
 // Gegner, die eine Linie (Lanze, Strahl) berühren. t = Abstand entlang der Linie.
@@ -416,7 +419,7 @@ const WeaponTypes = {
     spawnBurst(p.x, p.y + 0.2, p.z, 16, 0xb08a5a, 9, 0.5);
     heroAttack(w); // Held-Animation
     Sound.stomp();
-    G.shake = Math.max(G.shake, 0.18);
+    G.shake = Math.max(G.shake, 0.18); Wucht.stoss(0, 0, 0.3, -1);
   },
 
   mine(w, st, dt) {
@@ -1002,7 +1005,7 @@ function updateProjectiles(dt) {
         pr.x = pr.tx + (1 - k) * 8; pr.z = pr.tz - (1 - k) * 5; pr.y = gh + (1 - k) * 24;
         if (Math.random() < 0.8) spawnSpark(pr.x + rand(-0.4, 0.4), pr.y + rand(0, 0.8), pr.z + rand(-0.4, 0.4), rand(-1, 1), 2, rand(-1, 1), 0.45, 0.9, 0xff8a2a, 0);
         if (Math.random() < 0.3) smokeBurst(pr.x, pr.y + 0.5, pr.z, 1, 0x5a4a44, 1.2, 0.3);
-        if (k >= 1) { explode(pr.tx, pr.tz, pr.r, pr.dmg, pr.w, pr.knock, 0xff5a1f); G.shake = Math.max(G.shake, 0.22); pr.done = true; }
+        if (k >= 1) { explode(pr.tx, pr.tz, pr.r, pr.dmg, pr.w, pr.knock, 0xff5a1f); G.shake = Math.max(G.shake, 0.22); Wucht.stoss(0, 0, 0.35, -1); pr.done = true; }
         break;
       }
       case 'fall': {
