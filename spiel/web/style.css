@@ -894,6 +894,14 @@ body:not(.coarse) .act { opacity: 0.8; }
 @container app (orientation: portrait) {
   .logo { width: min(86cqw, 620px); }
 }
+/* Tablet hochkant: Helden oben, Schriftzug und Knöpfe unten wie auf dem Handy */
+@container app (min-width: 641px) and (orientation: portrait) {
+  #scr-title { background: linear-gradient(0deg, rgba(27, 21, 48, 0.88) 15%, rgba(27, 21, 48, 0.2) 65%); }
+  .title-wrap { left: 6cqw; top: auto; bottom: max(9cqh, 92px); transform: none; gap: 20px; max-width: 88cqw; }
+  .logo { width: min(78cqw, 720px); }
+  .tagline { font-size: 20px; }
+  .title-buttons { gap: 22px; }
+}
 @media (prefers-reduced-motion: reduce) {
   .combo.bump b, .combo.bump2 b, #hud.low::before { animation: none; }
 }

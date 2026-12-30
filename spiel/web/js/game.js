@@ -937,8 +937,8 @@ function measureMenu(select) {
   } else {
     let right = 0, top = H2, bar = 0;
     for (const el of document.querySelectorAll('#scr-title .logo, #scr-title .tagline, #scr-title .title-buttons .btn')) {
-      const b = rect(el);
-      if (b) { right = Math.max(right, b[2]); top = Math.min(top, b[1]); }
+      const b = rect(el), schraeg = el.classList.contains('logo') ? el.offsetWidth * 0.07 : 0; // Der Schriftzug steigt nach rechts an
+      if (b) { right = Math.max(right, b[2]); top = Math.min(top, b[1] - schraeg); }
     }
     for (const el of document.querySelectorAll('#scr-title .title-top .btn')) { const b = rect(el); if (b) bar = Math.max(bar, b[3]); }
     if (right) r = View.portrait ? [0, bar, W2, top] : [Math.min(right, W2 * 0.62), bar, W2, H2 * 0.92];
