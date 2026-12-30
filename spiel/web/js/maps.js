@@ -34,7 +34,7 @@ const MAP_LOOKS = {
     berge: { hoch: 0.27, zack: 0.6, schnee: 0.8, fern: 0x8db3dd, nah: 0x7fb0a8 }, // Fernberge am Himmel: Gipfelhöhe, zackig 0…1, Schnee 0…1, Farbe der hinteren und vorderen Kette
     fog: { color: 0xd2e5ef, near: 55, far: 185 },
     haze: { density: 0.015, fall: 0.3, max: 0.6, scale: 0.11, patch: 0.55, wind: 0.07, sun: [1.0, 0.9, 0.7, 0.6], focus: 5, horizon: 0.24 },
-    rays: { color: [1.0, 0.86, 0.6], power: 2.4, density: 0.02, fall: 0.12, sun: 1.6, base: 0.45, fake: 0.62 }, bloom: { from: 1.15, knee: 0.5, power: 0.55, cover: 0.45 },
+    rays: { color: [1.0, 0.86, 0.6], power: 2.4, density: 0.02, fall: 0.12, sun: 1.6, base: 0.45, fake: 0.5 }, bloom: { from: 1.15, knee: 0.5, power: 0.55, cover: 0.45 },
     grade: { contrast: 1.05, sat: 1.08, edge: 0.5, low: [0.97, 0.99, 1.05], high: [1.02, 1.0, 0.97] },
     sun: { dir: [0.55, 0.75, 0.36], color: 0xffdcaa, power: 3.7 },
     hemi: { sky: 0xb8d6ff, ground: 0x62513a, power: 1.05 },
@@ -64,7 +64,7 @@ const MAP_LOOKS = {
     berge: { hoch: 0.22, zack: 0.25, schnee: 0, fern: 0xb7a6b8, nah: 0xb08a6c },
     fog: { color: 0xeed2a2, near: 48, far: 180 },
     haze: { density: 0.024, fall: 0.28, max: 0.7, scale: 0.12, patch: 0.6, wind: 0.05, sun: [1.0, 0.6, 0.26, 0.85], focus: 4, horizon: 0.26 },
-    rays: { color: [1.0, 0.68, 0.36], power: 2.4, density: 0.024, fall: 0.1, sun: 1.8, base: 0.45, fake: 0.62 }, bloom: { from: 1.15, knee: 0.5, power: 0.6, cover: 0.45 },
+    rays: { color: [1.0, 0.68, 0.36], power: 2.4, density: 0.024, fall: 0.1, sun: 1.8, base: 0.45, fake: 0.52 }, bloom: { from: 1.15, knee: 0.5, power: 0.6, cover: 0.45 },
     grade: { contrast: 1.05, sat: 1.05, edge: 0.55, low: [0.97, 0.97, 1.06], high: [1.03, 1.0, 0.95] },
     sun: { dir: [0.66, 0.42, 0.62], color: 0xffbf7a, power: 3.5 },
     hemi: { sky: 0xc4cde0, ground: 0x6e4a2a, power: 1.05 },

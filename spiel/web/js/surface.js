@@ -490,13 +490,17 @@ Surf.terrain = function (m) {
         vec2 q = p + (M.gb - 0.5) * 1.4;
         vec4 D = texture(uRausch, vec3(q * k, lage));
         // Am Übergang entscheidet das Muster selbst: Halme ragen in den Weg, Kiesel und Blätter liegen im Gras
-        w = smoothstep(0.44, 0.56, w + s * (D.b - 0.5) * 0.7);
+        w += s * (D.b - 0.5) * 0.7;
+        // Tiefe an der Grenze: Die Grasnarbe steht etwas über und wirft einen schmalen Schatten auf Weg und Laub
+        float naht = max(w.x, w.z), tief = smoothstep(0.47, 0.53, naht) * (1.0 - smoothstep(0.54, 0.86, naht)), hoch = smoothstep(0.3, 0.46, naht) * (1.0 - smoothstep(0.46, 0.52, naht));
+        w = smoothstep(0.44, 0.56, w);
         // Farbe: große Flecken (heller/dunkler, wärmer/kühler), dann Erde, Laub, Fels
         vec3 c = diffuseColor.rgb * (0.8 + M.g * 0.4) * mix(vec3(1.1, 1.0, 0.8), vec3(0.9, 1.0, 1.2), M.r);
         c = mix(c, mix(uFarben[2], uFarben[3], M.g), w.x);
         c = mix(c, mix(uFarben[0], uFarben[1], D.a), w.z);
         c = mix(c, uFarben[4] * (0.75 + M.g * 0.5) * (0.88 + 0.24 * smoothstep(0.3, 0.7, abs(fract(vGPos.y * 0.16 + M.r * 0.9) * 2.0 - 1.0))), w.y); // Gesteinsschichten
         c *= 1.0 + (D.b - 0.5) * L.w;
+        c *= 1.0 + (hoch * 0.16 - tief * 0.34) * (1.0 - w.y);
         // Nässe: Ufer und Pfützen dunkler, glatt, fast ohne Relief
         float nass = smoothstep(0.55, 0.95, vGrund.w) * uNass.x + w.x * (1.0 - max(w.y, w.z)) * smoothstep(0.6, 0.68, M.a) * uNass.y;
         c *= 1.0 - 0.45 * nass;
@@ -521,6 +525,17 @@ Surf.terrain = function (m) {
   });
 };
 
+// Wiesenfarbe wie groundColor in world.js, für Gras und für den Fuß von Steinen und Stämmen
+const SURF_WIESE = `
+  uniform vec3 uWiese[6];
+  vec3 wiese(vec2 wp, float gh) {
+    float n1 = sin(wp.x * 0.07 + cos(wp.y * 0.05) * 2.2) * 0.5 + 0.5, n2 = sin(wp.y * 0.13 - wp.x * 0.04 + sin(wp.x * 0.09)) * 0.5 + 0.5;
+    float n3 = sin(wp.x * 0.29 + sin(wp.y * 0.21) * 1.7) * sin(wp.y * 0.26 + cos(wp.x * 0.17) * 1.4);
+    vec3 g = mix(mix(uWiese[0], uWiese[1], n1), uWiese[2], smoothstep(0.5, 4.5, gh) * 0.65 + n2 * 0.15);
+    return n3 > 0.0 ? mix(g, uWiese[3], smoothstep(0.25, 0.85, n3) * 0.4) : mix(g, uWiese[4], smoothstep(0.35, 0.9, -n3) * 0.35);
+  }
+`;
+
 // ---------- Gras ----------
 // Halme (instanziert, unbeleuchtet) bekommen am Fuß die Farbe des Bodens unter ihnen – dieselben Wellen und
 // Flecken wie dort – und leuchten zur Spitze hin, wenn die Sonne dahinter steht. Alles je Ecke gerechnet.
@@ -530,14 +545,10 @@ Surf.gras = function (m) {
   const u = m.uniforms, vs = 'vec4 mvPosition = viewMatrix * vec4(world, 1.0);', fs = 'vec3 base = mix(uBase0, uBase1, vTint);';
   if (!m.vertexShader.includes(vs) || !m.fragmentShader.includes(fs)) return;
   surfUse(m, ['uRausch', 'uDurch', 'uWiese', 'uWieseLicht', 'uSonne']);
-  m.vertexShader = `uniform sampler2DArray uRausch; uniform vec4 uDurch; uniform vec3 uWiese[6]; uniform vec3 uWieseLicht; uniform vec3 uSonne;
+  m.vertexShader = SURF_WIESE + `uniform sampler2DArray uRausch; uniform vec4 uDurch; uniform vec3 uWieseLicht; uniform vec3 uSonne;
       varying vec3 vFuss; varying vec4 vGlut;
       ` + m.vertexShader.replace(vs, `{
-          // Wiesenfarbe wie groundColor in world.js
-          float n1 = sin(wp.x * 0.07 + cos(wp.y * 0.05) * 2.2) * 0.5 + 0.5, n2 = sin(wp.y * 0.13 - wp.x * 0.04 + sin(wp.x * 0.09)) * 0.5 + 0.5;
-          float n3 = sin(wp.x * 0.29 + sin(wp.y * 0.21) * 1.7) * sin(wp.y * 0.26 + cos(wp.x * 0.17) * 1.4);
-          vec3 g = mix(mix(uWiese[0], uWiese[1], n1), uWiese[2], smoothstep(0.5, 4.5, gh) * 0.65 + n2 * 0.15);
-          g = n3 > 0.0 ? mix(g, uWiese[3], smoothstep(0.25, 0.85, n3) * 0.4) : mix(g, uWiese[4], smoothstep(0.35, 0.9, -n3) * 0.35);
+          vec3 g = wiese(wp, gh);
           vec4 M = textureLod(uRausch, vec3(vec2(wp.x * 0.83 + wp.y * 0.56, wp.y * 0.83 - wp.x * 0.56) * 0.037, 8.0), 0.0);
           vFuss = g * uWieseLicht * (0.8 + M.g * 0.4) * mix(vec3(1.1, 1.0, 0.8), vec3(0.9, 1.0, 1.2), M.r);
           // Gegenlicht: Blick zur Sonne, stärker zur Spitze hin; seitliche Halme fangen verschieden viel Licht
@@ -579,23 +590,42 @@ const surfArtFrag = (welt, moos) => `
           diffuseColor.rgb = mix(diffuseColor.rgb, uMoos.rgb * (0.65 + 0.7 * D.a), m);
           roughnessFactor = mix(roughnessFactor, 0.9, m);
         }` : ''}
+        float fuss = 0.0;
+        ${welt ? `if (vFuss.w < 0.8 && (lage == 4.0 || lage == 5.0) && vArt.w >= 0.0) {
+          // Der Fuß von Steinen, Mauern und Stämmen wächst in den Boden: unten dessen Farbe, dazwischen ein Rand aus dem
+          // Rauschen von Gras und Stein – kein harter Schnitt mehr zwischen Ding und Wiese
+          vec2 p = vRuhe.xz, a = vec2(abs(sin(p.x * uPfad.x) * uPfad.y - p.y), abs(cos(p.y * uPfad.z) * uPfad.w + uPfadC.x - p.x));
+          vec4 M = textureLod(uRausch, vec3(vec2(p.x * 0.83 + p.y * 0.56, p.y * 0.83 - p.x * 0.56) * 0.037, 8.0), 0.0), G = textureLod(uRausch, vec3(q / k * 0.45, 0.0), 0.0);
+          float h = vFuss.w - (G.b - 0.5) * 0.42 - (M.b - 0.5) * 0.5, weg = 1.0 - smoothstep(1.4, 2.2, a.x * a.y * inversesqrt(dot(a, a) + 0.01) + (M.a - 0.5) * 1.5);
+          fuss = 1.0 - smoothstep(0.08, 0.15, h);
+          vec3 grund = mix(vFuss.rgb * (0.8 + M.g * 0.4) * mix(vec3(1.1, 1.0, 0.8), vec3(0.9, 1.0, 1.2), M.r), mix(uFarben[2], uFarben[3], M.g), weg) * (0.5 + 0.5 * G.b);
+          diffuseColor.rgb = mix(diffuseColor.rgb * mix(vec3(1.0), grund / (max(grund.r, max(grund.g, grund.b)) + 0.01), 0.4 * (1.0 - smoothstep(0.1, 0.8, h))), grund, fuss);
+          roughnessFactor = mix(roughnessFactor, 0.85, fuss); metalnessFactor *= 1.0 - fuss;
+          normal = normalize(mix(normal, viewMatrix[1].xyz, fuss * 0.6));
+        }` : ''}
         if (vGlanz.z < 0.0 && vKante.y > 0.004) { // Baumkrone (Surf.krone): unten und innen kühl und tief, Spitzen warm und hell
           float w = textureLod(uRausch, vec3(vRuhe.xz * 0.16 + vRuhe.y * 0.11, 8.0), 1.0).b - 0.5;
           float frei = step(0.502, vKante.z), hoch = vKante.x * (1.0 - (1.0 - frei) * smoothstep(0.4, 0.9, vKante.x)); // unter der nächsten Etage wird es dunkel
           float h = hoch * 0.62 + vKante.y * 0.28 + w * 0.5 + (D.b - 0.5) * 0.55 + (vKante.z * 2.0 - frei - 0.7) * 0.2;
           // gezackter Saum unten an jeder Etage: Nadeln statt glatter Kegel (in der Ferne nur noch glatt)
           float zack = abs(fract(q.x / k * 3.6 + D.b * 0.8) * 2.0 - 1.0);
-          if (vKante.x < (0.03 + 0.13 * zack) * (1.0 - smoothstep(24.0, 42.0, vViewPosition.z))) discard;
+          float innen = 0.0, oben = dot(nonPerturbedNormal, viewMatrix[1].xyz);
+          if (vKante.y < 0.12 && oben < -0.5 && vKante.z * 2.0 - frei > 0.55 + 0.3 * zack) discard; // Bodenplatte der untersten Etage: kein Strich unter dem Saum
+          if (vKante.x < (0.03 + 0.13 * zack) * (1.0 - smoothstep(24.0, 42.0, vViewPosition.z))) {
+            // Unten und am Umriss ausgeschnitten; vor der nächsten Etage sieht man in den Lücken deren tiefen Schatten
+            if (vKante.y < 0.12 || dot(nonPerturbedNormal, normalize(vViewPosition)) < 0.42) discard;
+            innen = 1.0;
+          }
           float hk = smoothstep(0.1, 0.92, h);
           vec3 kt = mix(vec3(0.58, 0.70, 0.84), vec3(1.2, 1.12, 0.84), hk);
           float hell = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), bunt = 1.0 - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)) / (hell + 0.001);
           kt = diffuseColor.rgb * mix(mix(vec3(0.66, 0.82, 1.0), vec3(1.06), hk), kt, min(bunt * 1.6, 1.0)); // Schnee auf den Zweigen bleibt weiß
           // Büschel: einzelne Nadel- und Blattspitzen fangen das Licht
-          diffuseColor.rgb = kt * (1.0 + 0.55 * smoothstep(0.58, 0.8, D.b) * smoothstep(0.35, 0.8, h) * smoothstep(-0.2, 0.5, dot(nonPerturbedNormal, viewMatrix[1].xyz)));
+          diffuseColor.rgb = kt * (1.0 + 0.55 * smoothstep(0.58, 0.8, D.b) * smoothstep(0.35, 0.8, h) * smoothstep(-0.2, 0.5, oben)) * (1.0 - 0.8 * innen);
         } else if (vGlanz.z > 0.0) { // Helle, etwas abgewetzte Kanten: vKante ist an der Kante 1; die Steigung macht daraus den Abstand in Pixeln
           vec3 kl = 1.0 - vKante, kn = kl / max(fwidth(kl), vec3(1e-4));
           float px = min(length(dFdx(vViewPosition)), length(dFdy(vViewPosition))), kb = ${welt ? '0.05' : '0.024'} * (0.35 + 1.3 * D.a) / px;
-          float kante = (1.0 - smoothstep(kb - 0.6, kb + 0.8, min(kn.x, min(kn.y, kn.z)))) * min(kb, 1.0) * vGlanz.z;
+          float kante = (1.0 - smoothstep(kb - 0.6, kb + 0.8, min(kn.x, min(kn.y, kn.z)))) * min(kb, 1.0) * vGlanz.z * (1.0 - fuss);
           kante *= (0.7 + 0.4 * dot(nonPerturbedNormal, viewMatrix[1].xyz)) * smoothstep(0.18, 0.5, D.b);
           diffuseColor.rgb += (diffuseColor.rgb * 0.9 + 0.09) * max(kante, 0.0);
         }
@@ -612,11 +642,15 @@ const surfArtFrag = (welt, moos) => `
 const SURF_ART_PARS = 'uniform sampler2DArray uRausch;\nuniform vec4 uDurch;\nuniform float uGlut;\nflat varying vec4 vArt;\nflat varying vec4 vGlanz;\nvarying vec3 vKante;\n' + SURF_HIMMEL + SURF_WERTE;
 function surfArt(sh, welt, moos) {
   surfUse(sh, ['uRausch', 'uHimmel', 'uRand', 'uArten', 'uGlanz', 'uDurch', 'uGlut']);
+  if (welt) { surfUse(sh, ['uWiese', 'uPfad', 'uPfadC', 'uFarben']); Object.assign(sh.uniforms, groundUniforms()); }
   sh.vertexShader = `attribute float aArt;\nattribute vec3 aKante;\nvarying vec3 vKante;\nuniform vec4 uArten[${SURF_U.uArten.value.length}];\nuniform vec4 uGlanz[${SURF_U.uArten.value.length}];\nflat varying vec4 vArt;\nflat varying vec4 vGlanz;\n${welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n'}`
-    + surfPut(sh.vertexShader, 'project_vertex', welt ? 'vKante = aKante; int nr = int(aArt + 0.5); vArt = uArten[nr]; vGlanz = uGlanz[nr];' : `vKante = aKante; int nr = int(aArt + uFigur.x + 0.5); vArt = uArten[nr]; vGlanz = uGlanz[nr];
+    + surfPut(sh.vertexShader, 'project_vertex', welt ? `vKante = aKante; int nr = int(aArt + 0.5); vArt = uArten[nr]; vGlanz = uGlanz[nr];
+      vFuss = vec4(0.0, 0.0, 0.0, 9.0);
+      if (distance(vWPos, cameraPosition) < 60.0) { float gh = groundH(vWPos.xz); vFuss = vec4(wiese(vWPos.xz, gh), gh < ${(CONFIG.WATER_LEVEL + 0.15).toFixed(2)} ? 9.0 : vWPos.y - gh); }` : `vKante = aKante; int nr = int(aArt + uFigur.x + 0.5); vArt = uArten[nr]; vGlanz = uGlanz[nr];
       vRuhe = position * (uFigur.y > 0.0 ? vec3(uFigur.y) : vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz)));`);
   if (moos) surfUse(sh, ['uMoos']);
-  let f = SURF_ART_PARS + (welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n') + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
+  if (welt) sh.vertexShader = 'varying vec4 vFuss;\n' + SURF_WIESE + GLSL_GROUND + sh.vertexShader;
+  let f = SURF_ART_PARS + (welt ? 'uniform vec4 uPfad;\nuniform vec2 uPfadC;\nuniform vec3 uFarben[5];\nvarying vec4 vFuss;\n' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n') + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
   f = surfPut(f.replace('#include <lights_fragment_begin>', surfLicht()), 'lights_physical_pars_fragment', SURF_STIL);
   f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; vec3 h = surfHimmel(reflect(-geometryViewDir, normal), material.roughness);
     // Metall spiegelt die Helligkeit des Himmels, kaum seine Farbe: Unter blauem Himmel würde Gold sonst oliv
@@ -786,7 +820,7 @@ Surf.krone = function (geo, art) {
     const dx = (P.getX(i) - (q.a[0] + q.b[0]) / 2) / r, dz = (P.getZ(i) - (q.a[2] + q.b[2]) / 2) / r, h = (P.getY(i) - q.a[1]) / hoch;
     W[i * 3] = u8(h); W[i * 3 + 1] = Math.max(4, u8((P.getY(i) - y0) / (y1 - y0 || 1))); W[i * 3 + 2] = (u8(Math.hypot(dx, dz)) >> 1) + (q.frei ? 128 : 0);
     any = true;
-    if (N.getY(i) < -0.25) { W[i * 3] = 48; W[i * 3 + 1] = 4; continue; } // Unterseiten: dunkel und ohne Saum, man sieht sie durch die Lücken
+    if (N.getY(i) < -0.25) { W[i * 3] = N.getY(i) < -0.6 ? 48 : 0; continue; } // Unterseiten: ohne Saum; ihre Rundung am Rand gehört zum Saum
     _kA.set(dx, h * 1.1 - 0.3, dz).normalize();
     _kB.fromBufferAttribute(N, i).multiplyScalar(0.45).addScaledVector(_kA, 0.55).normalize();
     N.setXYZ(i, _kB.x, _kB.y, _kB.z);
