@@ -7,7 +7,7 @@
 
 const W = {
   renderer: null, scene: null, camera: null,
-  obstacles: [], obsGrid: null, obsCell: 8, obsN: 0,
+  obstacles: [], obsGrid: null, obsCell: 8, obsN: 0, hit: null, // hit: zuletzt berührtes Hindernis (pushOutOfObstacles)
   clouds: [], windMats: [],
   map: null, look: null, mapMs: 0, // Karte (setMap), ihr Aussehen (MAP_LOOKS) und Dauer des letzten Umbaus (ms)
 };
@@ -1049,7 +1049,7 @@ function pushOutOfObstacles(o, radius, feet) {
     const d2 = dx * dx + dz * dz;
     if (d2 < rr * rr && d2 > 1e-6) {
       const d = Math.sqrt(d2), push = (rr - d) / d;
-      o.x += dx * push; o.z += dz * push; hit = true;
+      o.x += dx * push; o.z += dz * push; hit = true; W.hit = ob;
     }
   }
   return hit;
