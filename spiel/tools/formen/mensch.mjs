@@ -31,9 +31,9 @@ export const alle = (v, s) => v - s * Math.round(v / s);
 
 // ---------- Maße und Knochen je Punkt ----------
 export function masse(bau) {
-  const W = gelenke(bau), g = (n) => W[KNOCHEN.findIndex((k) => k[0] === n)], [sx, sy] = g('upperarml'), ex = g('lowerarml')[0], wx = g('wristl')[0], hx = g('handl')[0], H = g('handslotl'), [px, py] = g('upperlegl'), ky = g('lowerlegl')[1], ay = g('footl')[1], tz = g('toesl')[2], hy = g('hips')[1], ty = g('spine')[1], by = g('chest')[1], ny = g('head')[1];
+  const W = gelenke(bau), g = (n) => W[KNOCHEN.findIndex((k) => k[0] === n)], [sx, sy] = g('upperarml'), ex = g('lowerarml')[0], wx = g('wristl')[0], hx = g('handl')[0], H = g('handslotl'), [px, py] = g('upperlegl'), ky = g('lowerlegl')[1], ay = g('footl')[1], tz = g('toesl')[2], hy = g('hips')[1], ty = g('spine')[1], by = g('chest')[1], [, ny, nz] = g('head'), kx = g('lowerlegl')[0], fx = g('footl')[0];
   const seite = (x) => (x > 0 ? 'l' : 'r');
-  const B = { bau, sx, sy, ex, wx, hx, H, px, py, ky, ay, tz, hy, ty, by, ny };
+  const B = { bau, sx, sy, ex, wx, hx, H, px, py, ky, ay, tz, hy, ty, by, ny, nz, kx, fx };
   // Rumpf biegt sich nach Höhe – alle Schichten mit derselben Funktion, so stößt nichts durch
   B.rumpf = (x, y) => { const a = stufe(mitte(hy, ty, 0.35), mitte(ty, by, 0.3), y), b = stufe(mitte(ty, by, 0.45), mitte(by, sy, 0.45), y); return { hips: 1 - a, spine: a * (1 - b), chest: a * b }; };
   B.rock = (x, y, z) => { const s = 0.8 * stufe(py + 0.04, mitte(py, ky, 0.85), y), l = stufe(-px, px, x), R = B.rumpf(x, y); return { hips: R.hips * (1 - s), spine: R.spine * (1 - s), chest: R.chest * (1 - s), upperlegl: s * l, upperlegr: s * (1 - l) }; };

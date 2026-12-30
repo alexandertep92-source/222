@@ -26,10 +26,10 @@ export const BAU = {
   horde: { lage: MENSCH, haltung: { spine: 0.13, chest: 0.09, head: -0.1 } },
   // Goblins: klein, krumm, lange Arme, kurze krumme Beine, großer Kopf vor den Schultern
   goblin: { lage: {
-    hips: [0, 0.46, 0], spine: [0, 0.62, 0], chest: [0, 0.83, 0], head: [0, 1.06, 0.04],
+    hips: [0, 0.46, 0], spine: [0, 0.62, 0], chest: [0, 0.83, 0], head: [0, 1.03, 0.055],
     upperarm: [0.215, 0.97, 0], lowerarm: [0.49, 0.97, -0.015], wrist: [0.75, 0.97, 0], hand: [0.815, 0.97, 0], handslot: [0.9, 0.925, 0],
     upperleg: [0.125, 0.56, 0], lowerleg: [0.15, 0.32, 0.012], foot: [0.145, 0.11, -0.02], toes: [0.145, 0.03, 0.07],
-  }, haltung: { spine: 0.17, chest: 0.13, head: -0.26 }, boden: { hand: 0.09, arm: 0.08, knie: 0.09, kopf: [0.28, 0.24], brust: 0.2, becken: 0.17 } },
+  }, haltung: { spine: 0.27, chest: 0.2, head: -0.42 }, boden: { hand: 0.09, arm: 0.08, knie: 0.09, kopf: [0.28, 0.24], brust: 0.2, becken: 0.17 } },
   // Orks und Bären auf zwei Beinen: massig, breite Schultern, der Kopf sitzt tief dazwischen
   ork: { lage: {
     hips: [0, 0.66, 0], spine: [0, 0.9, 0], chest: [0, 1.2, 0], head: [0, 1.5, 0.06],

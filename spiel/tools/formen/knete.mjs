@@ -44,6 +44,7 @@ const EINS = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 function lage(c, o, halb, f) {
   let M = o.dir ? richtung(o.dir) : o.nach ? flach(o.nach) : o.rot ? dreh(o.rot) : EINS;
   if (o.dreh) { const a = Math.cos(o.dreh), b = Math.sin(o.dreh), m = M; M = [a * m[0] + b * m[6], a * m[1] + b * m[7], a * m[2] + b * m[8], m[3], m[4], m[5], a * m[6] - b * m[0], a * m[7] - b * m[1], a * m[8] - b * m[2]]; }
+  if (o.roll) { const a = Math.cos(o.roll), b = Math.sin(o.roll), m = M; M = [a * m[0] + b * m[2], m[1], a * m[2] - b * m[0], a * m[3] + b * m[5], m[4], a * m[5] - b * m[3], a * m[6] + b * m[8], m[7], a * m[8] - b * m[6]]; } // um die eigene y-Achse
   const [cx, cy, cz] = c, B = o.bieg;
   const g = B ? (x, y, z) => f(x, y - B[0] * x * x - B[1] * z * z, z) : f;
   const ex = B ? halb[1] + Math.abs(B[0]) * halb[0] ** 2 + Math.abs(B[1]) * halb[2] ** 2 : halb[1], H = [halb[0], ex, halb[2]];
