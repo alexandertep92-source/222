@@ -610,11 +610,14 @@ const surfArtFrag = (welt, moos) => `
           // gezackter Saum unten an jeder Etage: Nadeln statt glatter Kegel (in der Ferne nur noch glatt)
           float zack = abs(fract(q.x / k * 3.6 + D.b * 0.8) * 2.0 - 1.0);
           float innen = 0.0, oben = dot(nonPerturbedNormal, viewMatrix[1].xyz);
-          if (vKante.y < 0.12 && oben < -0.5 && vKante.z * 2.0 - frei > 0.55 + 0.3 * zack) discard; // Bodenplatte der untersten Etage: kein Strich unter dem Saum
-          if (vKante.x < (0.03 + 0.13 * zack) * (1.0 - smoothstep(24.0, 42.0, vViewPosition.z))) {
-            // Unten und am Umriss ausgeschnitten; vor der nächsten Etage sieht man in den Lücken deren tiefen Schatten
-            if (vKante.y < 0.12 || dot(nonPerturbedNormal, normalize(vViewPosition)) < 0.42) discard;
-            innen = 1.0;
+          float saum = (0.03 + 0.13 * zack) * (1.0 - smoothstep(24.0, 42.0, vViewPosition.z));
+          if (vKante.x < saum) {
+            // Unten und am Umriss ausgeschnitten; vor der nächsten Etage sieht man in den Lücken deren tiefen Schatten.
+            // Von unten gesehen (Baum am Hang, tiefe Kamera) bleibt alles zu: Hinter den Lücken läge der Himmel statt des Baums
+            vec3 zurKamera = normalize(vViewPosition);
+            if ((dot(nonPerturbedNormal, zurKamera) < 0.42 || (vKante.y < 0.12 && lage == ${SURF_LAGEN.indexOf('gras')}.0))
+              && smoothstep(0.0, 0.06, dot(zurKamera, viewMatrix[1].xyz)) > fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
+            innen = smoothstep(-0.9, -0.5, oben);
           }
           float hk = smoothstep(0.1, 0.92, h);
           vec3 kt = mix(vec3(0.58, 0.70, 0.84), vec3(1.2, 1.12, 0.84), hk);
@@ -774,7 +777,8 @@ Surf.tagPalette = function (geo, key) {
 // Kiefern, Laubbäume und Büsche bestehen aus wenigen groben Kegeln und Kugeln. Damit sie wie gemalte Kronen aussehen
 // statt wie Plastik, bekommt jede Ecke des Laubs zwei Dinge: eine Normale, die zur Hälfte weich vom Kern ihrer Etage
 // nach außen zeigt (runde Lichtflächen, die Facetten bleiben zu ahnen), und drei Werte für den Shader – Höhe in der
-// Etage, Höhe in der ganzen Krone, Abstand vom Stamm (0…127, bei freien Etagen 128…255). Gibt es kein Laub, kommt null zurück.
+// Etage (Unterseiten 0), Höhe in der ganzen Krone (0: keine Krone, nur Halme und einzelne Blätter), Abstand vom Stamm
+// (0…127, bei freien Etagen 128…255). Gibt es kein Laub, kommt null zurück; sonst die Werte und welche Ecken Laub sind.
 Surf.krone = function (geo, art) {
   const P = geo.attributes.position, N = geo.attributes.normal, I = geo.index, n = P.count, A = SURF_NR.nadeln, B = SURF_NR.blaetter;
   if (!N) return null;
@@ -782,50 +786,75 @@ Surf.krone = function (geo, art) {
   for (let i = 0; i < n && !any; i++) any = art[i] === A || art[i] === B;
   if (!any) return null;
   // zusammenhängende Teile (Etagen, Kugeln) finden: gleiche Orte und Dreiecke verbinden
-  const eltern = new Int32Array(n), orte = new Map(), wurzel = (i) => { while (eltern[i] !== i) i = eltern[i] = eltern[eltern[i]]; return i; };
+  const eltern = new Int32Array(n), ort = new Int32Array(n), orte = new Map(), wurzel = (i) => { while (eltern[i] !== i) i = eltern[i] = eltern[eltern[i]]; return i; };
   for (let i = 0; i < n; i++) {
     const k = Math.round(P.getX(i) * 500) + ',' + Math.round(P.getY(i) * 500) + ',' + Math.round(P.getZ(i) * 500) + ',' + art[i], o = orte.get(k);
     if (o === undefined) orte.set(k, i);
-    eltern[i] = o === undefined ? i : o;
+    eltern[i] = ort[i] = o === undefined ? i : o;
   }
+  const unten = [];
   for (let t = 0, c = I ? I.count : n; t < c; t += 3) {
     const a = I ? I.getX(t) : t, b = I ? I.getX(t + 1) : t + 1, d = I ? I.getX(t + 2) : t + 2;
     if (art[a] !== art[b] || art[a] !== art[d]) continue;
     // Unterseiten trennen die Etagen: Das Modell ist oft aus einem Stück
     _kA.fromBufferAttribute(P, a); _kB.fromBufferAttribute(P, b).sub(_kA); _kC.fromBufferAttribute(P, d).sub(_kA);
-    if (_kB.cross(_kC).normalize().y < -0.25) continue;
+    if (_kB.cross(_kC).normalize().y < -0.25) { unten.push(a, b, d); continue; }
     const w = wurzel(a); eltern[wurzel(b)] = w; eltern[wurzel(d)] = w;
   }
-  const T = new Map(), laub = (i) => art[i] === A || art[i] === B;
+  const T = new Map(), laub = new Uint8Array(n);
   let y0 = 1e9, y1 = -1e9;
-  for (let i = 0; i < n; i++) if (laub(i)) {
+  for (let i = 0; i < n; i++) if (art[i] === A || art[i] === B) {
+    laub[i] = 1;
     const w = wurzel(i), x = P.getX(i), y = P.getY(i), z = P.getZ(i);
     let q = T.get(w);
-    if (!q) T.set(w, q = { a: [1e9, 1e9, 1e9], b: [-1e9, -1e9, -1e9] });
+    if (!q) T.set(w, q = { a: [1e9, 1e9, 1e9], b: [-1e9, -1e9, -1e9], tief: 1e9 });
     q.a[0] = Math.min(q.a[0], x); q.a[1] = Math.min(q.a[1], y); q.a[2] = Math.min(q.a[2], z);
     q.b[0] = Math.max(q.b[0], x); q.b[1] = Math.max(q.b[1], y); q.b[2] = Math.max(q.b[2], z);
     y0 = Math.min(y0, y); y1 = Math.max(y1, y);
   }
+  // Unterseiten gehören zu der Etage, an deren unterem Rand sie hängen – nicht zu der, auf der sie aufliegen. Vom Rand
+  // aus geht es von Dreieck zu Dreieck nach innen
+  const breit = (q) => Math.max(q.b[0] - q.a[0], q.b[2] - q.a[2]) / 2, etage = (q) => q.b[1] - q.a[1] >= 0.3 && breit(q) >= 0.3; // sonst Halme, einzelne Blätter
+  const hang = new Map(), drunter = new Uint8Array(n);
+  for (const i of unten) if (laub[i]) {
+    const q = T.get(wurzel(i));
+    drunter[i] = 1;
+    if (etage(q) && P.getY(i) < q.a[1] + (q.b[1] - q.a[1]) * 0.35) hang.set(ort[i], q);
+  }
+  for (let neu = true; neu;) {
+    neu = false;
+    for (let t = 0; t < unten.length; t += 3) {
+      const q = hang.get(ort[unten[t]]) || hang.get(ort[unten[t + 1]]) || hang.get(ort[unten[t + 2]]);
+      if (q) for (let e = 0; e < 3; e++) if (!hang.has(ort[unten[t + e]])) { hang.set(ort[unten[t + e]], q); neu = true; }
+    }
+  }
+  for (const [i, q] of hang) if (art[i] === A) q.tief = Math.min(q.tief, P.getY(i));
   // Etagen, auf denen die nächste sitzt (Tanne): Ihr oberes Ende liegt im Schatten
   const E = [...T.values()];
   for (const q of E) {
-    const r = Math.max(q.b[0] - q.a[0], q.b[2] - q.a[2]) / 2;
-    q.frei = !E.some((o) => o !== q && o.b[1] > q.b[1] + 0.1 && o.a[1] < q.b[1] + 0.1 && Math.hypot(o.a[0] + o.b[0] - q.a[0] - q.b[0], o.a[2] + o.b[2] - q.a[2] - q.b[2]) < r);
+    q.frei = !E.some((o) => o !== q && o.b[1] > q.b[1] + 0.1 && Math.min(o.a[1], o.tief) < q.b[1] + 0.1 && Math.hypot(o.a[0] + o.b[0] - q.a[0] - q.b[0], o.a[2] + o.b[2] - q.a[2] - q.b[2]) < breit(q));
+  }
+  // Der Stamm endet oft genau unter der Krone; durch die Lücken im Saum sähe man dort Luft. Er wächst ein Stück hinein
+  const rock = E.filter(etage).sort((a, b) => a.a[1] - b.a[1])[0];
+  if (rock) {
+    const ziel = rock.a[1] + 0.25 * (rock.b[1] - rock.a[1]);
+    let ende = -1e9;
+    for (let i = 0; i < n; i++) if (!laub[i]) ende = Math.max(ende, P.getY(i));
+    if (ende < ziel && ende > Math.min(rock.a[1], rock.tief) - 0.15) for (let i = 0; i < n; i++) if (!laub[i] && P.getY(i) > ende - 0.02) P.setY(i, ziel);
   }
   const W = new Uint8Array(n * 3), u8 = (v) => Math.round(clamp(v, 0, 1) * 255);
-  any = false;
-  for (let i = 0; i < n; i++) if (laub(i)) {
-    const q = T.get(wurzel(i)), hoch = q.b[1] - q.a[1], r = Math.max(q.b[0] - q.a[0], q.b[2] - q.a[2]) / 2;
-    if (r < 0.3 || hoch < 0.3) continue; // Halme, einzelne Blätter
-    const dx = (P.getX(i) - (q.a[0] + q.b[0]) / 2) / r, dz = (P.getZ(i) - (q.a[2] + q.b[2]) / 2) / r, h = (P.getY(i) - q.a[1]) / hoch;
-    W[i * 3] = u8(h); W[i * 3 + 1] = Math.max(4, u8((P.getY(i) - y0) / (y1 - y0 || 1))); W[i * 3 + 2] = (u8(Math.hypot(dx, dz)) >> 1) + (q.frei ? 128 : 0);
-    any = true;
-    if (N.getY(i) < -0.25) { W[i * 3] = N.getY(i) < -0.6 ? 48 : 0; continue; } // Unterseiten: ohne Saum; ihre Rundung am Rand gehört zum Saum
+  for (let i = 0; i < n; i++) if (laub[i]) {
+    const q = (drunter[i] && hang.get(ort[i])) || T.get(wurzel(i)), r = breit(q);
+    if (!etage(q)) continue;
+    const dx = (P.getX(i) - (q.a[0] + q.b[0]) / 2) / r, dz = (P.getZ(i) - (q.a[2] + q.b[2]) / 2) / r, h = (P.getY(i) - q.a[1]) / (q.b[1] - q.a[1]);
+    const seite = N.getY(i) >= -0.25; // Unterseiten zählen ganz zum Saum
+    W[i * 3] = seite ? u8(h) : 0; W[i * 3 + 1] = Math.max(4, u8((P.getY(i) - y0) / (y1 - y0 || 1))); W[i * 3 + 2] = (u8(Math.hypot(dx, dz)) >> 1) + (q.frei ? 128 : 0);
+    if (!seite && art[i] === A) continue; // flache Böden der Nadel-Etagen; Laubkugeln sind auch unten rund
     _kA.set(dx, h * 1.1 - 0.3, dz).normalize();
     _kB.fromBufferAttribute(N, i).multiplyScalar(0.45).addScaledVector(_kA, 0.55).normalize();
     N.setXYZ(i, _kB.x, _kB.y, _kB.z);
   }
-  return any ? W : null;
+  return { W, laub };
 };
 
 // ---------- Helle Kanten (Stylized Edge Highlights) ----------
@@ -837,10 +866,10 @@ const _kA = new THREE.Vector3(), _kB = new THREE.Vector3(), _kC = new THREE.Vect
 // krone: Werte der Baumkronen (Surf.krone); deren Ecken haben keine Kanten, dort stehen diese Werte in aKante
 Surf.kanten = function (geo, krone) {
   if (!this.on || !geo.attributes.normal || geo.attributes.aKante) return geo;
-  let R = this.kantenRechnen(geo.attributes.position, geo.attributes.normal, geo.index, krone);
+  let R = this.kantenRechnen(geo.attributes.position, geo.attributes.normal, geo.index, krone && krone.laub);
   if (!R && !krone) return geo;
-  if (!R) R = { kante: new Uint8Array(krone.length), quelle: [] };
-  if (krone) for (let i = 0; i < krone.length; i += 3) if (krone[i + 1]) { R.kante[i] = krone[i]; R.kante[i + 1] = krone[i + 1]; R.kante[i + 2] = krone[i + 2]; }
+  if (!R) R = { kante: new Uint8Array(krone.W.length), quelle: [] };
+  if (krone) for (let i = 0; i < krone.W.length; i++) if (krone.laub[(i / 3) | 0]) R.kante[i] = krone.W[i];
   if (R.quelle.length) {
     for (const k in geo.attributes) geo.setAttribute(k, new THREE.BufferAttribute(this.kantenErweitern(geo.attributes[k].array, geo.attributes[k].itemSize, R.quelle), geo.attributes[k].itemSize, geo.attributes[k].normalized));
     geo.setIndex(new THREE.BufferAttribute(R.idx, 1));
@@ -855,7 +884,7 @@ Surf.kantenErweitern = function (A, s, quelle) {
   for (let i = 0; i < quelle.length; i++) for (let k = 0; k < s; k++) o[(n + i) * s + k] = A[quelle[i] * s + k];
   return o;
 };
-Surf.kantenRechnen = function (P, N, I, krone) {
+Surf.kantenRechnen = function (P, N, I, laub) {
   const n = P.count, nt = (I ? I.count : n) / 3, ort = new Int32Array(n), orte = new Map(), at = (t, c) => (I ? I.getX(t * 3 + c) : t * 3 + c);
   let gr = 1e-6;
   for (let i = 0; i < n; i++) gr = Math.max(gr, Math.abs(P.getX(i)), Math.abs(P.getY(i)), Math.abs(P.getZ(i)));
@@ -869,7 +898,7 @@ Surf.kantenRechnen = function (P, N, I, krone) {
   const F = new Float32Array(nt * 3), seiten = new Map(), hart = new Uint8Array(nt), m = orte.size;
   let any = false;
   for (let t = 0; t < nt; t++) {
-    if (krone && krone[at(t, 0) * 3 + 1]) continue;
+    if (laub && laub[at(t, 0)]) continue;
     _kA.fromBufferAttribute(P, at(t, 0)); _kB.fromBufferAttribute(P, at(t, 1)).sub(_kA); _kC.fromBufferAttribute(P, at(t, 2)).sub(_kA);
     _kB.cross(_kC).normalize().toArray(F, t * 3);
     for (let e = 0; e < 3; e++) { // Seite e liegt der Ecke e gegenüber
