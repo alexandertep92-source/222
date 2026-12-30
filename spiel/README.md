@@ -302,7 +302,8 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/schwung.js` | Nachschwingen (Secondary Motion): Umhänge, Hüte, Stirnband, Waffen und lose Teile der Bosse hängen an Federn |
 | `web/js/farbton.js` | Farbstimmung (Color Grading): Farbtafel je Karte und Stimmungen für Boss, wenig Leben, Sieg und Niederlage |
 | `web/js/maps.js` | Aussehen der vier Karten: Boden, Farben, Himmel, Licht, Wetter, Bäume und Orte |
-| `web/js/world.js` | Landschaft, Teiche, Gras, Deko, Truhen und Schreine; baut die Karte um (`setMap`) |
+| `web/js/world.js` | Landschaft, Teiche, Gras und Deko; baut die Karte um (`setMap`) |
+| `web/js/fund.js` | Truhen und Schreine: alle gleichen Teile in einem Zeichenaufruf |
 | `web/js/models.js` | Helden, Gegner, Bosse und Porträts |
 | `web/js/crowd.js` | Hunderte animierte Gegner in wenigen Zeichenaufrufen: nah mit Skelett auf der Grafikkarte, fern als Vertex-Animation (VAT) |
 | `tools/anim-packen.mjs`, `web/assets/anim_*.js` | Gepackte Animationen (Animation Compression): nur sichtbare Knochen und nötige Schlüsselbilder |
@@ -347,6 +348,7 @@ laufen nur Filmkurve, Belichtung, Brandspuren und die neuen Explosionen.
 | Weiche Sonnenschatten, ziehende Wolkenschatten | ja | ja, am Fuß scharf und oben weich | `light.js` |
 | Umgebungsverdeckung | je Ecke gerechnet, Kontaktschatten | dazu aus der Tiefe des Bildes | `light.js` |
 | Lichtbahnen an Bäumen und durch Wolkenlücken, vorgetäuscht (Fake Volumetric Lighting) | ja | ja, zu den echten Strahlen dazu | `atmos.js` |
+| Gleiche Dinge in einem Zeichenaufruf (GPU Instancing), auch auf Niedrig: Gegner, Bäume, Steine, Geschosse, Münzen, Wolken, Truhen, Schreine – im Kampf gegen 200 Gegner rund 100 Aufrufe je Bild | ja | ja | `crowd.js`, `world.js`, `entities.js`, `fund.js` |
 | Seen spiegeln die Welt | ja | ja, größer | `light.js` |
 | Lichtnetz auf dem Seegrund (Kaustik) | ja | ja, mit Farbsäumen | `light.js` |
 | Bodennebel in Senken, zieht und leuchtet zur Sonne | ja | ja | `atmos.js` |

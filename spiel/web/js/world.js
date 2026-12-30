@@ -1199,19 +1199,23 @@ function finalizeDeco() {
   // steht hinter ihnen in der Szene und wird beim Sammeln wie ein LOD „aktualisiert“ – genau dann macht er
   // sie sichtbar. Nach dem Bild (und vor jedem neuen) sind sie wieder unsichtbar.
   // Nach einem Kartenwechsel kommen neue Kopien dazu: der Schalter wird dann wieder ans Ende gestellt.
-  if (GFX.shadows) {
-    if (!Deco.casterSwitch) {
-      const sw = new THREE.Object3D();
-      sw.isLOD = true; sw.autoUpdate = true;
-      sw.update = () => { for (const t of Deco.types) if (t.shadowMesh) t.shadowMesh.visible = t.shadowMesh.count > 0; };
-      W.scene.onAfterRender = hideDecoCasters;
-      Deco.casterSwitch = sw;
-    }
-    W.scene.remove(Deco.casterSwitch);
-    W.scene.add(Deco.casterSwitch);
-  }
+  if (GFX.shadows) schattenSchalter();
   buildBlobs();
   Schacht.bauen(); // Lichtbahnen an den Bäumen (atmos.js)
+}
+function schattenSchalter() {
+  if (!Deco.casterSwitch) {
+    const sw = new THREE.Object3D();
+    sw.isLOD = true; sw.autoUpdate = true;
+    sw.update = () => {
+      for (const t of Deco.types) if (t.shadowMesh) t.shadowMesh.visible = t.shadowMesh.count > 0;
+      for (const m of Fund.wurf) m.visible = m.count > 0; // Truhen und Schreine (fund.js)
+    };
+    W.scene.onAfterRender = hideDecoCasters;
+    Deco.casterSwitch = sw;
+  }
+  W.scene.remove(Deco.casterSwitch);
+  W.scene.add(Deco.casterSwitch);
 }
 // Kontaktschatten (dunkel, normal gemischt) und Lichtkreise unter Fackeln und Laternen (additiv) teilen sich
 // einen Shader: ein Programm, nur Farbe, Stärke, Reichweite und Mischung sind verschieden.
@@ -1338,6 +1342,7 @@ function fillDecoRange(R, cx, cz) {
 }
 function hideDecoCasters() {
   for (const t of Deco.types) if (t.shadowMesh) t.shadowMesh.visible = false; // siehe finalizeDeco
+  for (const m of Fund.wurf) m.visible = false;
 }
 // Eigenes Culling der Welt, einmal je Bild (aus updateSun, nachdem die Kamera steht)
 function updateWorldCull() {
@@ -2737,183 +2742,5 @@ function mapProgramProbe() {
   wg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
   wg.setAttribute('depth', new THREE.BufferAttribute(new Float32Array(3), 1));
   g.add(new THREE.Mesh(wg, waterMaterial()));
-  return g;
-}
-
-// ---------- Truhen und Schreine ----------
-// KayKit-Truhe (mit Goldmünzen darin): normale Truhen mit goldenen Beschlägen, Gratistruhen lila.
-// userData: { lid, glow } – game.js klappt den Deckel auf und lässt das Leuchten pulsieren.
-// Truhe/Schrein aus KayKit-Teilen; fehlt etwas im Paket, gilt es als kaputt und die Formen-Fassung springt ein
-function buildChest(free) {
-  if (Props.ok()) {
-    try { return buildChestKK(free); } catch (e) { console.warn('Welt-Modelle nicht nutzbar:', e && e.message); Props.broken = true; }
-  }
-  return buildChestShapes(free);
-}
-function buildShrine() {
-  if (Props.ok()) {
-    try { return buildShrineKK(); } catch (e) { console.warn('Welt-Modelle nicht nutzbar:', e && e.message); Props.broken = true; }
-  }
-  return buildShrineShapes();
-}
-const ChestKK = {};
-function buildChestKK(free) {
-  if (!ChestKK.mat) {
-    const S = 0.82;
-    const body = Props.geo('chest', S, { skip: 'chest_gold_lid' });
-    const lid0 = Props.geo('chest', S, { part: 'chest_gold_lid' }), bb = lid0.boundingBox;
-    // Scharnier: hinten unten am Deckel
-    ChestKK.hinge = new THREE.Vector3(0, bb.min.y + 0.04, bb.min.z + 0.04);
-    const lid = lid0.clone();
-    lid.translate(0, -ChestKK.hinge.y, -ChestKK.hinge.z);
-    const gold = (h) => { if (h.s < 0.2 && h.l > 0.18 && h.l < 0.85) { h.h = 0.115; h.s = 0.85; h.l = Math.min(0.72, h.l * 1.1 + 0.05); return true; } return false; };
-    const purple = (h) => { if ((h.h < 0.095 || h.h > 0.96) && h.s > 0.2) { h.h = 0.77; h.s = Math.min(1, h.s * 1.15); h.l = Math.min(0.7, h.l * 1.1); return true; } return false; };
-    ChestKK.normal = { body: Props.recolor(body, gold), lid: Props.recolor(lid, gold) };
-    ChestKK.free = { body: Props.recolor(body, purple), lid: Props.recolor(lid, purple) };
-    // Ferne Stufe: dieselbe Truhe ohne Gold darin (halb so viele Dreiecke), Deckel geschlossen in einem
-    // Stück. Fehlt sie im Paket, nimmt die ferne Stufe die nahe Truhe.
-    const both = (a, b) => { const B = new SiteBatch(); B.add(a, 0, 0, 0, 0, 1); B.add(b, 0, 0, 0, 0, 1); return B.geometry(); };
-    let far;
-    try { far = both(Props.geo('chestFar', S, { skip: 'chest_lid' }), Props.geo('chestFar', S, { part: 'chest_lid' })); } catch (_) { far = both(body, lid0); }
-    ChestKK.normal.far = Props.recolor(far, gold); ChestKK.free.far = Props.recolor(far, purple);
-    ChestKK.mat = mat({ vertexColors: true, rough: 0.55, metal: 0.15, rim: 0.2 });
-    ChestKK.glowGeo = new THREE.CylinderGeometry(0.9, 0.9, 7, 16, 1, true);
-  }
-  const geos = free ? ChestKK.free : ChestKK.normal;
-  // Zwei Stufen: nah mit Umriss und beweglichem Deckel, ab 28 m zur Kamera die schlichte Truhe ohne Umriss
-  // (der wäre dort schmaler als ein Pixel) – ein Viertel der Dreiecke. THREE.LOD schaltet beim Zeichnen um.
-  const g = new THREE.LOD();
-  const near = new THREE.Group();
-  const body = new THREE.Mesh(geos.body, ChestKK.mat); body.castShadow = GFX.shadows; near.add(body);
-  const lid = new THREE.Group(); lid.position.copy(ChestKK.hinge); near.add(lid);
-  const lidMesh = new THREE.Mesh(geos.lid, ChestKK.mat); lidMesh.castShadow = GFX.shadows; lid.add(lidMesh);
-  addOutline(near, 0.035);
-  g.addLevel(near, 0);
-  const far = new THREE.Mesh(geos.far, ChestKK.mat); far.castShadow = GFX.shadows;
-  g.addLevel(far, 28, 0.1);
-  // offene Truhe (Deckel klappt auf) immer in der nahen Stufe
-  g.update = function (camera) {
-    THREE.LOD.prototype.update.call(this, camera);
-    if (lid.rotation.x !== 0) { near.visible = true; far.visible = false; }
-  };
-  const glow = new THREE.Mesh(ChestKK.glowGeo, saeulenMaterial(free ? 0xc58bff : 0xffd75e));
-  glow.position.y = 3.5;
-  g.add(glow);
-  g.userData = { lid, glow };
-  return g;
-}
-
-// Schrein: Sockel mit Säulenstumpf, Kerzen und vier Eckpfosten (Abstand 3,4 – passend zu den
-// Hindernissen aus game.js). userData: { crystal, crystalMat, ring, fill }.
-const ShrineKK = {};
-function buildShrineKK() {
-  if (!ShrineKK.geo) {
-    const B = new SiteBatch();
-    B.add(mergeParts([
-      { geo: GEO.cyl12, color: 0x8b959c, pos: [0, 0.12, 0], scale: [2.9, 0.34, 2.9] },
-      { geo: GEO.cyl12, color: 0xa8b2b8, pos: [0, 0.36, 0], scale: [2.1, 0.2, 2.1] },
-    ]), 0, 0, 0, 0, 1);
-    B.add(Props.geo('column', 1.4), 0, 0.42, 0, Math.PI / 4, 1);
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * TAU + Math.PI / 4;
-      B.add(Props.geo('fencePost', 1.1), Math.cos(a) * 3.4, -0.05, Math.sin(a) * 3.4, -a, 1);
-      const ca = a + Math.PI / 4;
-      B.add(Props.geo('candles', 1), Math.cos(ca) * 0.95, 0.42, Math.sin(ca) * 0.95, -ca, 0.9);
-    }
-    ShrineKK.geo = B.geometry();
-    // ferne Stufe (ab 30 m zur Kamera): ohne die kleinen Kerzen – 40 % der Dreiecke
-    B.items = B.items.filter((it) => it.geo !== Props.geo('candles', 1));
-    ShrineKK.farGeo = B.geometry();
-    ShrineKK.mat = mat({ vertexColors: true, rough: 0.9, art: false });
-    addWind(ShrineKK.mat, 0); // nur der Durchblick: Pfosten verdecken nie die Spielfigur
-    ShrineKK.ringGeo = new THREE.RingGeometry(3.25, 3.6, 48);
-    ShrineKK.fillGeo = new THREE.RingGeometry(0, 3.25, 48, 4);
-  }
-  const g = new THREE.LOD();
-  const base = new THREE.Mesh(ShrineKK.geo, ShrineKK.mat); base.castShadow = GFX.shadows;
-  const baseFar = new THREE.Mesh(ShrineKK.farGeo, ShrineKK.mat); baseFar.castShadow = GFX.shadows;
-  g.addLevel(base, 0); g.addLevel(baseFar, 30, 0.1);
-  const crystalMat = Surf.figur(new THREE.MeshStandardMaterial({ color: 0xc9a6ff, emissive: 0x7a3cf0, emissiveIntensity: 1.4, roughness: 0.2, flatShading: true }), 'juwel');
-  const crystal = part(g, GEO.oct, crystalMat, 0.9, 1.6, 0.9, 0, 2.9, 0);
-  const ringMat = amBoden(new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
-  const ring = new THREE.Mesh(ShrineKK.ringGeo, ringMat);
-  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12;
-  g.add(ring);
-  const fillMat = amBoden(new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
-  const fill = new THREE.Mesh(ShrineKK.fillGeo, fillMat);
-  fill.rotation.x = -Math.PI / 2; fill.position.y = 0.14; fill.scale.setScalar(0.001);
-  g.add(fill);
-  g.userData = { crystal, crystalMat, ring, fill };
-  return g;
-}
-const ChestParts = {};
-function buildChestShapes(free) {
-  const g = new THREE.Group();
-  if (!ChestParts.mat) {
-    ChestParts.mat = mat({ vertexColors: true, rough: 0.55, metal: 0.25, rim: 0.2 });
-    ChestParts.glowGeo = new THREE.CylinderGeometry(0.9, 0.9, 7, 16, 1, true);
-    const lidGeo = new THREE.CylinderGeometry(0.5, 0.5, 1, 16, 1, false, 0, Math.PI);
-    const R = Math.PI / 2;
-    const mk = (wood) => ({
-      body: mergeParts([
-        { geo: GEO.rbox, color: wood, pos: [0, 0.38, 0], scale: [1.3, 0.75, 0.9] },
-        { geo: GEO.rbox, color: 0x3a2412, pos: [0, 0.78, 0], scale: [1.2, 0.08, 0.8] },
-        { geo: GEO.rbox, color: 0xffcf4a, pos: [-0.42, 0.4, 0], scale: [0.14, 0.8, 0.96] },
-        { geo: GEO.rbox, color: 0xffcf4a, pos: [0.42, 0.4, 0], scale: [0.14, 0.8, 0.96] },
-      ]),
-      lid: mergeParts([
-        { geo: lidGeo, color: wood, pos: [0, 0, 0.45], scale: [0.9, 1.3, 0.9], rot: [0, 0, R] },
-        { geo: lidGeo, color: 0xffcf4a, pos: [-0.42, 0, 0.45], scale: [0.92, 0.14, 0.92], rot: [0, 0, R] },
-        { geo: lidGeo, color: 0xffcf4a, pos: [0.42, 0, 0.45], scale: [0.92, 0.14, 0.92], rot: [0, 0, R] },
-        { geo: GEO.rbox, color: 0xffcf4a, pos: [0, -0.05, 0.93], scale: [0.24, 0.3, 0.1] },
-      ]),
-    });
-    ChestParts.normal = mk(0xa0612d);
-    ChestParts.free = mk(0x7c46d8);
-  }
-  const geos = free ? ChestParts.free : ChestParts.normal;
-  const body = new THREE.Mesh(geos.body, ChestParts.mat); body.castShadow = GFX.shadows; g.add(body);
-  const lid = new THREE.Group(); lid.position.set(0, 0.76, -0.45); g.add(lid);
-  const lidMesh = new THREE.Mesh(geos.lid, ChestParts.mat); lidMesh.castShadow = GFX.shadows; lid.add(lidMesh);
-  const glow = new THREE.Mesh(ChestParts.glowGeo, saeulenMaterial(free ? 0xc58bff : 0xffd75e));
-  glow.position.y = 3.5;
-  g.add(glow);
-  addOutline(g, 0.04);
-  g.userData = { lid, glow };
-  return g;
-}
-
-const ShrineParts = {};
-function buildShrineShapes() {
-  const g = new THREE.Group();
-  if (!ShrineParts.geo) {
-    const parts = [
-      { geo: GEO.cyl12, color: 0xa39b89, pos: [0, 0.2, 0], scale: [2.4, 0.4, 2.4] },
-      { geo: GEO.cyl12, color: 0xc4bcaa, pos: [0, 1.05, 0], scale: [1.1, 1.4, 1.1] },
-      { geo: GEO.cyl12, color: 0xa39b89, pos: [0, 1.85, 0], scale: [1.4, 0.25, 1.4] },
-      { geo: GEO.ball1, color: 0x6fa34a, pos: [0.3, 0.42, 0.4], scale: [1.2, 0.3, 1.0] },
-    ];
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * TAU + Math.PI / 4, x = Math.cos(a) * 3.4, z = Math.sin(a) * 3.4;
-      parts.push({ geo: GEO.rbox, color: 0xc4bcaa, pos: [x, 1.05, z], scale: [0.5, 2.3, 0.5] });
-      parts.push({ geo: GEO.rbox, color: 0xa39b89, pos: [x, 2.3, z], scale: [0.7, 0.25, 0.7] });
-    }
-    ShrineParts.geo = mergeParts(parts);
-    ShrineParts.mat = mat({ vertexColors: true, rough: 0.92 });
-    ShrineParts.ringGeo = new THREE.RingGeometry(3.25, 3.6, 48);
-    ShrineParts.fillGeo = new THREE.RingGeometry(0, 3.25, 48, 4);
-  }
-  const base = new THREE.Mesh(ShrineParts.geo, ShrineParts.mat); base.castShadow = GFX.shadows; g.add(base);
-  const crystalMat = Surf.figur(new THREE.MeshStandardMaterial({ color: 0xc9a6ff, emissive: 0x7a3cf0, emissiveIntensity: 1.4, roughness: 0.2, flatShading: true }), 'juwel');
-  const crystal = part(g, GEO.oct, crystalMat, 0.9, 1.6, 0.9, 0, 2.9, 0);
-  const ringMat = amBoden(new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.45, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
-  const ring = new THREE.Mesh(ShrineParts.ringGeo, ringMat);
-  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.12;
-  g.add(ring);
-  const fillMat = amBoden(new THREE.MeshBasicMaterial({ color: 0xc58bff, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }));
-  const fill = new THREE.Mesh(ShrineParts.fillGeo, fillMat);
-  fill.rotation.x = -Math.PI / 2; fill.position.y = 0.14; fill.scale.setScalar(0.001);
-  g.add(fill);
-  g.userData = { crystal, crystalMat, ring, fill };
   return g;
 }

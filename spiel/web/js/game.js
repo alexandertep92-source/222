@@ -223,8 +223,6 @@ function cleanupRun() {
   clearWeaponVisuals();
   if (G.player) { W.scene.remove(G.player.model, G.player.shadow); Nachbild.weg(); }
   for (const b of G.bosses) W.scene.remove(b.mesh);
-  for (const c of G.chests) W.scene.remove(c.mesh);
-  for (const s of G.shrines) W.scene.remove(s.mesh);
   for (const it of Pickups.items) W.scene.remove(it.mesh);
   for (const w of EnemyShots.waves) W.scene.remove(w.mesh);
   Pickups.gems.length = 0; Pickups.coins.length = 0; Pickups.items.length = 0;
@@ -304,23 +302,12 @@ function goodSpot(x, z, r) {
   return groundHeight(x, z) > CONFIG.WATER_LEVEL + 0.12;
 }
 function placeShrine(x, z, used) {
-  const mesh = buildShrine();
-  mesh.position.set(x, groundHeight(x, z) - 0.1, z);
-  W.scene.add(mesh);
-  const s = { x, z, mesh, charge: 0, used: !!used };
-  if (used) dimShrine(s);
-  G.shrines.push(s);
+  G.shrines.push({ x, y: groundHeight(x, z) - 0.1, z, charge: 0, used: !!used, dreh: 0 }); // gezeichnet in fund.js; benutzt: Kristall erloschen
   addObstacle(x, z, 0.6, 99);
   for (let k = 0; k < 4; k++) {
     const a = (k / 4) * TAU + Math.PI / 4;
     addObstacle(x + Math.cos(a) * 3.4, z + Math.sin(a) * 3.4, 0.35, 99);
   }
-}
-// benutzter Schrein: Kristall erlischt
-function dimShrine(s) {
-  const u = s.mesh.userData;
-  u.crystalMat.color.set(0x77737f); u.crystalMat.emissive.set(0x111111); u.crystalMat.emissiveIntensity = 0.2;
-  u.ring.material.opacity = 0.1; u.fill.visible = false;
 }
 function placeChestsAndShrines(saved) {
   // Schreine sind Hindernisse nur für diese Runde: Liste auf die feste Deko zurücksetzen.
@@ -356,11 +343,8 @@ function placeChestsAndShrines(saved) {
 
 function spawnChest(x, z, free, minRarity) {
   x = clamp(x, -CONFIG.MAP_HALF + 1, CONFIG.MAP_HALF - 1); z = clamp(z, -CONFIG.MAP_HALF + 1, CONFIG.MAP_HALF - 1);
-  const mesh = buildChest(free);
-  mesh.position.set(x, groundHeight(x, z), z);
-  mesh.rotation.y = Math.random() * TAU;
-  W.scene.add(mesh);
-  const c = { x, z, mesh, free, minRarity: minRarity !== undefined ? minRarity : free ? 2 : 1, opened: false, openT: 0, hintT: 0 };
+  // y, rot (Drehung), deckel (Winkel des Deckels): gezeichnet in fund.js
+  const c = { x, y: groundHeight(x, z), z, rot: Math.random() * TAU, deckel: 0, free, minRarity: minRarity !== undefined ? minRarity : free ? 2 : 1, opened: false, openT: 0, hintT: 0 };
   G.chests.push(c);
   if (free) ringFx(x, z, 2.5, 0xc58bff, 0.6, 0.2);
   return c;
@@ -381,13 +365,12 @@ function chestPrice() {
 function updateWorldObjects(dt) {
   const p = G.player;
   for (let i = G.chests.length - 1; i >= 0; i--) {
-    const c = G.chests[i], u = c.mesh.userData;
-    u.glow.material.opacity = c.opened ? 0 : 0.2 + Math.sin(G.time * 3 + i) * 0.07;
+    const c = G.chests[i];
     if (c.opened) {
       c.openT += dt;
-      u.lid.rotation.x = -Math.min(1, c.openT * 4) * 1.9;
-      if (c.openT > 2.5) { c.mesh.position.y -= dt * 2; }
-      if (c.openT > 4) { W.scene.remove(c.mesh); G.chests.splice(i, 1); }
+      c.deckel = Math.min(1, c.openT * 4) * 1.9;
+      if (c.openT > 2.5) c.y -= dt * 2; // versinkt
+      if (c.openT > 4) G.chests.splice(i, 1);
       continue;
     }
     c.hintT -= dt;
@@ -418,17 +401,12 @@ function updateWorldObjects(dt) {
     }
   }
   for (const s of G.shrines) {
-    const u = s.mesh.userData;
-    u.crystal.rotation.y += dt * (s.used ? 0.2 : 1.5);
-    u.crystal.position.y = 2.7 + Math.sin(G.time * 2) * 0.15;
     if (s.used) continue;
     const d = Math.hypot(p.x - s.x, p.z - s.z);
     if (d < 3.4) s.charge = Math.min(1, s.charge + dt / 3);
     else s.charge = Math.max(0, s.charge - dt / 2);
-    u.fill.scale.setScalar(Math.max(0.001, s.charge));
     if (s.charge >= 1) {
       s.used = true;
-      dimShrine(s);
       Sound.chest();
       ringFx(s.x, s.z, 6, 0xc58bff, 0.6, 0.2);
       spawnBurst(s.x, groundHeight(s.x, s.z) + 2.5, s.z, 24, 0xc58bff, 7, 0.5);
@@ -1112,12 +1090,6 @@ function renderGameObjects(a, dt) {
   renderPickups(a);
   renderProjectiles(a);
   renderEnemyShots(a);
-  // Schreine leuchten (Truhen funkeln in updateWorldObjects)
-  for (const s of G.shrines) {
-    if (s.used) continue;
-    const y = groundHeight(s.x, s.z) + 2.8 + Math.sin(G.time * 2) * 0.15;
-    FX.glow.add(s.x, y, s.z, 4 + s.charge * 3, 0.75, 0.5, 1, 0.45 + s.charge * 0.3);
-  }
 }
 
 // ---------- Hauptschleife ----------
@@ -1223,7 +1195,7 @@ function loop(now) {
   W.camera.updateProjectionMatrix();
   const scaleU = App.pr * View.h / (2 * Math.tan((W.camera.fov * Math.PI) / 360));
   FX.glow.uniforms.scale.value = scaleU; FX.soft.uniforms.scale.value = scaleU;
-  Spuren.jeBild(vdt); Film.jeBild(vdt, dt);
+  Fund.jeBild(vdt); Spuren.jeBild(vdt); Film.jeBild(vdt, dt);
   FX.glow.end(); FX.soft.end();
   const tr = performance.now();
   renderFrame();
@@ -1733,9 +1705,7 @@ const Warmup = {
   },
 };
 // Modelle, die erst während einer Runde gebaut werden
-Warmup.add(() => buildChest(false));
-Warmup.add(() => buildChest(true));
-Warmup.add(() => buildShrine());
+Warmup.add(() => { Fund.bauen(); return null; }); // Truhen und Schreine
 Warmup.add(() => heroMarker());
 Warmup.add(() => { // Silhouette und Nachbilder des Helden (siehe heroGhost, Nachbild)
   const h = buildHero(CHARACTERS[0].id), k = h.userData.kay;
