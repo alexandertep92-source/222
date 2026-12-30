@@ -5,14 +5,23 @@ const $ = (sel, root = document) => root.querySelector(sel);
 // Für HTML sicher machen; zwischen Zahl und % bricht die Zeile nie um
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]).replace(/(\d) %/g, '$1\u00a0%');
 
-// Werte für die Balken in der Heldenauswahl (0–5)
-const HERO_BARS = {
-  knight: { Leben: 5, Tempo: 2, Reichweite: 1, Fläche: 3 },
-  archer: { Leben: 2, Tempo: 4, Reichweite: 5, Fläche: 2 },
-  mage: { Leben: 1, Tempo: 3, Reichweite: 4, Fläche: 5 },
-  ninja: { Leben: 2, Tempo: 5, Reichweite: 3, Fläche: 2 },
-  dwarf: { Leben: 4, Tempo: 1, Reichweite: 2, Fläche: 5 },
-};
+// Zusammengesetzte Waffennamen an der richtigen Stelle trennen (Ketten-sichel statt Kettensi-chel)
+const trenn = (s) => esc(s).replace(/(Ketten|Himmels|Drachen|Rauch|Arkan|Lanzen|Schild|Dornen|Pfeil|Wurf|Kanonen|Spitz|Erd|Feuer|Blitz|Lang)(?=[a-zäöüß]{3})/, '$1\u00ad');
+// Balken in der Heldenauswahl, direkt aus den Spieldaten: Leben (samt Rüstung und Ausweichen), Lauftempo,
+// Reichweite und Schaden pro Treffer im Schnitt der fünf Waffen. Der schwächste Held füllt ein Viertel, der stärkste alles.
+const HERO_BARS = (() => {
+  const avg = (c, f) => c.weapons.reduce((n, id) => n + f(WEAPONS[id]), 0) / c.weapons.length, out = {};
+  for (const [icon, name, f] of [
+    ['life', 'Leben', (c) => c.stats.maxHp / (1 - (c.stats.armor || 0)) / (1 - (c.stats.evasion || 0))],
+    ['speed', 'Tempo', (c) => c.stats.speed],
+    ['range', 'Reichweite', (c) => avg(c, (w) => w.range || w.area || 0)],
+    ['power', 'Wucht', (c) => avg(c, (w) => w.damage || 0)],
+  ]) {
+    const all = CHARACTERS.map(f), lo = Math.min(...all), hi = Math.max(...all);
+    CHARACTERS.forEach((c, i) => { (out[c.id] = out[c.id] || []).push({ icon, name, v: hi > lo ? 0.25 + (0.75 * (all[i] - lo)) / (hi - lo) : 1 }); });
+  }
+  return out;
+})();
 
 const UI = {
   coarse: false, screen: null, modalStack: [], hud: {}, cache: {}, safe: { l: 0, r: 0 },
@@ -293,11 +302,12 @@ const UI = {
     const recText = rec ? (rec.wins ? `${rec.wins}× gewonnen · Bestzeit ${fmtTime(rec.bestWin || CONFIG.ROUND_SECONDS)} · Stufe ${rec.level}` : `Längste Runde ${fmtTime(rec.best)} · Stufe ${rec.level}`) : 'Noch nicht gespielt';
     const weapons = c.weapons.map((wid, i) => {
       const w = WEAPONS[wid];
-      return `<li><span class="wicon">${Icons.weapon(wid)}</span><span><b>${esc(w.name)}</b>${i === 0 ? ' <em>Start</em>' : ''}<small>${esc(w.desc)}</small></span></li>`;
+      return `<li><span class="wicon">${Icons.weapon(wid)}</span><span><b>${trenn(w.name)}</b>${i === 0 ? ' <em>Start</em>' : ''}<small>${esc(w.desc)}</small></span></li>`;
     }).join('');
-    const bars = Object.entries(HERO_BARS[c.id]).map(([k, v]) => `<div class="bar"><span>${k}</span><i style="--v:${v / 5}"></i></div>`).join('');
+    // Die Balken gleiten vom vorigen Helden zum neuen, so sieht man den Unterschied
+    const was = this.barHero || c.id, bars = HERO_BARS[c.id].map((x, i) => `<div class="bar" role="img" aria-label="${x.name}: ${Math.round(x.v * 100)} von 100">${Icons.misc(x.icon)}<span>${x.name}<i style="--v:${HERO_BARS[was][i].v.toFixed(3)}"></i></span></div>`).join('');
+    this.barHero = c.id;
     const hats = this.hatList(), hat = Profile.hats[c.id] || 'none';
-    const hatText = hat === 'none' ? 'Hut' : HATS[hat].name;
     const lvl = difficultyId();
     const levels = Object.keys(DIFFICULTY).map((k) => `<button type="button" role="radio" data-lvl="${k}" aria-checked="${k === lvl}"${k === 'nightmare' && !nightmareUnlocked() ? ' class="lock"' : ''}>${DIFFICULTY[k].name}</button>`).join('');
     const rk = rankInfo(c.id);
@@ -307,13 +317,14 @@ const UI = {
       <div class="hd-head"><h2>${esc(c.title)} ${esc(c.name)}</h2><span class="tag">${esc(c.difficulty)}</span></div>
       <p class="hd-desc">${esc(c.desc)}</p>
       <div class="bars">${bars}</div>
-      <p class="hd-passive"><span class="label">Passiv</span> ${esc(c.passive)}</p>
-      <div class="hd-rank" style="--v:${rk.progress.toFixed(3)}"><p><b>Rang ${rk.rank}</b> · ${esc(rk.text)}</p><i></i></div>
+      <p class="hd-passive">${Icons.misc('check')}<span>${esc(c.passive)}</span></p>
+      <div class="hd-rank" style="--v:${rk.progress.toFixed(3)}"><p><b>Rang ${rk.rank}</b> · ${esc(rk.text).replace(' Ruhm', '<span> Ruhm</span>')}</p><i></i></div>
       <ul class="hd-weapons">${weapons}</ul>
-      <div class="hd-extra"><div class="seg" role="radiogroup" aria-label="Schwierigkeit">${levels}</div><button id="btn-hat" class="btn ghost small${hats.length > 1 ? '' : ' off'}" aria-label="Hut wechseln, jetzt: ${hat === 'none' ? 'ohne' : esc(HATS[hat].name)}">${Icons.misc('hat')}<span>${esc(hatText)}</span></button></div>
+      <div class="hd-extra"><div class="seg" role="radiogroup" aria-label="Schwierigkeit">${levels}</div><button id="btn-hat" class="btn ghost small${hats.length > 1 ? '' : ' off'}" aria-label="Hut wechseln, jetzt: ${hat === 'none' ? 'ohne' : esc(HATS[hat].name)}">${Icons.misc('hat')}<span>Hut</span></button></div>
       <p id="lvl-info" class="lvl-info">${esc(DIFFICULTY[lvl].info)}</p>
-      <p class="hd-record"><span class="label">Rekord</span> ${esc(recText)}</p>`;
+      <p class="hd-record">${Icons.misc('trophy')}<span>${esc(recText)}</span></p>`;
     d.classList.remove('swap'); void d.offsetWidth; d.classList.add('swap');
+    d.querySelectorAll('.bar i').forEach((e, i) => e.style.setProperty('--v', HERO_BARS[c.id][i].v.toFixed(3)));
     $('#btn-hat').addEventListener('click', () => this.cycleHat(c.id));
     d.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => this.setDifficulty(b.dataset.lvl)));
     this.setDifficulty(lvl, true);
@@ -340,6 +351,7 @@ const UI = {
     renderPortraits([id]);
     this.buildHeroList();
     this.showHero(id);
+    this.heroNote(next === 'none' ? 'Ohne Hut' : `Hut: ${HATS[next].name}`);
     Sound.pick();
   },
 
