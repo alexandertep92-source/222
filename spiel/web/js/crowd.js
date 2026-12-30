@@ -131,8 +131,9 @@ const CROWD_VAT_PARS = `
 `;
 
 // ---------- GLSL: Teile-Animation der Formen-Gegner ----------
-// rigP.xyz: Drehpunkt des Teils, rigP.w: Art (ganzzahlig) + Phasenversatz (Nachkommastellen).
-// rigPose: Schrittphase (Bogenmaß), Tempo 0..1, Aktion 0..1, Treffer-Blitz.
+// rigP.xyz: Drehpunkt des Teils, rigP.w: Gewicht (0…255) · 16 + Art (ganzzahlig) + Phasenversatz (Nachkommastellen).
+// Das Gewicht wächst vom Rumpf zur Spitze: Der Winkel wird damit malgenommen, so biegt sich der Übergang weich, statt zu
+// reißen. rigPose: Schrittphase (Bogenmaß), Tempo 0..1, Aktion 0..1, Treffer-Blitz.
 const CROWD_RIG_PARS = `
   attribute vec4 rigP;
   attribute vec4 rigPose;
@@ -143,38 +144,46 @@ const CROWD_RIG_PARS = `
     return vec3(c * v.x - s * v.y, s * v.x + c * v.y, v.z);
   }
   void rigDeform(inout vec3 p, inout vec3 n) {
-    float k = floor(rigP.w + 0.001);
+    float g = floor(rigP.w * 0.0625), rest = rigP.w - g * 16.0 + 0.001, k = floor(rest);
     if (k < 0.5) return;
-    float ph = rigPose.x + fract(rigP.w + 0.001) * 6.2831853, mv = rigPose.y, act = rigPose.z;
+    g /= 255.0;
+    float ph = rigPose.x + fract(rest) * 6.2831853, mv = rigPose.y, act = rigPose.z;
     vec3 piv = rigP.xyz;
-    float side = piv.x < -0.001 ? -1.0 : 1.0;
+    float side = piv.x < -0.001 ? -1.0 : 1.0, l = distance(p, piv);
     float a = 0.0; int ax = 0;
-    if (k < 1.5) {          // Bein: schwingt vor und zurück
+    if (k < 1.5) {          // Bein: schwingt vor und zurück; beim Vorholen knickt das Knie ein
+      float kn = piv.y * 0.5, b = max(-cos(ph), 0.0) * 0.95 * mv * smoothstep(1.3, 0.7, p.y / kn);
+      vec3 K = vec3(piv.x, kn, piv.z);
+      p = rigRot(p - K, b, 0) + K; n = rigRot(n, b, 0);
       a = sin(ph) * 0.62 * mv;
     } else if (k < 2.5) {   // Arm: gegenläufig zum Bein; Aktion = ausholen
       a = -sin(ph) * 0.42 * mv - act * 1.25;
-    } else if (k < 3.5) {   // Flügel: schlagen um die Längsachse
-      a = side * (sin(ph) * 0.8 + 0.15); ax = 2;
-    } else if (k < 4.5) {   // Ohr, Blatt: wippt nach
-      a = side * (sin(ph * 2.0 + 1.3) * (0.1 + 0.22 * mv) + act * 0.35); ax = 2;
-    } else if (k < 5.5) {   // Schwanz, Zündschnur: wedelt
-      a = sin(ph * 2.0) * (0.22 + 0.4 * mv) + act * sin(ph * 9.0) * 0.4; ax = 1;
+    } else if (k < 3.5) {   // Flügel: schlagen um die Längsachse, die Spitze kommt später
+      a = side * (sin(ph - l * 1.1) * 0.95 + 0.12); ax = 2;
+    } else if (k < 4.5) {   // Ohr, Blatt: wippt nach, die Spitze später
+      a = side * (sin(ph * 2.0 + 1.3 - l * 2.5) * (0.1 + 0.24 * mv) + act * 0.35); ax = 2;
+    } else if (k < 5.5) {   // Schwanz, Zündschnur: wedelt wie eine Peitsche
+      a = sin(ph * 2.0 - l * 3.0) * (0.22 + 0.4 * mv) + act * sin(ph * 9.0) * 0.4; ax = 1;
     } else if (k < 6.5) {   // Spinnenbein: anheben und vor/zurück schwingen
-      float s1 = sin(ph);
-      vec3 q = rigRot(p - piv, side * max(s1, 0.0) * 0.5 * mv, 2);
-      vec3 qn = rigRot(n, side * max(s1, 0.0) * 0.5 * mv, 2);
-      p = rigRot(q, cos(ph) * 0.38 * mv * side, 1) + piv; n = rigRot(qn, cos(ph) * 0.38 * mv * side, 1);
+      float s1 = side * max(sin(ph), 0.0) * 0.5 * mv * g, s2 = cos(ph) * 0.38 * mv * side * g;
+      p = rigRot(rigRot(p - piv, s1, 2), s2, 1) + piv; n = rigRot(rigRot(n, s1, 2), s2, 1);
       return;
     } else if (k < 7.5) {   // Deckel (Mimik): klappt auf und zu
       a = -act * 0.75;
     } else if (k < 8.5) {   // Schleppe/Schweif: wellt sich nach unten bzw. hinten stärker
-      float d = clamp((piv.y - p.y) * 1.2 + (piv.z - p.z) * 1.5, 0.0, 1.5);
-      p.x += sin(ph * 1.7 + p.y * 3.0 + p.z * 2.0) * 0.09 * d;
-      p.z += cos(ph * 1.3 + p.y * 2.5) * 0.06 * d;
+      float d = clamp((piv.y - p.y) * 1.2 + (piv.z - p.z) * 1.5, 0.0, 1.5) * g;
+      p.x += sin(ph * 1.7 + p.y * 3.0 + p.z * 2.0) * 0.1 * d;
+      p.z += cos(ph * 1.3 + p.y * 2.5) * 0.07 * d;
       return;
-    } else {                // Kopf: nickt im Schritt, Aktion = vorschnellen
+    } else if (k < 9.5) {   // Kopf: nickt im Schritt, Aktion = vorschnellen
       a = sin(ph * 2.0) * 0.07 * mv + act * 0.3;
+    } else {                // Gelee: oben schwingt es nach, Wülste laufen durch den Leib
+      float s1 = (0.3 + 0.7 * mv) * p.y;
+      p.x += sin(ph - p.y * 1.5) * 0.06 * s1; p.z += cos(ph - p.y * 1.3) * 0.07 * s1;
+      p.xz *= 1.0 + sin(ph * 2.0 - p.y * 3.4) * 0.04 * (0.4 + 0.6 * mv);
+      return;
     }
+    a *= g;
     p = rigRot(p - piv, a, ax) + piv; n = rigRot(n, a, ax);
   }
 `;
@@ -185,6 +194,8 @@ const CROWD_FLASH_FRAG = `
 `;
 // Farbe des Trefferblitzes, eine für alle Gegner (je Karte, siehe Enemies.karte)
 const CROWD_BLITZ = { value: new THREE.Color().setRGB(1, 0.97, 0.92) };
+// Bodenfarbe der Karte: färbt die Füße der Gegner etwas ein, damit sie auf der Wiese stehen und nicht davor kleben
+const CROWD_BODEN = { value: new THREE.Color(0x5f8a3a) };
 
 // ---------- Gemeinsame Materialien ----------
 const Crowd = {
@@ -561,11 +572,12 @@ const Crowd = {
     return m;
   },
 
-  // Umriss mit Verformung. kind: 'skin' (Skelett) oder 'rig' (Formen-Gegner)
+  // Umriss mit Verformung, im dunklen Ton der eigenen Farbe (kein Schwarz: Das wirkt wie aufgeklebt).
+  // kind: 'skin' (Skelett, Farbe aus der Palette) oder 'rig' (Formen-Gegner, Farbe der Ecke)
   outlineMaterial(kind, width, T) {
     const skin = kind === 'skin';
-    const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { color: { value: new THREE.Color(0x1c1430) }, width: { value: width } }]);
-    if (skin) Object.assign(uniforms, this.skinWerte(T));
+    const uniforms = THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { width: { value: width } }]);
+    if (skin) Object.assign(uniforms, this.skinWerte(T), { map: { value: T.map } });
     return new THREE.ShaderMaterial({
       side: THREE.BackSide, fog: true, uniforms,
       defines: Settings.quality === 'low' ? { CROWD_LOW: 1 } : {},
@@ -573,8 +585,9 @@ const Crowd = {
         attribute float crowdOut; // Stärke je Instanz
         #include <common>
         #include <fog_pars_vertex>
-        ${skin ? CROWD_SKIN_PARS + '\nattribute vec3 crowdN;' : CROWD_RIG_PARS}
+        ${skin ? CROWD_SKIN_PARS + '\nattribute vec3 crowdN;\nvarying vec2 vPal;' : CROWD_RIG_PARS + '\nattribute vec3 color;\nvarying vec3 vTon;'}
         void main(){
+          ${skin ? 'vPal = uv;' : 'vTon = color;'}
           ${skin ? `vec3 pp, objectNormal;
           crowdSkin(position, crowdN, pp, objectNormal);
           vec4 p = vec4(pp, 1.0);` : `vec3 pp = position, objectNormal = normal;
@@ -592,30 +605,35 @@ const Crowd = {
           gl_Position = crowdOut > 0.001 ? projectionMatrix * mvPosition : vec4(0.0, 0.0, 2.0, 1.0);
           #include <fog_vertex>
         }`,
-      fragmentShader: `uniform vec3 color;
+      fragmentShader: `${skin ? 'uniform sampler2D map;\nvarying vec2 vPal;' : 'varying vec3 vTon;'}
         #include <common>
         #include <fog_pars_fragment>
         void main(){
-          gl_FragColor = vec4(color, 1.0);
+          gl_FragColor = vec4(${skin ? 'texture2D(map, vPal).rgb' : 'vTon'} * 0.2 + vec3(0.008, 0.006, 0.014), 1.0);
           #include <colorspace_fragment>
           #include <fog_fragment>
         }`,
     });
   },
 
-  // Teile-Animation in ein vorhandenes Material (Standard/Lambert/Basic) einbauen
-  rigMaterial(m) {
+  // Teile-Animation in ein vorhandenes Material (Standard/Lambert/Basic) einbauen, dazu die Augen (formen.js).
+  // boden: wie stark die Bodenfarbe die Füße tönt (0 = fliegt)
+  rigMaterial(m, boden = 0.4) {
     const lit = !m.isMeshBasicMaterial;
     return crowdPatch(m, 'crowdRig' + (lit ? '' : 'B'), (sh) => {
-      sh.uniforms.uBlitz = CROWD_BLITZ;
+      sh.uniforms.uBlitz = CROWD_BLITZ; sh.uniforms.uBoden = CROWD_BODEN; sh.uniforms.uFuss = { value: boden };
+      const auge = `vCrowdFlash = rigPose.w;
+        // w: beim Auge, wie weit das Lid zu ist (Blinzeln, bei Treffern zugekniffen), sonst die Tönung der Füße
+        vAuge = vec4(aAuge, aAuge.z > 0.001 ? max(smoothstep(0.972, 0.992, sin(rigPose.x * 0.23 + instanceMatrix[3].x * 0.2)), step(0.3, rigPose.w) * 0.8) : uFuss * clamp(1.0 - position.y * 2.2, 0.0, 1.0));`;
       sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\n' + CROWD_RIG_PARS + '\nvarying float vCrowdFlash;')
+        .replace('#include <common>', '#include <common>\n' + CROWD_RIG_PARS + '\nattribute vec3 aAuge;\nuniform float uFuss;\nvarying vec4 vAuge;\nvarying float vCrowdFlash;')
         .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nvec3 rigPos = position;\nrigDeform(rigPos, objectNormal);')
-        .replace('#include <begin_vertex>', lit ? 'vec3 transformed = rigPos;\nvCrowdFlash = rigPose.w;' : 'vec3 rigPos = position, rigN = vec3(0.0, 1.0, 0.0);\nrigDeform(rigPos, rigN);\nvec3 transformed = rigPos;\nvCrowdFlash = rigPose.w;');
+        .replace('#include <begin_vertex>', (lit ? 'vec3 transformed = rigPos;\n' : 'vec3 rigPos = position, rigN = vec3(0.0, 1.0, 0.0);\nrigDeform(rigPos, rigN);\nvec3 transformed = rigPos;\n') + auge);
       sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform vec3 uBlitz; varying float vCrowdFlash;')
-        .replace('#include <color_fragment>', '#include <color_fragment>\n' + CROWD_FLASH_FRAG);
-      if (lit) sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uBlitz * uBlitz * vCrowdFlash * 0.6;');
+        .replace('#include <common>', '#include <common>\nuniform vec3 uBlitz; uniform vec3 uBoden; varying float vCrowdFlash; varying vec4 vAuge;\nvec3 augeGlut = vec3(0.0);')
+        .replace('#include <color_fragment>', '#include <color_fragment>\n' + AUGEN_FRAG + `
+          else diffuseColor.rgb = mix(diffuseColor.rgb, uBoden * (0.35 + 0.65 * dot(diffuseColor.rgb, vec3(0.4, 0.5, 0.1))), vAuge.w);` + CROWD_FLASH_FRAG);
+      if (lit) sh.fragmentShader = sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uBlitz * uBlitz * vCrowdFlash * 0.6 + augeGlut * 0.9;');
     });
   },
   rigDepthMaterial() {

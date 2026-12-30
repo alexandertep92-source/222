@@ -754,7 +754,7 @@ const Enemies = {
   init() {
     // Formen-Modelle mit Teile-Animation (Beine, Flügel, Ohren …) im Vertex-Shader
     const hi = Settings.quality === 'high';
-    const outline = GFX.outline ? Crowd.outlineMaterial('rig', 0.05) : null;
+    const outline = GFX.outline ? Crowd.outlineMaterial('rig', 0.022) : null;
     for (const id of Object.keys(ENEMIES)) {
       const ghost = id === 'ghost', wisp = id === 'wisp';
       const m = this.formMaterial(id);
@@ -791,7 +791,7 @@ const Enemies = {
   formMaterial(id) {
     const ghost = id === 'ghost', rough = id === 'slime' || id === 'bigSlime' ? 0.32 : id === 'golem' ? 0.95 : 0.7;
     return Crowd.rigMaterial(id === 'wisp' ? new THREE.MeshBasicMaterial({ vertexColors: true })
-      : mat({ vertexColors: true, rim: 0.3, rough, transparent: ghost, opacity: ghost ? 0.8 : 1 }));
+      : mat({ vertexColors: true, rim: 0.3, rough, transparent: ghost, opacity: ghost ? 0.8 : 1 }), ENEMIES[id].fly ? 0 : 0.4);
   },
   // Je Karte (aus applyLook): Farbe der Geister und des Trefferblitzes. Weiß verschwände auf Schnee – dort
   // glühen Getroffene goldorange auf.
@@ -801,6 +801,7 @@ const Enemies = {
     if (g) g.mesh.material.color.set((L && L.geist) || 0xffffff);
     const schnee = !!L && _pc.set(L.colors.grassMid).r > 0.55;
     CROWD_BLITZ.value.setRGB(1, schnee ? 0.5 : 0.97, schnee ? 0.06 : 0.92);
+    if (L) CROWD_BODEN.value.set(L.colors.grassMid);
     this.blitz = schnee ? 1.9 : 1;
   },
   // Baut für jeden Skelett-Typ die gebackene Figur und tauscht das Formen-Modell aus.
@@ -821,7 +822,7 @@ const Enemies = {
       if (!run || !idle) continue;
       const cm = new CrowdMesh(T.geo, Crowd.skinMaterial(T, cfg.look || {}), CONFIG.MAX_ENEMIES + 60, {
         skin: true, shadow: hi, depth: hi ? Crowd.depthMaterial(T) : null,
-        outline: GFX.outline ? Crowd.outlineMaterial('skin', 0.035, T) : null,
+        outline: GFX.outline ? Crowd.outlineMaterial('skin', 0.02, T) : null,
       });
       const old = this.inst[id], oldFar = this.far[id];
       // Clips, die diese Figur wirklich zeigt (auch die anderer Typen mit demselben Modell)
