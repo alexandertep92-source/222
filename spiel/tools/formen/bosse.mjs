@@ -14,6 +14,7 @@ import {
 import { STUFEN, boss, schleimkoenig, pfeil, steckschwert } from './bosse-bau.mjs';
 import { HERBST } from './bosse-herbst.mjs';
 import { MOOR } from './bosse-moor.mjs';
+import { FROST } from './bosse-frost.mjs';
 
 // ================================ Grüne Hügel: der Kriegszug der Orks ================================
 const HUEGEL = {
@@ -158,5 +159,5 @@ const HUEGEL = {
     return F;
   },
 };
-export const BOSSE = { hills: HUEGEL, autumn: HERBST, moor: MOOR };
+export const BOSSE = { hills: HUEGEL, autumn: HERBST, moor: MOOR, frost: FROST };
 export const EINZELN = Object.fromEntries(Object.entries(BOSSE).flatMap(([k, D]) => Object.entries(D).map(([n, f]) => [k + '_' + n, f])));
