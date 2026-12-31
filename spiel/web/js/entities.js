@@ -429,7 +429,7 @@ function renderPlayer(a, dt) {
   // Überschwingen; exakt gelöst, darum gleich bei 30, 60 oder 120 Bildern pro Sekunde.
   let target = p.moving ? p.moveYaw : p.facing;
   if (!p.moving && p.aimT > 0) target = p.aimYaw; // im Stand zum Ziel drehen
-  if (ending && G.victory) target = G.camYaw; // zum Jubeln in die Kamera schauen
+  if (ending && !G.gefallen) target = G.camYaw; // zum Jubeln in die Kamera schauen
   const ydt = ending ? rdt : dt, om = dashing ? 28 : p.moving ? 22 : 16;
   const x0 = angleDiff(target, p.yaw), ex = Math.exp(-om * ydt), tmp = (p.yawV + om * x0) * ydt;
   p.yawV = (p.yawV - om * tmp) * ex;
@@ -472,7 +472,7 @@ function renderPlayer(a, dt) {
   const gh = groundHeight(x, z);
   if (p.ring) {
     // Ring bleibt am Boden, auch beim Springen; bei wenig LP pulsiert er rot
-    p.ring.visible = !(ending && !G.victory);
+    p.ring.visible = !(ending && G.gefallen);
     p.ring.position.y = gh - y + 0.07;
     tiltRing(p.ring, x, z, m.rotation.y);
     const low = p.hp < s.maxHp * 0.3;
@@ -490,14 +490,14 @@ const _heroAnimIn = { speed: 0, grounded: true, vy: 0, dashing: false, dead: fal
 function renderKayHero(p, k, dt, ending, rdt, dashing) {
   const an = k.anim, inp = _heroAnimIn;
   inp.speed = Math.hypot(p.vx, p.vz); inp.grounded = p.grounded; inp.vy = p.vy; inp.dashing = dashing;
-  inp.dead = ending && !G.victory; inp.victory = ending && G.victory;
+  inp.dead = ending && G.gefallen; inp.victory = ending && !G.gefallen;
   if (p.hitN !== p.hitSeen) { p.hitSeen = p.hitN; an.hurt(); }
   if (!ending) { if (k.cfg.shoot) drawBow(p, an); ausholen(p, an); }
   // Oberkörper zum Ziel der letzten Angriffsgeste drehen, die Beine laufen weiter. Mit dem Bogen steht
   // der Oberkörper schon seitlich, nach rechts bleibt darum weniger Spielraum.
   an.twistT = p.aimT > 0 && !ending ? clamp(angleDiff(p.yaw, p.aimYaw), k.cfg.shoot ? -0.85 : -1.15, 1.15) : 0;
   // Am Rundenende echte Zeit (Tod etwas langsamer, damit er in die Zeitlupe passt)
-  an.update(ending ? rdt * (G.victory ? 1 : 0.75) : dt, inp);
+  an.update(ending ? rdt * (G.gefallen ? 0.75 : 1) : dt, inp);
   p.model.rotation.y = p.yaw + an.spinYaw;
   // Doppelsprung: kleiner Vorwärtssalto um die Körpermitte
   if (!p.grounded && p.jumpsLeft < p.lastJumps && p.flipT <= 0) p.flipT = 1e-4;
@@ -1243,7 +1243,7 @@ const Enemies = {
   // Nur Darstellung: Blickrichtung (Feder), Schrittphase und Animationen. Ändert keine Spielwerte.
   animate(dt) {
     const list = G.enemies, t = G.time, p = G.player;
-    const cheer = G.state === 'ending' && !G.victory;   // Held gefallen: die Skelette jubeln
+    const cheer = G.state === 'ending' && G.gefallen;   // Held gefallen: die Skelette jubeln
     for (let i = 0; i < list.length; i++) {
       const e = list[i], L = e.look;
       // Blickrichtung folgt e.rot über eine kritisch gedämpfte Feder: kein Ruck bei Richtungswechseln

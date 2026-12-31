@@ -97,6 +97,8 @@ const Icons = (() => {
     nightmare: pa('M12 17Q2 13 5 3Q11 10 20 10Z', '#e0404a') + pa('M36 17Q46 13 43 3Q37 10 28 10Z', '#e0404a') + pa('M24 8Q40 8 40 24Q40 31 34 34V42H14V34Q8 31 8 24Q8 8 24 8Z', '#fff6e0') + `<path d="M12.5 21L22 25Q21 31.5 16 31Q12 29 12.5 21ZM35.5 21L26 25Q27 31.5 32 31Q36 29 35.5 21Z" fill="${O}"/><path d="M20 36V41M24 36V41M28 36V41" stroke="${O}" stroke-width="2.4" stroke-linecap="round"/>` + `<circle cx="17.5" cy="27" r="1.8" fill="#ff5a5a"/><circle cx="30.5" cy="27" r="1.8" fill="#ff5a5a"/>`,
     trophy: st('M12 11H5Q5 24 15 25', '#ffcf33', 3) + st('M36 11H43Q43 24 33 25', '#ffcf33', 3) + pa('M12 6H36Q36 28 24 30Q12 28 12 6Z', '#ffd84a') + pa('M21 29H27V37H21Z', '#d99a00') + pa('M13 36H35V43H13Z', '#8a5a30') + hl('M17 10Q17 19 21 24'),
     medal: pa('M12 3H24L21 20L9 13Z', '#3a8fd4') + pa('M36 3H24L27 20L39 13Z', '#e84a5f') + ci(24, 30, 14, '#ffd84a') + star5(24, 30, 8.5, '#fff6e0'),
+    diamant: pa('M13 8H35L43 19L24 42L5 19Z', '#4fd8ff') + pa('M13 8H35L31 19H17Z', '#c9f6ff') + pa('M17 19H31L24 42Z', '#22a7dc') + hl('M10 18L15 11'),
+    daemon: pa('M8 6C8 18 13 21 17 21L31 21C35 21 40 18 40 6C45 16 42 25 37 28C37 37 31 43 24 43S11 37 11 28C6 25 3 16 8 6Z', '#c8321e') + pa('M15 28L22 31L16 33Z', '#ffd84a') + pa('M33 28L26 31L32 33Z', '#ffd84a'),
     crown: pa('M5 13L15 22L24 7L33 22L43 13L39 39H9Z', '#ffd84a') + pa('M9 34H39V41H9Z', '#f2a81f') + ci(24, 27, 3.6, '#e84a5f') + hl('M10 19L12 29'),
     skull: pa('M24 6Q41 6 41 23Q41 31 34 34V42H14V34Q7 31 7 23Q7 6 24 6Z', '#fff6e0') + `<circle cx="17" cy="24" r="4.6" fill="${O}"/><circle cx="31" cy="24" r="4.6" fill="${O}"/><path d="M20 36V41M24 36V41M28 36V41" stroke="${O}" stroke-width="2.4" stroke-linecap="round"/>`,
   };

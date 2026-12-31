@@ -63,7 +63,7 @@ const UI = {
       this.closeModal('resume');
       if (!s) { this.showScreen('select'); return; }
       this.tryFullscreen();
-      withMap(s.map, () => BossLager.vor(s).then(() => startRun(s.char, s.daily, s)));
+      withMap(s.map, () => BossLager.vor(s).then(() => startRun(s.char, s.daily, s)), s.g.ebene === 2 ? 2 : 1);
     });
     click('#btn-discard', () => {
       this.closeModal('resume');
@@ -87,9 +87,15 @@ const UI = {
     click('#btn-resume', () => resumeGame());
     click('#btn-pause-settings', () => this.openModal('settings'));
     click('#btn-quit', () => {
-      if (!this.quitArmed) { this.quitArmed = true; $('#btn-quit').textContent = 'Wirklich aufgeben?'; return; }
+      if (!this.quitArmed) { this.quitArmed = true; $('#btn-quit').textContent = G && G.ruhe ? 'Wirklich beenden?' : 'Wirklich aufgeben?'; return; }
       this.hidePause();
-      endRun(false);
+      endRun(G.ruhe); // nach dem Endboss heißt Aufhören: gewonnen
+    });
+    click('#btn-schluss', () => {
+      const k = $('#btn-schluss');
+      if (App.state !== 'playing' || !G.ruhe) return;
+      if (!k.dataset.sicher) { k.dataset.sicher = '1'; k.textContent = 'Wirklich beenden?'; return; }
+      endRun(true);
     });
     click('#btn-again', () => {
       const id = G ? G.char.id : this.selected, d = G && G.daily;
@@ -261,7 +267,7 @@ const UI = {
     this.mapView = id;
     $('#map-pick').hidden = typeof setMap !== 'function';
     $('#map-pick').classList.toggle('locked', !ok);
-    $('#map-name').innerHTML = `${ok ? '' : Icons.misc('lock')}<span>${esc(M.name)}</span>${Profile.mapWins && Profile.mapWins[id] ? Icons.misc('check') : ''}`;
+    $('#map-name').innerHTML = `${ok ? '' : Icons.misc('lock')}<span>${esc(M.name)}</span>${Profile.mapWins && Profile.mapWins[id] ? Icons.misc('check') : ''}${Profile.ebenen && Profile.ebenen[id] && Profile.ebenen[id][1] ? Icons.misc('daemon') : ''}`;
     $('#map-info').textContent = !ok ? M.needText : M.stars === 1 ? M.info : `${M.info} · Sterne\u00a0×${numDe(M.stars, 1)}`;
     this.syncStart();
   },
@@ -593,7 +599,11 @@ const UI = {
     }
     if (c.kills !== G.kills) { c.kills = G.kills; h.kills.textContent = fmtNum(G.kills); }
     if (c.rev !== G.revives) { c.rev = G.revives; h.revive.hidden = !G.revives; }
-    const left = CONFIG.ROUND_SECONDS - G.time;
+    if (c.ruhe !== G.ruhe) {
+      c.ruhe = G.ruhe;
+      const k = $('#btn-schluss'); k.hidden = !G.ruhe; k.dataset.sicher = ''; k.textContent = 'Runde beenden';
+    }
+    const left = Ebene.dauer() - (G.ruhe ? G.siegT - G.t0 : Ebene.zeit());
     const final = left <= 0;
     // Schlüssel: angezeigte Sekunde und Farbstufe (gelb unter 60 s, rot in der Verlängerung)
     const tk = final ? -1 - Math.floor(-left) : Math.ceil(left) * 2 + (left < 60 ? 1 : 0);
@@ -605,17 +615,18 @@ const UI = {
     // Unterzeile: ebenfalls über einen Zahlenschlüssel, der Text entsteht nur beim Wechsel
     let sk;
     const rollt = Ansturm.rest(), bis = Ansturm.bis(), warn = bis <= CONFIG.ANSTURM.warnung && !rollt;
-    if (rollt) sk = 2000 + Math.ceil(rollt); // Ansturm: so lange noch
+    if (G.ruhe) sk = -6;
+    else if (rollt) sk = 2000 + Math.ceil(rollt); // Ansturm: so lange noch
     else if (final) {
       let alive = false;
       for (const b of G.bosses) if (b.def.final && b.alive) { alive = true; break; }
       sk = alive ? -2 : -3;
-    } else if (bis < 30) sk = (G.miniIdx < CONFIG.MINI_BOSSES.length ? 1000 : 3000) + Math.ceil(bis); // gleich kommt einer
-    else sk = G.nightmare ? -4 : -5;
+    } else if (bis < 30) sk = (G.miniIdx < Ebene.plan().length ? 1000 : 3000) + Math.ceil(bis); // gleich kommt einer
+    else sk = G.ebene === 2 ? -7 : G.nightmare ? -4 : -5;
     if (c.tsub !== sk) {
       c.tsub = sk;
       h.timerSub.textContent = sk > 3000 ? `Endboss in ${sk - 3000} s` : sk > 2000 ? `Ansturm: noch ${sk - 2000} s` : sk > 0 ? `Ansturm in ${sk - 1000} s` : sk === -2 ? 'Endboss!' : sk === -3 ? ''
-        : sk === -4 ? 'Albtraum · bis zum Endboss' : 'bis zum Endboss';
+        : sk === -6 ? 'Ebene geschafft' : sk === -7 ? 'Dämonenwelt · bis zum Endboss' : sk === -4 ? 'Albtraum · bis zum Endboss' : 'bis zum Endboss';
     }
     // Ansturm: roter Rand (in der Warnung pulsierend), Leiste mit der Zeit, die noch bleibt
     const st = rollt ? 2 : warn ? 1 : 0;
@@ -851,7 +862,7 @@ const UI = {
   // ---------- Pause ----------
   showPause() {
     this.quitArmed = false;
-    $('#btn-quit').textContent = 'Aufgeben';
+    $('#btn-quit').textContent = G.ruhe ? 'Runde beenden' : 'Aufgeben';
     $('#pause-info').textContent = `${G.char.title} ${G.char.name} · ${fmtTime(G.time)} · Stufe ${G.level} · ${fmtNum(G.kills)} besiegt`;
     // Tagesaufgabe: die Regeländerungen des Tages anzeigen
     if (G.daily) $('#pause-info').textContent += ` · Tagesaufgabe: ${G.daily.mutators.map((id) => MUTATORS[id].name).join(', ')}`;
@@ -881,23 +892,28 @@ const UI = {
   showGameOver() {
     const win = G.victory, hero = `${G.char.title} ${G.char.name}`, total = G.starsEarned + G.dailyStars + G.newAch.reduce((n, a) => n + a.stars, 0);
     $('#modal-over').classList.toggle('win', win);
-    $('#over-title').textContent = win ? 'Sieg!' : 'Besiegt!';
+    // Zweite Ebene: bezwungen, oder dort gefallen (die erste zählt trotzdem als Sieg)
+    const tief = G.sieg2 ? 2 : win && G.ebene === 2 ? 1 : 0;
+    $('#over-title').textContent = tief === 2 ? 'Dämonenwelt bezwungen!' : win ? 'Sieg!' : 'Besiegt!';
     $('#over-hero').innerHTML = this.portraitImg(G.char.id, 'big');
     $('#over-crown').innerHTML = win ? Icons.misc('crown') : '';
-    $('#over-sub').textContent = win ? `${hero} hat ${bossDef('finalBoss').wen} nach ${fmtTime(G.time)} bezwungen.` : this.overCheer();
+    $('#over-sub').textContent = tief === 2 ? `${hero} hat ${bossDef('finalBoss').wen} nach ${fmtTime(G.sieg2)} in der Dämonenwelt bezwungen.`
+      : tief ? `${hero} hat ${bossDef('finalBoss', G.map, 1).wen} bezwungen und danach ${fmtTime(Ebene.zeit())} in der Dämonenwelt überlebt.`
+      : win ? `${hero} hat ${bossDef('finalBoss').wen} nach ${fmtTime(G.siegT || G.time)} bezwungen.` : this.overCheer();
     $('#over-best').hidden = !G.newBest;
     // Sterne: groß die Summe, klein der Faktor von Schwierigkeit und Karte; woher sie kommen, steht bei den Zahlen
     const from = [['Runde', G.starsEarned], ['Erfolge', total - G.starsEarned - G.dailyStars], ['Tagesaufgabe', G.dailyStars]].filter((x) => x[1] > 0);
     const factor = G.diff.stars !== 1 ? `<small>${esc(G.diff.label)} ×${numShort(G.diff.stars)}</small>` : '';
     let rw = `<div class="reward stars">${Icons.misc('star')}<b>+${total}</b><span>${total === 1 ? 'Stern' : 'Sterne'}${factor}</span></div>`;
+    if (G.diamanten) rw += `<div class="reward stars dia">${Icons.misc('diamant')}<b>+${G.diamanten}</b><span>Diamanten</span></div>`;
     // Freischaltungen zuerst, dann die Erfolge selbst und Zusatzbelohnungen (Tagesaufgabe, Heldenrang)
     const plate = (icon, kind, name, cls = '') => `<div class="reward ${cls}">${icon}<span><small>${esc(kind)}</small><b>${esc(name)}</b></span></div>`;
     for (const a of G.newAch) for (const g of this.achGifts(a).slice(1)) rw += plate(Icons.misc(g.icon), g.fresh, g.text, 'fresh');
     for (const x of G.extraRewards) rw += plate(x.icon === 'calendar' ? MetaIcons.get('calendar') : Icons.misc(x.icon || 'star'), x.title, x.text || '', 'extra');
     for (const a of G.newAch) rw += plate(Icons.misc('trophy'), `Erfolg · +${a.stars} Sterne`, a.name, 'ach');
     $('#over-rewards').innerHTML = rw;
-    $('#over-weg').hidden = win;
-    $('#over-weg').innerHTML = win ? '' : this.overPath();
+    $('#over-weg').hidden = win && tief !== 1;
+    $('#over-weg').innerHTML = win && tief !== 1 ? '' : this.overPath();
     this.overNext();
     const danger = topEntryKey(G.hurtBy), most = topEntryKey(G.killsBy);
     const stats = [
@@ -923,9 +939,9 @@ const UI = {
   },
   // Weg durch die Runde: die Bosse auf einem Balken über die ganze Runde, gefüllt bis zu der Stelle, an der Schluss war
   overPath() {
-    const T = CONFIG.ROUND_SECONDS, stops = [...CONFIG.MINI_BOSSES.map((m) => [m.id, m.t]), ['finalBoss', T]];
-    return `<i class="weg-bar" style="--v:${Math.min(1, G.time / T).toFixed(3)}"></i>` + stops.map(([id, t]) => {
-      const ok = G.bossIds.includes(id), b = !ok && G.bosses.find((q) => q.id === id && q.alive);
+    const T = Ebene.dauer(), weg = G.ebene === 2 ? G.tief : G.bossIds, stops = [...Ebene.plan().map((m) => [m.id, m.t]), ['finalBoss', T]];
+    return `<i class="weg-bar" style="--v:${Math.min(1, Ebene.zeit() / T).toFixed(3)}"></i>` + stops.map(([id, t]) => {
+      const ok = weg.includes(id), b = !ok && G.bosses.find((q) => q.id === id && q.alive);
       const text = ok ? 'besiegt' : b ? `noch ${Math.max(1, Math.ceil((100 * b.hp) / b.maxHp))}\u00a0%` : fmtTime(t);
       return `<span class="weg-boss${ok ? ' ok' : b ? ' da' : ''}" style="--x:${(t / T).toFixed(3)}" aria-label="${esc(bossDef(id).name)}: ${text}">${Foes.icon(bossDef(id).figur)}${ok ? Icons.misc('check') : ''}<small>${text}</small></span>`;
     }).join('');
@@ -1043,6 +1059,7 @@ function topEntryKey(obj) {
 }
 function foeName(k) {
   if (k === 'boss') return 'Bosse';
+  if (k === 'lava') return 'Lava';
   return ENEMIES[k] ? ENEMIES[k].name : BOSSES[k] ? bossDef(k).name : k;
 }
 

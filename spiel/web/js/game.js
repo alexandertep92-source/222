@@ -155,15 +155,15 @@ function difficultyId() {
 function mapUnlocked(id) { const M = MAPS[id]; return !!M && (!M.need || !!Profile.ach[M.need]); }
 function mapId() { return mapUnlocked(Profile.map) ? Profile.map : 'hills'; }
 // Steht eine andere Karte, kurz abblenden, umbauen und dann weiter mit done()
-function withMap(id, done) {
+function withMap(id, done, ebene = 1) {
   clearTimeout(withMap.t);
   const nr = withMap.nr = (withMap.nr || 0) + 1, app = document.getElementById('app');
-  if (typeof setMap !== 'function' || W.map === id) { app.classList.remove('map-fade'); if (done) done(); return; }
+  if (typeof setMap !== 'function' || (W.map === id && W.ebene === ebene)) { app.classList.remove('map-fade'); if (done) done(); return; }
   app.classList.add('map-fade');
   const paket = Assets.load(['formen_' + id]); // die Gegner der Karte (einmal geladen, bleiben sie da)
   withMap.t = setTimeout(() => paket.then(() => {
     if (nr !== withMap.nr) return; // inzwischen wurde etwas anderes gewählt
-    setMap(id); if (done) done(); requestAnimationFrame(() => app.classList.remove('map-fade'));
+    setMap(id, ebene); if (done) done(); requestAnimationFrame(() => app.classList.remove('map-fade'));
   }), 170);
 }
 // Schwierigkeit und Karte zusammengerechnet
@@ -187,6 +187,7 @@ function newRunState(charDef, daily, saved) {
     level: 1, xp: 0, xpNeed: xpForLevel(1), pendingLevels: 0, rerolls: CONFIG.REROLLS,
     gold: 0, goldEarned: 0, kills: 0, totalDamage: 0, damageTaken: 0, hurtBy: {}, seen: {}, killsBy: {}, bossIds: [], revives: 0,
     map, mapDef: MAPS[map], lvlId: level, owed: null, meta: metaBonus(), diff: daily ? runRules('normal', 'hills') : runRules(level, map), nightmare: level === 'nightmare', starsEarned: 0, newAch: [], chestsOpened: 0, bossesKilled: 0,
+    ebene: 1, t0: 0, gewonnen: 0, siegT: 0, sieg2: 0, ruhe: false, portal: null, tief: [], diamanten: 0, gefallen: false, // zwei Ebenen (ebene.js)
     daily: daily || null, mut, rank: heroRank(charDef.id), rankBonus: rankBonus(charDef.id), extraRewards: [], dailyStars: 0,
     reife: 0, spawnAcc: 0, nextHorde: mut.hordes ? 60 : CONFIG.HORDE_FIRST, miniIdx: 0, ansturm: null, anstuerme: 0, finalSpawned: false, relocateT: 0, alive: 0, nextElite: CONFIG.ELITE_FROM, nextLoot: CONFIG.LOOT_FIRST + rand(-15, 15), loot: null, nextFood: 0, shotTok: 0,
     camYaw: 0, camYawT: 0, camPitch: 0.5, camPitchT: 0.5, camT: new THREE.Vector3(), camTouched: 0, camKick: 0, camFov: 60,
@@ -226,8 +227,18 @@ function cleanupRun() {
   if (!G) return;
   clearWeaponVisuals();
   if (G.player) { W.scene.remove(G.player.model, G.player.shadow); Nachbild.weg(); }
+  Portal.weg(); Ebene.welle = null; Ebene.wechselt = false;
+  raeumeFeld();
+  G = null;
+  // leeren – auch die Umriss-Meshes, sonst bleiben Silhouetten im Menü stehen
+  for (const inst of Instancer.all) { inst.begin(); inst.end(); }
+}
+// Alles, was auf dem Feld steht, fliegt und liegt, verschwindet: am Rundenende und beim Gang durchs Portal
+function raeumeFeld() {
   for (const b of G.bosses) { W.scene.remove(b.mesh); bossKoerperWeg(b.mesh); }
+  G.bosses.length = 0; G.bossBar = null;
   BossPrep.leeren();
+  Projectiles.list.length = 0; Projectiles.zones.length = 0;
   for (const it of Pickups.items) W.scene.remove(it.mesh);
   for (const w of EnemyShots.waves) W.scene.remove(w.mesh);
   Pickups.gems.length = 0; Pickups.coins.length = 0; Pickups.items.length = 0;
@@ -237,9 +248,6 @@ function cleanupRun() {
   Effects.clear(); Spuren.leeren(); Film.leeren();
   for (const e of G.enemies) Enemies.pool.push(e);
   G.enemies.length = 0;
-  G = null;
-  // leeren – auch die Umriss-Meshes, sonst bleiben Silhouetten im Menü stehen
-  for (const inst of Instancer.all) { inst.begin(); inst.end(); }
 }
 
 // daily: siehe newRunState; die Tagesaufgabe ändert den gewählten Helden in der Auswahl nicht
@@ -247,7 +255,7 @@ function cleanupRun() {
 function startRun(charId, daily, saved) {
   cleanupRun();
   hidePreview();
-  if (typeof setMap === 'function') setMap(saved ? saved.map : daily ? daily.map : mapId()); // tut nichts, wenn die Karte schon steht (withMap)
+  if (typeof setMap === 'function') setMap(saved ? saved.map : daily ? daily.map : mapId(), saved && saved.g.ebene === 2 ? 2 : 1); // tut nichts, wenn die Karte schon steht (withMap)
   const charDef = CHARACTERS.find((c) => c.id === charId) || CHARACTERS[0];
   // falls bereits ein Lauf aktiv war, Kamera und Takt zurücksetzen
   if (!daily) { Settings.char = charDef.id; saveSettings(); }
@@ -370,6 +378,7 @@ function chestPrice() {
 
 function updateWorldObjects(dt) {
   const p = G.player;
+  Ebene.schritt(dt);
   for (let i = G.chests.length - 1; i >= 0; i--) {
     const c = G.chests[i];
     if (c.opened) {
@@ -440,9 +449,11 @@ function updateSpawner(dt) {
   let alive = 0, elites = 0;
   for (const e of G.enemies) if (e.alive) { alive++; if (e.elite) elites++; }
   G.alive = alive; G.elites = elites;
+  if (G.ruhe) { Music.intensity = 0; return; } // der Boss ist gefallen, das Portal offen: nichts kommt nach
   Ansturm.schritt(dt, alive); // Zwischenboss mit Horde, alle sechs Minuten
   let rate = spawnRate(Math.min(m, REIFE));
-  if (t > CONFIG.ROUND_SECONDS) rate *= 1.35 + (t - CONFIG.ROUND_SECONDS) / 90;
+  const lz = Ebene.zeit(), ld = Ebene.dauer(); // Zeit in dieser Ebene, ihre Länge
+  if (lz > ld) rate *= 1.35 + (lz - ld) / 90;
   if (G.ansturm) rate *= A.dazu; // jetzt kommen die Wellen
   else if (G.bosses.some((b) => b.alive && !b.def.final)) rate *= 0.45;
   // Nachschub passt sich an: Wer schnell aufräumt, bekommt mehr Gegner; wer untergeht, etwas Luft
@@ -488,7 +499,7 @@ function updateSpawner(dt) {
     }
   }
   // Kleine Horden zwischen den Anstürmen
-  if (t >= G.nextHorde && t < CONFIG.ROUND_SECONDS && !G.ansturm) {
+  if (t >= G.nextHorde && lz < ld && !G.ansturm) {
     G.nextHorde += mu.hordes ? 60 : CONFIG.HORDE_EVERY; // Riesenhorden: jede Minute, 50 % größer
     let type = pickSpawnType();
     for (let i = 0; i < 6 && ENEMIES[type].noHorde; i++) type = pickSpawnType();
@@ -506,14 +517,14 @@ function updateSpawner(dt) {
     Sound.boss();
   }
   // Schatzräuber (nicht mitten im Bosskampf)
-  if (!G.loot && t >= G.nextLoot && t < CONFIG.ROUND_SECONDS - 20 && !G.bosses.some((b) => b.alive) && !Treasure.spawn()) G.nextLoot = t + 2;
+  if (!G.loot && t >= G.nextLoot && lz < ld - 20 && !G.bosses.some((b) => b.alive) && !Treasure.spawn()) G.nextLoot = t + 2;
   // Endboss
-  if (!G.finalSpawned && t >= CONFIG.ROUND_SECONDS) {
+  if (!G.finalSpawned && lz >= ld) {
     G.finalSpawned = true;
     spawnBoss('finalBoss');
     Foes.meetBoss('finalBoss');
   }
-  Music.intensity = t > CONFIG.ROUND_SECONDS || G.ansturm ? 3 : m > 9.5 ? 2 : m > 2.9 ? 1 : 0;
+  Music.intensity = lz > ld || G.ansturm ? 3 : m > 9.5 ? 2 : m > 2.9 ? 1 : 0;
 }
 
 // ---------- Level-ups, Truhen und Schreine: Kartenwahl ----------
@@ -717,18 +728,22 @@ function resumeGame() {
 function endRun(victory) {
   if (!G || G.state === 'ending' || G.state === 'over') return;
   RunSave.clear();
-  G.state = 'ending'; G.victory = victory; G.endT = victory ? 3.4 : 1.4; // Sieg: Zeit, den Endboss zerfallen zu sehen
+  // Wer die erste Ebene geschafft hat, hat gewonnen, auch wenn er in der zweiten fällt
+  const T1 = CONFIG.ROUND_SECONDS;
+  G.state = 'ending'; G.victory = victory || !!G.gewonnen; G.gefallen = !victory; G.endT = victory ? 3.4 : 1.4; // Sieg: Zeit, den Endboss zerfallen zu sehen
   App.state = 'ending';
   Input.reset();
-  if (victory) Sound.win(); else Sound.lose();
+  if (victory && !(G.ruhe && G.gewonnen)) Sound.win(); else if (!victory) Sound.lose(); // nach dem Sieg über den Endboss klang es schon
   const rec = Store.get(RECORDS_KEY, {});
   const r = rec[G.char.id] || { best: 0, level: 0, kills: 0, wins: 0 };
-  const survived = Math.min(G.time, CONFIG.ROUND_SECONDS);
+  const survived = Math.min(G.time, T1), siegT = G.siegT || G.time;
+  victory = G.victory;
   G.newBest = survived > r.best + 0.5 || (victory && !r.wins);
   r.best = Math.max(r.best, survived);
   r.level = Math.max(r.level, G.level);
   r.kills = Math.max(r.kills, G.kills);
-  if (victory) { r.wins++; r.bestWin = r.bestWin >= CONFIG.ROUND_SECONDS ? Math.min(r.bestWin, G.time) : G.time; } // ältere Zeiten stammen aus kürzeren Runden
+  if (victory) { r.wins++; r.bestWin = r.bestWin >= T1 ? Math.min(r.bestWin, siegT) : siegT; } // ältere Zeiten stammen aus kürzeren Runden
+  if (G.sieg2) { r.wins2 = (r.wins2 || 0) + 1; r.bestWin2 = Math.min(r.bestWin2 || Infinity, G.sieg2); }
   rec[G.char.id] = r;
   Store.set(RECORDS_KEY, rec);
   grantRewards(rec);
@@ -736,8 +751,8 @@ function endRun(victory) {
 
 // Sterne für die Runde: pro Minute, pro Boss, für viele Besiegte und den Sieg
 function starsForRun() {
-  const minutes = Math.floor(Math.min(G.time, CONFIG.ROUND_SECONDS) / 60);
-  const s = minutes + G.bossIds.length * 4 + Math.floor(G.kills / 400) + (G.victory ? 15 : 0);
+  const minutes = Math.floor(Math.min(G.siegT || G.time, CONFIG.ROUND_SECONDS) / 60) + (G.ebene === 2 ? Math.floor(Math.min(Ebene.zeit(), Ebene.dauer()) / 60) * 2 : 0); // in der zweiten Ebene zählt jede Minute doppelt
+  const s = minutes + G.bossIds.length * 4 + Math.floor(G.kills / 400) + (G.victory ? 15 : 0) + (G.sieg2 ? 25 : 0);
   return Math.round(s * G.diff.stars);
 }
 function grantRewards(rec) {
@@ -1045,6 +1060,7 @@ function updateMenuScene(dt) {
 function renderGameObjects(a, dt) {
   renderPlayer(a, dt);
   renderBosses(a, dt);
+  Portal.jeBild();
   Enemies.render(a);
   renderPickups(a);
   renderProjectiles(a);
@@ -1063,7 +1079,7 @@ function savePrev() {
 function step(h) {
   // Jedes System prüft erneut: Sieg, Niederlage oder eine Kartenwahl beenden den Schritt.
   if (G.state === 'playing') {
-    G.time += h; G.reife = reife(G.time);
+    G.time += h; G.reife = Ebene.reife();
     updatePlayer(h);
   }
   Enemies.update(h);
@@ -1095,7 +1111,7 @@ function loop(now) {
   dt = Math.min(dt, 0.1);
   trackFps(dt);
   GFX.time += dt;
-  GFX.timeUniform.value = GFX.time;
+  GFX.timeUniform.value = DAEMON.value.y = GFX.time;
   Dunst.jeBild(GFX.time);
   FX.glow.begin(); FX.soft.begin();
   let alpha = 1, vdt = dt;
@@ -1103,7 +1119,7 @@ function loop(now) {
     Input.update(dt);
     // Bosswucht: kurze Zeitlupe, wenn ein Boss erscheint oder fällt (G.slowMo in echten Sekunden)
     if (G.slowMo > 0) G.slowMo -= dt;
-    const scale = App.state === 'ending' ? (!G.victory ? 0.3 : G.endT > 2.4 ? 0.45 : 0.85) : G.timeScale * (G.slowMo > 0 ? 0.35 : 1);
+    const scale = App.state === 'ending' ? (G.gefallen ? 0.3 : G.endT > 2.4 ? 0.45 : 0.85) : G.timeScale * (G.slowMo > 0 ? 0.35 : 1);
     Wucht.tempo = 0.35 + 0.65 * Math.min(1, scale); // in der Zeitlupe wackelt auch das Bild langsamer
     vdt = Wucht.zeit(dt) * scale; // schwerer Treffer: ein paar Hundertstel Stillstand (Hit Stop)
     App.acc += vdt;
@@ -1341,6 +1357,17 @@ const Overlay = {
     for (const t of p.treffer) this.trefferBogen(ctx, t);
     // Wegweiser: Pfeile am Rand zu Truhen und Schreinen außerhalb des Bildes
     if (Settings.pointers !== false && App.state !== 'ending') this.drawPointers(ctx);
+    // Portal: Pfeil, solange es nicht zu sehen ist; Ring, während es den Helden hineinzieht
+    const tor = G.portal;
+    if (tor && tor.da && App.state !== 'ending') {
+      const ty = groundHeight(tor.x, tor.z) + 2.4;
+      this.edgeArrow(ctx, tor.x, ty, tor.z, '#ff5a2a', 'Portal', 1.05 + Math.sin(performance.now() / 160) * 0.12);
+      const s = tor.zu > 0 && this.project(tor.x, ty, tor.z);
+      if (s) {
+        ctx.lineWidth = 9; ctx.strokeStyle = 'rgba(20,6,8,0.75)'; ctx.beginPath(); ctx.arc(s[0], s[1], 34, 0, TAU); ctx.stroke();
+        ctx.lineWidth = 6; ctx.strokeStyle = '#ff6a2a'; ctx.beginPath(); ctx.arc(s[0], s[1], 34, -Math.PI / 2, -Math.PI / 2 + TAU * tor.zu); ctx.stroke();
+      }
+    }
     // Boss außerhalb des Bildes: großer roter Pfeil am Rand
     const b = G.bossBar;
     Ansturm.zeichnen(ctx);
@@ -1500,6 +1527,7 @@ const Overlay = {
     const price = chestPrice();
     for (const c of G.chests) if (!c.opened) dot(c.x, c.z, 3.5, c.free ? '#d9b8ff' : G.gold >= price ? '#ffd23f' : '#a08a4a', true);
     if (G.loot) dot(G.loot.x, G.loot.z, 4.5 + Math.sin(performance.now() / 110), '#ffa826', true);
+    if (G.portal && G.portal.da) dot(G.portal.x, G.portal.z, 5.5 + Math.sin(performance.now() / 160), '#ff6a2a', true);
     for (const b of G.bosses) if (b.alive) dot(b.x, b.z, 5, '#ff4d5a', true);
     ctx.restore();
     ctx.save(); ctx.translate(cx, cy); ctx.rotate(Math.PI - (p.facing - yaw));
@@ -1675,6 +1703,7 @@ Warmup.add(() => { // Silhouette und Nachbilder des Helden (siehe heroGhost, Nac
   if (k) { heroGhost(k).visible = true; const n = new THREE.SkinnedMesh(k.mesh.geometry, Nachbild.material(0)); n.bind(k.mesh.skeleton, k.mesh.bindMatrix); h.add(n); }
   return h;
 });
+Warmup.add(() => new THREE.Mesh(new THREE.CircleGeometry(1, 3), Portal.material()));
 Warmup.add(() => bossProbe()); // Bosse laden erst in der Runde nach; ihre Shader stehen damit schon bereit
 Warmup.add(() => { for (const k of ['ring', 'disc', 'warn', 'slash']) Effects.get(k).visible = false; return null; });
 // (Die Helden mit Skelett stehen beim Übersetzen schon in der Menüszene, siehe boot().)
@@ -1701,7 +1730,7 @@ window.__rumms = {
   start: (id) => startRun(id),
   timeScale: (n) => { if (G) G.timeScale = n; },
   god: (on) => { if (G) G.god = on; },
-  skipTo: (sec) => { if (G) { G.time = sec; G.reife = reife(sec); G.nextHorde = sec + 30; G.ansturm = null; Ansturm.neu(); while (G.miniIdx < CONFIG.MINI_BOSSES.length && CONFIG.MINI_BOSSES[G.miniIdx].t < sec) G.miniIdx++; } },
+  skipTo: (sec) => { if (G) { G.time = G.t0 + sec; G.reife = Ebene.reife(); G.nextHorde = G.time + 30; G.ansturm = null; Ansturm.neu(); while (G.miniIdx < Ebene.plan().length && Ebene.plan()[G.miniIdx].t < sec) G.miniIdx++; } },
   autoPick: (on) => { App.autoPick = on; if (on && G && G.choice) chooseCard(0); },
   bot: (on) => { Input.bot = on; },
 };

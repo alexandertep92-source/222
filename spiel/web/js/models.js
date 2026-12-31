@@ -327,14 +327,15 @@ function bowShoot(bau) {
 }
 
 // Material je Figur (eigenes für Treffer-Blitz und Verlangsamung), Augen siehe formen.js. m.userData.lid: Lid zu (0…1)
-function heldMaterial(iris) {
+function heldMaterial(iris, daemon = DAEMON_AUS) { // daemon: Regler für das dämonische Aussehen (ebene.js), nur bei Bossen
   const m = mat({ vertexColors: true, rim: 0.18, rand: 1, rough: 0.8 }), lid = m.userData.lid = { value: 0 };
   return crowdPatch(m, 'held', (sh) => {
-    Object.assign(sh.uniforms, { uLid: lid, uIris: { value: new THREE.Color(iris) }, uBoden: CROWD_BODEN });
-    sh.vertexShader = 'attribute vec3 aAuge;\nuniform float uLid;\nvarying vec4 vAuge;\n' + sh.vertexShader
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAuge = vec4(aAuge, aAuge.z > 0.001 ? uLid : 0.25 * clamp(1.0 - position.y * 2.2, 0.0, 1.0));');
-    sh.fragmentShader = '#define AUGE_IRIS uIris\n#define AUGE_GLUT uIris\nuniform vec3 uIris; uniform vec3 uBoden; varying vec4 vAuge;\nvec3 augeGlut = vec3(0.0); float augeZu = 0.0;\n' + sh.fragmentShader
-      .replace('#include <color_fragment>', '#include <color_fragment>\n' + AUGEN_FRAG + FUSS_FRAG)
+    Object.assign(sh.uniforms, { uLid: lid, uIris: { value: new THREE.Color(iris) }, uBoden: CROWD_BODEN, uDaemon: daemon });
+    const lose = !Surf.on; // auf Niedrig gibt es vRuhe nicht
+    sh.vertexShader = 'attribute vec3 aAuge;\nuniform float uLid;\nvarying vec4 vAuge;\n' + (lose ? 'varying vec3 vDaemonP;\n' : '') + sh.vertexShader
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + (lose ? 'vDaemonP = position;\n' : '') + 'vAuge = vec4(aAuge, aAuge.z > 0.001 ? uLid : 0.25 * clamp(1.0 - position.y * 2.2, 0.0, 1.0));');
+    sh.fragmentShader = DAEMON_PARS + (lose ? 'varying vec3 vDaemonP;\n' : '') + '#define AUGE_IRIS uIris\n#define AUGE_GLUT mix(uIris, vec3(1.0, 0.1, 0.02), uDaemon.x)\nuniform vec3 uIris; uniform vec3 uBoden; varying vec4 vAuge;\nvec3 augeGlut = vec3(0.0); float augeZu = 0.0;\n' + sh.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + AUGEN_FRAG + FUSS_FRAG + daemonFrag(DAEMON_ORT()))
       // Zieht ein Knie die Robe weit nach vorn, passen die mitgedrehten Normalen nicht mehr zur Fläche: dann zählt die Fläche
       .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\n{ vec3 fl = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); normal = normalize(mix(normal, fl, smoothstep(0.6, 0.1, dot(normal, fl)))); nonPerturbedNormal = normal; }')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += augeGlut * 0.9 + diffuseColor.rgb * 0.085;' + LID_FRAG); // etwas Eigenlicht: Von hinten bleibt der Held lesbar

@@ -11,7 +11,7 @@ const RunSave = {
   // Diese Felder von G werden unverändert übernommen
   FIELDS: ['time', 'level', 'xp', 'xpNeed', 'pendingLevels', 'rerolls', 'paidRerolls', 'gold', 'goldEarned', 'kills', 'totalDamage', 'damageTaken',
     'hurtBy', 'seen', 'killsBy', 'bossIds', 'revives', 'chestsOpened', 'bossesKilled', 'bestCombo', 'miniIdx', 'finalSpawned', 'ansturm', 'anstuerme', 'nextHorde',
-    'nextElite', 'nextLoot', 'nextFood', 'tomes', 'mods'],
+    'nextElite', 'nextLoot', 'nextFood', 'tomes', 'mods', 'ebene', 't0', 'gewonnen', 'siegT', 'ruhe', 'portal', 'tief', 'diamanten'],
   save() {
     if (!G || (G.state !== 'playing' && G.state !== 'choice') || G.god) return;
     const p = G.player, s = { v: 1, at: Date.now(), char: G.char.id, map: G.map, lvl: G.lvlId, daily: G.daily, g: {} };
@@ -54,8 +54,10 @@ const RunSave = {
     const p = G.player;
     for (const k of this.FIELDS) if (s.g[k] !== undefined) G[k] = k === 'mods' ? Object.assign(G.mods, s.g.mods) : s.g[k];
     // Wie viele Anstürme schon waren, sagt die Uhr (Stände aus kürzeren Runden zählten anders)
-    G.reife = reife(G.time);
-    G.miniIdx = CONFIG.MINI_BOSSES.filter((m) => m.t <= G.time).length;
+    Ebene.regeln();
+    G.reife = Ebene.reife();
+    G.miniIdx = Ebene.plan().filter((m) => m.t <= Ebene.zeit()).length;
+    if (G.portal) G.portal.zu = 0;
     G.weapons.length = 0;
     for (const o of s.weapons) {
       const w = newWeapon(o.id, G.weapons.length);

@@ -208,6 +208,14 @@ button:focus-visible { outline: 3px solid var(--xp); outline-offset: 2px; }
 .map-pick.locked small { color: var(--bonk); }
 #gl { transition: opacity 0.22s; }
 #app.map-fade #gl { opacity: 0; transition-duration: 0.15s; }
+/* Sog durchs Portal: Das Bild stürzt in die Mitte, dahinter glüht es */
+#app::after { content: ''; position: absolute; inset: 0; z-index: 25; pointer-events: none; opacity: 0; transition: opacity 0.55s ease-out; background: radial-gradient(circle at 50% 52%, #ff9a3a 0, #d9300f 16%, #5a0a0c 44%, #0d0407 78%); }
+#app.portal-fade::after { opacity: 1; transition: opacity 0.42s ease-in; }
+#app.portal-fade #gl { transform: scale(1.35); transition: transform 0.45s ease-in; }
+#btn-schluss { position: absolute; right: calc(14px + var(--sr)); top: calc(190px + var(--st)); pointer-events: auto; }
+#hud:has(#btn-schluss:not([hidden])) .combo { opacity: 0; }
+.reward.dia { background: rgba(79, 216, 255, 0.13); border-color: rgba(79, 216, 255, 0.5); }
+.reward.stars.dia > b { color: #7fe3ff; }
 .sel-body { display: contents; }
 .sel-stage { grid-area: stage; pointer-events: none; }
 .sel-panel { grid-area: panel; pointer-events: auto; display: flex; flex-direction: column; gap: 12px; min-height: 0; }

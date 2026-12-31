@@ -262,7 +262,7 @@ const Spiegel = {
   karte(L) {
     if (!this.an) return;
     this.sicht = false; this.kraft = 0; this.alt = 1e9; this.frei = true;
-    this.eis = !!L.water.ice;
+    this.eis = L.water.ice === 1;
     const t = this.rt.texture, mf = this.eis ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
     if (t.minFilter !== mf) { t.minFilter = mf; t.generateMipmaps = this.eis; this.rt.dispose(); }
     const m = L.water.mirror || [0.3, 0.6, 1];
@@ -510,6 +510,7 @@ function seeMaterial(Sp) {
       uniform sampler2D uWelle; uniform sampler2D uNetzTex; uniform sampler2D uSpTex; uniform vec4 uSp; uniform vec4 uSpR; uniform vec2 uSpG;
       ${SONNE_KERN}
       #include <fog_pars_fragment>
+      ${LAVA_GLSL}
       // unscharf: ein paar versetzte Abfragen in einer verkleinerten Stufe – weich und ohne Kästchen
       vec3 spiegelWeich(vec2 uv, float stufe) {
         vec2 t = 0.8 * exp2(stufe) / uSpG;
@@ -535,7 +536,8 @@ function seeMaterial(Sp) {
         float a, k; // Deckkraft; Anteil des Spiegelbilds
         vec2 neig;  // Neigung der Oberfläche (verzerrt das Spiegelbild)
         vec3 netz = vec3(0.0); // Licht auf dem Grund, kommt am Ende dazu
-        if (uWat.z > 0.5) {
+        if (uWat.z > 1.5) { vec4 L = lava(q, d, uTime); c = L.rgb; a = L.a; k = 0.0; neig = vec2(0.0); } // Lava
+        else if (uWat.z > 0.5) {
           // Eis: glatte Fläche mit trüben Einschlüssen, Risse an der Oberfläche und (versetzt) in der Tiefe,
           // verwehter Raureif. Zum Ufer hin geht es über dichten Reif weich in den Schnee über
           vec2 qt = q - v.xz / max(v.y, 0.2) * 0.3;
@@ -827,9 +829,9 @@ const Kontakt = {
     // Auf Mittel liegt das Bild schon fertig getönt vor: Ton des Schattens für diesen Farbraum
     u.uTon.value.set(Math.pow(t.x, 0.5), Math.pow(t.y, 0.5), Math.pow(t.z, 0.5));
     // Zugefrorene Teiche: auf dem Eis, und nach ihm gezeichnet
-    u.uEben.value = L.water.ice ? CONFIG.WATER_LEVEL + 0.01 : -999;
-    this.mesh.renderOrder = L.water.ice ? 3.5 : 1;
-    this.nass = L.water.ice ? -999 : CONFIG.WATER_LEVEL;
+    u.uEben.value = L.water.ice === 1 ? CONFIG.WATER_LEVEL + 0.01 : -999;
+    this.mesh.renderOrder = L.water.ice === 1 ? 3.5 : 1;
+    this.nass = L.water.ice === 1 ? -999 : CONFIG.WATER_LEVEL;
   },
   // r: Halbmesser, y: Höhe der Füße, h: Körperhöhe (0: wirft einen echten Schatten), a: Stärke am Fuß
   dazu(x, z, r, y, h, a) {

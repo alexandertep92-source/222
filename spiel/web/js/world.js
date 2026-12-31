@@ -45,14 +45,16 @@ function initWorld(canvas) {
 // (nur andere Werte), darum entsteht beim Umbau kein neues Shader-Programm. Was nur zur alten Karte gehört
 // (Deko-Puffer, Orte, Wasser, Kontaktschatten), wird freigegeben; das Gelände wird an Ort und Stelle neu
 // berechnet. Danach sind W.obstacles neu gefüllt (W.baseObstacles = undefined) und das Raster gebaut.
-function setMap(id) {
+// ebene 2: die dämonische Fassung (ebene.js: tiefLook)
+function setMap(id, ebene = 1) {
   if (!MAP_LOOKS[id]) id = 'hills';
-  if (W.map === id) return;
+  if (W.map === id && W.ebene === ebene) return;
   const t0 = performance.now();
   clearMap();
-  W.map = id;
-  const L = W.look = MAP_LOOKS[id];
-  Farbton.karte(id);
+  W.map = id; W.ebene = ebene;
+  DAEMON.value.x = ebene === 2 ? 1 : 0;
+  const L = W.look = ebene === 2 ? tiefLook(id) : MAP_LOOKS[id];
+  Farbton.karte(ebene === 2 ? 'daemon' : id);
   applyGround(L);
   buildTerrain();
   applyLook(L);
@@ -135,7 +137,7 @@ function applyLook(L) {
   wu.uSpec.value.fromArray(wa.spec); wu.uFoam.value.fromArray(wa.foam); wu.uWat.value.set(wa.alpha[0], wa.alpha[1], wa.ice);
   // Eis liegt nur Zentimeter über dem Grund: leicht nach vorn versetzen, damit es nie flimmert
   const wm = waterMaterial();
-  wm.polygonOffset = !!wa.ice; wm.polygonOffsetFactor = -1; wm.polygonOffsetUnits = -2;
+  wm.polygonOffset = wa.ice === 1; wm.polygonOffsetFactor = -1; wm.polygonOffsetUnits = -2;
   if (W.grass) {
     const u = W.grass.material.uniforms, gr = L.grass;
     u.uBase0.value.fromArray(gr.base[0]); u.uBase1.value.fromArray(gr.base[1]);
@@ -521,13 +523,14 @@ function makeTerrainChunks(half, seg, N, cs, n1, cell, nv, edge, skirt) {
   const pool = { value: new THREE.Vector4(0, -999, 0, 8) }, poolC = { value: new THREE.Vector3() };
   m.userData.pool = pool; m.userData.poolC = poolC;
   m.onBeforeCompile = (sh) => {
-    sh.uniforms.uPool = pool; sh.uniforms.uPoolC = poolC;
+    sh.uniforms.uPool = pool; sh.uniforms.uPoolC = poolC; sh.uniforms.uDaemon = DAEMON;
     sh.vertexShader = 'varying vec3 vGPos;\n' + sh.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
       vGPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`);
-    sh.fragmentShader = 'uniform vec4 uPool;\nuniform vec3 uPoolC;\nvarying vec3 vGPos;\n' + sh.fragmentShader.replace('#include <tonemapping_fragment>', `{
+    sh.fragmentShader = DAEMON_PARS + SCHOLLEN + '\nuniform vec4 uPool;\nuniform vec3 uPoolC;\nvarying vec3 vGPos;\n' + sh.fragmentShader.replace('#include <tonemapping_fragment>', `{
         float pd = clamp(distance(vGPos, uPool.xyz) / uPool.w, 0.0, 1.0);
         gl_FragColor.rgb += uPoolC * diffuseColor.rgb * (1.0 - pd) * (1.0 - pd);
       }
+      ${BODEN_GLUT}
       #include <tonemapping_fragment>`);
   };
   m.customProgramCacheKey = () => 'ground';
@@ -672,13 +675,14 @@ function waterMaterial() {
     fragmentShader: `uniform float uTime; uniform vec3 sunDir; varying float vDepth; varying vec3 vWorld;
       uniform vec3 uShallow; uniform vec3 uDeep; uniform vec3 uSkyC; uniform vec3 uSpec; uniform vec3 uFoam; uniform vec3 uWat;
       #include <fog_pars_fragment>
+      ${LAVA_GLSL}
       void main(){
         float d = vDepth;
         if (d < -0.02) discard;
         vec3 v = normalize(cameraPosition - vWorld);
         vec3 c;
         float a;
-        if (uWat.z > 0.5) {
+        if (uWat.z > 1.5) { vec4 L = lava(vWorld.xz, d, uTime); c = L.rgb; a = L.a; } else if (uWat.z > 0.5) {
           // Eis: glatte Fläche, Schlieren, feine Risse, Glanz der Sonne und Raureif am Ufer
           vec2 q = vWorld.xz;
           c = mix(uShallow, uDeep, smoothstep(0.0, 1.4, d));
@@ -1101,6 +1105,10 @@ function decoMesh(geo, material, cap, shadow, reach, lod) {
   // Erst die Art jeder Ecke nach den reinen Farben bestimmen (surface.js), dann die Verdeckung (dunklere Unterseiten
   // und Ansätze) in die Eckenfarben rechnen (eckenAO, light.js); beides nicht auf Niedrig
   if (lod && !Array.isArray(lod)) lod = [lod];
+  if (W.ebene === 2 && geo.attributes.color && !geo.userData.pflanze) { // dämonische Ebene: alles verkohlt (Bäume haben eigene Farben)
+    const f = Surf.tag(geo); geo = paintGeo(f, 'asche');
+    if (lod) lod = lod.map((l) => ({ geo: l.geo === f ? geo : paintGeo(Surf.tag(l.geo), 'asche'), dist: l.dist }));
+  }
   Surf.tag(geo); if (lod) for (const l of lod) Surf.tag(l.geo);
   if (material.userData.wiegt) for (const g of [geo].concat(lod ? lod.map((l) => l.geo) : [])) if (!g.attributes.aWind) g.setAttribute('aWind', new THREE.BufferAttribute(new Uint8Array(g.attributes.position.count * 4), 4, true));
   const t = { geo: eckenAO(geo), material, cap, shadow: shadow && GFX.shadows, items: [], count: 0, shadowMesh: null, mesh: null, far: reach || decoReach('weit'), lod: lod ? lod.map((l) => ({ geo: eckenAO(l.geo), dist: l.dist })) : null, lodMesh: null };
@@ -1485,7 +1493,7 @@ function buildDecorationsShapes() {
   W.ruins = ruins;
 
   // Bäume (wiegen sich im Wind)
-  const nearR = decoReach('klein'), midR = decoReach('mittel'), arten = MAP_LOOKS.hills.pflanzen;
+  const nearR = decoReach('klein'), midR = decoReach('mittel'), arten = W.look.pflanzen;
   const baeume = pflanzenArten(arten.baeume, decoMat(0.03, 0.85, decoReach('weit')), decoReach('weit'), 21, 52), buesche = pflanzenArten(arten.buesche, decoMat(0.04, 0.85, midR, 1), midR, 17, 40);
   const placeTree = (x, z, collide) => {
     const s = 0.8 + rng() * 0.6, y = groundHeight(x, z) - 0.1;
@@ -1759,7 +1767,7 @@ function buildDecorationsProps() {
   }
 
   // --- Bäume (wiegen sich im Wind) ---
-  const arten = MAP_LOOKS.hills.pflanzen, baeume = pflanzenArten(arten.baeume, treeMat, decoReach('weit'), 21, 52), bunt = pflanzenArten(arten.akzent, treeMat, decoReach('weit'), 21, 52);
+  const arten = W.look.pflanzen, baeume = pflanzenArten(arten.baeume, treeMat, decoReach('weit'), 21, 52), bunt = pflanzenArten(arten.akzent, treeMat, decoReach('weit'), 21, 52);
   const placeTree = (x, z, collide, autumn) => {
     const s = 0.8 + rng() * 0.6, y = gh(x, z) - 0.08, k = waehlen(autumn ? bunt : baeume, autumn || collide ? rng() : 0.999);
     schraeg(decoAdd(k.t, x, y, z, rng() * TAU, s, s * (0.9 + rng() * 0.3), s, jitter(1)), 0.06);
@@ -1909,6 +1917,9 @@ function paintGeo(geo, mode) {
     } else if (mode === 'night') {
       if (green) col.setHSL(0.47, hsl.s * 0.44, hsl.l * 0.66 + 0.13, S); // nicht dunkler: gegen das Mondlicht sonst schwarz
       else col.multiplyScalar(0.8);
+    } else if (mode === 'asche') { // dämonische Ebene: verkohlt, was grün war, glimmt an den hellen Stellen
+      const l = 0.03 + hsl.l * 0.5;
+      if (green) col.setHSL(0.02, 0.45, l * 0.62, S); else col.setHSL(hsl.h * 0.12 + 0.01, Math.min(0.3, hsl.s * 0.35), l, S);
     } else if (mode === 'dark') {
       col.setHSL(hsl.h * 0.3 + 0.66 * 0.7, hsl.s * 0.5 + 0.06, hsl.l * 0.8, S);
     } else if (mode === 'snow' || mode === 'frost') {
@@ -2092,7 +2103,7 @@ function buildDecoMap(D, kk) {
     G: (key, s, opts) => mapGeo(key, s, kk, opts),
     // dieselbe Umfärbung nur einmal je Umbau
     paint(geo, mode) {
-      if (!mode) return geo;
+      if (!mode || W.ebene === 2) return geo;
       const id = geo.uuid + mode;
       if (!painted.has(id)) painted.set(id, paintGeo(geo, mode));
       return painted.get(id);
@@ -2146,7 +2157,7 @@ function buildDecoMap(D, kk) {
   }
   for (const kind in D.sites) MAP_SITES[kind](C, D.sites[kind] - (D.hero && D.hero.kind === kind ? 1 : 0));
   // --- Bäume ---
-  const arten = MAP_LOOKS[W.map].pflanzen, kinds = pflanzenArten(arten.baeume, C.treeMat, farR, 21, 52);
+  const arten = W.look.pflanzen, kinds = pflanzenArten(arten.baeume, C.treeMat, farR, 21, 52);
   const pickKind = (list) => waehlen(list, rng());
   const placeTree = (x, z, collide, k) => {
     const s = 0.8 + rng() * 0.6, y = gh(x, z) - 0.08, ry = rng() * TAU, sy = s * (0.9 + rng() * 0.3), c = jitter(1);
@@ -2180,7 +2191,7 @@ function buildDecoMap(D, kk) {
     if (y < (W.map === 'frost' ? 24 : 14) && y > WL + 0.3) placeTree(x, z, false, GFX.hq || i % 3 ? kind : null);
   }
   // --- Baumstümpfe ---
-  const snowy = W.map === 'frost';
+  const snowy = W.map === 'frost' && W.ebene === 1;
   const stumps = decoMesh(C.paint(C.G('stump', 3.2), snowy ? 'snow' : null), C.still, D.stumps + 4, false, midR);
   for (let i = 0; i < 400 && stumps.count < D.stumps; i++) {
     const x = (rng() * 2 - 1) * (H - 4), z = (rng() * 2 - 1) * (H - 4);
@@ -2224,7 +2235,7 @@ function buildDecoMap(D, kk) {
       { geo: GEO.ball, color: 0xffffff, pos: [0, 0.45, 0], scale: [0.32, 0.12, 0.32], flat: true },
       { geo: GEO.ball, color: 0xffd23f, pos: [0, 0.5, 0], scale: [0.13, 0.1, 0.13], flat: true },
     ]);
-    const flowers = decoMesh(Surf.tag(flowerGeo, 'blume'), C.stillNear, D.flowers.n * 4 + 8, false, nearR);
+      const flowers = decoMesh(Surf.tag(flowerGeo, 'blume'), C.stillNear, D.flowers.n * 4 + 8, false, nearR);
     const fcols = D.flowers.colors.map((h) => new THREE.Color(h));
     for (let i = 0; i < D.flowers.n; i++) {
       const cx = (rng() * 2 - 1) * H, cz = (rng() * 2 - 1) * H;

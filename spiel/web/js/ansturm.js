@@ -17,16 +17,16 @@ const Ansturm = {
   // Sekunden bis zum nächsten Ansturm oder Endboss; Infinity, wenn keiner mehr kommt
   bis() {
     if (!G || G.finalSpawned) return Infinity;
-    const mb = CONFIG.MINI_BOSSES[G.miniIdx];
-    return (mb ? mb.t : CONFIG.ROUND_SECONDS) - G.time;
+    const mb = Ebene.plan()[G.miniIdx];
+    return (mb ? mb.t : Ebene.dauer()) - Ebene.zeit();
   },
   // Sekunden, die der laufende noch rollt; 0, wenn keiner läuft
   rest() { return G && G.ansturm ? Math.max(0, G.ansturm.t0 + CONFIG.ANSTURM.dauer - G.time) : 0; },
 
   // Läuft in jedem Schritt aus updateSpawner, bevor der normale Nachschub kommt. alive: lebende Gegner
   schritt(dt, alive) {
-    const A = CONFIG.ANSTURM, t = G.time, mb = G.finalSpawned ? null : CONFIG.MINI_BOSSES[G.miniIdx];
-    if (mb && t >= mb.t) { G.miniIdx++; this.los(mb, G.miniIdx - 1); }
+    const A = CONFIG.ANSTURM, t = G.time, mb = G.finalSpawned ? null : Ebene.plan()[G.miniIdx];
+    if (mb && Ebene.zeit() >= mb.t) { G.miniIdx++; this.los(mb, Ebene.horde(G.miniIdx - 1)); }
     else {
       const bis = this.bis();
       if (bis <= A.warnung && bis > 0) this.warnen(mb ? mb.id : 'finalBoss', bis, dt);

@@ -111,7 +111,7 @@ const BossLager = {
   },
   // Eine gesicherte Runde geht weiter: Lebt darin ein Boss oder kommt gleich einer, erst laden (höchstens 6 s warten)
   vor(s) {
-    const mb = CONFIG.MINI_BOSSES.find((m) => m.t > s.g.time), bald = (s.bosses || []).length || (mb && mb.t - s.g.time < 40) || CONFIG.ROUND_SECONDS - s.g.time < 40;
+    const zwei = s.g.ebene === 2, t = s.g.time - (s.g.t0 || 0), mb = (zwei ? CONFIG.EBENE2.bosse : CONFIG.MINI_BOSSES).find((m) => m.t > t), bald = !s.g.ruhe && ((s.bosses || []).length || (mb && mb.t - t < 40) || (zwei ? CONFIG.EBENE2.dauer : CONFIG.ROUND_SECONDS) - t < 40);
     if (!bald) return Promise.resolve();
     return Promise.race([Assets.load([bossPaket(s.map), 'anim_boss']), new Promise((ok) => setTimeout(ok, 6000))]);
   },
@@ -217,7 +217,7 @@ function bossKoerper(d) {
   const root = new THREE.Group(), rig = new THREE.Group(), fig = f.root, skel = new THREE.Skeleton(f.liste), hand = f.bones.handslotr;
   // Leuchtpunkte messen, solange die Figur unskaliert in der Ruhepose steht
   const augen = bossAugen(K, geo, f), spitze = K.spitze && hand ? [hand, hand.worldToLocal(new THREE.Vector3(...K.spitze)), 0.2] : null;
-  const glut = new THREE.Color(K.glut === undefined ? d.zauber : K.glut), material = heldMaterial(K.glut === undefined ? d.zauber : K.glut), hell = Math.max(glut.r, glut.g, glut.b, 0.01);
+  const glut = new THREE.Color(K.glut === undefined ? d.zauber : K.glut), material = heldMaterial(K.glut === undefined ? d.zauber : K.glut, DAEMON), hell = Math.max(glut.r, glut.g, glut.b, 0.01);
   const auf = root.userData.auf = { uAuf: { value: new THREE.Vector4() }, uAufFarbe: { value: new THREE.Vector3(glut.r, glut.g, glut.b).multiplyScalar(2.8 / hell) } };
   const glimm = { value: new THREE.Vector3() }, huelle = new THREE.Sphere(new THREE.Vector3(0, 1.3, 0), 3.2), netz = (g, m) => {
     const q = new THREE.SkinnedMesh(g, m);

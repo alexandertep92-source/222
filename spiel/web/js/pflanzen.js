@@ -358,6 +358,6 @@ const Pflanzen = (() => {
   return {
     ARTEN,
     // F: Farben (Hex) – rinde, rindeHell, tief, mittel, hell, akzent, schnee …; o: Eigenheiten der Gestalt
-    geo(art, F, fein, wuerfel, o) { const B = new Bau(fein, wuerfel); ARTEN[art](B, farben(F), o || {}); return B.fertig(); },
+    geo(art, F, fein, wuerfel, o) { const B = new Bau(fein, wuerfel); ARTEN[art](B, farben(F), o || {}); const g = B.fertig(); g.userData.pflanze = true; return g; },
   };
 })();

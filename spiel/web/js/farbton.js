@@ -13,8 +13,8 @@ const FARBTON_KARTEN = {
   autumn: { tief: [0.014, -0.012, 0.042], hoch: [0.026, 0.012, -0.02], satt: 1, kurve: 0.1, farben: [[8, 26, 7, 0.8, 1], [36, 26, 2, 0.92, 1.02], [120, 50, -26, 0.62, 0.92]] },
   moor: { tief: [-0.01, 0.006, 0.02], hoch: [0.022, 0.016, -0.006], satt: 1.02, kurve: 0.05, farben: [[240, 34, -20, 0.8, 1.04], [30, 30, -2, 1.2, 1.06], [105, 34, 0, 1.16, 1.05]] },
   frost: { tief: [-0.014, 0.0, 0.024], hoch: [0.018, 0.008, -0.008], satt: 1, kurve: 0.16, farben: [[218, 45, -8, 0.8, 0.98], [25, 35, 2, 1.2, 1.03]] },
-  // Dämonische Ebene (kommt später): alles kippt nach Ruß und Glut, Grün und Blau sterben ab. Farbton.karte('daemon')
-  daemon: { tief: [0.026, -0.014, 0.012], hoch: [0.044, 0.004, -0.03], satt: 1.02, kurve: 0.26, farben: [[120, 60, -58, 0.5, 0.8], [220, 55, 70, 0.55, 0.82], [14, 30, -2, 1.24, 1.05]] },
+  // Dämonische Ebene (ebene.js): alles kippt nach Ruß und Glut, Grün und Blau sterben ab. Farbton.karte('daemon')
+  daemon: { tief: [0.012, -0.008, 0.014], hoch: [0.03, 0.004, -0.018], satt: 1, kurve: 0.26, farben: [[120, 60, -58, 0.5, 0.8], [220, 55, 40, 0.6, 0.9], [14, 34, 3, 0.86, 1.03]] },
 };
 const FARBTON_STIMMUNG = {
   boss: { tief: [0.014, -0.012, 0.012], hoch: [0.026, 0.004, -0.014], satt: 0.94, kurve: 0.3, farben: [[10, 35, 0, 1.2, 1.04]] },
@@ -78,7 +78,7 @@ const Farbton = {
     const Z = this.ziel, spiel = G && (App.state === 'playing' || App.state === 'paused' || App.state === 'choice' || App.state === 'ending' || App.state === 'over');
     for (const k in Z) Z[k] = 0;
     if (!spiel) return;
-    if (App.state === 'ending' || App.state === 'over') { Z[G.victory ? 'sieg' : 'tod'] = 1; return; }
+    if (App.state === 'ending' || App.state === 'over') { Z[G.gefallen ? 'tod' : 'sieg'] = 1; return; }
     for (const b of G.bosses) if (b.alive) Z[b.def.final ? 'endboss' : 'boss'] = b.enraged || b.def.final ? 1 : 0.75;
     const hp = G.player.hp / Math.max(1, G.stats.maxHp);
     if (hp < 0.35) Z.not = clamp((0.35 - hp) / 0.2, 0, 0.85);

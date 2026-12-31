@@ -282,13 +282,14 @@ const Crowd = {
   // Augen, Bodenton der Füße und Trefferblitz, für Skelett- und Formen-Gegner gleich. takt: Ausdruck für das Blinzeln, blitz:
   // Trefferblitz der Instanz. boden: wie stark die Bodenfarbe die Füße tönt (0 = fliegt), glut: Farbe leuchtender Augen
   augen(sh, takt, blitz, boden, glut) {
-    Object.assign(sh.uniforms, { uBlitz: CROWD_BLITZ, uBoden: CROWD_BODEN, uFuss: { value: boden }, uAugenGlut: { value: glut } });
-    sh.vertexShader = 'attribute vec3 aAuge;\nuniform float uFuss;\nvarying vec4 vAuge;\nvarying float vCrowdFlash;\n' + sh.vertexShader.replace('#include <project_vertex>', `vCrowdFlash = ${blitz};
+    Object.assign(sh.uniforms, { uBlitz: CROWD_BLITZ, uBoden: CROWD_BODEN, uFuss: { value: boden }, uAugenGlut: { value: glut }, uDaemon: DAEMON });
+    const lose = Surf.on ? '' : 'varying vec3 vDaemonP;\n'; // auf Niedrig gibt es vRuhe nicht
+    sh.vertexShader = lose + 'attribute vec3 aAuge;\nuniform float uFuss;\nvarying vec4 vAuge;\nvarying float vCrowdFlash;\n' + sh.vertexShader.replace('#include <project_vertex>', `vCrowdFlash = ${blitz};${lose ? '\nvDaemonP = position;' : ''}
         // w: beim Auge, wie weit das Lid zu ist (Blinzeln, bei Treffern zugekniffen), sonst die Tönung der Füße
         vAuge = vec4(aAuge, aAuge.z > 0.001 ? max(smoothstep(0.972, 0.992, sin(${takt} + instanceMatrix[3].x * 0.2)), step(0.3, ${blitz}) * 0.8) : uFuss * clamp(1.0 - position.y * 2.2, 0.0, 1.0));
         #include <project_vertex>`);
-    sh.fragmentShader = 'uniform vec3 uAugenGlut;\n#define AUGE_GLUT uAugenGlut\nuniform vec3 uBlitz; uniform vec3 uBoden; varying float vCrowdFlash; varying vec4 vAuge;\nvec3 augeGlut = vec3(0.0); float augeZu = 0.0;\n' + sh.fragmentShader
-      .replace('#include <color_fragment>', '#include <color_fragment>\n' + AUGEN_FRAG + FUSS_FRAG + CROWD_FLASH_FRAG)
+    sh.fragmentShader = DAEMON_PARS + lose + 'uniform vec3 uAugenGlut;\n#define AUGE_GLUT mix(uAugenGlut, vec3(1.0, 0.1, 0.02), uDaemon.x)\nuniform vec3 uBlitz; uniform vec3 uBoden; varying float vCrowdFlash; varying vec4 vAuge;\nvec3 augeGlut = vec3(0.0); float augeZu = 0.0;\n' + sh.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\n' + AUGEN_FRAG + FUSS_FRAG + daemonFrag(DAEMON_ORT()) + CROWD_FLASH_FRAG)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uBlitz * uBlitz * vCrowdFlash * 0.6 + augeGlut * 0.9;' + LID_FRAG);
   },
   // Lichtmaterial (wie die übrigen Figuren) mit gebackener Skelett-Animation

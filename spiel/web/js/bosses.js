@@ -27,8 +27,8 @@ function bossModel(id) {
 }
 function bossPrepare() {
   if (!G || G.state !== 'playing') return;
-  const mb = CONFIG.MINI_BOSSES[G.miniIdx];
-  const id = mb && mb.t - G.time < 30 ? mb.id : !G.finalSpawned && CONFIG.ROUND_SECONDS - G.time < 30 ? 'finalBoss' : '';
+  const mb = Ebene.plan()[G.miniIdx], t = Ebene.zeit();
+  const id = G.ruhe ? '' : mb && mb.t - t < 30 ? mb.id : !G.finalSpawned && Ebene.dauer() - t < 30 ? 'finalBoss' : '';
   if (!id || !BOSSES[id] || (BossPrep.id === id && BossPrep.outline === !!GFX.outline)) return;
   BossPrep.leeren();
   BossPrep.id = id; BossPrep.outline = !!GFX.outline;
@@ -579,7 +579,7 @@ const _bv = new THREE.Vector3();
 function onBossKilled(b) {
   b.alive = false; b.dying = true; b.deathT = 0;
   G.bossesKilled++;
-  G.bossIds.push(b.id);
+  G.bossIds.push(b.id); G.tief.push(b.id);
   if (G.bossBar === b) G.bossBar = G.bosses.find((o) => o.alive && o !== b) || null;
   Sound.stomp(); Sound.chest();
   Wucht.knall(b.x, b.z, 0.9, 18);
@@ -588,7 +588,9 @@ function onBossKilled(b) {
   Wucht.schlag(0.12, 0, b.x - G.player.x, b.z - G.player.z, 1.3); // Todesstoß: Alles hält den Atem an
   vibrate(200);
   bossSplitter(b, b.x, b.y + b.h * 0.5, b.z, 34, 12, 0.62);
+  if (b.def.final && G.ebene === 1 && !G.daily) { Ebene.geschafft(b); return; } // das Portal öffnet sich (ebene.js)
   if (b.def.final) {
+    if (G.ebene === 2) { G.sieg2 = Ebene.zeit(); G.diamanten += Ebene.diamanten(2); }
     UI.banner('Sieg!', `${b.def.name} ist gefallen.`, 3);
     endRun(true);
     return;

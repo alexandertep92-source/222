@@ -21,6 +21,12 @@ const CONFIG = {
   // warnung: Sekunden vorher · dauer: so lange rollt er · welle: Sekunden zwischen zwei Wellen · menge: Gegner gemessen am normalen
   // Nachschub, je Ansturm · dazu: Anteil des normalen Nachschubs, der währenddessen weiterläuft · fuehrer: Elite-Gegner je Ansturm, wann
   ANSTURM: { warnung: 10, dauer: 40, welle: 5, menge: [1.1, 1.45, 1.6], dazu: 0.15, fuehrer: [1, 2, 3], fuehrerAb: 17 },
+  // Zweite, dämonische Ebene hinter dem Portal (ebene.js). dauer: Sekunden bis zum Endboss · bosse: Zwischenbosse wie MINI_BOSSES, stufe:
+  // welche Horde der Karte · reife: von … bis · hp, dmg: so viel stärker als oben · heilung: Anteil der LP beim Eintritt · lava: Anteil je Treffer
+  EBENE2: { dauer: 12 * 60, bosse: [{ t: 6 * 60, id: 'golemLord', stufe: 2 }], reife: [12, 18], hp: 1.25, dmg: 1.2, heilung: 0.5, lava: 0.05,
+    bossHp: { golemLord: 240000, finalBoss: 450000 } },
+  // Diamanten je geschaffter Ebene, dazu beim ersten Mal auf dieser Karte, Faktor im Albtraum
+  DIAMANTEN: { ebene: [20, 40], erst: [30, 60], albtraum: 1.5 },
   HORDE_FIRST: 80,        // kleine Horden: die erste, Abstand, Abstand nach dem Beginn eines Ansturms
   HORDE_EVERY: 100,
   CHESTS: 16,
@@ -599,8 +605,21 @@ const BOSS_VOLK = {
 };
 // Alles über den Boss einer Rolle auf einer Karte (einmal zusammengesetzt)
 const BOSS_DEF = {};
-function bossDef(rolle, karte) {
+// In der zweiten Ebene (ebene, sonst die der laufenden Runde) trägt er einen dämonischen Namen und hält mehr aus
+const BOSS_TIEF = {
+  hills: { golemLord: ['Der Aschekoloss', 'den Aschekoloss'], finalBoss: ['Höllenfürst Brakka', 'den Höllenfürsten Brakka'] },
+  autumn: { golemLord: ['Der Glutwurzler', 'den Glutwurzler'], finalBoss: ['Der Seelenschnitter', 'den Seelenschnitter'] },
+  moor: { golemLord: ['Der Schädelturm', 'den Schädelturm'], finalBoss: ['Der verdammte König', 'den verdammten König'] },
+  frost: { golemLord: ['Der Schwarzeisfürst', 'den Schwarzeisfürsten'], finalBoss: ['Hrungnir der Verdammte', 'Hrungnir den Verdammten'] },
+};
+function bossDef(rolle, karte, ebene) {
   const k = (karte || (G && G.map) || 'hills') + ':' + rolle;
+  if ((ebene || (!karte && G && G.ebene) || 1) === 2) {
+    const o = BOSS_DEF[k + ':2'];
+    if (o) return o;
+    const B = bossDef(rolle, k.split(':')[0], 1), T = (BOSS_TIEF[B.karte] || {})[rolle], hp = CONFIG.EBENE2.bossHp[rolle];
+    return (BOSS_DEF[k + ':2'] = Object.assign({}, B, { tief: true, hp: hp || B.hp * 2 }, T && { name: T[0], wen: T[1] }));
+  }
   return BOSS_DEF[k] || (BOSS_DEF[k] = Object.assign({ rolle, karte: k.split(':')[0], figur: 'boss_' + k.replace(':', '_') }, BOSSES[rolle], BOSS_VOLK[k.split(':')[0]][rolle]));
 }
 // Im Gegnerbuch heißt jeder Boss wie seine Figur
