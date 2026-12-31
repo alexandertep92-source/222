@@ -220,12 +220,14 @@ const daemonFrag = (o) => `
     augeGlut += uDaemon.x * vec3(1.0, 0.2, 0.025) * (dr * 1.35 + ds * 0.05) * (0.72 + 0.28 * sin(uDaemon.y * 2.4 + dp.y * 3.0 + dp.x * 2.0));
   }`;
 // Schollen: Abstand zur nächsten Fuge zwischen Feldern, deren Mitten im Gitter gewürfelt sind (Voronoi, F2 − F1)
+// Der Würfel kommt ohne Sinus aus: Den rechnen Handy-Chips bei großen Zahlen ungenau
 const SCHOLLEN = `
+      vec2 wurf2(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.103, 0.0973)); q += dot(q, q.yzx + 33.33); return fract((q.xx + q.yz) * q.zy); }
       float schollen(vec2 p) {
         vec2 n = floor(p), f = p - n; float a = 9.0, b = 9.0;
         for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
-          vec2 g = vec2(float(i), float(j)), h = fract(sin(vec2(dot(n + g, vec2(127.1, 311.7)), dot(n + g, vec2(269.5, 183.3)))) * 437.585);
-          vec2 r = g + h * 0.86 - f; float d = dot(r, r);
+          vec2 g = vec2(float(i), float(j));
+          vec2 r = g + wurf2(n + g) * 0.86 - f; float d = dot(r, r);
           if (d < a) { b = a; a = d; } else if (d < b) b = d;
         }
         return sqrt(b) - sqrt(a);
