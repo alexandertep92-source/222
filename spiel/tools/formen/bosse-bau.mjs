@@ -16,7 +16,7 @@ const ARM = K.kette([[0.36, 1.0, 0.03], [0.68, 1.06, 0.06], [0.99, 1.0, 0.14], [
 // Gewichte der Knochen an einem Punkt des Leibs
 export function amSchleim(x, y, z) {
   const u = stufe(0.05, 0.36, y), m = stufe(0.5, 1.02, y), k = stufe(1.2, 1.52, y), b = Math.abs(x), W = { basis: 1 - u, leib: u * (1 - m), mitte: u * m * (1 - k), krone: u * m * k };
-  const kf = stufe(0.2, 0.52, z) * stufe(0.84, 0.7, y) * stufe(0.16, 0.42, y) * stufe(0.66, 0.36, b), a = stufe(-0.1, 0.12, Math.min(...BAUCH.map((q) => q.d(b, y, z))) - ARM.d(b, y, z) * 0.6) * stufe(0.4, 0.62, b) * stufe(0.2, 0.34, y), t = ARM.t(b, y, z), q = x > 0 ? 'l' : 'r', e = stufe(0.32, 0.48, t), h = stufe(0.68, 0.86, t);
+  const kf = stufe(0.2, 0.52, z) * stufe(0.84, 0.7, y) * stufe(0.16, 0.42, y) * stufe(0.66, 0.36, b), a = stufe(-0.1, 0.12, Math.min(...BAUCH.map((q) => q.d(b, y, z))) - ARM.d(b, y, z) * 0.6) * stufe(0.4, 0.62, b) * stufe(0.17, 0.3, y), t = ARM.t(b, y, z), q = x > 0 ? 'l' : 'r', e = stufe(0.32, 0.48, t), h = stufe(0.56, 0.7, t);
   for (const n in W) W[n] *= (1 - kf) * (1 - a);
   W.kiefer = kf * (1 - a); W['arm' + q] = a * (1 - e); W['unterarm' + q] = a * e * (1 - h); W['hand' + q] = a * e * h;
   return W;
@@ -37,11 +37,11 @@ export function schleimkoenig(id, o) {
   const Fd = F.stueck({ art: o.art || 'gelee', k: 0.02, farbe: o.faeden || o.hell, knochen: amSchleim, wichtig: 0.8, grat: 0, fein: 0.012 }); for (const [x, w] of [[-0.2, 0.62], [0.06, 0.66], [0.27, 0.58]]) Fd.dazu(K.kette([[x, 0.98, w], [x + 0.01, 0.8, w - 0.02], [x - 0.01, 0.6, w + 0.03]], [0.026, 0.0085, 0.024]));
   // Augen: verschieden groß, wie zufällig aufgegangen
   for (const [x, y, r, auf] of o.augen) { const q = treffer(S, [x, y, 2], [0, 0, -1], r * 0.3), l = Math.sign(x) || 1; F.auge(q.p, [r, r * 0.8, r * 0.7], { blick: [q.n[0] * 0.7, 0.05, 1], lid: mischHex(o.farbe, o.dunkel, 0.55), sorte: auge(o.sorte || 3, 2, auf), kipp: 0.22 * l, ...an(...q.p) }); }
-  // Krallenhände
-  const Kr = F.stueck({ art: o.krallenArt || 'knochen', k: 0.012, farbe: o.kralle || 0xb8a67c, knochen: amSchleim, wichtig: 1, grat: 0, malen: o.krallenMalen || (([x, y], n, c) => mische(c, lin(0x2a1e14), 0.75 * stufe(0.36, 0.12, y))) }), Fi = F.stueck({ art: o.art || 'gelee', k: 0.06, farbe: o.farbe, knochen: amSchleim, wichtig: 0.9, malen: unten(o.dunkel, 0.5, 0.2, 0.6) });
+  // Krallenhände: Finger und Krallen sitzen fest an der Hand (nicht über amSchleim: Dicht am Boden zöge sonst die Pfütze an ihnen)
+  const Kr = F.stueck({ art: o.krallenArt || 'knochen', k: 0.012, farbe: o.kralle || 0xb8a67c, knochen: 'hand*', wichtig: 1, grat: 0, malen: o.krallenMalen || (([x, y], n, c) => mische(c, lin(0x2a1e14), 0.75 * stufe(0.36, 0.12, y))) }), Fi = F.stueck({ art: o.art || 'gelee', k: 0.06, farbe: o.farbe, knochen: 'hand*', wichtig: 0.9, malen: unten(o.dunkel, 0.5, 0.2, 0.6) });
   for (const [dx, dz, l] of [[-0.17, 0.14, 0.26], [-0.055, 0.2, 0.32], [0.07, 0.19, 0.32], [0.18, 0.11, 0.27], [-0.2, -0.04, 0.2]]) { const p = [1.19 + dx, 0.42, 0.55 + dz], q = [1.19 + dx * 1.35, 0.3, 0.55 + dz * 1.55]; Fi.paar(K.kap([1.19 + dx * 0.4, 0.5, 0.55 + dz * 0.4], p, 0.08, 0.055)); Kr.paar(K.kette([p, q, [1.19 + dx * 1.3, 0.3 - l * 0.8, 0.55 + dz * 1.75]], [0.046, 0.04, 0.003])); }
-  // Knochen des Letzten, den er gefressen hat, stecken in den Armen
-  const Kn = F.stueck({ art: 'knochen', k: 0.02, farbe: BEIN, malen: gebein, knochen: amSchleim, wichtig: 0.9 }); for (const s of [1, -1]) { const a = [s * 0.76, 1.24, 0.14], b = [s * 1.12, 1.1, 0.26]; Kn.dazu(K.kap(a, b, 0.036)); for (const [p, w] of [[a, -1], [b, 1]]) for (const e of [1, -1]) Kn.dazu(K.ei([p[0] + s * w * 0.02, p[1] + e * 0.035, p[2]], [0.045, 0.045, 0.045])); }
+  // Knochen des Letzten, den er gefressen hat, stecken in den Oberarmen
+  const Kn = F.stueck({ art: 'knochen', k: 0.02, farbe: BEIN, malen: gebein, knochen: 'arm*', wichtig: 0.9 }), a = [0.58, 1.27, 0.13], b = [0.93, 1.17, 0.21]; Kn.paar(K.kap(a, b, 0.036)); for (const [p, w] of [[a, -1], [b, 1]]) for (const e of [1, -1]) Kn.paar(K.ei([p[0] + w * 0.02, p[1] + e * 0.035, p[2]], [0.045, 0.045, 0.045]));
   F.an = an; return F;
 }
 export const mischHex = (a, b, t) => { const f = (v, s) => (v >> s) & 255; return [16, 8, 0].reduce((s, q) => s | (Math.round(f(a, q) + (f(b, q) - f(a, q)) * t) << q), 0); };
@@ -82,11 +82,11 @@ export function laterne(F, p, s, o = {}) {
 // Krähe, sitzt mit den Füßen bei p, schaut um w gedreht (0 = nach vorn), s: Größe
 export function kraehe(F, p, s, w, an, o = {}) {
   const c = Math.cos(w), t = Math.sin(w), d = (x, y, z) => [x * c + z * t, y, z * c - x * t], q = (x, y, z) => plus(p, d(x, y, z), s), S = F.stueck({ art: 'blatt', k: 0.022 * s, farbe: o.farbe || 0x22242e, wichtig: 1, malen: wie(0x68708a, 0.1, 1, 0.75), ...an });
-  S.dazu(K.kette([q(0, 0.09, -0.07), q(0, 0.14, 0.0), q(0, 0.215, 0.075)], [0.05 * s, 0.078 * s, 0.052 * s])).dazu(K.ei(q(0, 0.27, 0.095), [0.05 * s, 0.05 * s, 0.054 * s])).dazu(K.blatt(q(0, 0.11, -0.08), [0.22 * s, 0.045 * s, 0.013 * s], { dir: d(0, -0.42, -1), form: [0.6, 0.8, 0.95, 1, 0.95, 0.5] }), { k: 0.01 * s });
+  S.dazu(K.kette([q(0, 0.095, -0.075), q(0, 0.155, -0.01), q(0, 0.25, 0.045)], [0.045 * s, 0.076 * s, 0.05 * s])).dazu(K.ei(q(0, 0.315, 0.07), [0.049 * s, 0.05 * s, 0.056 * s]), { k: 0.03 * s }).dazu(K.blatt(q(0, 0.12, -0.07), [0.26 * s, 0.05 * s, 0.014 * s], { dir: d(0, -0.62, -1), form: [0.5, 0.75, 0.9, 1, 1, 0.55] }), { k: 0.01 * s });
   if (o.offen) for (const u of [1, -1]) for (const [x, h, z, l, b] of [[1, 0.95, -0.25, 0.46, 0.085], [1, 0.55, -0.45, 0.42, 0.08], [1, 0.12, -0.6, 0.34, 0.075]]) S.dazu(K.blatt(q(u * 0.045, 0.2, 0.03), [l * s, b * s, 0.017 * s], { dir: d(u * x, h, z), roll: u * 0.5, woelb: [1.2, -0.5], form: [0.6, 0.85, 1, 0.95, 0.7, 0.06] }), { k: 0.01 * s });
-  else for (const u of [1, -1]) S.dazu(K.blatt(q(u * 0.055, 0.215, 0.055), [0.3 * s, 0.07 * s, 0.017 * s], { dir: d(u * 0.06, -0.5, -1), roll: u * 1.25, woelb: [1.5, 0.3], form: [0.7, 1, 0.9, 0.7, 0.4, 0.05] }), { k: 0.008 * s });
-  const H = F.stueck({ art: 'knochen', k: 0.006 * s, farbe: 0x4a4238, wichtig: 0.8, grat: 0, ...an }); H.dazu(K.kette([q(0, 0.275, 0.13), q(0, 0.268, 0.19), q(0, 0.232, 0.235)], [0.026 * s, 0.019 * s, 0.003 * s])); for (const u of [1, -1]) H.dazu(K.kap(q(u * 0.03, 0.09, 0.0), q(u * 0.032, 0.0, 0.015), 0.01 * s)).dazu(K.kap(q(u * 0.032, 0.005, -0.03), q(u * 0.036, 0.0, 0.06), 0.009 * s));
-  F.stueck({ art: 'glut', k: 0.002, farbe: o.auge || 0xffa01e, ao: 0, grat: 0, wichtig: 0.6, ...an }).dazu(K.ei(q(0.034, 0.284, 0.125), [0.014 * s, 0.014 * s, 0.014 * s])).dazu(K.ei(q(-0.034, 0.284, 0.125), [0.014 * s, 0.014 * s, 0.014 * s])); return S;
+  else for (const u of [1, -1]) S.dazu(K.blatt(q(u * 0.058, 0.255, 0.035), [0.33 * s, 0.062 * s, 0.018 * s], { dir: d(u * 0.1, -0.8, -1), roll: u * 1.2, woelb: [1.5, 0.3], form: [0.7, 1, 0.92, 0.75, 0.45, 0.05] }), { k: 0.008 * s });
+  const H = F.stueck({ art: 'knochen', k: 0.006 * s, farbe: 0x4a4238, wichtig: 0.8, grat: 0, ...an }); H.dazu(K.kette([q(0, 0.318, 0.105), q(0, 0.31, 0.175), q(0, 0.268, 0.228)], [0.028 * s, 0.021 * s, 0.003 * s])); for (const u of [1, -1]) H.dazu(K.kap(q(u * 0.03, 0.09, 0.0), q(u * 0.032, 0.0, 0.015), 0.01 * s)).dazu(K.kap(q(u * 0.032, 0.005, -0.03), q(u * 0.036, 0.0, 0.06), 0.009 * s));
+  F.stueck({ art: 'glut', k: 0.002, farbe: o.auge || 0xffa01e, ao: 0, grat: 0, wichtig: 0.6, ...an }).dazu(K.ei(q(0.036, 0.33, 0.098), [0.015 * s, 0.015 * s, 0.015 * s])).dazu(K.ei(q(-0.036, 0.33, 0.098), [0.015 * s, 0.015 * s, 0.015 * s])); return S;
 }
 // Tiefe des Umhangs (umhang in mensch.mjs, gleiche Angaben o) bei x, y: damit liegt auf, was auf ihm sitzt
 export const umhangz = (B, o) => { const yo = B.sy + 0.03, u = o.unten || 0.2; return (x, y) => (o.z || -0.17) + 0.55 * x * x - 0.1 * stufe(yo - 0.05, B.ty, y) + 0.1 * stufe(B.by + 0.05, yo + 0.06, y) - (o.falten || 0.022) * Math.sin(x * 19 + Math.sin(y * 2.6) * 0.7) * stufe(B.by, u + 0.2, y); };
@@ -101,8 +101,8 @@ export function vogelschaedel(F, p, s, w, an, o = {}) {
   S.dazu(K.ei(q(0, 0.02, -0.01), [0.075 * s, 0.07 * s, 0.085 * s])).dazu(K.kette([q(0, 0.02, 0.05), q(0, -0.0, 0.14), q(0, -0.06, 0.22), q(0, -0.14, 0.25)], [0.05 * s, 0.036 * s, 0.024 * s, 0.003 * s])); for (const u of [1, -1]) S.weg(K.ei(q(u * 0.058, 0.02, 0.045), [0.03 * s, 0.032 * s, 0.034 * s]), 0.008 * s, 0x120b08);
   if (o.glut) F.stueck({ art: 'glut', k: 0.002, farbe: o.glut, ao: 0, grat: 0, wichtig: 0.8, ...an }).dazu(K.ei(q(0.045, 0.02, 0.04), [0.018 * s, 0.018 * s, 0.018 * s])).dazu(K.ei(q(-0.045, 0.02, 0.04), [0.018 * s, 0.018 * s, 0.018 * s])); return S;
 }
-// Große Blätter [Ort, Richtung, Länge], reihum in den Farben o.farben
+// Große Blätter [Ort, Richtung, Länge], reihum in den Farben o.farben [Wurzel, Spitze]
 export function blattwerk(F, L, o = {}) {
-  const Z = o.farben || [0xc8741e, 0x9a3018, 0xb88c2c, 0xc2541a], S = F.stueck({ art: 'blatt', k: 0.004, wichtig: 1, grat: 0.6, malen: flecken(0x3a1c0c, 0.45, 0.45, 1.6), ...o });
-  L.forEach(([p, d, l], i) => S.dazu(K.blatt(plus(p, d, -0.04), [l, l * (o.breit || 0.34), 0.014], { dir: d, roll: i * 1.3, woelb: [1.2, 0.7], form: [0.22, 0.8, 0.62, 1, 0.6, 0.72, 0.3, 0.04] }), { farbe: Z[i % Z.length] })); return S;
+  const Z = o.farben || [[0xd88a2a, 0xa83a14], [0xa8341a, 0x6a1a10], [0xd0a63a, 0xc8641c], [0xc85a1e, 0x8a2814]], z = zufall(o.seed || 21);
+  return F.laub(L.map(([p, d, l], i) => { const [a, b] = Z[i % Z.length], w = z() * TAU, n = Math.hypot(...d); return { p: plus(p, d, -0.03 / n), d, n: [Math.sin(w) * 0.6, 1, Math.cos(w) * 0.6], l, b: l * (o.breit || 0.42), farbe: a, spitze: b, bieg: 0.1 + z() * 0.3 }; }), { art: 'blatt', knochen: o.knochen, teil: o.teil });
 }
