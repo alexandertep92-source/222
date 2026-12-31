@@ -470,6 +470,10 @@ function bossBild(b, a, dt, t, da, next, wu) {
     if (v > 0.6 && !b.schattenlos) { b.schattenlos = true; k.mesh.castShadow = false; }
   }
   rig.position.set(0, o.hoch, o.vor);
+  if (t < b.haltT + b.haltD) { // Hit Stop: Der Treffer lässt auch ihn erzittern
+    const z = Wucht.zittern(b.circle) * 0.035 * d.gross;
+    rig.position.x += z; rig.position.z -= z * 0.6;
+  }
   rig.rotation.set(o.kipp, o.spin, o.roll);
   rig.scale.set(o.sx * mal, o.sy * mal, o.sz * mal);
   k.fig.rotation.y = b.quer; // Beine in Laufrichtung, der Oberkörper bleibt dem Helden zugewandt

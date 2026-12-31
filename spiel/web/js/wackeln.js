@@ -1,8 +1,15 @@
 'use strict';
-// Wucht: Stillstand, Kamerastoß und Kamerawackeln (Camera Shake)
+// Wucht: Stillstand (Hit Stop), Kamerastoß und Kamerawackeln (Camera Shake)
 //
-// Schwere Treffer halten die Welt ein paar Hundertstel an und stoßen die Kamera in Schlagrichtung. Dazu wackelt das
-// Bild, je nach Ursache anders:
+// Hit Stop, in zwei Stufen:
+//   Figur – jeder Hieb lässt die Getroffenen einen Augenblick festhängen: Sie stehen gestaucht da, zittern und fliegen
+//           erst dann davon; auch die Klinge des Helden bleibt kurz stecken. Der Rest der Welt läuft weiter.
+//   Welt  – schwere Treffer halten alles ein paar Hundertstel an, danach läuft die Zeit weich wieder los. Ein Vorrat
+//           sorgt dafür, dass viele Treffer hintereinander nicht zum Ruckeln werden.
+// Die Spielschritte bleiben immer dieselben: Die Welt kommt nur etwas später dran, und das Festhängen je Figur ist
+// reine Darstellung.
+//
+// Dazu bekommt die Kamera einen Stoß in Schlagrichtung, und das Bild wackelt, je nach Ursache anders:
 //   knall  – Explosion oder Treffer: kurz und schnell nach allen Seiten
 //   stampf – Aufprall, Beben-Hieb, Bosstritt: schwer, vor allem auf und ab
 //   beben  – Grollen, solange ein Boss aufsteigt, stürmt oder fällt und wenn eine Horde kommt
@@ -13,6 +20,25 @@
 // - Gewackelt wird mit weichem Rauschen in einer eigenen Uhr, nie mit Zufall je Bild: gleich bei 30, 60 und 120 Hz,
 //   langsamer in der Zeitlupe, und die Spiellogik merkt nichts davon.
 // Alles ist nur Darstellung. „Bild wackelt“ in den Einstellungen regelt die Stärke; auf „aus“ bleibt auch der Stoß weg.
+
+// Hit Stop je Waffenart (Sekunden)
+//   figur  – so lange hängen Getroffene fest, bevor sie davonfliegen
+//   klemmt – so lange bleibt die Klinge des Helden im Gegner stecken
+//   welt   – trifft ein Hieb eine Elite, einen Boss oder mindestens `ab` Gegner, hält die ganze Welt an; bei Gedränge
+//            höchstens alle `takt` Sekunden, sonst fühlt sich jeder zweite Hieb wie ein Ruckler an
+const TREFFER_HALT = {
+  swing: { figur: 0.06, klemmt: 0.045, welt: 0.034, ab: 5, takt: 2.4 },
+  thrust: { figur: 0.07, klemmt: 0.055, welt: 0.034, ab: 4, takt: 2.4 },
+  nova: { figur: 0.09, klemmt: 0.08, welt: 0.055, ab: 3, takt: 1.2 },
+  whirl: { figur: 0.045 }, boomerang: { figur: 0.045 }, spiral: { figur: 0.05 }, toss: { figur: 0.055 },
+  pet: { figur: 0.05 }, projectile: { figur: 0.03 },
+};
+const KNALL_HALT = 0.07;  // Explosionen, egal woher
+const HALT_NACH = 0.1;    // danach holen sie ihren Rückstand in dieser Zeit auf
+const HALT_PAUSE = 0.25;  // so lange hängt dieselbe Figur nicht noch einmal fest
+// Stillstand der Welt: höchstens `voll` am Stück, `nach` Sekunden kommen je Sekunde dazu; nach einem starken Halt läuft
+// die Zeit in `weich` Sekunden von `ab` auf volles Tempo
+const HALT_WELT = { voll: 0.12, nach: 0.035, weich: 0.08, ab: 0.35 };
 
 const WACKEL_SANFT = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
 
@@ -26,7 +52,7 @@ function wackelRauschen(x, n) {
 }
 
 const Wucht = {
-  halt: 0, seit: 99, tempo: 1, uhr: 0,
+  halt: 0, vorrat: HALT_WELT.voll, anlauf: 0, seit: 99, tempo: 1, uhr: 0,
   // Stoß (Feder, Meter in der Welt)
   x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
   // Wackeln dieses Bildes: nicken, drehen, kippen (Bogenmaß), quer, hoch (Meter)
@@ -40,7 +66,7 @@ const Wucht = {
   ],
   grollen: 0, grollT: 0,
   neu() {
-    this.halt = this.x = this.y = this.z = this.vx = this.vy = this.vz = this.grollen = this.grollT = 0; this.seit = 99; this.tempo = 1;
+    this.halt = this.x = this.y = this.z = this.vx = this.vy = this.vz = this.grollen = this.grollT = this.anlauf = 0; this.seit = 99; this.tempo = 1; this.vorrat = HALT_WELT.voll;
     this.nick = this.dreh = this.kipp = this.quer = this.hoch = 0;
     for (const A of this.arten) A.k = A.s = A.satt = 0;
   },
@@ -78,20 +104,50 @@ const Wucht = {
     const s = Math.hypot(this.vx, this.vy, this.vz);
     if (s > 16) { const c = 16 / s; this.vx *= c; this.vy *= c; this.vz *= c; }
   },
-  // Schwerer Treffer: s Sekunden Stillstand (echte Zeit) und Stoß – nur, wenn der letzte `abstand` Sekunden her ist.
-  // Die Spielschritte bleiben dieselben, sie kommen nur etwas später; Sprung und Sprint werden im Stillstand
-  // gemerkt (Input.jumpPressed/dashPressed).
+  // Schwerer Treffer: s Sekunden Stillstand (echte Zeit) und Stoß – nur, wenn der letzte `abstand` Sekunden her ist
+  // (0: auf jeden Fall, auch ohne Vorrat). Sprung und Sprint werden im Stillstand gemerkt (Input.jumpPressed/dashPressed).
+  // Wer das Wackeln abgestellt hat, bekommt den halben Stillstand.
   schlag(s, abstand, dx, dz, k, hoch = 0) {
     if (this.seit < abstand || G.timeScale !== 1) return false;
-    this.seit = 0; this.halt = s;
+    this.seit = 0;
+    if (!(this.mass() > 0)) s *= 0.5;
+    if (abstand > 0) s = Math.min(s, this.vorrat);
+    if (s > this.halt && s > 0.012) {
+      this.vorrat = Math.max(0, this.vorrat - (s - this.halt));
+      this.halt = s; this.anlauf = s >= 0.03 ? HALT_WELT.weich : 0;
+    }
     this.stoss(dx, dz, k, hoch);
     return true;
   },
+  // Aufprall am Ort (x|z), etwa ein Boss nach seinem Sprung: voll nur in der Nähe, weit weg gar nicht
+  aufprall(x, z, s) { const n = this.nah(x, z, 12); if (n > 0.35) this.schlag(s * n, 0.3, 0, 0, 0); },
+  // Ein Hieb des Helden hat n Gegner getroffen; gross: ein Boss oder eine Elite ist dabei
+  hieb(w, n, gross, dx, dz) {
+    const H = TREFFER_HALT[w.def.type], p = G.player, k = p.model.userData.kay;
+    if (w.def.type === 'nova') p.federV -= 4.5; // der Aufschlag geht in die Knie
+    if (!n || !H) return;
+    if (H.klemmt && k) k.anim.klemmen(H.klemmt);
+    if (H.welt && (gross || n >= H.ab)) this.schlag(H.welt, gross ? 0.8 : H.takt, dx, dz, 0.3);
+  },
+  // Wie viel Zeit der Welt in diesem Bild vergeht (dt: echte Zeit)
+  zeit(dt) {
+    const h = Math.min(Math.max(0, this.halt), dt);
+    this.halt -= h;
+    let rest = dt - h;
+    if (rest > 0 && this.anlauf > 0) { // wieder anlaufen: Mittelwert der Rampe über dieses Stück
+      const W = HALT_WELT, n = Math.min(rest, this.anlauf), mitte = 1 - (this.anlauf - n / 2) / W.weich;
+      this.anlauf -= n;
+      rest += n * (W.ab + (1 - W.ab) * mitte - 1);
+    }
+    return rest;
+  },
+  // Zittern festhängender Figuren in echter Zeit (die Welt steht ja): −1 bis 1, ph: jede Figur anders
+  zittern(ph) { return Math.sin(GFX.time * 138 + ph) * this.mass(); },
 
   // ---------- je Bild ----------
   // laeuft: false in Pause und Kartenwahl. Dann gleitet das Bild ohne Wackeln in die Ruhelage.
   jeBild(dt, laeuft) {
-    this.seit += dt;
+    this.seit += dt; this.vorrat = Math.min(HALT_WELT.voll, this.vorrat + dt * HALT_WELT.nach);
     this.nick = this.dreh = this.kipp = this.quer = this.hoch = 0;
     const zeit = laeuft ? dt * this.tempo : dt * 2.5, B = this.arten[2], auf = 1 - Math.exp(-dt * 42);
     if (laeuft) this.uhr += zeit;

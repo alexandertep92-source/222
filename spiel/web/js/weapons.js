@@ -165,10 +165,13 @@ function handPos() {
 
 function explode(x, z, r, dmg, w, knock, color, quiet) {
   const vorher = G.kills;
-  Grid.query(x, z, r, (e) => {
-    const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz) || 1;
-    damageEnemy(e, dmg, w, dx / d, dz / d, knock);
-  });
+  KNALL = true;
+  try {
+    Grid.query(x, z, r, (e) => {
+      const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz) || 1;
+      damageEnemy(e, dmg, w, dx / d, dz / d, knock);
+    });
+  } finally { KNALL = false; }
   const gy = groundHeight(x, z);
   if (quiet) {
     ringFx(x, z, r, color, 0.25);
@@ -186,7 +189,7 @@ function explode(x, z, r, dmg, w, knock, color, quiet) {
   Sound.boom();
   Wucht.knall(x, z, Math.min(0.8, 0.3 + 0.1 * r));
   // Volltreffer in die Menge: kurzer Stillstand, die Druckwelle schiebt die Kamera weg
-  if (G.kills - vorher >= 5) Wucht.schlag(0.04, 2.5, G.player.x - x, G.player.z - z, 0.5);
+  if (G.kills - vorher >= 5) Wucht.schlag(0.05, 2.5, G.player.x - x, G.player.z - z, 0.5);
 }
 
 // Gegner, die eine Linie (Lanze, Strahl) berühren. t = Abstand entlang der Linie.
@@ -223,18 +226,22 @@ const WeaponTypes = {
     const base = tgt ? Math.atan2(tgt.x - p.x, tgt.z - p.z) : p.facing;
     const offs = [0, Math.PI, Math.PI / 2, -Math.PI / 2, Math.PI / 4, -Math.PI / 4, Math.PI * 0.75];
     const n = Math.min(st.amount, offs.length), half = w.def.arc / 2 + 0.15;
+    let tr = 0, gross = false;
     for (let k = 0; k < n; k++) {
       const a = base + offs[k];
       Grid.query(p.x, p.z, st.area, (e) => {
         const ea = Math.atan2(e.x - p.x, e.z - p.z);
         const close = (e.x - p.x) ** 2 + (e.z - p.z) ** 2 < (e.r + 0.8) ** 2;
-        if (close || Math.abs(angleDiff(a, ea)) <= half) damageEnemy(e, st.damage, w, Math.sin(ea), Math.cos(ea), st.knockback);
+        if (!close && Math.abs(angleDiff(a, ea)) > half) return;
+        tr++; gross = gross || e.elite || e.boss;
+        damageEnemy(e, st.damage, w, Math.sin(ea), Math.cos(ea), st.knockback);
       });
       slashFx(p.x, p.z, a, st.area, k === 0 ? 0xffffff : 0xcfe3ff);
     }
     p.swingT = 0.2;
     if (tgt) p.facing = base;
     heroAttack(w, base); // Held-Animation
+    Wucht.hieb(w, tr, gross, Math.sin(base), Math.cos(base));
     Sound.swoosh();
   },
 
@@ -411,8 +418,10 @@ const WeaponTypes = {
     const p = G.player;
     if (!nearestEnemy(p.x, p.z, st.area + 1)) { w.timer = 0.15; return; }
     w.timer = st.cooldown;
+    let tr = 0, gross = false;
     Grid.query(p.x, p.z, st.area, (e) => {
       const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz) || 1;
+      tr++; gross = gross || e.elite || e.boss;
       damageEnemy(e, st.damage, w, dx / d, dz / d, st.knockback);
     });
     ringFx(p.x, p.z, st.area, 0xffa94d, 0.4, 0.15);
@@ -421,7 +430,7 @@ const WeaponTypes = {
     spawnBurst(p.x, p.y + 0.2, p.z, 16, 0xb08a5a, 9, 0.5);
     heroAttack(w); // Held-Animation
     Sound.stomp();
-    Wucht.stampf(p.x, p.z, 0.6);
+    Wucht.stampf(p.x, p.z, 0.6); Wucht.hieb(w, tr, gross, 0, 0);
   },
 
   mine(w, st, dt) {
@@ -450,9 +459,11 @@ const WeaponTypes = {
     w.timer = st.cooldown;
     const base = Math.atan2(tgt.x - p.x, tgt.z - p.z);
     const offs = [0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5];
+    let tr = 0, gross = false;
     for (let k = 0; k < Math.min(st.amount, offs.length); k++) {
       const a = base + offs[k], dx = Math.sin(a), dz = Math.cos(a);
       lineQuery(p.x, p.z, dx, dz, len, wd, (e) => {
+        tr++; gross = gross || e.elite || e.boss;
         damageEnemy(e, st.damage, w, dx, dz, st.knockback);
         sparkBurst(e.x, e.y + e.h * 0.6, e.z, 3, 0xfff2c0, 4, 0.3);
       });
@@ -461,6 +472,7 @@ const WeaponTypes = {
     }
     p.swingT = 0.2; p.facing = base;
     heroAttack(w, base); // Held-Animation
+    Wucht.hieb(w, tr, gross, Math.sin(base), Math.cos(base));
     Sound.swoosh();
   },
 

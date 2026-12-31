@@ -484,7 +484,7 @@ const HERO_GESTURES = {
   cast: { clip: 'Spellcast_Shoot', t0: 0, t1: 0.5, rate: 1.35 },
   raise: { clip: 'Spellcast_Raise', t0: 0.12, t1: 0.95, rate: 1.7, alt: 'cast' },
   throw: { clip: 'Throw', t0: 0.5, t1: 1.0, rate: 1.3 },
-  chop: { clip: '2H_Melee_Attack_Chop', t0: 0.5, t1: 1.02, rate: 1.4, alt: 'slash' },
+  chop: { clip: '2H_Melee_Attack_Chop', t0: 0.5, t1: 1.14, rate: 1.4, alt: 'slash' },
   spin: { clip: '2H_Melee_Attack_Spin', t0: 0.58, t1: 1.32, rate: 1.45, spin: true },
 };
 // Fortbewegung (in Figur-Einheiten, Maßstab 1), gemessen an den Clips: So schnell zieht der Fuß in der
@@ -540,7 +540,7 @@ function HeroAnim(f, pack, stride, shoot) {
   this.dreh = new ZahlenBlende(1, 0); this.drehW = new Float32Array(1); // Drehattacke: Die ganze Figur dreht sich mit
   this.t = { idle: Math.random() * 2, phase: 0, jump: 0, air: 0, land: 0, dodge: 0, death: 0, cheer: 0 };
   this.speed = 0; this.vyPrev = 0; this.cheerLeft = 0;
-  this.gest = null; this.gestAge = 9; this.gestW = 0; this.gestRate = 1; this.gestIn = 0.17; this.gestYaw0 = 0; this.hit = -1;
+  this.gest = null; this.klemmT = 0; this.gestAge = 9; this.gestW = 0; this.gestRate = 1; this.gestIn = 0.17; this.gestYaw0 = 0; this.hit = -1;
   this.twist = 0; this.twistV = 0; this.twistT = 0; this.spinYaw = 0;
   this.lid = { value: 0 }; this.lidT = 1.5; // Augenlid: 0 offen, 1 zu (Uniform der Figur) · Zeit bis zum nächsten Blinzeln
   this.forced = true;
@@ -564,7 +564,7 @@ HeroAnim.prototype.gesture = function (kind) {
   // Eine gespannte Sehne wird nicht für eine andere Geste losgelassen
   if (this.gest && (this.gestAge < 0.42 || this.drawing())) return false;
   if (this.gest && this.gest !== G0) this.gest.up.weight = 0;
-  this.gest = G0; this.gestAge = 0; this.gestT = G0.g.t0; this.weich(0.035);
+  this.gest = G0; this.gestAge = 0; this.gestT = G0.g.t0; this.klemmT = 0; this.weich(0.035);
   this.gestYaw0 = kayYawAt(G0.cl, G0.g.t0);
   return true;
 };
@@ -601,6 +601,8 @@ HeroAnim.prototype.loose = function (G0) {
   this.gestRate = 1;
   return true;
 };
+// Hit Stop: Die Klinge steckt s Sekunden im Gegner fest (die Beine laufen weiter)
+HeroAnim.prototype.klemmen = function (s) { if (this.gest && !this.gest.g.bow) this.klemmT = s; };
 HeroAnim.prototype.hurt = function () { if (this.hitUp && this.cur !== 'death') { this.hit = 0; this.weich(0.03); } };
 // Einmal (oder n-mal) jubeln, danach zurück zur Fortbewegung (Menü)
 HeroAnim.prototype.cheer = function (n) { if (this.base.Cheer) { this.cheerLeft = n || 1; this.go('cheer', 0.11); } };
@@ -670,8 +672,9 @@ HeroAnim.prototype.update = function (dt, s) {
   const gs = this.gest;
   if (gs) {
     const g = gs.g;
-    this.gestAge += dt;
-    this.gestT += dt * (g.bow ? this.gestRate : g.rate);
+    const kl = Math.min(dt, this.klemmT);
+    this.klemmT -= kl; this.gestAge += dt;
+    this.gestT += (dt - kl * 0.92) * (g.bow ? this.gestRate : g.rate);
     const left = (g.t1 - this.gestT) / g.rate;
     if (left <= (g.bow ? 0 : 0.1) || this.cur === 'death' || this.cur === 'cheer') { gs.up.weight = 0; this.gest = null; this.weich(0.07); } else {
       if (g.bow) { // sanft hoch und wieder herunter; bleibt oben, wenn gleich der nächste Schuss folgt

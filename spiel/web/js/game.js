@@ -1107,10 +1107,7 @@ function loop(now) {
     if (G.slowMo > 0) G.slowMo -= dt;
     const scale = App.state === 'ending' ? (!G.victory ? 0.3 : G.endT > 2.4 ? 0.45 : 0.85) : G.timeScale * (G.slowMo > 0 ? 0.35 : 1);
     Wucht.tempo = 0.35 + 0.65 * Math.min(1, scale); // in der Zeitlupe wackelt auch das Bild langsamer
-    // schwerer Treffer: ein paar Hundertstel Stillstand (Wucht)
-    const halt = Math.min(Math.max(0, Wucht.halt), dt);
-    Wucht.halt -= halt;
-    vdt = (dt - halt) * scale;
+    vdt = Wucht.zeit(dt) * scale; // schwerer Treffer: ein paar Hundertstel Stillstand (Hit Stop)
     App.acc += vdt;
     const maxSteps = Math.ceil(6 * Math.max(1, scale));
     let n = 0;

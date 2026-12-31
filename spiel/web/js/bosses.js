@@ -68,7 +68,7 @@ function spawnBoss(id) {
     state: 'walk', stateT: 0, atkCd: 3, atkIdx: 0, rot: Math.atan2(p.x - x, p.z - z),
     flash: 0, slowT: 0, slow: 0, hitT: new Float32Array(4), lift: 0, enraged: false,
     mesh, sx: 0, sz: 0, tx: 0, tz: 0, cx: 0, cz: 0, waves: 0, phase: 0,
-    px: x, pz: z, pvy: groundHeight(x, z), prot: 0, hitAt: -9, emitT: 0, circle: Math.random() < 0.5 ? -1 : 1,
+    px: x, pz: z, pvy: groundHeight(x, z), prot: 0, hitAt: -9, haltT: -9, haltD: 0, haltX: 0, haltY: 0, haltZ: 0, emitT: 0, circle: Math.random() < 0.5 ? -1 : 1,
     // nur Darstellung: Blickrichtung (Feder), Schritt, Auftritt, Landung, Tod
     vrot: 0, pvrot: 0, vrotV: 0, gait: 0, mv: 0, introT: 0, landAt: -9, deathFx: 0, schattenlos: false,
     gaitD: 0, akt: '', blende: new ZahlenBlende(BOSS_HALTUNG, 6), quer: 0, lauf: [0, 0],
@@ -190,7 +190,7 @@ function updateBosses(dt) {
           spawnBurst(b.x, b.y + 0.3, b.z, 24, 0xb08a5a, 10, 0.8);
           bossKrachen(b, 1.8, 7);
           Sound.stomp(); vibrate(60);
-          Wucht.stampf(b.x, b.z, 1, 14);
+          Wucht.stampf(b.x, b.z, 1, 14); Wucht.aufprall(b.x, b.z, 0.06);
           b.landAt = G.time;
           b.state = 'walk'; b.atkCd = rand(2.0, 3.0) * cdMul;
         }
@@ -584,7 +584,7 @@ function onBossKilled(b) {
   Wucht.knall(b.x, b.z, 0.9, 18);
   G.slowMo = Math.max(G.slowMo || 0, 1.2); // Bosswucht: Zeitlupe beim Fall
   G.camKick = Math.max(G.camKick, 1);
-  Wucht.schlag(0.09, 0, b.x - G.player.x, b.z - G.player.z, 1.3);
+  Wucht.schlag(0.12, 0, b.x - G.player.x, b.z - G.player.z, 1.3); // Todesstoß: Alles hält den Atem an
   vibrate(200);
   bossSplitter(b, b.x, b.y + b.h * 0.5, b.z, 34, 12, 0.62);
   if (b.def.final) {

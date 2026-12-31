@@ -176,7 +176,7 @@ function createPlayer(charDef) {
     // letzte Treffer: Richtung zur Quelle und bis wann der Bogen zu sehen ist (Overlay.trefferBogen)
     treffer: [{ x: 0, z: 0, bis: 0 }, { x: 0, z: 0, bis: 0 }, { x: 0, z: 0, bis: 0 }], trefferN: 0,
     // Darstellung: Blickrichtung als Winkelfeder (yaw, yawV), Laufrichtung, Neigung, Ziel der Angriffsgeste
-    yaw: 0, yawV: 0, moveYaw: 0, bank: 0, spd: 0, acc: 0, aimYaw: 0, aimT: 0, bowLook: 0, hitN: 0, hitSeen: 0, flipT: 0, lastJumps: 0, realT: 0,
+    yaw: 0, yawV: 0, moveYaw: 0, bank: 0, spd: 0, acc: 0, aimYaw: 0, aimT: 0, bowLook: 0, ausLook: [], hitN: 0, hitSeen: 0, flipT: 0, lastJumps: 0, realT: 0,
     model, shadow, ring, ghost, cover: 0,
   };
 }
@@ -488,7 +488,7 @@ function renderKayHero(p, k, dt, ending, rdt, dashing) {
   inp.speed = Math.hypot(p.vx, p.vz); inp.grounded = p.grounded; inp.vy = p.vy; inp.dashing = dashing;
   inp.dead = ending && !G.victory; inp.victory = ending && G.victory;
   if (p.hitN !== p.hitSeen) { p.hitSeen = p.hitN; an.hurt(); }
-  if (k.cfg.shoot && !ending) drawBow(p, an);
+  if (!ending) { if (k.cfg.shoot) drawBow(p, an); ausholen(p, an); }
   // Oberkörper zum Ziel der letzten Angriffsgeste drehen, die Beine laufen weiter. Mit dem Bogen steht
   // der Oberkörper schon seitlich, nach rechts bleibt darum weniger Spielraum.
   an.twistT = p.aimT > 0 && !ending ? clamp(angleDiff(p.yaw, p.aimYaw), k.cfg.shoot ? -0.85 : -1.15, 1.15) : 0;
@@ -529,6 +529,30 @@ function drawBow(p, an) {
     const e = nearestEnemy(p.x, p.z, w.st.range);
     if (!e) { p.bowLook = G.time + 0.12; return; } // kein Ziel: nicht in jedem Bild neu suchen
     if (an.draw(w.timer)) { p.aimYaw = Math.atan2(e.x - p.x, e.z - p.z); p.aimT = Math.max(p.aimT, w.timer + 0.3); }
+    return;
+  }
+}
+
+// Auch zu Hieben, Würfen und Zaubern holt der Held vorher aus. So ist die Klinge genau in dem Augenblick am Gegner, in
+// dem er den Schaden bekommt, und der Hammer schlägt auf, wenn der Boden reißt (nur Darstellung, die Waffe selbst löst in
+// weapons.js aus). Vorlauf je Geste: Zeit bis zum schnellsten Punkt der Waffenhand, an den Clips gemessen.
+const GESTE_VOR = { slash: 0.1, stab: 0.09, chop: 0.28, spin: 0.08, throw: 0.17, cast: 0.06, raise: 0.1 };
+// Wie weit ein Ziel weg sein darf, damit die Waffe auslöst; true dahinter: Sie löst auch ohne Ziel aus
+const WAFFE_WEIT = {
+  swing: [(st) => st.area * 1.7, true], boomerang: [(st) => st.range * 1.2, true], lob: [(st) => st.range, true],
+  thrust: [(st) => st.range * (0.7 + 0.3 * st.area) + 0.5], nova: [(st) => st.area + 1], whirl: [(st) => st.area + 1],
+  projectile: [(st) => st.range], chain: [(st) => st.range], strike: [(st) => st.range], toss: [(st) => st.range],
+  beam: [(st) => st.range * (0.8 + 0.2 * st.area)], spiral: [(st) => st.range + 2], smoke: [(st) => st.area + 4],
+  root: [(st) => st.range], vortex: [(st) => st.range],
+};
+function ausholen(p, an) {
+  if (an.gest && (an.gestAge < 0.42 || an.drawing())) return;
+  for (const w of G.weapons) {
+    const kind = heldGeste(w.def), vor = GESTE_VOR[kind], Q = WAFFE_WEIT[w.def.type];
+    if (!vor || !Q || !w.st || w.timer <= 0 || w.timer > vor || (w.state && w.state.active > 0) || G.time < (p.ausLook[w.slot] || 0)) continue;
+    const e = w.def.target === 'facing' ? null : nearestEnemy(p.x, p.z, Q[0](w.st));
+    if (!e && !Q[1] && w.def.target !== 'facing') { p.ausLook[w.slot] = G.time + 0.12; continue; } // kein Ziel: nicht in jedem Bild neu suchen
+    if (an.gesture(kind)) { p.aimYaw = e ? Math.atan2(e.x - p.x, e.z - p.z) : p.facing; p.aimT = Math.max(p.aimT, w.timer + 0.4); }
     return;
   }
 }
@@ -575,12 +599,14 @@ const HERO_WEAPON_GESTURE = {
   swing: 'slash', thrust: 'stab', boomerang: 'throw', rain: 'shoot', chain: 'cast', strike: 'raise', vortex: 'raise',
   beam: 'cast', lob: 'throw', toss: 'throw', nova: 'chop', whirl: 'spin', smoke: 'throw', root: 'cast', spiral: 'raise',
 };
+function heldGeste(d) {
+  return d.type === 'projectile' ? (d.visual === 'arrow' ? 'shoot' : d.visual === 'fireball' ? 'cast' : 'throw') : HERO_WEAPON_GESTURE[d.type];
+}
 function heroAttack(w, aim) {
   Sound.attack(w); // eigener Klang je Waffe (audio.js)
   const p = G && G.player, k = p && p.model.userData.kay;
   if (!k || !w || !w.def) return;
-  const d = w.def;
-  const kind = d.type === 'projectile' ? (d.visual === 'arrow' ? 'shoot' : d.visual === 'fireball' ? 'cast' : 'throw') : HERO_WEAPON_GESTURE[d.type];
+  const kind = heldGeste(w.def);
   if (!kind || !k.anim.gesture(kind)) return;
   let yaw = null;
   if (typeof aim === 'number') yaw = aim;
@@ -626,7 +652,7 @@ function heldGetroffen(p, anteil, qx, qz) {
     const t = p.treffer[p.trefferN++ % p.treffer.length];
     t.x = -dx; t.z = -dz; t.bis = performance.now() + 800;
   }
-  if (anteil < 0.1 || !Wucht.schlag(0.045, 1.2, dx, dz, 0.8)) Wucht.stoss(dx, dz, 0.35);
+  if (anteil < 0.1 || !Wucht.schlag(0.04 + Math.min(0.035, anteil * 0.1), 1.2, dx, dz, 0.8)) Wucht.stoss(dx, dz, 0.35);
 }
 
 // Zweites Leben aus der Werkstatt: aufstehen, Gegner wegstoßen, kurz unverwundbar
@@ -708,6 +734,7 @@ function newEnemy() {
     hp: 0, maxHp: 0, r: 0, h: 0, scale: 1, speed: 0, dmg: 0, xp: 0, mass: 1,
     elite: false, boss: false, alive: false, dying: false, dyingT: 0, dead: false,
     rot: 0, flash: 0, slowT: 0, slow: 0, spin: 0, hitAt: -9, landAt: -9, hopCd: 0, crowdHop: false, bumps: 0,
+    haltT: -9, haltD: 0, haltX: 0, haltY: 0, haltZ: 0, blitzT: -9,
     spawnT: 0, shootT: 0, phase: 0,
     fuseT: 0, warn: null, mode: 0, modeT: 0, cdx: 0, cdz: 1,
     chargeCd: 0, hop: 0, sx: 0, sz: 0, tx: 0, tz: 0, trailT: 0, awake: true,
@@ -843,6 +870,7 @@ const Enemies = {
     e.mass = def.mass * (elite ? 3 : 1);
     e.elite = elite; e.boss = false; e.alive = true; e.dying = false; e.dyingT = 0; e.dead = false;
     e.rot = 0; e.flash = 0; e.slowT = 0; e.slow = 0; e.spin = 0; e.hitAt = -9; e.landAt = -9; e.hopCd = 0; e.crowdHop = false; e.bumps = 0;
+    e.haltT = -9; e.haltD = 0; e.haltX = e.haltY = e.haltZ = 0; e.blitzT = -9;
     e.stau = 0; e.umT = 0; e.umAt = -9;
     e.spawnT = opts.instant ? 0 : 0.5;
     e.shootT = def.ranged ? rand(1, def.ranged.cd) : def.spikes ? rand(1, def.spikes.cd) : def.lob ? rand(1.5, def.lob.cd) : 0;
@@ -1327,8 +1355,18 @@ const Enemies = {
       }
       for (const e of G.enemies) {
         if (e.vis !== pass) continue;
-        const x = ilerp(e.px, e.x, a), z = ilerp(e.pz, e.z, a);
-        let y = ilerp(e.py, e.y, a);
+        let x = ilerp(e.px, e.x, a), y = ilerp(e.py, e.y, a), z = ilerp(e.pz, e.z, a);
+        // Hit Stop: Wer getroffen wurde, hängt einen Augenblick fest und zittert; dann holt er den Rückstand auf
+        let los = 1; // 0: hängt fest, 1: frei
+        const hz = t - e.haltT - e.haltD;
+        if (hz < HALT_NACH) {
+          if (hz > 0) { const u = hz / HALT_NACH; los = u * u * (3 - 2 * u); } else {
+            los = 0;
+            const v = Math.hypot(e.kvx, e.kvz), zi = Wucht.zittern(e.phase) * (0.04 + e.r * 0.07) / (v || 1);
+            x += e.kvx * zi; z += e.kvz * zi;
+          }
+          x += (e.haltX - x) * (1 - los); y += (e.haltY - y) * (1 - los); z += (e.haltZ - z) * (1 - los);
+        }
         // wenige Ferne lohnen keinen eigenen Draw-Call: dann mit dem vollen Modell
         const F = e.lod ? this.far[e.type] : null, far = F && F.use ? F : null;
         const S = this.skins[e.type], auf = e.dying && Aufloesen.passt(e) ? Aufloesen.stand(e) : 0;
@@ -1413,7 +1451,7 @@ const Enemies = {
           FX.glow.add(x - Math.sin(ca) * 0.4, y + e.h + 0.25, z - Math.cos(ca) * 0.4, 0.4, 1, 0.9, 0.4, 0.9);
         }
         // Treffer: zusammenquetschen und nachfedern; Landung: abfedern; Schuss: Rückstoß
-        const th = t - e.hitAt, hk = th < 0.5 ? Math.exp(-th * 9) * Math.cos(th * 23) : 0;
+        const th = e.haltT === e.hitAt ? Math.max(0, t - e.hitAt - e.haltD) : t - e.hitAt, hk = th < 0.5 ? Math.exp(-th * 9) * Math.cos(th * 23) : 0;
         const lk = Math.exp(-(t - e.landAt) * 10), ck = Math.exp(-(t - e.castAt) * 12);
         const q = S ? hk * 0.17 + lk * 0.12 + ck * 0.035 : hk * 0.27 + lk * 0.3 + ck * 0.1;
         sy *= 1 - q; sx *= 1 + q * 0.6; sz *= 1 + q * 0.6;
@@ -1427,19 +1465,25 @@ const Enemies = {
           const k = 1 - e.spawnT / 0.5, u = k - 1, s = Math.max(0, 1 + 2.7 * u * u * u + 1.7 * u * u);
           y -= (1 - Math.min(1, k * 1.5)) * e.h * 0.6; sx *= s; sy *= s; sz *= s;
         }
-        if (e.ay > 0 && !e.dying) tilt = S ? e.spin * 0.5 : e.spin;
-        let fl = e.flash > 0 ? 1 : 0;
+        const dreh = e.spin * los;
+        if (e.ay > 0 && !e.dying) tilt = S ? dreh * 0.5 : dreh;
         if (e.dying) {
           // erst fliegen (Skelette fallen dabei auseinander), am Ende zusammenschrumpfen
           const T = Aufloesen.zeit(e), k = zerf ? 1 : Math.min(1, Math.max(0, e.dyingT / T) * 2.6);
-          tilt = S ? e.spin * 0.22 : e.spin; sx *= k; sy *= k; sz *= k;
+          tilt = S ? dreh * 0.22 : dreh; sx *= k; sy *= k; sz *= k;
           // breite Tiere kippen beim Zerfallen auf die Seite statt auf die Nase
           if (!S && T > DYING_TIME && e.h < e.r * 2.6) { roll = tilt; tilt = 0; }
-          if (T - e.dyingT < 0.09) fl = 1;
           if (!S) { const st = clamp(e.vy * 0.018, -0.14, 0.14); sy *= 1 + st; sx *= 1 - st * 0.5; sz *= 1 - st * 0.5; }
         }
-        if (zerf) { fl = auf; if (e.elite) { r *= 1.5; g *= 1.2; b *= 0.45; } }
-        else if (fl) { r = g = b = Bz > 1 ? 1 : S ? 1.08 : 1.5; fl = Bz; } else if (e.elite) { r *= 1.5; g *= 1.2; b *= 0.45; }
+        if (e.elite) { r *= 1.5; g *= 1.2; b *= 0.45; }
+        let fl = 0;
+        const bz = GFX.time - e.blitzT;
+        if (zerf) fl = auf;
+        else if (bz < BLITZ_HELL + BLITZ_ROT) {
+          if (bz > BLITZ_HELL) { const q = 1 - (bz - BLITZ_HELL) / BLITZ_ROT; r *= 1 + q * 0.7; g *= 1 - q * 0.45; b *= 1 - q * 0.5; }
+          fl = 0.92 * clamp(1 - (bz - BLITZ_HELL) / BLITZ_WEG, 0, 1);
+          if (fl > 0) { const h = Bz > 1 ? 1 : S ? 1.08 : 1.5; r += (h - r) * fl; g += (h - g) * fl; b += (h - b) * fl; fl *= Bz; }
+        }
         if (S) {
           const k = S.scale;
           if (!inst.add(x, y, z, tilt, rot, roll, sx * k, sy * k, sz * k, r, g, b)) continue;
@@ -1496,6 +1540,15 @@ const Enemies = {
   },
 };
 
+// Hit Stop je Figur: s Sekunden bleibt sie im Bild an dieser Stelle hängen (siehe TREFFER_HALT und Enemies.render)
+let KNALL = false; // true, solange explode() Schaden verteilt
+// Trefferblitz der Gegner in echter Zeit: zwei Bilder hell, dann rot ausklingend. Dauerfeuer lässt ihn nicht stehen bleiben
+const BLITZ_HELL = 0.034, BLITZ_WEG = 0.04, BLITZ_ROT = 0.13, BLITZ_PAUSE = 0.15;
+function festhalten(e, s) {
+  if (G.time < e.haltT + e.haltD + HALT_PAUSE) return;
+  e.haltT = G.time; e.haltD = s; e.haltX = e.x; e.haltY = e.y; e.haltZ = e.z;
+}
+
 function damageEnemy(e, amount, w, dirX, dirZ, knock) {
   // nach dem Tod (Rundenende) fliegen Geschosse nur noch zur Zierde: kein Schaden, kein Boss-Sieg
   if (!e.alive || G.state !== 'playing') return;
@@ -1514,8 +1567,13 @@ function damageEnemy(e, amount, w, dirX, dirZ, knock) {
   e.hp -= dmg;
   e.flash = 0.08;
   e.hitAt = G.time;
+  if (GFX.time - e.blitzT > BLITZ_PAUSE) e.blitzT = GFX.time;
   if (w) w.dmg += dealt;
   G.totalDamage += dealt;
+  if (w && e.vis !== 0) { // e.vis: im letzten Bild zu sehen (Bosse kennen es nicht)
+    const H = TREFFER_HALT[w.def.type];
+    if (KNALL) festhalten(e, KNALL_HALT); else if (H) festhalten(e, e.elite ? H.figur * 1.4 : H.figur);
+  }
   if (knock && !e.boss) {
     const k = knock / e.mass;
     e.kvx += dirX * k; e.kvz += dirZ * k;
@@ -1533,7 +1591,7 @@ function damageEnemy(e, amount, w, dirX, dirZ, knock) {
   // Meisterwaffen: Glut, Frost, Funken
   if (w && w.evo) evoOnHit(e, w, amount, dirX, dirZ);
   // schwerer Schlag gegen einen Boss: kleiner Kamerastoß
-  if (e.boss && dealt > e.maxHp * 0.02) Wucht.schlag(crit ? 0.03 : 0, 0.4, dirX || 0, dirZ || 0, 0.3);
+  if (e.boss && dealt > e.maxHp * 0.02) Wucht.schlag(crit ? 0.035 : 0, 0.4, dirX || 0, dirZ || 0, 0.3);
   if (e.hp <= 0) killEnemy(e, w, dirX, dirZ);
   else if (e.def.loot) Treasure.hit(e);
 }
@@ -1563,7 +1621,7 @@ function killEnemy(e, w, dx, dz) {
   Sound.bonk();
   // Elite und schwere Brocken: kurzer Stillstand, Kamerastoß in Schlagrichtung und ein Ring am Boden
   if (e.vis && (e.elite || e.mass >= 2.4)) {
-    if (e.elite) Wucht.schlag(0.055, 0.4, dx || 0, dz || 0, 1); else Wucht.schlag(0.035, 2.5, dx || 0, dz || 0, 0.55);
+    if (e.elite) Wucht.schlag(0.06, 0.4, dx || 0, dz || 0, 1); else Wucht.schlag(0.035, 2.5, dx || 0, dz || 0, 0.55);
     Effects.zier('ring', e.x, e.z, { color: e.elite ? 0xffd76a : 0xfff1d0, dur: 0.32, r0: e.r * 0.8, r1: e.r * 3.2, op: 0.8, ease: true });
   }
   const col = e.look.farbe;
