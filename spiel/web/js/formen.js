@@ -26,25 +26,42 @@ const Formen = {
   },
   da(id) { return !!this.paket(id); },
   kopf(id, stufe = 0) { const L = this.paket(id).kopf[id]; return L[Math.min(stufe, L.length - 1)]; },
+  // Zweite Ebene (ebene.js): Mit zusatz 'dae_' wächst jeder Figur an, was unter dae_<Figur> liegt – Hörner, Stacheln, Knochen
+  // (assets/formen_<karte>_daemon.js). Solche Fassungen liegen im Lager unter '+<Figur>'.
+  zusatz: '',
+  teil(id) { return this.zusatz && this.da(this.zusatz + id) ? this.zusatz + id : ''; },
   // Geometrie einer Figur oder null, wenn es sie nicht gibt
   geo(id, stufe = 0) {
-    const key = id + stufe;
-    if (this.lager[key]) return this.lager[key];
-    const P = this.paket(id);
-    if (!P) return null;
-    if (!P.roh) { P.roh = Assets.bytes(P.daten); P.daten = ''; }
-    return (this.lager[key] = zuEnde(this.auspacken(this.kopf(id, stufe), P.roh)));
+    const teil = this.teil(id), key = (teil ? '+' : '') + id + stufe;
+    return this.lager[key] || zuEnde(this.geoNach(id, stufe));
   },
   // Dasselbe in kleinen Schritten (für Strom, strom.js)
   * geoNach(id, stufe = 0) {
-    const P = this.paket(id), key = id + stufe;
-    if (!P || this.lager[key]) return this.lager[key] || null;
-    if (!P.roh) { const roh = yield * Assets.bytesNach(P.daten); if (!P.roh) { P.roh = roh; P.daten = ''; } }
-    const g = yield * this.auspacken(this.kopf(id, stufe), P.roh);
+    const teil = this.teil(id), key = (teil ? '+' : '') + id + stufe;
+    if (this.lager[key] || !this.paket(id)) return this.lager[key] || null;
+    let g = yield * this.roh(id, stufe);
+    if (teil) { const q = g, t = yield * this.roh(teil, stufe); g = this.anhaengen(q, t); }
     return this.lager[key] || (this.lager[key] = g);
   },
+  * roh(id, stufe) {
+    const P = this.paket(id);
+    if (!P.roh) { const roh = yield * Assets.bytesNach(P.daten); if (!P.roh) { P.roh = roh; P.daten = ''; } }
+    return yield * this.auspacken(this.kopf(id, stufe), P.roh);
+  },
+  // b an a hängen (gleiche Bauart). Die Ecken von a behalten ihre Nummern: Teileliste und Augen von a gelten weiter
+  anhaengen(a, b) {
+    const g = new THREE.BufferGeometry(), n = a.attributes.position.count, m = b.attributes.position.count, I = a.index.array, J = b.index.array, K = new Uint16Array(I.length + J.length);
+    for (const k in a.attributes) {
+      const p = a.attributes[k], q = b.attributes[k], F = new p.array.constructor((n + m) * p.itemSize);
+      F.set(p.array); if (q) F.set(q.array, n * p.itemSize);
+      g.setAttribute(k, new THREE.BufferAttribute(F, p.itemSize, p.normalized));
+    }
+    K.set(I); for (let i = 0; i < J.length; i++) K[I.length + i] = J[i] + n;
+    g.setIndex(new THREE.BufferAttribute(K, 1)); g.computeBoundingBox(); g.computeBoundingSphere();
+    return g;
+  },
   // Geometrien einer Figur freigeben (Kartenwechsel). Gebraucht, werden sie neu ausgepackt
-  weg(id) { for (let k = 0; k < 2; k++) if (this.lager[id + k]) { this.lager[id + k].dispose(); delete this.lager[id + k]; } },
+  weg(id) { for (const k of [id + 0, id + 1, '+' + id + 0, '+' + id + 1]) if (this.lager[k]) { this.lager[k].dispose(); delete this.lager[k]; } },
   * auspacken(K, D) {
     const n = K.n, P = new Float32Array(n * 3), N = new Float32Array(n * 3), C = new Float32Array(n * 3), A = new Float32Array(n), U = new Uint8Array(n * 4);
     let p = K.o;

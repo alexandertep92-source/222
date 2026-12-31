@@ -52,7 +52,7 @@ function setMap(id, ebene = 1) {
   const t0 = performance.now();
   clearMap();
   W.map = id; W.ebene = ebene;
-  DAEMON.value.x = ebene === 2 ? 1 : 0;
+  DAEMON.value.x = ebene === 2 ? 1 : 0; Formen.zusatz = ebene === 2 ? 'dae_' : '';
   const L = W.look = ebene === 2 ? tiefLook(id) : MAP_LOOKS[id];
   Farbton.karte(ebene === 2 ? 'daemon' : id);
   applyGround(L);

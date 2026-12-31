@@ -154,13 +154,15 @@ function difficultyId() {
 // ---------- Karten (Regeln: MAPS in data.js, Aussehen: setMap) ----------
 function mapUnlocked(id) { const M = MAPS[id]; return !!M && (!M.need || !!Profile.ach[M.need]); }
 function mapId() { return mapUnlocked(Profile.map) ? Profile.map : 'hills'; }
+// Die Pakete mit den Gegnern einer Karte: in der zweiten Ebene dazu ihre Hörner und Stacheln
+const formenPakete = (karte, ebene) => ['formen_' + karte].concat(ebene === 2 ? ['formen_' + karte + '_daemon'] : []);
 // Steht eine andere Karte, kurz abblenden, umbauen und dann weiter mit done()
 function withMap(id, done, ebene = 1) {
   clearTimeout(withMap.t);
   const nr = withMap.nr = (withMap.nr || 0) + 1, app = document.getElementById('app');
   if (typeof setMap !== 'function' || (W.map === id && W.ebene === ebene)) { app.classList.remove('map-fade'); if (done) done(); return; }
   app.classList.add('map-fade');
-  const paket = Assets.load(['formen_' + id]); // die Gegner der Karte (einmal geladen, bleiben sie da)
+  const paket = Assets.load(formenPakete(id, ebene)); // die Gegner der Karte (einmal geladen, bleiben sie da)
   withMap.t = setTimeout(() => paket.then(() => {
     if (nr !== withMap.nr) return; // inzwischen wurde etwas anderes gewählt
     setMap(id, ebene); if (done) done(); requestAnimationFrame(() => app.classList.remove('map-fade'));

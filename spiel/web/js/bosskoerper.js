@@ -92,9 +92,10 @@ function bossBereit(d) { return Formen.da(d.figur) && (d.stil === 'schleim' || !
 function * bossStrom(karte) {
   yield Assets.load([bossPaket(karte), 'anim_boss']);
   if (!Assets.has(bossPaket(karte)) || !Assets.has('anim_boss')) throw new Error(bossPaket(karte) + ' fehlt');
+  if (Formen.zusatz) yield Assets.load(formenPakete(karte, 2));
   for (const rolle in BOSSES) {
     const d = bossDef(rolle, karte);
-    if (!Formen.da(d.figur)) continue;
+    if (!Formen.da(d.figur) || (Formen.zusatz && !BOSS_TIEF[karte][rolle])) continue;
     yield * Formen.geoNach(d.figur);
     if (d.stil === 'schleim') continue;
     yield * Formen.bewegungenNach('anim_boss', Formen.bau(d.figur), bossClipNamen(d.stil), bossWas(d.stil));
@@ -102,11 +103,12 @@ function * bossStrom(karte) {
   }
 }
 const BossLager = {
-  karte: '',
-  // Aus startRun: die Bosse dieser Karte kommen, die der alten gehen
+  karte: '', tief: false,
+  // Aus startRun und Ebene.betreten: die Bosse dieser Karte und Ebene kommen, die alten gehen
   hole(karte) {
-    if (this.karte && this.karte !== karte) this.weg(this.karte);
-    this.karte = karte;
+    const tief = !!Formen.zusatz;
+    if (this.karte && (this.karte !== karte || this.tief !== tief)) this.weg(this.karte, this.karte === karte);
+    this.karte = karte; this.tief = tief;
     return Strom.an('bosse:' + karte, () => bossStrom(karte));
   },
   // Eine gesicherte Runde geht weiter: Lebt darin ein Boss oder kommt gleich einer, erst laden (höchstens 6 s warten)
@@ -115,10 +117,11 @@ const BossLager = {
     if (!bald) return Promise.resolve();
     return Promise.race([Assets.load([bossPaket(s.map), 'anim_boss']), new Promise((ok) => setTimeout(ok, 6000))]);
   },
-  weg(karte) {
+  // bleibt: Das Paket wird gleich wieder gebraucht (gleiche Karte, andere Ebene)
+  weg(karte, bleibt) {
     Strom.weg('bosse:' + karte);
     for (const r in BOSSES) Formen.weg(bossDef(r, karte).figur);
-    delete Formen.pakete[bossPaket(karte)]; // liegt weiter in der App und lädt beim nächsten Mal wieder
+    if (!bleibt) delete Formen.pakete[bossPaket(karte)]; // liegt weiter in der App und lädt beim nächsten Mal wieder
     this.karte = '';
   },
 };
