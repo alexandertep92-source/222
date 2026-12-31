@@ -426,9 +426,9 @@ function bossGlut(b, m, wu, next, blink, t) {
   const k = m.userData.koerper, mt = m.userData.mats[0], sturm = b.state === 'charge' && b.stateT < 0.85 && !b.dying, q = b.dying ? 0 : sturm ? 0.8 + 0.2 * Math.sin(t * 24) : wu * (0.75 + 0.25 * Math.sin(t * 18));
   _bg.copy(sturm || !BOSS_MAGIC[next] ? BOSS_KRAFT : k.glut);
   mt.emissive.copy(_bg).multiplyScalar(q * (GFX.outline ? 0.07 : 0.22));
-  if (blink) mt.emissive.setRGB(0.12, 0.1, 0.08);
+  if (blink) mt.emissive.setRGB(0.06, 0.05, 0.04);
   k.glimm.value.set(_bg.r, _bg.g, _bg.b).multiplyScalar(q * 0.95);
-  if (b.flash > 0) { const h = CROWD_BLITZ.value, s = 0.1 * Enemies.blitz; mt.emissive.r += h.r * s; mt.emissive.g += h.g * s; mt.emissive.b += h.b * s; }
+  if (b.flash > 0) { const h = CROWD_BLITZ.value, s = 0.045 * Enemies.blitz; mt.emissive.r += h.r * s; mt.emissive.g += h.g * s; mt.emissive.b += h.b * s; }
 }
 
 // ---------- Bild ----------
