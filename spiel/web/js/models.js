@@ -1062,6 +1062,8 @@ function buildBossModel(model) {
 // zeichnet sie der Renderer des Spiels in einen Zwischenpuffer. Ein eigener WebGL-Kontext müsste bei jedem
 // Hutwechsel alle Shader neu übersetzen und hinge über geteilte Materialien im Speicher fest.
 const portraetBild = (id) => `assets/hero_${id}.webp`, hatAuf = (id) => !!(Profile.hats[id] && Profile.hats[id] !== 'none');
+// Ausschnitt: um so viel höher und so viel weiter weg, damit Hut und Hörner mit aufs Bild passen
+const PORTRAET_SITZ = { knight: [0.05, 1.02], mage: [0.16, 1.2], dwarf: [0.06, 1.12] };
 const Portraits = {};
 for (const c of CHARACTERS) Portraits[c.id] = portraetBild(c.id);
 const Portraet = {
@@ -1073,9 +1075,10 @@ const Portraet = {
     const rt = new THREE.WebGLRenderTarget(big, big, { internalFormat: 'RGBA8', colorSpace: THREE.SRGBColorSpace });
     rt.isXRRenderTarget = true; // wie fürs Bild auf dem Schirm: mit Tonwertkurve und sRGB statt linear
     const scene = new THREE.Scene();
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x6a5a8a, 1.8));
-    const key = new THREE.DirectionalLight(0xfff1d6, 3.2); key.position.set(2, 3, 4); scene.add(key);
-    const back = new THREE.DirectionalLight(0x9fd0ff, 2.0); back.position.set(-3, 2, -3); scene.add(back);
+    // ernstes Licht: warm von der Seite, kalte Kante von hinten, wenig dazwischen
+    scene.add(new THREE.HemisphereLight(0xcfd8ff, 0x3a2c4a, 1.0));
+    const key = new THREE.DirectionalLight(0xffe2ba, 3.0); key.position.set(3.2, 3, 2.6); scene.add(key);
+    const back = new THREE.DirectionalLight(0x8fc4ff, 3.2); back.position.set(-3, 2, -2.4); scene.add(back);
     const raw = document.createElement('canvas'), out = document.createElement('canvas');
     raw.width = raw.height = big; out.width = out.height = px;
     return (this.kit = { px, rt, scene, cam: new THREE.PerspectiveCamera(28, 1, 0.1, 50), raw, out, clear: new THREE.Color() });
@@ -1100,14 +1103,14 @@ const Portraet = {
     K.scene.add(h);
     const k = h.userData.kay, hat = h.userData.hat ? 1 : 0, cam = K.cam;
     if (k) {
-      // KayKit: Ruhepose (erstes Bild der Idle-Animation), Ausschnitt um die Kopfmitte,
-      // damit das Gesicht im runden Rahmen sitzt; hohe Kopfbedeckungen dürfen angeschnitten sein
+      // Ruhepose (erstes Bild der Idle-Animation), Ausschnitt um die Kopfmitte, damit das Gesicht im runden Rahmen
+      // sitzt; Hüte aus dem Laden dürfen angeschnitten sein
       k.anim.t.idle = 0;
       k.anim.update(0, { speed: 0, grounded: true, vy: 0, dashing: false, dead: false, victory: false });
       h.updateMatrixWorld(true);
-      const hy = k.head.getWorldPosition(new THREE.Vector3()).y + 0.45 * k.scale;
-      cam.position.set(0.62, hy + 0.32 + hat * 0.1, 3.9 + hat * 0.45);
-      cam.lookAt(0, hy - 0.08 + hat * 0.14, 0);
+      const hy = k.head.getWorldPosition(new THREE.Vector3()).y + 0.17 * k.scale, [hoch, weit] = PORTRAET_SITZ[id] || [0, 1];
+      cam.position.set(0.36 * weit, hy - 0.02 + hoch + hat * 0.1, 2.2 * weit + hat * 0.35);
+      cam.lookAt(0, hy - 0.1 + hoch + hat * 0.12, 0);
     } else {
       const hy = h.userData.head.position.y;
       cam.position.set(0.55, hy + 0.15 + hat * 0.1, 3.0 + hat * 0.35);
