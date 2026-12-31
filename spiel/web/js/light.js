@@ -81,12 +81,12 @@ const Sonne = {
     const a = 'vec4 mvPosition = viewMatrix * vec4(world, 1.0);', b = '#include <tonemapping_fragment>';
     if (!this.an || !m || m.userData.sonne || !m.vertexShader.includes(a) || !m.fragmentShader.includes(b)) return;
     m.userData.sonne = true;
-    Object.assign(m.uniforms, this.werte(true), { uSchattenTon: this.tonGras });
-    m.vertexShader = 'uniform mat4 uSonneM; uniform vec3 uSchattenTon; varying vec3 vGrasLicht;\n' + SONNE_WOLKEN + SONNE_KERN + m.vertexShader.replace(a, `{
+    Object.assign(m.uniforms, this.werte(true), { uSchattenTon: this.tonGras, uHalbton: Rampe.halb });
+    m.vertexShader = 'uniform mat4 uSonneM; uniform vec3 uSchattenTon; uniform vec3 uHalbton; varying vec3 vGrasLicht;\n' + SONNE_WOLKEN + SONNE_KERN + m.vertexShader.replace(a, `{
           vec4 sp = uSonneM * vec4(world, 1.0);
           float sl = 1.0, rand = sonneRand(sp.xy);
           if (rand < 1.0 && sp.z < 1.0) sl = mix(${GFX.bloom ? `sonneZelt3(sp.xyz, ${this.groesse}.0)` : 'sonneAb(sp.xy, sp.z)'}, 1.0, rand);
-          vGrasLicht = mix(uSchattenTon, vec3(1.0), sl * wolkenLicht(sp.xy));
+          vGrasLicht = mix(uSchattenTon, vec3(1.0), sl * wolkenLicht(sp.xy)) * mix(vec3(1.0), uHalbton, sl * (1.0 - sl) * 2.0);
         }
         ` + a);
     m.fragmentShader = 'varying vec3 vGrasLicht;\n' + m.fragmentShader.replace(b, 'gl_FragColor.rgb *= vGrasLicht;\n        ' + b);
@@ -159,6 +159,7 @@ function sonneFilter(hoch) {
       + w2.x * ( w0.y * sonneAb( vec2( o2.x, o0.y ), p.z ) + 7.0 * sonneAb( vec2( o2.x, o1.y ), p.z ) + w2.y * sonneAb( o2, p.z ) ) ) / 144.0;
   }`}
   #endif
+  float sonneS = 1.0; // Schatten allein, ohne die Wolken (für die Farbrampe in surface.js)
   float getShadow( sampler2D shadowMap, vec2 shadowMapSize, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
     vec3 p = shadowCoord.xyz;
     float rand = sonneRand( p.xy ), s = 1.0;
@@ -176,6 +177,7 @@ function sonneFilter(hoch) {
       #endif
       s = mix( s, 1.0, rand );
     }
+    sonneS = s;
     return s * shadowCoord.w;
   }
 `;
@@ -973,7 +975,9 @@ const Licht = {
   karte(L) {
     if (!this.an) return;
     const s = W.sun.color, h = W.hemi.color, a = W.sun.intensity * GFX.sunDir.y, b = W.hemi.intensity;
-    Sonne.ton.value.set((h.r * b) / (h.r * b + s.r * a), (h.g * b) / (h.g * b + s.g * a), (h.b * b) / (h.b * b + s.b * a));
+    // Im Schatten: Himmelslicht und die Schattenfarbe der Farbrampe
+    const q = (k, i) => (h[k] * b + s[k] * W.sun.intensity * Rampe.schatten[i]) / (h[k] * b + s[k] * a);
+    Sonne.ton.value.set(q('r', 0), q('g', 1), q('b', 2));
     const t = Sonne.ton.value, m = t.x * 0.3 + t.y * 0.55 + t.z * 0.15;
     Sonne.tonGras.value.set(t.x + (m - t.x) * 0.5, t.y + (m - t.y) * 0.5, t.z + (m - t.z) * 0.65);
     Sonne.wolke[3] = L.cloudShade || 0;

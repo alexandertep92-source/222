@@ -34,6 +34,7 @@ function setupRenderer(canvas) {
   W.renderer = renderer;
   W.maxAniso = renderer.capabilities.getMaxAnisotropy();
   Farbton.waehlen(); // Farbtafel (farbton.js)
+  Rampe.niedrig(); // Farbrampe im einfachen Lichtmodell (rampe.js)
   Schaerfe.aufbau(renderer); // Hochrechnung auf die Anzeige (schaerfe.js)
   Licht.aufbau(renderer); // weiche Schatten, Spiegelung, AO (light.js): vor dem ersten Material
   atmosAufbau(renderer); // Nebel mit Höhe, Leuchten (atmos.js): ebenfalls vor dem ersten Material

@@ -32,6 +32,7 @@ const Surf = {
     this.fine = this.on && Settings.quality === 'high';
     if (!this.on) return;
     this.tex = SURF_U.uRausch.value = surfTexture();
+    Rampe.init();
     for (const k in GEO) this.kanten(GEO[k]); // Grundformen, aus denen die Bosse gebaut sind
   },
 };
@@ -367,7 +368,9 @@ const SURF_U = {
   uRausch: { value: null },
   // Lage und Kacheln je Meter stecken zusammen in x (ganze Zahl = Lage, Nachkommateil = Kacheln / 8)
   uArten: { value: Object.values(SURF_ARTEN).map((a) => new THREE.Vector4(SURF_LAGEN.indexOf(a[0]) + a[1] / 8, a[2], a[3], a[4])) },
-  uGlanz: { value: Object.values(SURF_ARTEN).map((a) => new THREE.Vector4(...(a.length > 5 ? a.slice(5) : [0, 0.3, 0.5, 1]))) },
+  // w: Zeile der Farbrampe (ganze Zahl, rampe.js) und Randlicht (Nachkommateil, halbiert)
+  uGlanz: { value: Object.keys(SURF_ARTEN).map((k) => { const a = SURF_ARTEN[k], g = a.length > 5 ? a.slice(5) : [0, 0.3, 0.5, 1]; return new THREE.Vector4(g[0], g[1], g[2], Rampe.nr(k) + g[3] * 0.49); }) },
+  uRampe: Rampe.uRampe,
   uHimmel: { value: [new THREE.Color(0x3f8fe0), new THREE.Color(0xcbe8fb), new THREE.Color(0x3a4a28)] }, // oben, Horizont, Boden
   uDurch: { value: new THREE.Vector4(0.5, 0.6, 0.1, 1) }, // Farbe durchleuchteter Blätter und Halme, w: Verstärkung für Bäume und Büsche
   // Boden: Grundlage (Gras oder Schnee), Erde, Laub bzw. Torf, Fels – je (Lage + Kacheln / 8, Relief, Rauheit, Fleckigkeit)
@@ -393,22 +396,22 @@ vec3 surfHimmel(vec3 r, float rauh) {
 // ---------- Eigenes Lichtmodell (Stylized PBR, Custom BRDF) ----------
 // Ersetzt das Modell von three auf Boden, Requisiten und Figuren. Rauheit und Metall wirken wie dort, aber gezeichnet
 // statt fotografiert – und mit weniger Rechenschritten je Punkt:
-// - Streulicht: klare Lichtfläche mit kurzer, satter Schattenkante statt langem Verlauf (surfS.w: wie stark)
+// - Streulicht: gemalter Weg vom Schatten ins Licht aus der Farbrampe (rampe.js; surfS.w: ihre Zeile). Geworfene
+//   Schatten schieben den Winkel zur Sonne in den dunklen Teil der Rampe, statt das Licht nur zu dimmen
 // - Glanz: GGX in der sparsamen Form für Handys (Karis 2015, wie in Unity); harte Stoffe wie Stahl, Gold, Juwelen und
 //   Gelee bekommen einen gestochenen Rand (surfS.y), Haar und Fell ein Glanzband quer zu den Strähnen (surfS.y < 0)
 // - Tuch: Samtschimmer am Rand in der eigenen Farbe (surfS.x)
-const SURF_STIL = `
-vec4 surfS = vec4(0.0, 0.3, 0.0, 0.0);
+const SURF_STIL = RAMPE_GLSL + `
+vec4 surfS = vec4(0.0, 0.3, 0.0, ${(0.5 / Rampe.zeilen.length).toFixed(5)});
+vec3 surfLi = vec3(0.0); float surfSch = 1.0; // Licht der Sonne ohne geworfenen Schatten und dieser Schatten (0…1)
 void RE_Direct_Stil(const in IncidentLight directLight, const in vec3 pos, const in vec3 n, const in vec3 v, const in vec3 cn, const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
   vec3 l = directLight.direction, h = normalize(l + v), c = material.diffuseColor;
-  // Laub (surfS.z < 0) lässt Licht um die Krone herum: weicher, freundlicher Übergang wie gemalt
-  float nl = saturate(surfS.z < 0.0 ? dot(n, l) * 0.74 + 0.26 : dot(n, l)), nh = saturate(dot(n, h)), lh = saturate(dot(l, h));
-  float stufe = smoothstep(0.03, 0.62, nl), d = mix(nl, stufe * (0.72 + 0.23 * nl), surfS.w);
-  float saum = stufe * (1.0 - stufe) * surfS.w; // satter Saum an der Schattenkante
-  c *= 1.0 + saum * (c / (max(c.r, max(c.g, c.b)) + 0.02) * 1.6 - 0.7);
+  float x = dot(n, l), nl = saturate(x), nh = saturate(dot(n, h)), lh = saturate(dot(l, h));
+  vec4 r = rampe(mix(${RAMPE_TIEF.toFixed(2)}, x, surfSch), surfS.w);
+  c *= 1.0 + r.a * (c / (max(c.r, max(c.g, c.b)) + 0.02) * 0.4 - 0.17); // satter Saum zwischen Licht und Schatten
   float tuch = 1.0 - saturate(dot(n, v));
   c *= 1.0 + surfS.x * tuch * tuch * 1.8;
-  reflectedLight.directDiffuse += directLight.color * (d * RECIPROCAL_PI) * c;
+  reflectedLight.directDiffuse += surfLi * r.rgb * RECIPROCAL_PI * c;
   float glanz;
   if (surfS.y < 0.0) {
     vec3 t = normalize(viewMatrix[1].xyz - n * (dot(viewMatrix[1].xyz, n) - 0.12));
@@ -449,9 +452,15 @@ const SURF_DURCH = `
     }`;
 // Licht-Baustein von three mit dem Durchlicht hinter der (einen) Sonne. Der Text kommt erst beim Übersetzen aus
 // THREE.ShaderChunk – Änderungen am Schatten (light.js) bleiben so erhalten.
+// Die Farbrampe braucht das Licht ohne geworfenen Schatten und den Schatten für sich (Wolken dimmen nur).
 function surfLicht() {
-  const t = THREE.ShaderChunk.lights_fragment_begin, d = t.indexOf('NUM_DIR_LIGHTS > 0'), r = t.indexOf('RE_Direct(', d), e = t.indexOf(';', r) + 1;
-  return d < 0 || r < 0 ? t : t.slice(0, e) + SURF_DURCH + t.slice(e);
+  let t = THREE.ShaderChunk.lights_fragment_begin;
+  const d = t.indexOf('NUM_DIR_LIGHTS > 0'), r = t.indexOf('RE_Direct(', d), e = t.indexOf(';', r) + 1;
+  if (d < 0 || r < 0) return t;
+  let s = t.slice(d, e);
+  const info = 'getDirectionalLightInfo( directionalLight, directLight );', ab = s.indexOf('directLight.color *= '), bis = s.indexOf(';', ab) + 1;
+  if (ab > 0) s = s.slice(0, ab) + (Sonne.an ? s.slice(ab, bis) + '\nif ( receiveShadow ) { surfSch = sonneS; surfLi *= vDirectionalShadowCoord[ i ].w; }' : 'surfSch = ' + s.slice(ab + 21, bis) + '\ndirectLight.color *= surfSch;') + s.slice(bis);
+  return t.slice(0, d) + s.replace(info, info + '\nsurfLi = directLight.color;') + SURF_DURCH + t.slice(e);
 }
 const surfPut = (src, mark, code) => src.replace('#include <' + mark + '>', '#include <' + mark + '>\n' + code);
 function surfUse(sh, names) { for (const n of names) sh.uniforms[n] = SURF_U[n]; }
@@ -470,7 +479,7 @@ function surfHook(m, key, fn) {
 Surf.terrain = function (m) {
   if (!this.on) return;
   surfHook(m, 'boden', (sh) => {
-    surfUse(sh, ['uRausch', 'uHimmel', 'uRand', 'uLagen', 'uFarben', 'uNass', 'uPfad', 'uPfadC']);
+    surfUse(sh, ['uRausch', 'uRampe', 'uHimmel', 'uRand', 'uLagen', 'uFarben', 'uNass', 'uPfad', 'uPfadC']);
     sh.vertexShader = 'attribute vec4 aGrund;\nvarying vec4 vGrund;\n' + surfPut(sh.vertexShader, 'begin_vertex', 'vGrund = aGrund;');
     let f = 'uniform sampler2DArray uRausch;\nuniform vec4 uLagen[4];\nuniform vec3 uFarben[5];\nuniform vec3 uNass;\nuniform vec4 uPfad;\nuniform vec2 uPfadC;\nvarying vec4 vGrund;\n'
       + SURF_HIMMEL + SURF_WERTE + sh.fragmentShader;
@@ -637,8 +646,8 @@ const surfArtFrag = (welt, moos) => `
         }
         totalEmissiveRadiance += diffuseColor.rgb * (max(vArt.w - 1.0, 0.0) * uGlut);
         float fres = 1.0 - saturate(dot(nonPerturbedNormal, normalize(vViewPosition)));
-        surfR = fres * fres * fres * ${welt ? '0.22' : 'uFigur.z'} * vGlanz.w;
-        surfS = vec4(vGlanz.xyz, 0.75);
+        surfR = fres * fres * fres * ${welt ? '0.22' : 'uFigur.z'} * fract(vGlanz.w) * 2.04;
+        surfS = vec4(vGlanz.xyz, (floor(vGlanz.w) + 0.5) / ${Rampe.zeilen.length}.0);
         diffuseColor.rgb *= 1.0 + 0.7 * metalnessFactor; // Metall spiegelt mehr, als die Farbpalette hergibt: gleich hell wie vorher
         surfD = max(-vArt.w, 0.0);
         surfW = min(surfD, 1.0) * 0.7 * diffuseColor.rgb / (max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) + 0.05);
@@ -647,7 +656,7 @@ const surfArtFrag = (welt, moos) => `
       }`;
 const SURF_ART_PARS = 'uniform sampler2DArray uRausch;\nuniform vec4 uDurch;\nuniform float uGlut;\nflat varying vec4 vArt;\nflat varying vec4 vGlanz;\nvarying vec3 vKante;\n' + SURF_HIMMEL + SURF_WERTE;
 function surfArt(sh, welt, moos) {
-  surfUse(sh, ['uRausch', 'uHimmel', 'uRand', 'uArten', 'uGlanz', 'uDurch', 'uGlut']);
+  surfUse(sh, ['uRausch', 'uRampe', 'uHimmel', 'uRand', 'uArten', 'uGlanz', 'uDurch', 'uGlut']);
   if (welt) { surfUse(sh, ['uWiese', 'uPfad', 'uPfadC', 'uFarben']); Object.assign(sh.uniforms, groundUniforms()); }
   sh.vertexShader = `attribute float aArt;\nattribute vec3 aKante;\nvarying vec3 vKante;\nuniform vec4 uArten[${SURF_U.uArten.value.length}];\nuniform vec4 uGlanz[${SURF_U.uArten.value.length}];\nflat varying vec4 vArt;\nflat varying vec4 vGlanz;\n${welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n'}`
     + surfPut(sh.vertexShader, 'project_vertex', welt ? `vKante = aKante; int nr = int(aArt + 0.5); vArt = uArten[nr]; vGlanz = uGlanz[nr];
