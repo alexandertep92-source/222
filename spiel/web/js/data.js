@@ -3,7 +3,7 @@
 // Alle Zahlen hier sind Balancing-Werte; die Logik steckt in den anderen Dateien.
 
 const CONFIG = {
-  ROUND_SECONDS: 15 * 60, // 15 Minuten pro Runde (Megabonk: 10)
+  ROUND_SECONDS: 20 * 60, // 20 Minuten pro Runde, dann kommt der Endboss
   MAP_HALF: 104,          // begehbarer Bereich: -MAP_HALF … +MAP_HALF
   WATER_LEVEL: -3.3,      // Teiche in den Senken
   WORLD_HALF: 140,        // Gelände inkl. Randgebirge
@@ -12,32 +12,46 @@ const CONFIG = {
   MAX_WEAPONS: 4,
   WEAPON_MAX_LEVEL: 12,
   REROLLS: 3,
+  // Alle sechs Minuten ein Ansturm (ansturm.js): Dieser Zwischenboss führt ihn an
   MINI_BOSSES: [
-    { t: 5 * 60, id: 'slimeKing' },
-    { t: 10 * 60, id: 'golemLord' },
-    { t: 12.5 * 60, id: 'witch' },
+    { t: 6 * 60, id: 'slimeKing' },
+    { t: 12 * 60, id: 'golemLord' },
+    { t: 18 * 60, id: 'witch' },
   ],
-  HORDE_EVERY: 90,
+  // warnung: Sekunden vorher · dauer: so lange rollt er · welle: Sekunden zwischen zwei Wellen · menge: Gegner gemessen am normalen
+  // Nachschub, je Ansturm · dazu: Anteil des normalen Nachschubs, der währenddessen weiterläuft · fuehrer: Elite-Gegner je Ansturm, wann
+  ANSTURM: { warnung: 10, dauer: 40, welle: 5, menge: [1.1, 1.45, 1.6], dazu: 0.15, fuehrer: [1, 2, 3], fuehrerAb: 17 },
+  HORDE_FIRST: 80,        // kleine Horden: die erste, Abstand, Abstand nach dem Beginn eines Ansturms
+  HORDE_EVERY: 100,
   CHESTS: 16,
   SHRINES: 8,
   CHEST_BASE_PRICE: 15,
   CHEST_PRICE_STEP: 8,
   CHEST_PRICE_CURVE: 0.12, // jede gekaufte Truhe macht die nächste teurer (Anzahl hoch drei)
   ELITE_FROM: 120,         // ab wann Elite-Gegner kommen
-  ELITE_GAP: [42, 22],     // Sekunden zwischen zwei Elite-Gegnern: zu Beginn, nach 15 Minuten
+  ELITE_GAP: [42, 22],     // Sekunden zwischen zwei Elite-Gegnern: zu Beginn, beim Endboss
   LOOT_FIRST: 105,         // erster Schatzräuber nach so vielen Sekunden (± 15)
   LOOT_GAP: [80, 125],     // Pause bis zum nächsten, ab dem Verschwinden des letzten
   REFILL: [1.5, 0.35],     // Nachschub-Faktor bei leerem und bei überfülltem Feld (siehe crowdTarget)
-  SHOT_RATE: [0.5, 0.2],   // Geschosse aller Gegner pro Sekunde: zu Beginn, dazu je Minute
+  SHOT_RATE: [0.5, 0.2],   // Geschosse aller Gegner pro Sekunde: zu Beginn, dazu je Reife
   HIT_PAUSE: 0.8,          // Sekunden Schonzeit nach einem Treffer
-  FOOD: { base: 0.012, hurt: 0.15, below: 0.65, pause: 14, pausePerMin: 1.6 }, // Essen: Chance je Gegner, Zuschlag für Angeschlagene, Abstand in Sekunden
+  FOOD: { base: 0.012, hurt: 0.15, below: 0.65, pause: 14, pausePerMin: 1.6 }, // Essen: Chance je Gegner, Zuschlag für Angeschlagene, Abstand in Sekunden (dazu je Reife)
 };
 
-// Gegner werden mit der Zeit stärker (m = Minuten seit Rundenbeginn). Die Kurven sind mit simulierten
-// Runden abgestimmt: sanfter Einstieg, ab der Mitte wächst der Druck mit der Kraft des Helden.
-function enemyHpScale(m) { return 1.1 + 0.25 * m + 0.05 * m * m + 0.0115 * m ** 3; }
-function enemyDmgScale(m) { return 0.78 + 0.085 * m + 0.0125 * m * m; }
-function spawnRate(m) { return 1.8 + 0.78 * m + 0.048 * m * m; } // Gegner pro Sekunde
+// Reife der Runde (G.reife): 0 am Anfang, 15 beim Endboss, egal wie lange die Runde dauert. Alle Kurven rechnen damit, nicht mit
+// der Uhr. Zu Beginn läuft sie fast mit der Uhr – der Einstieg soll zügig sein –, zum Ende hin gut halb so schnell. Danach
+// wieder mit der Uhr: Wer den Endboss stehen lässt, geht unter.
+const REIFE = 15;
+function reife(t) {
+  const R = CONFIG.ROUND_SECONDS / 60, x = t / 60, a = 0.9;
+  return x < R ? a * x - (a * R - REIFE) * (x / R) ** 2 : REIFE + x - R;
+}
+// Gegner werden mit der Reife m stärker. Die Kurven sind mit simulierten Runden abgestimmt: sanfter Einstieg, ab der Mitte
+// wächst der Druck mit der Kraft des Helden, im letzten Drittel (spaet) noch einmal schneller.
+const spaet = (m) => Math.max(0, m - 7);
+function enemyHpScale(m) { return (1.1 + 0.25 * m + 0.05 * m * m + 0.0135 * m ** 3) * (1 + 0.04 * spaet(m)); }
+function enemyDmgScale(m) { return 0.78 + 0.085 * m + 0.0145 * m * m + 0.028 * spaet(m) ** 2; }
+function spawnRate(m) { return (1.8 + 0.78 * m + 0.048 * m * m) * (1 + 0.015 * spaet(m)); } // Gegner pro Sekunde
 function crowdTarget(m) { return 24 + 15 * m; } // so viele Gegner sollen gleichzeitig da sein
 function xpForLevel(l) { return Math.floor(6 + 5 * l + 0.48 * l * l + 0.005 * l ** 3); }
 
@@ -485,14 +499,14 @@ const ENEMIES = {
 };
 const ENEMY_UEBERALL = ['mimic', 'treasure'];
 
-// Gewichte beim Auftauchen zur Sekunde t (siehe MAPS.horde): Zwischen Anfang und Ende wird gleichmäßig angepasst, damit sich
+// Gewichte beim Auftauchen bei der Reife m (siehe MAPS.horde): Zwischen Anfang und Ende wird gleichmäßig angepasst, damit sich
 // die Horde nach und nach verändert.
-function spawnWeights(t, map) {
-  const out = {}, H = (map || MAPS.hills).horde, z = CONFIG.ROUND_SECONDS / 1200;
+function spawnWeights(m, map) {
+  const out = {}, H = (map || MAPS.hills).horde, t = m * 1200 / REIFE;
   for (const id in H) {
-    const [start, w0, w1, to = 1110] = H[id], von = start * z;
-    if (t < von) continue;
-    const w = w0 + (w1 - w0) * Math.min(1, (t - von) / Math.max(1, to * z - von));
+    const [start, w0, w1, to = 1110] = H[id];
+    if (t < start) continue;
+    const w = w0 + (w1 - w0) * Math.min(1, (t - start) / Math.max(1, to - start));
     if (w > 0.01) out[id] = w;
   }
   return out;
@@ -500,8 +514,8 @@ function spawnWeights(t, map) {
 
 // ---------- Karten ----------
 // Aussehen und Gelände: MAP_LOOKS (setMap). hier: Regeln. hp/dmg: Stärke aller Gegner und Bosse, stars: Sterne,
-// need: Erfolg, der die Karte freischaltet. horde: Gegner der Karte [ab Sekunde, Gewicht beim Auftauchen, Gewicht am Ende,
-// Ende (Standard 18:30)], gerechnet für Runden von 20 Minuten (andere Längen: siehe spawnWeights).
+// need: Erfolg, der die Karte freischaltet. horde: Gegner der Karte [ab wann, Gewicht beim Auftauchen, Gewicht am Ende, Ende
+// (Standard 1110)]. Die Zeiten sind Anteile der Reife: 0 = Start, 1200 = Endboss (siehe spawnWeights).
 const MAPS = {
   hills: {
     name: 'Grüne Hügel', info: 'Goblins, Orks und ihre Bestien', hp: 1, dmg: 1, stars: 1,
@@ -535,16 +549,23 @@ const MAPS = {
     need: 'firstWin', needText: 'Gewinne eine Runde',
   },
 };
-
+// Wer beim Ansturm mitläuft (ansturm.js): je Karte die drei Anstürme mit ihren Gegnern und deren Anteil. Der erste Eintrag
+// schließt den Ring um den Helden, der zäheste stellt die Anführer.
+const ANSTURM_VOLK = {
+  hills: [{ goblin: 6, hornet: 2.5, bigSlime: 1 }, { goblin: 5, kobold: 2, bull: 2, golem: 0.6 }, { goblin: 4, orc: 3, bull: 1.5, troll: 0.7 }],
+  autumn: [{ rootling: 4, wolf: 4, boar: 1.2 }, { spider: 5, boar: 2, raven: 2, beetle: 1 }, { wolf: 5, spider: 2, bear: 2.4, treant: 1 }],
+  moor: [{ skeleton: 6, bat: 2.5, shade: 1.2 }, { skeleton: 5, shade: 2, zombie: 1.8, nightmare: 1.2 }, { skeleton: 4.5, ghost: 2.5, darkKnight: 2.4, shieldBearer: 1 }],
+  frost: [{ frostling: 4, snowWolf: 4, iceSpider: 1.2 }, { iceSpider: 5, ibex: 2, iceGhost: 2, iceGolem: 0.6 }, { iceSpider: 4, iceGhost: 2.5, frostKnight: 2.4, yeti: 0.8 }],
+};
 
 // ---------- Bosse ----------
 // Vier Rollen, auf jeder Karte dieselben: Stärke, Lohn und Art zu kämpfen. Wer sie spielt, steht in BOSS_VOLK. Erfolge,
 // Spielstände und Tests nennen die Rolle.
 const BOSSES = {
-  slimeKing: { hp: 4800, speed: 3.0, dmg: 18, r: 2.3, h: 3.6, xp: 160, gold: 100, model: 'slimeKing' },
-  golemLord: { hp: 45000, speed: 2.8, dmg: 34, r: 2.5, h: 5.2, xp: 400, gold: 200, model: 'golemLord' },
-  witch: { hp: 65000, speed: 4.4, dmg: 36, r: 1.5, h: 4.6, xp: 600, gold: 260, model: 'witch', hover: true, keep: 8 },
-  finalBoss: { hp: 260000, speed: 3.4, dmg: 42, r: 3.0, h: 7, xp: 0, gold: 0, model: 'finalBoss', final: true },
+  slimeKing: { hp: 6000, speed: 3.0, dmg: 18, r: 2.3, h: 3.6, xp: 160, gold: 100, model: 'slimeKing' },
+  golemLord: { hp: 90000, speed: 2.8, dmg: 34, r: 2.5, h: 5.2, xp: 400, gold: 200, model: 'golemLord' },
+  witch: { hp: 140000, speed: 4.4, dmg: 36, r: 1.5, h: 4.6, xp: 600, gold: 260, model: 'witch', hover: true, keep: 8 },
+  finalBoss: { hp: 340000, speed: 3.4, dmg: 42, r: 3.0, h: 7, xp: 0, gold: 0, model: 'finalBoss', final: true },
 };
 // Jede Karte hat vier eigene Bosse. Modell: assets/formen_<karte>_bosse.js, Name boss_<karte>_<rolle>; Bewegungen je stil in
 // bosskoerper.js. wen: Name im 4. Fall · gross: Maßstab der Figur · zauber: Farbe der Kugeln und Ringe · rauch: Wolke beim

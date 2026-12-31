@@ -502,6 +502,16 @@ const Sound = {
     this.tone('sawtooth', 70, 50, 1.6, 0.35); this.tone('sawtooth', 105, 75, 1.6, 0.2);
     this.noise(1.2, 0.25, 200, 0.5, 'lowpass');
   },
+  // Ansturm (ansturm.js): tiefes Horn aus der Ferne, dann die Stimme dessen, der ihn anführt
+  warnung(def) {
+    if (!this.ok('warnung', 2)) return;
+    this.duck(9, 3, 0.7);
+    if (!this.play('horn', 1, 1.25, 0.68)) this.bossTone();
+    const [klang, hoch] = def.stimme || [this.BOSS_VOICE[def.rolle] || 'stimmeGolem', 1];
+    this.play(klang, -1, 0.42, hoch * 0.88, 1.7);
+  },
+  ansturmWelle(k) { if (this.ok('welle', 1) && k > 0 && !this.play('ansturm', -1, 1.1, 0.62)) this.noise(0.5, 0.2, 160, 0.7, 'lowpass'); },
+  ansturmEnde() { if (!this.ok('ansturmEnde', 1)) return; this.duck(6, 1.2, 0.5); if (!this.play('auf3')) [523, 659, 784].forEach((f, i) => this.tone('triangle', f, f, 0.3, 0.2, i * 0.1)); },
   // Ist gerade in diesem Schritt ein Boss gefallen? Dann ersetzt ein eigener Klang stomp() und chest().
   bossFell(quiet) {
     if (!G || !G.bosses || !this.kinds.bossTot) return false;

@@ -37,7 +37,7 @@ const UI = {
     h.xpFill = $('#xp-fill'); h.lvl = $('#lvl');
     h.hpFill = $('#hp-fill'); h.hpLag = $('#hp-lag'); h.hpText = $('#hp-text');
     h.gold = $('#gold'); h.kills = $('#kills');
-    h.timer = $('#timer'); h.timerSub = $('#timer-sub');
+    h.timer = $('#timer'); h.timerSub = $('#timer-sub'); h.sturm = $('#ansturm'); h.sturmFill = $('#ansturm-fill');
     h.weapons = $('#weapons');
     h.boss = $('#bossbar'); h.bossName = $('#boss-name'); h.bossFill = $('#boss-fill');
     h.dash = $('#btn-dash'); h.portrait = $('#hud-portrait'); h.revive = $('#hud-revive');
@@ -302,7 +302,7 @@ const UI = {
     Settings.char = c.id; saveSettings();
     document.querySelectorAll('.hero-chip').forEach((b) => b.classList.toggle('active', b.dataset.id === c.id));
     const rec = Store.get(RECORDS_KEY, {})[c.id];
-    const recText = rec ? (rec.wins ? `${rec.wins}× gewonnen · Bestzeit ${fmtTime(rec.bestWin || CONFIG.ROUND_SECONDS)} · Stufe ${rec.level}` : `Längste Runde ${fmtTime(rec.best)} · Stufe ${rec.level}`) : 'Noch nicht gespielt';
+    const recText = rec ? (rec.wins ? `${rec.wins}× gewonnen · Bestzeit ${rec.bestWin >= CONFIG.ROUND_SECONDS ? fmtTime(rec.bestWin) : '–'} · Stufe ${rec.level}` : `Längste Runde ${fmtTime(rec.best)} · Stufe ${rec.level}`) : 'Noch nicht gespielt';
     const weapons = c.weapons.map((wid, i) => {
       const w = WEAPONS[wid];
       return `<li><span class="wicon">${Icons.weapon(wid)}</span><span><b>${trenn(w.name)}</b>${i === 0 ? ' <em>Start</em>' : ''}<small>${esc(w.desc)}</small></span></li>`;
@@ -555,7 +555,7 @@ const UI = {
     this.screen = null;
     this.cache = {}; this.wlv.length = 0;
     if (on && G) this.hud.portrait.innerHTML = this.portraitImg(G.char.id);
-    if (!on) { this.hud.boss.hidden = true; }
+    if (!on) { this.hud.boss.hidden = true; this.hud.root.classList.remove('mit-boss', 'warnung', 'ansturm'); }
     this.updateRotateHint();
   },
   set(key, el, value, fn) {
@@ -604,20 +604,32 @@ const UI = {
     }
     // Unterzeile: ebenfalls über einen Zahlenschlüssel, der Text entsteht nur beim Wechsel
     let sk;
-    const mb = final ? null : CONFIG.MINI_BOSSES[G.miniIdx];
-    if (final) {
+    const rollt = Ansturm.rest(), bis = Ansturm.bis(), warn = bis <= CONFIG.ANSTURM.warnung && !rollt;
+    if (rollt) sk = 2000 + Math.ceil(rollt); // Ansturm: so lange noch
+    else if (final) {
       let alive = false;
       for (const b of G.bosses) if (b.def.final && b.alive) { alive = true; break; }
       sk = alive ? -2 : -3;
-    } else if (mb && mb.t - G.time < 30) sk = 1000 + Math.ceil(mb.t - G.time); // Countdown zum Zwischenboss
+    } else if (bis < 30) sk = (G.miniIdx < CONFIG.MINI_BOSSES.length ? 1000 : 3000) + Math.ceil(bis); // gleich kommt einer
     else sk = G.nightmare ? -4 : -5;
     if (c.tsub !== sk) {
       c.tsub = sk;
-      h.timerSub.textContent = sk > 0 ? `Zwischenboss in ${sk - 1000} s` : sk === -2 ? 'Endboss!' : sk === -3 ? ''
+      h.timerSub.textContent = sk > 3000 ? `Endboss in ${sk - 3000} s` : sk > 2000 ? `Ansturm: noch ${sk - 2000} s` : sk > 0 ? `Ansturm in ${sk - 1000} s` : sk === -2 ? 'Endboss!' : sk === -3 ? ''
         : sk === -4 ? 'Albtraum · bis zum Endboss' : 'bis zum Endboss';
     }
+    // Ansturm: roter Rand (in der Warnung pulsierend), Leiste mit der Zeit, die noch bleibt
+    const st = rollt ? 2 : warn ? 1 : 0;
+    if (c.sturm !== st) {
+      c.sturm = st;
+      h.root.classList.toggle('warnung', st === 1); h.root.classList.toggle('ansturm', st === 2);
+      h.timerSub.classList.toggle('rot', st > 0); h.sturm.hidden = st !== 2;
+    }
+    if (rollt) {
+      const v = Math.round((rollt / CONFIG.ANSTURM.dauer) * 400);
+      if (c.sturmV !== v) { c.sturmV = v; h.sturmFill.style.transform = `scaleX(${v / 400})`; }
+    }
     const b = G.bossBar, bossOn = !!(b && b.alive);
-    if (c.bossOn !== bossOn) { c.bossOn = bossOn; h.boss.hidden = !bossOn; if (bossOn) h.bossName.textContent = b.def.name; }
+    if (c.bossOn !== bossOn) { c.bossOn = bossOn; h.boss.hidden = !bossOn; h.root.classList.toggle('mit-boss', bossOn); if (bossOn) h.bossName.textContent = b.def.name; }
     if (bossOn) {
       const v = Math.round((b.hp / b.maxHp) * 1000);
       if (c.bossHp !== v) { c.bossHp = v; h.bossFill.style.transform = `scaleX(${clamp(v / 1000, 0, 1)})`; }
@@ -691,8 +703,10 @@ const UI = {
     }
     this.wlv.length = 0;
   },
-  banner(title, sub, dur) {
+  // art: 'warnung' = rot mit Warnstreifen (Ansturm, Endboss)
+  banner(title, sub, dur, art = '') {
     const b = $('#banner');
+    b.classList.toggle('warnung', art === 'warnung');
     b.innerHTML = `<strong>${esc(title)}</strong>${sub ? `<span>${esc(sub)}</span>` : ''}`;
     this.replay(b, 'show');
     this.bannerT = dur;
@@ -907,7 +921,7 @@ const UI = {
     const s = t >= T * 0.8 ? 'Fast geschafft!' : t >= T * 0.6 ? 'Starke Runde!' : t >= T / 3 ? 'Gut gekämpft!' : t >= 120 ? 'Das wird!' : 'Aller Anfang ist schwer.';
     return `${s} Du hast ${fmtTime(t)} von ${fmtTime(T)} durchgehalten.`;
   },
-  // Weg durch die Runde: die Bosse auf einem Balken von 0 bis 15 Minuten, gefüllt bis zu der Stelle, an der Schluss war
+  // Weg durch die Runde: die Bosse auf einem Balken über die ganze Runde, gefüllt bis zu der Stelle, an der Schluss war
   overPath() {
     const T = CONFIG.ROUND_SECONDS, stops = [...CONFIG.MINI_BOSSES.map((m) => [m.id, m.t]), ['finalBoss', T]];
     return `<i class="weg-bar" style="--v:${Math.min(1, G.time / T).toFixed(3)}"></i>` + stops.map(([id, t]) => {

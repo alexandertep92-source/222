@@ -111,7 +111,7 @@ const BossLager = {
   },
   // Eine gesicherte Runde geht weiter: Lebt darin ein Boss oder kommt gleich einer, erst laden (höchstens 6 s warten)
   vor(s) {
-    const mb = CONFIG.MINI_BOSSES[s.g.miniIdx || 0], bald = (s.bosses || []).length || (mb && mb.t - s.g.time < 40) || CONFIG.ROUND_SECONDS - s.g.time < 40;
+    const mb = CONFIG.MINI_BOSSES.find((m) => m.t > s.g.time), bald = (s.bosses || []).length || (mb && mb.t - s.g.time < 40) || CONFIG.ROUND_SECONDS - s.g.time < 40;
     if (!bald) return Promise.resolve();
     return Promise.race([Assets.load([bossPaket(s.map), 'anim_boss']), new Promise((ok) => setTimeout(ok, 6000))]);
   },

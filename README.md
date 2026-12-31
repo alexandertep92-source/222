@@ -118,7 +118,7 @@ Format (`TRV1`, Details in `vault_format.dart`).
 
 Im Ordner [`spiel/`](spiel/README.md) liegt zusätzlich ein eigenständiges
 3D-Survival-Spiel im Stil von Megabonk (Touch-Steuerung, fünf Helden mit je
-eigenen Waffen, 15-Minuten-Runden). Es hat einen eigenen Workflow
+eigenen Waffen, 20-Minuten-Runden). Es hat einen eigenen Workflow
 (`.github/workflows/spiel.yml`) und erscheint als `Arschhero.apk` im Release
 [`rumms`](https://github.com/alexandertep92-source/222/releases/tag/rumms).
 Änderungen am Spiel lösen den Build des Browser-Tresors nicht aus.

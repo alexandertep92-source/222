@@ -10,7 +10,7 @@ const RunSave = {
   neustart: false, // „Jetzt neu starten“ in den Einstellungen: nach dem Laden gleich weiterfragen, auch bei ganz kurzen Runden
   // Diese Felder von G werden unverändert übernommen
   FIELDS: ['time', 'level', 'xp', 'xpNeed', 'pendingLevels', 'rerolls', 'paidRerolls', 'gold', 'goldEarned', 'kills', 'totalDamage', 'damageTaken',
-    'hurtBy', 'seen', 'killsBy', 'bossIds', 'revives', 'chestsOpened', 'bossesKilled', 'bestCombo', 'miniIdx', 'finalSpawned', 'nextHorde',
+    'hurtBy', 'seen', 'killsBy', 'bossIds', 'revives', 'chestsOpened', 'bossesKilled', 'bestCombo', 'miniIdx', 'finalSpawned', 'ansturm', 'anstuerme', 'nextHorde',
     'nextElite', 'nextLoot', 'nextFood', 'tomes', 'mods'],
   save() {
     if (!G || (G.state !== 'playing' && G.state !== 'choice') || G.god) return;
@@ -53,6 +53,9 @@ const RunSave = {
   restore(s) {
     const p = G.player;
     for (const k of this.FIELDS) if (s.g[k] !== undefined) G[k] = k === 'mods' ? Object.assign(G.mods, s.g.mods) : s.g[k];
+    // Wie viele Anstürme schon waren, sagt die Uhr (Stände aus kürzeren Runden zählten anders)
+    G.reife = reife(G.time);
+    G.miniIdx = CONFIG.MINI_BOSSES.filter((m) => m.t <= G.time).length;
     G.weapons.length = 0;
     for (const o of s.weapons) {
       const w = newWeapon(o.id, G.weapons.length);

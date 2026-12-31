@@ -1,5 +1,5 @@
 'use strict';
-// Arschhero – Zwischenbosse (5:00, 10:00, 12:30) und der Endboss nach 15 Minuten.
+// Arschhero – Zwischenbosse (sie führen den Ansturm an, siehe ansturm.js) und der Endboss am Ende der Runde.
 
 // Auftritt je Rolle: fällt vom Himmel, steigt aus dem Boden oder erscheint in einer Rauchwolke
 const BOSS_INTRO = { slimeKing: 'drop', golemLord: 'rise', witch: 'poof', finalBoss: 'drop' };
@@ -11,7 +11,7 @@ const BOSS_MAGIC = { burst: 1, spiral: 1, homing: 1, puddles: 1, summon: 1, blin
 const BOSS_WIND = 0.55; // so lange vor einem Angriff holt der Boss sichtbar aus
 const BOSS_STEHT = 0.35; // … und die letzten Augenblicke davon bleibt er dafür stehen
 
-// Das Modell des nächsten Bosses schon während des Countdowns („Zwischenboss in … s“, beim Endboss die letzten 30 s) bauen
+// Das Modell des nächsten Bosses schon während des Countdowns (die letzten 30 s vor dem Ansturm oder dem Endboss) bauen
 // und der Grafikkarte einmal zeigen: Beim Auftritt selbst ist dann alles da.
 const BossPrep = {
   id: '', mesh: null, outline: false,
@@ -49,7 +49,8 @@ function bossTakeModel(id) {
   return m || bossModel(id);
 }
 
-function spawnBoss(id) {
+// text: Unterzeile der Meldung (der Ansturm hat eine eigene)
+function spawnBoss(id, text) {
   const def = bossDef(id), p = G.player;
   let x = 0, z = 0;
   for (let i = 0; i < 12; i++) {
@@ -63,7 +64,7 @@ function spawnBoss(id) {
   const hp = def.hp * G.diff.bossHp;
   const b = {
     boss: true, id, def, x, z, y: groundHeight(x, z), r: def.r, h: def.h,
-    hp, maxHp: hp, speed: def.speed, dmg: def.dmg * enemyDmgScale(G.time / 60) * 0.7 * G.diff.bossDmg,
+    hp, maxHp: hp, speed: def.speed, dmg: def.dmg * enemyDmgScale(G.reife) * 0.7 * G.diff.bossDmg,
     mass: 999, alive: true, dying: false, deathT: 0,
     state: 'walk', stateT: 0, atkCd: 3, atkIdx: 0, rot: Math.atan2(p.x - x, p.z - z),
     flash: 0, slowT: 0, slow: 0, hitT: new Float32Array(4), lift: 0, enraged: false,
@@ -85,7 +86,7 @@ function spawnBoss(id) {
   G.slowMo = Math.max(G.slowMo || 0, 0.6); // Bosswucht: kurze Zeitlupe beim Auftritt
   vibrate(120);
   ringFx(x, z, 6, 0xff3b3b, 0.8, 0.1);
-  UI.banner(def.name, def.final ? 'Besiege ihn, um die Runde zu gewinnen!' : 'Ein Zwischenboss ist erschienen.', 3);
+  UI.banner(def.name, text || (def.final ? 'Besiege ihn, um die Runde zu gewinnen!' : 'Ein Zwischenboss ist erschienen.'), 3);
   return b;
 }
 
@@ -595,5 +596,7 @@ function onBossKilled(b) {
   dropXp(b.x, b.z, b.def.xp);
   dropCoins(b.x, b.z, b.def.gold);
   spawnChest(b.x + 2, b.z, true, 3);
-  UI.banner(`${b.def.name} besiegt!`, 'Eine epische Truhe ist erschienen.', 2.5);
+  const flott = Ansturm.bossTot(b); // noch mitten im Ansturm besiegt: eine zweite Truhe
+  if (flott) spawnChest(b.x - 2, b.z, true, 2);
+  UI.banner(`${b.def.name} besiegt!`, flott ? 'Mitten im Ansturm! Eine epische und eine seltene Truhe sind erschienen.' : 'Eine epische Truhe ist erschienen.', 2.5);
 }

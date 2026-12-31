@@ -296,6 +296,13 @@ button:focus-visible { outline: 3px solid var(--xp); outline-offset: 2px; }
 .timer.final { color: var(--hp); animation: pulse 0.8s ease-in-out infinite; }
 @keyframes pulse { 50% { transform: scale(1.08); } }
 .timer-sub { font-size: 12px; color: var(--cream); text-shadow: 0 1px 0 var(--ink), 0 0 3px var(--ink); text-transform: uppercase; letter-spacing: 0.08em; }
+.timer-sub.rot { margin-top: 2px; padding: 2px 11px 1px; border-radius: 9px; background: rgba(38, 8, 16, 0.88); box-shadow: 0 0 0 2px var(--ink), 0 0 0 3.5px rgba(240, 64, 47, 0.75); color: #ffd9cb; font-size: 13px; font-weight: 900; font-variant-numeric: tabular-nums; }
+/* Ansturm: Zeit, die noch bleibt; roter Rand, in den Sekunden davor pulsierend */
+.ansturm-leiste { width: clamp(150px, 26cqw, 260px); height: 8px; margin-top: 6px; border: 2px solid var(--ink); border-radius: 5px; background: rgba(27, 21, 48, 0.85); overflow: hidden; }
+#ansturm-fill { height: 100%; width: 100%; transform-origin: left center; background: linear-gradient(180deg, #ff9a7a, #f0402f 55%, #a81420); }
+#hud.warnung::after, #hud.ansturm::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(ellipse at center, transparent 52%, rgba(235, 24, 28, 0.6) 100%); opacity: 0.38; }
+#hud.warnung::after { animation: warnRand 1s ease-in-out infinite; }
+@keyframes warnRand { 0%, 100% { opacity: 0.12; } 45% { opacity: 1; } }
 .bossbar { margin-top: 6px; width: clamp(200px, 42cqw, 440px); }
 .boss-name { text-align: center; font-family: var(--display); font-size: 19px; line-height: 1.2; color: #ffe3d8; -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; text-shadow: 0 2px 0 var(--ink); }
 .boss-hp { height: 15px; border: 2.5px solid var(--ink); border-radius: 9px; background: rgba(27, 21, 48, 0.85); overflow: hidden; box-shadow: 0 3px 0 rgba(0, 0, 0, 0.3); }
@@ -354,6 +361,19 @@ body:not(.coarse) .act { opacity: 0.8; }
 }
 #banner strong { font-family: var(--display); font-weight: 400; font-size: clamp(30px, 8cqmin, 56px); background: linear-gradient(180deg, #fff3b0, var(--bonk) 50%, #f39a12); -webkit-background-clip: text; background-clip: text; color: transparent; -webkit-text-stroke: 3px var(--ink); paint-order: stroke fill; filter: drop-shadow(0 4px 0 var(--ink)); }
 #banner span { font-size: 15px; text-shadow: 0 2px 0 var(--ink), 0 0 4px var(--ink); }
+/* Steht der Boss-Balken, rückt die Meldung darunter */
+#hud.mit-boss ~ #banner { top: calc(128px + var(--st)); }
+#hud.mit-boss.ansturm ~ #banner { top: calc(150px + var(--st)); }
+/* Warnung: rot, auf einem dunklen Band mit Warnstreifen oben und unten */
+#banner.warnung { padding: 12px 30px 13px; gap: 3px; background: linear-gradient(90deg, transparent, rgba(24, 8, 14, 0.86) 16%, rgba(24, 8, 14, 0.86) 84%, transparent); }
+#banner.warnung::before, #banner.warnung::after { content: ''; position: absolute; left: 0; right: 0; height: 5px; background: repeating-linear-gradient(115deg, #f0402f 0 13px, rgba(24, 8, 14, 0.9) 13px 24px); -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); mask-image: linear-gradient(90deg, transparent, #000 18%, #000 82%, transparent); }
+#banner.warnung::before { top: 0; } #banner.warnung::after { bottom: 0; }
+#banner.warnung strong { background: linear-gradient(180deg, #ffd2bd, #ff5a3c 48%, #c81a1f); -webkit-background-clip: text; background-clip: text; text-transform: uppercase; letter-spacing: 0.05em; }
+/* Handy quer: gleich unter der Uhr, damit das Band nicht über dem Helden liegt */
+@container app (max-height: 450px) {
+  #banner.warnung { top: calc(76px + var(--st)); padding: 7px 30px 9px; gap: 0; }
+  #banner.warnung strong { font-size: 27px; }
+}
 #banner.show { animation: banner 0.45s cubic-bezier(.2, 1.6, .4, 1) forwards; }
 #banner.show2 { animation: banner2 0.45s cubic-bezier(.2, 1.6, .4, 1) forwards; }
 @keyframes banner { to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
@@ -830,6 +850,8 @@ body:not(.coarse) .act { opacity: 0.8; }
   .choice-foot { gap: 10px; }
   .choice-foot .btn { flex: 1 1 auto; font-size: 15.5px; padding: 9px 8px; }
   #banner { top: calc(182px + var(--st)); }
+  #hud.mit-boss ~ #banner { top: calc(200px + var(--st)); }
+  #hud.mit-boss.ansturm ~ #banner { top: calc(222px + var(--st)); }
   .help-grid, .pause-grid { grid-template-columns: 1fr; }
   .statgrid.six { grid-template-columns: repeat(2, 1fr); }
   /* Rundenende: Belohnungen über die ganze Breite, zwei nebeneinander */
@@ -905,7 +927,7 @@ body:not(.coarse) .act { opacity: 0.8; }
   .title-buttons { gap: 22px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .combo.bump b, .combo.bump2 b, #hud.low::before { animation: none; }
+  .combo.bump b, .combo.bump2 b, #hud.low::before, #hud.warnung::after { animation: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .logo, .timer.final, .hpbar.low #hp-fill, .card-glanz::before { animation: none; }

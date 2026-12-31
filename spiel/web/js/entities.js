@@ -854,19 +854,19 @@ const Enemies = {
   spawn(typeId, x, z, opts = {}) {
     const def = ENEMIES[typeId];
     if (!this.inst[typeId]) this.aufstellen(typeId); // gehört nicht zum Volk der Karte
-    const m = G.time / 60;
+    const m = G.reife;
     const e = this.pool.pop() || newEnemy();
     const elite = !!opts.elite;
-    const hpMul = enemyHpScale(m) * (elite ? 5 : 1) * (opts.hpMul || 1) * G.diff.hp * (1 + G.diff.grow * Math.min(m, 15));
+    const hpMul = enemyHpScale(m) * (elite ? 5 : 1) * (opts.hpMul || 1) * G.diff.hp * (1 + G.diff.grow * Math.min(m, REIFE));
     const y = groundHeight(x, z) + (def.fly || 0);
     // Felder einzeln setzen (nicht Object.assign), damit das Objekt schnell bleibt – siehe newEnemy
     e.type = typeId; e.def = def; e.look = ENEMY_LOOK[typeId]; e.wild = false; e.x = x; e.z = z; e.y = y; e.px = x; e.pz = z; e.py = y; e.prot = 0;
     e.vx = 0; e.vz = 0; e.kvx = 0; e.kvz = 0; e.vy = 0; e.yOff = 0; e.ay = 0; e.avy = 0;
     e.hp = def.hp * hpMul; e.maxHp = def.hp * hpMul;
     e.r = def.r * (elite ? 1.5 : 1); e.h = def.h * (elite ? 1.5 : 1); e.scale = elite ? 1.5 : 1;
-    e.speed = def.speed * (1 + Math.min(m, 15) * 0.012) * (elite ? 0.9 : 1) * G.diff.speed * rand(0.92, 1.08);
+    e.speed = def.speed * (1 + Math.min(m, REIFE) * 0.012) * (elite ? 0.9 : 1) * G.diff.speed * rand(0.92, 1.08);
     e.dmg = def.dmg * enemyDmgScale(m) * (elite ? 1.5 : 1) * G.diff.dmg;
-    e.xp = def.xp * (1 + m * 0.05) * (elite ? 6 : 1);
+    e.xp = def.xp * (1.25 + m * 0.035) * (elite ? 6 : 1); // zu Beginn mehr, damit die ersten Stufen zügig kommen
     e.mass = def.mass * (elite ? 3 : 1);
     e.elite = elite; e.boss = false; e.alive = true; e.dying = false; e.dyingT = 0; e.dead = false;
     e.rot = 0; e.flash = 0; e.slowT = 0; e.slow = 0; e.spin = 0; e.hitAt = -9; e.landAt = -9; e.hopCd = 0; e.crowdHop = false; e.bumps = 0;
@@ -992,7 +992,7 @@ const Enemies = {
       const tr = def.trail;
       if (tr && e.spawnT <= 0) {
         e.trailT -= dt;
-        if (e.trailT <= 0) { e.trailT = tr.every; addFire(e.x, e.z, tr.r * e.scale, tr.life, tr.dmg * enemyDmgScale(t / 60) * G.diff.dmg, e.type, tr.art); }
+        if (e.trailT <= 0) { e.trailT = tr.every; addFire(e.x, e.z, tr.r * e.scale, tr.life, tr.dmg * enemyDmgScale(G.reife) * G.diff.dmg, e.type, tr.art); }
       }
       // Mimik: schläft als Truhe, bis man ihr zu nahe kommt oder sie trifft
       if (def.mimic && !e.awake) {
@@ -1023,7 +1023,7 @@ const Enemies = {
           e.shootT -= dt;
           if (e.shootT <= 0 && d < rg.range && mayShoot(e, 1)) {
             e.shootT = rg.cd * rand(0.85, 1.15);
-            const o = fireEnemyOrb(e.x, e.y + 1.1, e.z, dx / d, dz / d, rg.speed, rg.dmg * enemyDmgScale(t / 60) * G.diff.dmg, rg.color, rg.slow, rg.slowT);
+            const o = fireEnemyOrb(e.x, e.y + 1.1, e.z, dx / d, dz / d, rg.speed, rg.dmg * enemyDmgScale(G.reife) * G.diff.dmg, rg.color, rg.slow, rg.slowT);
             if (o) o.src = e.type;
             e.castAt = t;
           }
@@ -1089,7 +1089,7 @@ const Enemies = {
           e.shootT -= dt;
           if (e.shootT <= 0 && d < sk.range && e.spawnT <= 0 && mayShoot(e, 2)) {
             e.shootT = sk.cd * rand(0.85, 1.15);
-            const off = Math.random() * TAU, dm = sk.dmg * enemyDmgScale(t / 60) * G.diff.dmg;
+            const off = Math.random() * TAU, dm = sk.dmg * enemyDmgScale(G.reife) * G.diff.dmg;
             for (let k = 0; k < sk.n; k++) {
               const a = off + (k / sk.n) * TAU;
               const o = fireEnemyOrb(e.x + Math.sin(a) * e.r, e.y + 0.5, e.z + Math.cos(a) * e.r, Math.sin(a), Math.cos(a), sk.speed, dm, sk.color);
@@ -1104,7 +1104,7 @@ const Enemies = {
           e.shootT -= dt;
           if (e.shootT <= 0 && d < lb.range && d > lb.min && e.spawnT <= 0 && mayShoot(e, 1.5)) {
             e.shootT = lb.cd * rand(0.85, 1.2);
-            addRock(e.x, e.z, p.x + p.vx * 0.5, p.z + p.vz * 0.5, lb.dmg * enemyDmgScale(t / 60) * G.diff.dmg, 1.8, e.type, lb.art);
+            addRock(e.x, e.z, p.x + p.vx * 0.5, p.z + p.vz * 0.5, lb.dmg * enemyDmgScale(G.reife) * G.diff.dmg, 1.8, e.type, lb.art);
             e.castAt = t;
           }
         }
@@ -1611,7 +1611,7 @@ function killEnemy(e, w, dx, dz) {
   if (e.def.fuse) EnemyShots.blasts.push({ x: e.x, z: e.z, r: e.def.fuse.r * e.scale, dmg: e.maxHp * 1.2, eis: !!e.def.fuse.slow });
   // Moorleiche: läuft aus. Im Gemetzel nicht jede, sonst wäre der ganze Boden giftig
   const la = e.def.lache;
-  if (la && EnemyShots.pools.length < 12) addPoison(e.x, e.z, la.r * e.scale, la.dmg * enemyDmgScale(G.time / 60) * G.diff.dmg, e.type);
+  if (la && EnemyShots.pools.length < 12) addPoison(e.x, e.z, la.r * e.scale, la.dmg * enemyDmgScale(G.reife) * G.diff.dmg, e.type);
   // Rumms: besiegte Gegner fliegen im hohen Bogen davon und kegeln andere um
   e.dying = true; e.dyingT = Aufloesen.zeit(e); e.bumps = 0;
   e.flash = 0; // läuft bei Besiegten nicht mehr ab: Sonst flögen sie ganz in Weiß davon
@@ -1632,7 +1632,7 @@ function killEnemy(e, w, dx, dz) {
   sparkBurst(e.x, cy, e.z, e.elite ? 10 : 3, 0xfff2b0, 5, 0.3);
   sparkBurst(e.x, cy, e.z, e.elite ? 8 : 2, 0xffc93c, 4, 0.35);
   dropXp(e.x, e.z, e.xp);
-  const m = G.time / 60;
+  const m = G.reife;
   // Gold: jeder Gegner gibt mindestens 1 Gold; dazu Zufallsbeute, zähe Gegner (viel Erfahrung) doppelt so viel
   let gold = 1;
   if (e.def.gold) gold += e.def.gold * (1 + m * 0.12);
@@ -1750,7 +1750,7 @@ const Treasure = {
 function bomberBlast(e) {
   const fu = e.def.fuse, r = fu.r * e.scale, p = G.player, gy = groundHeight(e.x, e.z), eis = !!fu.slow;
   if ((p.x - e.x) ** 2 + (p.z - e.z) ** 2 < (r + 0.3) ** 2 && p.y - gy < 2.5) {
-    hurtPlayer(fu.dmg * enemyDmgScale(G.time / 60) * G.diff.dmg, e.type, e.x, e.z);
+    hurtPlayer(fu.dmg * enemyDmgScale(G.reife) * G.diff.dmg, e.type, e.x, e.z);
     if (eis && p.dashT <= 0) { p.slowT = Math.max(p.slowT, fu.slowT); p.slowAmt = fu.slow; }
   }
   e.alive = false; e.dead = true;
@@ -2563,18 +2563,28 @@ function beamFx(points, color) {
 }
 
 // ---------- Schadenszahlen und Texte ----------
+// Treffer, die fast gleichzeitig nah beieinander landen, zählen zu einer Zahl zusammen, im Gedränge großzügiger: lieber wenige
+// Zahlen, die man lesen kann, als ein Haufen übereinander. wert: Schaden (0 = Text, siehe addText), mal: so viele Treffer
 const Popups = { list: [] };
 function addNumber(x, y, z, val, crit, color, force) {
   // force: Schaden am Helden – immer zeigen, auch wenn Schadenszahlen aus sind
   if (!Settings.numbers && !force) return;
   // Große Schlachten: nur Krit- und Bosstreffer zeigen, sonst verschwindet der Held unter den Zahlen
   if (!crit && !force && G && G.alive > 220 && !G.bosses.some((b) => b.alive && (b.x - x) ** 2 + (b.z - z) ** 2 < 1)) return;
-  const max = QUALITY[Settings.quality].numbers;
-  if (Popups.list.length >= max) Popups.list.shift();
-  Popups.list.push({ x: x + rand(-0.3, 0.3), y, z, vx: rand(-0.8, 0.8), text: fmtNum(Math.max(1, val)) + (crit ? '!' : ''), crit, color: color || (crit ? '#ffcf33' : '#ffffff'), life: 0.75, max: 0.75 });
+  const L = Popups.list, voll = !!G && G.alive > 110, r = voll ? 2 : 0.7, held = !!force;
+  val = Math.max(1, val);
+  for (let i = L.length - 1; i >= 0; i--) {
+    const n = L[i];
+    if (!n.wert || n.held !== held || n.max - n.life > 0.2 || Math.abs(n.ox - x) > r || Math.abs(n.oz - z) > r) continue;
+    n.wert += val; n.mal++; n.text = '';
+    if (crit && !n.crit) { n.crit = true; n.color = color || '#ffcf33'; }
+    return;
+  }
+  if (L.length >= QUALITY[Settings.quality].numbers * (voll ? 0.6 : 1)) L.shift();
+  L.push({ x: x + fxRand(-0.3, 0.3), y, z, vx: fxRand(-0.8, 0.8), ox: x, oz: z, wert: val, mal: 1, held, text: '', crit: !!crit, color: color || (crit ? '#ffcf33' : '#ffffff'), life: 0.75, max: 0.75 });
 }
 function addText(x, y, z, text, color) {
-  Popups.list.push({ x, y, z, vx: 0, text, crit: true, color, life: 1.1, max: 1.1 });
+  Popups.list.push({ x, y, z, vx: 0, ox: x, oz: z, wert: 0, mal: 0, held: false, text, crit: true, color, life: 1.1, max: 1.1 });
 }
 function updatePopups(dt) {
   for (let i = Popups.list.length - 1; i >= 0; i--) {

@@ -39,8 +39,9 @@
       <div id="weapons" class="weapons"></div>
     </div>
     <div class="hud-center">
-      <div id="timer" class="timer">15:00</div>
+      <div id="timer" class="timer">20:00</div>
       <div id="timer-sub" class="timer-sub">bis zum Endboss</div>
+      <div id="ansturm" class="ansturm-leiste" aria-hidden="true" hidden><div id="ansturm-fill"></div></div>
       <div id="bossbar" class="bossbar" hidden>
         <div id="boss-name" class="boss-name"></div>
         <div class="boss-hp"><div id="boss-fill"></div></div>
@@ -66,7 +67,7 @@
     </div>
     <div class="title-wrap">
       <h1 class="logo"><img src="logo.svg" alt="Arschhero" width="943" height="187"></h1>
-      <p class="tagline">15 Minuten. Fünf Helden. Endlose Horden.<br>Und am Ende wartet der Herrscher des Landes.</p>
+      <p class="tagline">20 Minuten. Fünf Helden. Endlose Horden.<br>Und am Ende wartet der Herrscher des Landes.</p>
       <div class="title-buttons">
         <div class="row play-row">
           <button id="btn-play" class="btn big">Spielen</button>
@@ -245,7 +246,8 @@
             <li>Bei jedem Stufenaufstieg wählst du neue Waffen, Waffen-Verbesserungen oder Bücher.</li>
             <li>Gold öffnet Truhen. Lila Truhen von Elite-Gegnern und Bossen sind gratis.</li>
             <li>Bleib in einem Schrein-Kreis stehen, um einen Segen zu bekommen.</li>
-            <li>Zwischenbosse kommen nach 5, 10 und 12:30 Minuten, der Endboss nach 15 Minuten.</li>
+            <li><b>Ansturm:</b> Nach 6, 12 und 18 Minuten rollt eine Horde mit einem Zwischenboss an. Halte 40 Sekunden durch, dann gibt es Gold, Essen und alle Kristalle. Besiegst du den Boss in dieser Zeit, lässt er eine zweite Truhe fallen.</li>
+            <li>Nach 20 Minuten kommt der Endboss. Besiege ihn, und die Runde ist gewonnen.</li>
             <li>Eine Waffe auf Höchststufe wird mit ihrem passenden Buch zur <b>Meisterwaffe</b> – die Karte dafür kommt meist aus einer Truhe.</li>
             <li>Am Ende jeder Runde gibt es Sterne. Tausche sie in der Werkstatt gegen dauerhafte Verbesserungen.</li>
             <li><b>Tagesaufgabe:</b> jeden Tag ein fester Held mit zwei Sonderregeln. Wer 5 Minuten durchhält, bekommt Bonussterne.</li>
@@ -338,6 +340,7 @@
 <script src="js/weapons.js"></script>
 <script src="js/bosskoerper.js"></script>
 <script src="js/bosses.js"></script>
+<script src="js/ansturm.js"></script>
 <script src="js/game.js"></script>
 <script src="js/icons.js"></script>
 <script src="js/ui.js"></script>
@@ -362,7 +365,8 @@
       'Eine Waffe auf Höchststufe wird mit ihrem passenden Buch zur Meisterwaffe.',
       'Rechts wischen dreht die Kamera.',
       'Tausche deine Sterne in der Werkstatt gegen dauerhafte Verbesserungen.',
-      'Zwischenbosse kommen nach 5, 10 und 12:30 Minuten, der Endboss nach 15 Minuten.',
+      'Nach 6, 12 und 18 Minuten rollt ein Ansturm an: 40 Sekunden durchhalten!',
+      'Besiegst du den Zwischenboss noch im Ansturm, lässt er eine zweite Truhe fallen.',
       'Tagesaufgabe: Wer 5 Minuten durchhält, bekommt Bonussterne.'
     ];
     document.getElementById('ld-tip').textContent = 'Tipp: ' + tips[Math.floor(Math.random() * tips.length)];
