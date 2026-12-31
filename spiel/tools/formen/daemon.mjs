@@ -1,0 +1,230 @@
+// Arschhero – Dämonenteile: was die Gegner der zweiten Ebene zusätzlich am Leib tragen (im Spiel „dae_<Name der Figur>“).
+//
+// Verkohlte Haut, glühende Risse und rote Augen macht der Shader (daemonFrag in js/ebene.js). Von hier kommt die neue Silhouette:
+// je Figur wenige große Teile, die nur sie trägt, und je Karte ein gemeinsamer Stoff –
+//   Hügel: verkohlte Hörner und Eisendorne · Herbstwald: verbrannte Dornenäste mit Glutspitzen · Moor: Knochen, Rippen, Schädel ·
+//   Frost: schwarze Eisklingen mit blutroten Spitzen.
+// Die Teile wachsen aus der Oberfläche ihrer Figur: sitz() schickt einen Strahl auf sie, der Treffer wird die Wurzel, und das Teil
+// übernimmt Gelenk und Gewicht (oder die Knochen) dieser Stelle. So folgt es dem Körper starr, wohin der sich auch bewegt.
+// Hörner, Dorne und Klingen sind Rohre aus Ringen, kein Geknetetes: Bei 450 Dreiecken je Gegner zählt jedes einzelne.
+import { Figur, K, TAU, lin, stufe, vernetzen, aufMenge, zusammen } from './knete.mjs';
+import { totenkopf } from './mensch.mjs';
+import { TIERE } from './tiere.mjs'; import { HORDE } from './horde.mjs'; import { BOSSE } from './bosse.mjs';
+
+const plus = (a, b, t = 1) => [a[0] + b[0] * t, a[1] + b[1] * t, a[2] + b[2] * t], punkt = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const norm = (v) => { const l = Math.hypot(...v) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+const kreuz = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const drehe = (v, k, w) => { const c = Math.cos(w), s = Math.sin(w), q = kreuz(k, v), d = punkt(k, v) * (1 - c); return [0, 1, 2].map((i) => v[i] * c + q[i] * s + k[i] * d); };
+const zufall = (seed) => { let s = seed * 7919 + 13; return () => ((s = (s * 16807) % 2147483647) % 10000) / 10000; };
+const misch = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+// Farbe an der Stelle t (0 Wurzel, 1 Spitze) eines Verlaufs [[t, Farbe], …]
+const verlauf = (V, t) => { let i = 1; while (i < V.length - 1 && V[i][0] < t) i++; const [a, x] = V[i - 1], [b, y] = V[i]; return misch(lin(x), lin(y), Math.max(0, Math.min(1, (t - a) / (b - a)))); };
+// Richtung an der Stelle t einer Liste von Richtungen
+const lenken = (D, t) => { const u = Math.max(0, Math.min(1, t)) * (D.length - 1), k = Math.min(D.length - 2, Math.floor(u)); return D.length < 2 ? D[0] : misch(norm(D[k]), norm(D[k + 1]), u - k); };
+
+// ---------- Netze ----------
+// Rohr aus Ringen R: [{ p Mitte, r [halbe Breite, halbe Dicke], c Farbe }], n Ecken je Ring. quer: wohin die Breite zeigt · hart: ebene
+// Seiten mit scharfen Kanten · bruch: am Ende abgebrochen, zackig, innen in dieser Farbe
+function rohr(R, n, { quer, hart, bruch, seed = 1, roll = 0 } = {}) {
+  const m = R.length, P = [], N = [], C = [], I = [], z = zufall(seed), T = R.map((q, i) => norm(plus(R[Math.min(m - 1, i + 1)].p, R[Math.max(0, i - 1)].p, -1)));
+  let u = quer || (Math.abs(T[0][1]) > 0.9 ? [1, 0, 0] : [0, 1, 0]); if (Math.abs(punkt(norm(u), T[0])) > 0.97) u = [T[0][1], T[0][2], T[0][0]];
+  const U = T.map((t) => (u = norm(plus(u, t, -punkt(u, t))))), V = T.map((t, i) => kreuz(t, U[i]));
+  const zack = bruch !== undefined ? Array.from({ length: n }, () => (z() - 0.35) * 1.1 * R[m - 1].r[0]) : null;
+  const ort = (i, w, j) => { let p = plus(plus(R[i].p, U[i], Math.cos(w) * R[i].r[0]), V[i], Math.sin(w) * R[i].r[1]); return zack && i === m - 1 ? plus(p, T[i], zack[j % n]) : p; };
+  const ecke = (p, q, c) => { P.push(...p); N.push(...norm(q)); const f = 0.93 + z() * 0.14; C.push(...c.map((v) => v * f)); return P.length / 3 - 1; };
+  const steil = R.map((q, i) => { const a = Math.max(0, i - 1), b = Math.min(m - 1, i + 1); return (R[a].r[0] + R[a].r[1] - R[b].r[0] - R[b].r[1]) / 2 / (Math.hypot(...plus(R[b].p, R[a].p, -1)) || 1); });
+  const spitz = R[m - 1].r[0] < 1e-4, w = (j) => ((j + roll) / n) * TAU, seite = (i, a) => plus(plus(U[i], [0, 0, 0]).map((v) => v * Math.cos(a) * R[Math.min(i, m - 2)].r[1]), V[i], Math.sin(a) * R[Math.min(i, m - 2)].r[0]);
+  const reihe = []; // je Ring und Seite die beiden Ecken [links, rechts]
+  for (let i = 0; i < m; i++) {
+    const L = []; if (spitz && i === m - 1 && !hart) { const e = ecke(R[i].p, T[i], R[i].c); for (let j = 0; j < n; j++) L.push([e, e]); reihe.push(L); continue; }
+    if (hart) for (let j = 0; j < n; j++) { const q = plus(norm(seite(i, w(j + 0.5))), T[i], steil[i]); L.push(spitz && i === m - 1 ? Array(2).fill(ecke(R[i].p, q, R[i].c)) : [ecke(ort(i, w(j), j), q, R[i].c), ecke(ort(i, w(j + 1), j + 1), q, R[i].c)]); }
+    else { const E = []; for (let j = 0; j < n; j++) E.push(ecke(ort(i, w(j), j), plus(norm(seite(i, w(j))), T[i], steil[i]), R[i].c)); for (let j = 0; j < n; j++) L.push([E[j], E[(j + 1) % n]]); }
+    reihe.push(L);
+  }
+  for (let i = 0; i < m - 1; i++) for (let j = 0; j < n; j++) { const [a, b] = reihe[i][j], [c, d] = reihe[i + 1][j]; I.push(a, b, d); if (c !== d) I.push(a, d, c); }
+  if (zack) { const c = lin(bruch), M = ecke(plus(R[m - 1].p, T[m - 1], -0.45 * R[m - 1].r[0]), T[m - 1], c), E = Array.from({ length: n }, (_, j) => ecke(ort(m - 1, w(j), j), T[m - 1], c.map((v) => v * 0.6))); for (let j = 0; j < n; j++) I.push(M, E[j], E[(j + 1) % n]); }
+  return { P: Float32Array.from(P), N: Float32Array.from(N), C: Float32Array.from(C), I: Uint32Array.from(I) };
+}
+// Ring (Kettenglied, Schelle): Mitte p, Achse a, Halbmesser r, Querschnitt d [über den Rand, längs der Achse]; lang: in Richtung q gestreckt
+function reif(p, a, r, d, n, k, c, { lang = 1, q = [0, 1, 0], hart = true } = {}) {
+  a = norm(a); let u = plus(q, a, -punkt(q, a)); if (Math.hypot(...u) < 0.1) u = plus([1, 0, 0.1], a, -punkt([1, 0, 0.1], a)); u = norm(u); const v = kreuz(a, u), P = [], N = [], C = [], I = [], F = lin(c), z = zufall(Math.round(r * 1000));
+  for (let i = 0; i < n; i++) { const w = (i / n) * TAU, f = 0.85 + z() * 0.3, e = norm(plus(u.map((x) => x * Math.cos(w)), v, Math.sin(w))), m = plus(plus(p, u, Math.cos(w) * r * lang), v, Math.sin(w) * r); for (let j = 0; j < k; j++) { const b = ((j + 0.5) / k) * TAU, g = plus(e.map((x) => x * Math.cos(b)), a, Math.sin(b)); P.push(...plus(plus(m, e, Math.cos(b) * d[0]), a, Math.sin(b) * d[1])); N.push(...norm(g)); C.push(...F.map((x) => x * f)); } }
+  for (let i = 0; i < n; i++) for (let j = 0; j < k; j++) { const x = i * k + j, y = i * k + ((j + 1) % k), X = ((i + 1) % n) * k + j, Y = ((i + 1) % n) * k + ((j + 1) % k); I.push(x, X, Y, x, Y, y); }
+  return { P: Float32Array.from(P), N: Float32Array.from(N), C: Float32Array.from(C), I: Uint32Array.from(I) };
+}
+
+// ---------- Träger ----------
+const WEICH = /^(haar|blatt|blaetter|moos|glut|auge)$/; // darauf wächst nichts
+// Punkt außen und Blick zur Fläche: von der Mitte c aus gesehen in Richtung v
+const um = (c, v, weit = 1.6) => { const d = norm(v); return [plus(c, d, weit), d.map((x) => -x)]; };
+class Teile extends Figur {
+  constructor(name, mach) {
+    const U = mach(); super('dae_' + name, { haut: U.haut, bau: U.bau, mass: U.mass, schwebt: U.schwebt, skelett: U.skelett }); this.U = U; this.formen = [];
+    this.flaechen = U.stuecke.filter((S) => !WEICH.test(S.o.art) && !/^(Waffe|Schild|Banner)/.test(S.o.teil || ''));
+  }
+  nur(...L) { this.flaechen = L.map((i) => this.U.stuecke[i]); } // Es wächst nur auf diesen Stücken der Figur
+  // Wo ein Strahl die Figur trifft: { p, an: Gelenk und Gewicht oder Knochen dieser Stelle }. L: nur diese Stücke
+  sitz([p, r], L = this.flaechen) {
+    const d = norm(r); let t = 0, S = null, q = p;
+    for (let i = 0; i < 160; i++) { let m = 1e9; for (const s of L) { const v = s.wert(...q); if (v < m) { m = v; S = s; } } if (m < 0.001) return { p: q, an: this.halt(S, q) }; t += Math.max(m * 0.8, 0.0008); q = plus(p, d, t); if (t > 8) break; }
+    throw new Error(this.id + ': Strahl trifft nichts, ' + p.map((v) => v.toFixed(2)) + ' → ' + d.map((v) => v.toFixed(2)));
+  }
+  // Woran die Stelle q auf dem Stück S hängt (gerechnet wie in vernetzen, knete.mjs)
+  halt(S, q) {
+    const W = new Map(), kn = {}; let ws = 0;
+    for (const t of S.T) { const v = Math.exp(-Math.max(0, t.d(...q)) / S.o.gelenkWeich); ws += v; if (this.haut) { const k = typeof t.kn === 'function' ? t.kn(...q) : typeof t.kn === 'object' ? t.kn : { [t.kn]: 1 }; for (const n in k) kn[n] = (kn[n] || 0) + k[n] * v; } else if (t.g) { const s = t.g.join(); W.set(s, [t.g, ((W.get(s) || [0, 0])[1]) + v]); } }
+    if (this.haut) { const L = Object.entries(kn).sort((a, b) => b[1] - a[1]).slice(0, 3).filter((e) => e[1] > 0.08 * ws), s = L.reduce((a, e) => a + e[1], 0); return { kn: Object.fromEntries(L.map(([n, v]) => [n, v / s])) }; }
+    let best = null; for (const e of W.values()) if (!best || e[1] > best[1]) best = e;
+    return best ? { g: best[0], w: S.o.gewicht ? Math.max(0, Math.min(1, S.o.gewicht(q))) : Math.max(0, Math.min(1, (best[1] / ws - 0.04) / 0.9)) } : { g: null, w: 0 };
+  }
+  // Netz dazu, an an gehängt. netz(fern) baut es je Stufe
+  dran(an, art, netz) {
+    this.formen.push((fern) => {
+      const M = netz(fern); if (!M) return null; const n = M.P.length / 3;
+      Object.assign(M, { art, U: null, G: new Int32Array(n).fill(an.g ? 1 : 0), W: new Float32Array(n).fill(an.g ? an.w : 0), gelenke: [null, an.g || null] });
+      if (this.haut) { const k = Object.entries(an.kn); M.knochen = k.map((e) => e[0]); M.K = Float32Array.from({ length: n * k.length }, (_, i) => k[i % k.length][1]); }
+      return M;
+    }); return this;
+  }
+  // Beide Seiten: fn(s, m) mit s = 1 (links), −1 (rechts), m spiegelt einen Punkt oder eine Richtung
+  beide(fn) { for (const s of [1, -1]) fn(s, ([x, y, z]) => [x * s, y, z]); return this; }
+  // Horn, Dorn, Stoßzahn, Ast – alles, was wächst und spitz ausläuft. auf: Strahl (siehe um) oder fertiger Sitz.
+  // d Richtungen von der Wurzel zur Spitze · L Länge · r Dicke [breit, flach] an der Wurzel · ringe, n: Auflösung · voll: wie lange es dick bleibt ·
+  // farben: Verlauf · kringel: dreht sich um die Achse (Vorgabe: nach außen) · bruch: [wo, Farbe innen] · rillen: Wülste (Anteil) · tief: Wurzel im Körper ·
+  // fern: Ringe der fernen Stufe, null: fehlt dort · dornen: [[t, Winkel, Länge], …] · an: hängt woanders als am Treffer
+  horn(auf, o) {
+    for (const s of o.paar ? [1, -1] : [1]) {
+      const m = ([x, y, z]) => [x * s, y, z], S = Array.isArray(auf) ? this.sitz(auf.map(m), o.nur) : { p: m(auf.p), an: auf.an }, D = o.d.map(m), r = Array.isArray(o.r) ? o.r : [o.r, o.r], k = o.ringe || 6, ende = o.bruch ? o.bruch[0] : 1, an = o.an ? (typeof o.an === 'function' ? o.an(s) : o.an) : S.an;
+      const ri = (t) => (o.kringel ? plus(drehe(norm(D[0]), norm(m(o.achse || [1, 0, 0])), s * o.kringel * t), m(o.steig || [0, 0, 0])) : lenken(D, t)), dick = (t) => Math.pow(Math.max(0, 1 - Math.pow(t, o.voll || 1.3)), 0.8) * (1 + (o.fuss || 0) * Math.max(0, 1 - t * 6));
+      let q = plus(S.p, norm(ri(0)), -(o.tief === undefined ? 0.7 : o.tief) * Math.min(r[0], r[1])); const R = [];
+      for (let i = 0; i <= k; i++) { const t = (i / k) * ende, w = i && i < k && o.rillen ? 1 + o.rillen * (i % 2 ? 1 : -1) : 1, f = 0.5 + 0.5 * stufe(0, 0.16 * (this.mass || 1), t * o.L); R.push({ p: q, t, r: t >= 1 ? [0, 0] : [r[0] * dick(t) * w, r[1] * dick(t) * w], c: verlauf(o.farben, t).map((v) => v * f) }); const h = t + (0.5 / k) * ende; q = plus(q, norm(ri(h)), ((o.L * ende) / k) * (o.kringel ? 1.35 - 0.7 * h : 1)); }
+      const quer = o.quer && m(o.quer), eigen = { quer, hart: o.hart, roll: o.roll, seed: (o.seed || 1) + (s < 0 ? 5 : 0), bruch: o.bruch && o.bruch[1] };
+      this.dran(an, o.art || 'knochen', (fern) => { if (!fern) return rohr(R, o.n || 6, eigen); if (o.fern === null) return null; const f = o.fern || 2; return rohr(Array.from({ length: f + 1 }, (_, i) => R[Math.round((i / f) * k)]), Math.min(o.n || 6, o.nf || 3), eigen); });
+      // Seitendornen: kleine Kegel, die schräg nach vorn aus dem Ast stehen
+      (o.dornen || []).forEach(([t, w, l], i) => { const u = (t / ende) * k, a = Math.min(k - 1, Math.floor(u)), p = misch(R[a].p, R[a + 1].p, u - a), e = norm(plus(R[a + 1].p, R[a].p, -1)), h = norm(plus([0.3, 1, 0.2], e, -punkt([0.3, 1, 0.2], e))), v = drehe(h, e, w * s), b = r[0] * dick(t), z = plus(v, e, 0.55), c = verlauf(o.farben, t); this.dran(an, o.art || 'knochen', (fern) => (fern && !(l > 0.2) ? null : rohr([{ p: plus(p, z, -b * 0.3), r: [b * 0.62, b * 0.62], c }, { p: plus(p, norm(z), b + l), r: [0, 0], c: verlauf(o.farben, 1) }], 3, { seed: i + 3 }))); });
+    } return this;
+  }
+  // Eisendorn, Klinge: vierkantig, mit scharfen Graten
+  dorn(auf, o) { return this.horn(auf, { art: 'eisen', n: 4, ringe: 2, hart: true, voll: 1.6, fern: 1, farben: EISEN, ...o }); }
+  // Totenschädel, aufgespießt oder umgehängt: Mitte p, Größe r, Blick nach n
+  schaedel(p, r, n, an, o = {}) { const S = totenkopf(this, p, r, n, { farbe: 0xe0d4b4, wichtig: 1.1, ...(an.kn ? { knochen: an.kn } : { gelenk: an.g || undefined, gewicht: () => an.w }), ...o }); return S; }
+  // Kettenglieder entlang der Punkte Q, abwechselnd quer
+  kette(an, Q, r, o = {}) { let rest = 0, nr = 0; for (let i = 1; i < Q.length; i++) { const d = plus(Q[i], Q[i - 1], -1), l = Math.hypot(...d), e = norm(d), a = norm(kreuz(e, Math.abs(e[1]) > 0.9 ? [0, 0, 1] : [0, 1, 0])), b = kreuz(e, a); let t = rest; for (; t <= l; t += r * 2.3, nr++) { const p = plus(Q[i - 1], e, t), A = nr % 2 ? a : b; this.dran(an, 'eisen', (fern) => (fern ? null : reif(p, A, r, [r * 0.3, r * 0.3], o.n || 6, 3, o.farbe || 0x5a524c, { lang: 1.55, q: e }))); } rest = t - l; } return this; }
+  schelle(an, p, achse, r, o = {}) { return this.dran(an, 'eisen', (fern) => (fern && !o.fern ? null : reif(p, achse, r, o.d || [r * 0.16, r * 0.34], fern ? 5 : o.n || 8, fern ? 3 : 4, o.farbe || 0x5a524c))); }
+  bauen(stufen, h) {
+    const alles = { haut: this.haut, mass: this.mass, schwebt: this.schwebt, stuecke: this.stuecke.concat(this.U.stuecke) }, roh = this.stuecke.map((S) => vernetzen(S, S.gitter(h), alles));
+    return stufen.map((st, fern) => {
+      const fest = this.formen.map((f) => f(fern)).filter(Boolean), rest = st.dreiecke - fest.reduce((s, m) => s + m.I.length / 3, 0), M = roh.filter((m) => m.S.o.wichtig >= (st.klein || 0) && !(st.klein ? m.S.o.nah : m.S.o.fern));
+      if (rest < M.length * 8) throw new Error(`${this.id}: zu viele Dreiecke in Stufe ${fern} (${st.dreiecke - rest} fest, ${M.length} Stücke)`);
+      return zusammen(fest.concat(M.length ? aufMenge(M, rest, fern ? 6 : 10) : []));
+    });
+  }
+}
+
+// ---------- Stoffe ----------
+const GLUT = 0xff3c08; // Glutrot: rein genug, dass der Shader die Spitzen glühen lassen kann (Rot weit über Grün und Blau)
+const KOHLE = [[0, 0x2e211b], [0.3, 0x15100e], [0.7, 0x2c1a14], [0.84, 0x8a2408], [1, GLUT]]; // verkohltes Horn, die Spitze glüht noch
+const HORN = [[0, 0x2e211b], [0.35, 0x1a1411], [0.75, 0x5a483a], [1, 0xc0ab8c]]; // verkohltes Horn, zur Spitze blank gescheuert
+const KNOCHEN = [[0, 0x5a4632], [0.25, 0xa8946c], [1, 0xe8dcbc]];
+const EISEN = [[0, 0x3a2a22], [0.3, 0x5c5450], [1, 0xb8b2aa]];
+
+const BRUST = { kn: { chest: 1 } }, KOPFAN = { kn: { head: 1 } }; // an einem Knochen allein
+// Bequemer: Mitte des Kopfs je Körperbau (Köpfe sind um 1,9 herum gebaut, siehe amKopf in horde.mjs)
+const KOPF = { mensch: [0, 1.9, -0.02], horde: [0, 1.9, -0.02], goblin: [0, 1.335, 0.03], ork: [0, 1.815, 0.03], koloss: [0, 1.7, 0.11] };
+const oben = (x, z, h = 4) => [[x, h, z], [0, -1, 0]], hinten = (x, y) => [[x, y, -4], [0, 0, 1]], links = (y, z) => [[4, y, z], [-1, 0, 0]];
+// Eine Figur mit Teilen: fn(T, k) hängt sie an, k: Mitte des Kopfs
+const mit = (name, mach, fn) => () => { const T = new Teile(name, mach); fn(T, KOPF[T.bau]); return T; };
+const satz = (tiere, horde, bosse, T) => Object.fromEntries(Object.entries(T).map(([n, fn]) => { const q = n.match(/^boss_[a-z]+_(.+)$/), mach = q ? bosse[q[1]] : n.startsWith('skel_') ? horde[n.slice(5)] : tiere[n]; if (!mach) throw new Error('Figur unbekannt: ' + n); const f = mit(n, mach, fn); return [n, q ? () => Object.assign(f(), { stufen: [{ dreiecke: 1400 }] }) : f]; }));
+
+// ================================ Grüne Hügel: verkohlte Hörner, Eisendorne ================================
+const HUEGEL = {
+  // Schleim: zwei Stierhörner, eins abgebrochen, drei Eisen im Rücken
+  slime(T) {
+    T.horn(um([0, 0.5, 0], [0.85, 0.7, 0.12]), { d: [[0.9, 0.5, 0], [0.45, 1, 0.05], [-0.4, 1, 0.2]], L: 0.95, r: 0.13, farben: KOHLE });
+    T.horn(um([0, 0.5, 0], [-0.85, 0.7, 0.12]), { d: [[-0.9, 0.5, 0], [-0.45, 1, 0.05], [0.4, 1, 0.2]], L: 0.95, r: 0.13, farben: KOHLE, bruch: [0.42, GLUT] });
+    for (const [x, z, l] of [[0.02, -0.12, 0.42], [0.22, -0.36, 0.34], [-0.14, -0.42, 0.36]]) T.dorn(oben(x, z), { d: [[x * 1.4, 1, z * 1.3]], L: l, r: 0.06 });
+  },
+  // Großer Schleim: eingerollte Widderhörner, dahinter drei Pfähle
+  bigSlime(T) {
+    T.horn(um([0, 0.85, 0.05], [0.8, 0.8, 0.1]), { paar: true, d: [[0.1, 1, -0.1]], achse: [0.75, 0.1, 0.66], kringel: -7.4, steig: [0.3, -0.05, 0.26], L: 3.3, r: 0.25, ringe: 15, rillen: 0.12, voll: 1.7, fern: 6, farben: HORN });
+    for (const [x, z, l] of [[0.02, -0.5, 0.9], [-0.5, -0.5, 0.7], [0.12, -0.95, 0.75]]) T.dorn(oben(x, z), { d: [[x * 0.6, 1, z * 0.8]], L: l, r: 0.12 });
+  },
+  // Hornisse: Nashornhorn, zwei Hörner am Brustpanzer, Klingen auf dem Hinterleib
+  hornet(T) {
+    T.horn(um([0, 0.72, 0.42], [0, 1, 0.4]), { d: [[0, 0.5, 1], [0, 1, 0.8], [0, 1, -0.4]], L: 0.82, r: [0.065, 0.095], farben: KOHLE });
+    T.horn(um([0, 0.75, 0.05], [0.75, 0.6, 0.35]), { paar: true, d: [[1, 0.5, 0.4], [0.6, 0.8, 0.7], [-0.2, 0.7, 1]], L: 0.66, r: 0.062, ringe: 5, farben: KOHLE });
+    for (const [z, l] of [[-0.36, 0.42], [-0.56, 0.5], [-0.76, 0.38]]) T.dorn(oben(0, z), { d: [[0, 1, -0.6]], L: l, r: [0.03, 0.08], quer: [1, 0, 0] });
+  },
+  // Schnappmaul: Hörner an der oberen Klappe, Hauer an der unteren, Halseisen mit Dornen
+  spitter(T) {
+    T.nur(0, 1, 2);
+    T.horn(um([0, 1.4, 0.15], [0.85, 0.5, -0.35]), { paar: true, d: [[1, 0.35, -0.2], [0.55, 1, -0.1], [-0.35, 1, 0.4]], L: 1.05, r: 0.105, farben: KOHLE });
+    T.horn(um([0, 1.1, 0.3], [1, -0.15, 0.55]), { paar: true, d: [[1, -0.2, 0.6], [0.6, 1, 0.5], [-0.1, 1, 0]], L: 0.55, r: 0.06, ringe: 5, farben: KNOCHEN });
+    const c = [0.015, 0.7, -0.16], an = T.sitz(um(c, [1, 0, 0], 0.6)).an; T.schelle(an, c, [0, 1, -0.15], 0.15, { d: [0.03, 0.06] }); for (let i = 0; i < 5; i++) { const a = (i / 5) * TAU + 0.3, v = [Math.sin(a), 0.1, Math.cos(a)]; T.dorn({ p: plus(c, v, 0.16), an }, { d: [v], L: 0.24, r: 0.042, fern: null }); }
+  },
+  // Kampfstier: ein zweites, steiles Hörnerpaar und eiserne Dornen das Rückgrat entlang
+  bull(T) {
+    T.horn(um([0, 1.15, 0.93], [0.45, 1, 0]), { paar: true, d: [[0.4, 1, 0.2], [0.5, 1, -0.4], [0, 0.9, -1]], L: 1.05, r: 0.105, ringe: 7, farben: KOHLE });
+    for (const [z, l] of [[0.32, 0.5], [0.05, 0.62], [-0.24, 0.55], [-0.5, 0.44], [-0.74, 0.34]]) T.dorn(oben(0, z), { d: [[0, 1, -0.6]], L: l, r: 0.08 });
+  },
+  // Goblin: kurze Teufelshörner, das rechte abgebrochen, drei Dorne aus dem krummen Rücken
+  skel_goblin(T, k) {
+    for (const s of [1, -1]) T.horn(um(k, [0.5 * s, 1, 0.35]), { d: [[0.4 * s, 1, 0.6], [0.5 * s, 1, -0.1], [-0.35 * s, 1, -0.35]], L: 0.52, r: 0.075, farben: KOHLE, bruch: s < 0 ? [0.45, GLUT] : null });
+    for (const [y, l] of [[1.0, 0.36], [0.87, 0.42], [0.72, 0.32]]) T.dorn(hinten(0, y), { d: [[0, 0.5, -1]], L: l, r: 0.055 });
+  },
+  // Meuchler: lange Gazellenhörner durch die Kapuze, Klingen an den Unterarmen
+  skel_kobold(T, k) {
+    T.horn(um(k, [0.5, 1, -0.05]), { paar: true, d: [[0.4, 1, 0], [0.6, 0.7, -0.9], [0.1, 1, -0.6]], L: 0.85, r: 0.06, ringe: 9, rillen: 0.12, fern: 3, farben: KOHLE });
+    T.dorn(um([0.6, 0.97, 0], [0, 0.3, -1]), { paar: true, d: [[-0.8, 0, -1], [-0.5, 0, -1]], L: 0.4, r: [0.055, 0.02], quer: [1, 0, 0] });
+  },
+  // Sprenger: Hörner nach vorn wie bei einem Bock, das Fass mit Eisen gespickt
+  skel_sapper(T, k) {
+    T.horn(um(k, [0.8, 0.9, -0.1]), { paar: true, d: [[0.8, 0.9, -0.3], [0.7, 0.6, 0.9], [-0.2, 0.5, 1]], L: 0.55, r: 0.075, farben: KOHLE });
+    const c = [0, 0.94, -0.33]; for (const [v, l] of [[[1, 0.25, -0.2], 0.3], [[-1, 0.25, -0.2], 0.3], [[0.75, 0.75, -0.8], 0.34], [[-0.75, 0.75, -0.8], 0.34], [[0, 0.05, -1], 0.3], [[0.8, -0.5, -0.7], 0.26], [[-0.8, -0.5, -0.7], 0.26]]) T.dorn(um(c, v, 0.8), { d: [v], L: l, r: 0.05, fern: v[1] < 0 ? null : 2 });
+  },
+  // Schamane: hohe Spießhörner über der Maske, auf dem Rücken ein aufgespießter Schädel
+  skel_shaman(T, k) {
+    T.horn(um(k, [0.25, 1, -0.05]), { paar: true, d: [[0.2, 1, 0], [0.3, 1, -0.4], [0.3, 1, -0.8]], L: 1.0, r: 0.055, ringe: 10, rillen: 0.13, fern: 2, farben: KOHLE });
+    const S = T.sitz(hinten(0.03, 0.85)), d = norm([0.12, 1, -0.75]); T.horn(S, { art: 'eisen', d: [d], L: 0.95, r: 0.03, ringe: 1, n: 4, hart: true, voll: 3, tief: 2, farben: EISEN }); T.schaedel(plus(S.p, d, 0.66), 0.115, [0.1, 0.55, 0.8], S.an, { farbe: 0x8a7a60 });
+  },
+  // Ork-Schlächter: Stierhörner auf den Schultern, kurze Hörner an der Stirn
+  skel_orc(T, k) {
+    T.horn(um([0.26, 1.36, -0.08], [0.25, 1, -0.45]), { paar: true, an: BRUST, tief: 1.2, d: [[0.9, 0.6, -0.5], [0.8, 1, 0], [-0.4, 1, 0.55]], L: 1.05, r: 0.125, ringe: 7, farben: KOHLE });
+    T.horn(um(k, [0.6, 1, 0.5]), { paar: true, d: [[0.5, 0.8, 0.9], [0.2, 1, 0.3]], L: 0.34, r: 0.05, ringe: 4, farben: KOHLE });
+  },
+  // Türbrecher: ausladende Steppenrinder-Hörner am Helm, eiserner Dornenrücken
+  skel_orcShield(T, k) {
+    T.horn(um(k, [1, 0.62, -0.25]), { paar: true, d: [[1, 0.2, -0.1], [1, 0.45, 0.1], [0.1, 1, 0.3]], L: 1.0, r: 0.115, ringe: 7, farben: KOHLE });
+    for (const [y, l] of [[1.46, 0.42], [1.26, 0.5], [1.05, 0.4]]) T.dorn(hinten(0, y), { d: [[0, 0.45, -1]], L: l, r: 0.075 });
+  },
+  // Ruinenwächter: Teufelshörner aus Stein, Eisenpfähle in Schultern und Rücken, am Arm eine gesprengte Fessel
+  skel_golem(T, k) {
+    T.horn(um(k, [0.8, 0.8, -0.1]), { paar: true, art: 'fels', d: [[1, 0.6, -0.1], [0.5, 1, 0], [-0.1, 1, 0.2]], L: 0.72, r: 0.11, ringe: 4, n: 5, hart: true, farben: [[0, 0x5a564c], [0.5, 0x2a2420], [1, GLUT]] });
+    for (const [c, v, l] of [[[0.52, 1.42, 0], [0.3, 1, -0.35], 0.62], [[-0.52, 1.42, 0], [-0.55, 1, 0.1], 0.55], [[-0.5, 1.42, 0], [-0.1, 0.8, -1], 0.6], [[0.2, 1.3, 0], [0.25, 0.75, -1], 0.75], [[-0.15, 1.15, 0], [-0.1, 0.3, -1], 0.62]]) T.dorn(um(c, v), { d: [v], L: l, r: 0.085 });
+    const an = { kn: { lowerarml: 1 } }, p = [0.98, 1.4, -0.01]; T.schelle(an, p, [1, 0, 0], 0.235, { d: [0.035, 0.075] }); T.kette(an, [[1.02, 1.16, 0.02], [1.3, 1.08, 0.04]], 0.05);
+  },
+  // Hügeltroll: Mammutzähne, ein abgebrochenes Horn auf der Stirn, ein Kamm aus Dornen über den Buckel
+  skel_troll(T, k) {
+    T.horn(um([0, 1.5, 0.27], [1, 0.05, 0.75]), { paar: true, d: [[1, -0.35, 0.8], [0.6, 0.3, 1], [-0.1, 1, 0.5], [-0.4, 1, -0.2]], L: 0.85, r: 0.075, ringe: 7, farben: KNOCHEN });
+    T.horn(um(k, [0, 1, 0.55]), { d: [[0, 1, 0.8], [0, 1, 0]], L: 0.6, r: 0.09, ringe: 4, farben: KOHLE, bruch: [0.6, GLUT] });
+    for (const [x, y, l] of [[0, 1.6, 0.5], [0, 1.42, 0.62], [0, 1.18, 0.5], [0, 0.95, 0.36]]) T.dorn(y > 1.55 ? oben(0, -0.1) : hinten(x, y), { art: 'knochen', farben: KOHLE, d: [[0, 0.7, -1]], L: l, r: [0.06, 0.1], quer: [1, 0, 0] });
+  },
+  // Der Gefallene Wächter: aus dem Nacken ein Tor aus zwei Riesenhörnern, Stierhörner aus Stein am Kopf, von Pfählen durchbohrt, gesprengte Ketten
+  boss_hills_golemLord(T, k) {
+    T.horn(um([0.26, 1.35, -0.3], [0.4, 0.5, -1]), { paar: true, an: BRUST, tief: 1, d: [[0.7, 0.6, -0.9], [0.75, 1, -0.2], [0.1, 1, 0.25], [-0.75, 0.75, 0.55]], L: 1.75, r: 0.165, ringe: 11, n: 8, rillen: 0.07, voll: 1.7, farben: KOHLE });
+    for (const s of [1, -1]) T.horn(um(k, [s, 0.45, 0]), { art: 'fels', bruch: s > 0 ? [0.42, GLUT] : null, d: [[s, 0.05, 0.75], [0.45 * s, 0.35, 1], [-0.1 * s, 1, 0.55], [-0.2 * s, 1, -0.2]], L: 0.9, r: 0.115, ringe: 7, n: 6, hart: true, farben: [[0, 0x4c4840], [0.45, 0x221c18], [1, GLUT]] });
+    for (const [c, v, l, r] of [[[-0.3, 1.2, 0], [-0.55, 0.75, -1], 0.95, 0.1], [[0.1, 1.15, 0], [0.15, 0.35, -1], 1.0, 0.105], [[-0.12, 0.95, 0], [-0.3, -0.05, -1], 0.7, 0.09], [[0.2, 1.05, 0], [0.42, -0.25, 1], 0.5, 0.075], [[-0.3, 1.3, 0], [-0.35, 0.2, 1], 0.42, 0.07]]) T.dorn(um(c, v), { an: BRUST, d: [v], L: l, r, ringe: 3 });
+    for (const [x, y, z, v, l] of [[-0.7, 1.4, 0, [-0.3, 1, -0.5], 0.5], [0.98, 1.4, 0, [0.1, 0.8, -1], 0.5], [-0.98, 1.4, 0, [0, 1, -0.5], 0.5]]) T.dorn(um([x, y, z], v), { d: [v], L: l, r: 0.08 });
+    for (const s of [1, -1]) { const an = { kn: { ['lowerarm' + (s > 0 ? 'l' : 'r')]: 1 } }; T.schelle(an, [1.12 * s, 1.4, 0], [1, 0, 0], 0.27, { d: [0.045, 0.085], n: 10 }); T.kette(an, s > 0 ? [[1.16, 1.11, 0.02], [1.62, 1.0, 0.03]] : [[-1.16, 1.11, 0.02], [-1.46, 1.02, 0.05]], 0.055); }
+  },
+  // Der Kriegsherr: hinter dem Kopf ein Strahlenkranz aus Eisenpfählen, zwei davon mit Schädeln, am Helm Widderkringel, Stoßzähne an den Unterarmen
+  boss_hills_finalBoss(T, k) {
+    for (let i = 0; i < 7; i++) { const a = (i - 3) * 0.44, v = [Math.sin(a), Math.cos(a), -0.1], p = [v[0] * 0.2, 1.36 + v[1] * 0.12, -0.3], l = [1.35, 1.25, 1.4, 1.5][Math.abs(i - 3)]; T.dorn({ p, an: BRUST }, { d: [v], L: l, r: [0.095, 0.055], quer: [1, 0, 0], ringe: 3, tief: 0 }); if (i === 1 || i === 5) T.schaedel(plus(p, v, l * 0.66), 0.13, [v[0] * 0.4, -0.1, 1], BRUST, { farbe: 0xb8a67c }); }
+    T.horn({ p: [0.2, 1.8, -0.08], an: KOPFAN }, { paar: true, tief: 0, d: [[0.6, 0.6, -0.4]], achse: [0.75, 0.05, 0.66], kringel: -7, steig: [0.34, -0.12, 0.2], L: 1.5, r: 0.105, ringe: 14, n: 7, rillen: 0.12, voll: 1.8, farben: HORN });
+    T.horn(um([0.85, 1.42, 0], [0, 0.4, -1]), { paar: true, d: [[-0.2, 0.3, -1], [-0.6, 0.2, -1], [-1, 0.1, -0.35]], L: 0.75, r: 0.085, ringe: 6, farben: KOHLE });
+  },
+};
+
+export const DAEMON = {
+  hills: satz(TIERE.hills, HORDE.hills, BOSSE.hills, HUEGEL),
+};
