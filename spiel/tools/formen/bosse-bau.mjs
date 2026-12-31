@@ -104,13 +104,14 @@ export function kettenglieder(F, P, r, o = {}) {
   for (let i = 1; i < P.length; i++) { const a = P[i - 1], d = plus(P[i], a, -1), l = Math.hypot(...d), e = d.map((v) => v / l), M = richtung(e); let t = rest; for (; t <= l; t += r * 1.5, nr++) S.dazu(K.ring(plus(a, e, t), r, r * 0.34, { dir: nr % 2 ? [M[0], M[3], M[6]] : [M[2], M[5], M[8]] })); rest = t - l; }
   return S;
 }
-// Laterne aus Eisen, der Haken hängt bei p (o.kette: so weit darunter), s: Größe. Zurück kommt die Mitte des Lichts
+// Laterne aus Eisen, der Haken hängt bei p (o.kette: so weit darunter), s: Größe, o.hoch: wo für sie oben ist (an einem Stab, der in
+// der Ruhepose liegt). Zurück kommt die Mitte des Lichts
 export function laterne(F, p, s, o = {}) {
-  const an = { knochen: o.knochen, teil: o.teil }, y = p[1] - (o.kette || 0) - 0.055 * s, q = (x, h, z) => [p[0] + x * s, y + h * s, p[2] + z * s], E = F.stueck({ art: 'eisen', k: 0.008 * s, farbe: o.farbe || 0x4a4541, wichtig: 1, malen: beide(wie(0x9a9288, 0.2, 1, 0.5), rostig(0.8, 1.8)), ...an });
+  const an = { knochen: o.knochen, teil: o.teil }, y = p[1] - (o.kette || 0) - 0.055 * s, L = o.hoch && rahmen(p, o.hoch, [0.02, 1, 0.01], s), M = L ? { M: L.M } : {}, y0 = -(o.kette || 0) / s - 0.055, q = L ? (x, h, z) => L.q(x, y0 + h, z) : (x, h, z) => [p[0] + x * s, y + h * s, p[2] + z * s], hell = (x, h, z) => (L ? stufe(y0 - 0.1, y0 - 0.24, ((x - p[0]) * L.M[1] + (h - p[1]) * L.M[4] + (z - p[2]) * L.M[7]) / s) : stufe(q(0, -0.1, 0)[1], q(0, -0.24, 0)[1], h)), E = F.stueck({ art: 'eisen', k: 0.008 * s, farbe: o.farbe || 0x4a4541, wichtig: 1, malen: beide(wie(0x9a9288, 0.2, 1, 0.5), rostig(0.8, 1.8)), ...an });
   if (o.kette) kettenglieder(F, [p, q(0, 0.06, 0)], 0.02 * s, an);
-  E.dazu(K.ring(q(0, 0.035, 0), 0.03 * s, 0.01 * s, { dir: [0, 0, 1] })).dazu(K.dreh(q(0, 0, 0), [[0, 0.015], [0.022, 0.015], [0.045, -0.025], [0.115, -0.06], [0.115, -0.075], [0, -0.075]].map((v) => v.map((w) => w * s)), 0.006 * s)).dazu(K.dreh(q(0, 0, 0), [[0, -0.275], [0.1, -0.275], [0.1, -0.3], [0.04, -0.325], [0, -0.33]].map((v) => v.map((w) => w * s)), 0.006 * s));
+  E.dazu(K.ring(q(0, 0.035, 0), 0.03 * s, 0.01 * s, { dir: L ? L.d(0, 0, 1) : [0, 0, 1] })).dazu(K.dreh(q(0, 0, 0), [[0, 0.015], [0.022, 0.015], [0.045, -0.025], [0.115, -0.06], [0.115, -0.075], [0, -0.075]].map((v) => v.map((w) => w * s)), 0.006 * s, M)).dazu(K.dreh(q(0, 0, 0), [[0, -0.275], [0.1, -0.275], [0.1, -0.3], [0.04, -0.325], [0, -0.33]].map((v) => v.map((w) => w * s)), 0.006 * s, M));
   for (let i = 0; i < 5; i++) { const a = (i / 5) * TAU + 0.3, x = Math.sin(a) * 0.088, z = Math.cos(a) * 0.088; E.dazu(K.kap(q(x, -0.07, z), q(x, -0.28, z), 0.0135 * s)); }
-  F.stueck({ art: 'glut', k: 0.02 * s, farbe: o.licht || 0xffa02a, ao: 0, grat: 0, wichtig: 0.9, malen: ([x, h, z], n, c) => mische(c, lin(o.kern || 0xfff0b0), 0.75 * stufe(q(0, -0.1, 0)[1], q(0, -0.24, 0)[1], h)), ...an }).dazu(K.ei(q(0, -0.2, 0), [0.068 * s, 0.074 * s, 0.068 * s])).dazu(K.kap(q(0, -0.18, 0), q(0.008, -0.085, 0), 0.045 * s, 0.006 * s));
+  F.stueck({ art: 'glut', k: 0.02 * s, farbe: o.licht || 0xffa02a, ao: 0, grat: 0, wichtig: 0.9, malen: ([x, h, z], n, c) => mische(c, lin(o.kern || 0xfff0b0), 0.75 * hell(x, h, z)), ...an }).dazu(K.ei(q(0, -0.2, 0), [0.068 * s, 0.074 * s, 0.068 * s])).dazu(K.kap(q(0, -0.18, 0), q(0.008, -0.085, 0), 0.045 * s, 0.006 * s));
   return q(0, -0.18, 0);
 }
 // Krähe, sitzt mit den Füßen bei p, schaut um w gedreht (0 = nach vorn), s: Größe
