@@ -617,28 +617,13 @@ const surfArtFrag = (welt, moos) => `
           roughnessFactor = mix(roughnessFactor, 0.85, fuss); metalnessFactor *= 1.0 - fuss;
           normal = normalize(mix(normal, viewMatrix[1].xyz, fuss * 0.6));
         }` : ''}
-        if (vGlanz.z < 0.0 && vKante.y > 0.004) { // Baumkrone (Surf.krone): unten und innen kühl und tief, Spitzen warm und hell
-          float w = textureLod(uRausch, vec3(vRuhe.xz * 0.16 + vRuhe.y * 0.11, 8.0), 1.0).b - 0.5;
-          float frei = step(0.502, vKante.z), hoch = vKante.x * (1.0 - (1.0 - frei) * smoothstep(0.4, 0.9, vKante.x)); // unter der nächsten Etage wird es dunkel
-          float h = hoch * 0.62 + vKante.y * 0.28 + w * 0.5 + (D.b - 0.5) * 0.55 + (vKante.z * 2.0 - frei - 0.7) * 0.2;
-          // gezackter Saum unten an jeder Etage: Nadeln statt glatter Kegel (in der Ferne nur noch glatt)
-          float zack = abs(fract(q.x / k * 3.6 + D.b * 0.8) * 2.0 - 1.0);
-          float innen = 0.0, oben = dot(nonPerturbedNormal, viewMatrix[1].xyz);
-          float saum = (0.03 + 0.13 * zack) * (1.0 - smoothstep(24.0, 42.0, vViewPosition.z));
-          if (vKante.x < saum) {
-            // Unten und am Umriss ausgeschnitten; vor der nächsten Etage sieht man in den Lücken deren tiefen Schatten.
-            // Von unten gesehen (Baum am Hang, tiefe Kamera) bleibt alles zu: Hinter den Lücken läge der Himmel statt des Baums
-            vec3 zurKamera = normalize(vViewPosition);
-            if ((dot(nonPerturbedNormal, zurKamera) < 0.42 || (vKante.y < 0.12 && lage == ${SURF_LAGEN.indexOf('gras')}.0))
-              && smoothstep(0.0, 0.06, dot(zurKamera, viewMatrix[1].xyz)) > fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
-            innen = smoothstep(-0.9, -0.5, oben);
-          }
-          float hk = smoothstep(0.1, 0.92, h);
-          vec3 kt = mix(vec3(0.58, 0.70, 0.84), vec3(1.2, 1.12, 0.84), hk);
-          float hell = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), bunt = 1.0 - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)) / (hell + 0.001);
-          kt = diffuseColor.rgb * mix(mix(vec3(0.66, 0.82, 1.0), vec3(1.06), hk), kt, min(bunt * 1.6, 1.0)); // Schnee auf den Zweigen bleibt weiß
-          // Büschel: einzelne Nadel- und Blattspitzen fangen das Licht
-          diffuseColor.rgb = kt * (1.0 + 0.55 * smoothstep(0.58, 0.8, D.b) * smoothstep(0.35, 0.8, h) * smoothstep(-0.2, 0.5, oben)) * (1.0 - 0.8 * innen);
+        if (vGlanz.z < 0.0 && vKante.y > 0.004) { // Laub und Nadeln (pflanzen.js): Die großen Verläufe stecken in den Eckenfarben
+          float quer = abs(vKante.z * 2.0 - 1.0), nah = 1.0 - smoothstep(12.0, 30.0, vViewPosition.z);
+          // Gezeichnetes Blatt: dunkle Mittelrippe, heller Saum zur Spitze (weiter weg nur noch Farbe, sonst flimmert es)
+          diffuseColor.rgb *= 1.0 + nah * (0.3 * smoothstep(0.35, 1.0, vKante.x * 0.7 + quer * 0.45) - 0.28 * (1.0 - smoothstep(0.02, 0.17, quer)) * smoothstep(0.08, 0.3, vKante.x));
+          // Flecken über die Krone, wärmer und kühler; Unterseiten liegen im Schatten
+          float w = textureLod(uRausch, vec3(vRuhe.xz * 0.16 + vRuhe.y * 0.11, 8.0), 1.0).b;
+          diffuseColor.rgb *= mix(vec3(0.86, 0.95, 1.08), vec3(1.14, 1.05, 0.86), w) * (1.0 - 0.5 * smoothstep(0.05, -0.4, dot(nonPerturbedNormal, normalize(vViewPosition))));
         } else if (vGlanz.z > 0.0) { // Helle, etwas abgewetzte Kanten: vKante ist an der Kante 1; die Steigung macht daraus den Abstand in Pixeln
           vec3 kl = 1.0 - vKante, kn = kl / max(fwidth(kl), vec3(1e-4));
           float px = min(length(dFdx(vViewPosition)), length(dFdy(vViewPosition))), kb = ${welt ? '0.05' : '0.024'} * (0.35 + 1.3 * D.a) / px;
@@ -749,88 +734,13 @@ Surf.tag = function (geo, key) {
   geo.setAttribute('aArt', new THREE.BufferAttribute(art, 1));
   return this.kanten(geo, this.krone(geo, art));
 };
-// ---------- Baumkronen (Stylized Tree Shading) ----------
-// Kiefern, Laubbäume und Büsche bestehen aus wenigen groben Kegeln und Kugeln. Damit sie wie gemalte Kronen aussehen
-// statt wie Plastik, bekommt jede Ecke des Laubs zwei Dinge: eine Normale, die zur Hälfte weich vom Kern ihrer Etage
-// nach außen zeigt (runde Lichtflächen, die Facetten bleiben zu ahnen), und drei Werte für den Shader – Höhe in der
-// Etage (Unterseiten 0), Höhe in der ganzen Krone (0: keine Krone, nur Halme und einzelne Blätter), Abstand vom Stamm
-// (0…127, bei freien Etagen 128…255). Gibt es kein Laub, kommt null zurück; sonst die Werte und welche Ecken Laub sind.
+// Laub fremder Modelle (Seerosen, Rüben, Halme): keine hellen Kanten und keine Blattzeichnung, also überall 0. Bäume und
+// Büsche bringen ihre Werte selbst mit (pflanzen.js).
 Surf.krone = function (geo, art) {
-  const P = geo.attributes.position, N = geo.attributes.normal, I = geo.index, n = P.count, A = SURF_NR.nadeln, B = SURF_NR.blaetter;
-  if (!N) return null;
+  const A = SURF_NR.nadeln, B = SURF_NR.blaetter, laub = new Uint8Array(art.length);
   let any = false;
-  for (let i = 0; i < n && !any; i++) any = art[i] === A || art[i] === B;
-  if (!any) return null;
-  // zusammenhängende Teile (Etagen, Kugeln) finden: gleiche Orte und Dreiecke verbinden
-  const eltern = new Int32Array(n), ort = new Int32Array(n), orte = new Map(), wurzel = (i) => { while (eltern[i] !== i) i = eltern[i] = eltern[eltern[i]]; return i; };
-  for (let i = 0; i < n; i++) {
-    const k = Math.round(P.getX(i) * 500) + ',' + Math.round(P.getY(i) * 500) + ',' + Math.round(P.getZ(i) * 500) + ',' + art[i], o = orte.get(k);
-    if (o === undefined) orte.set(k, i);
-    eltern[i] = ort[i] = o === undefined ? i : o;
-  }
-  const unten = [];
-  for (let t = 0, c = I ? I.count : n; t < c; t += 3) {
-    const a = I ? I.getX(t) : t, b = I ? I.getX(t + 1) : t + 1, d = I ? I.getX(t + 2) : t + 2;
-    if (art[a] !== art[b] || art[a] !== art[d]) continue;
-    // Unterseiten trennen die Etagen: Das Modell ist oft aus einem Stück
-    _kA.fromBufferAttribute(P, a); _kB.fromBufferAttribute(P, b).sub(_kA); _kC.fromBufferAttribute(P, d).sub(_kA);
-    if (_kB.cross(_kC).normalize().y < -0.25) { unten.push(a, b, d); continue; }
-    const w = wurzel(a); eltern[wurzel(b)] = w; eltern[wurzel(d)] = w;
-  }
-  const T = new Map(), laub = new Uint8Array(n);
-  let y0 = 1e9, y1 = -1e9;
-  for (let i = 0; i < n; i++) if (art[i] === A || art[i] === B) {
-    laub[i] = 1;
-    const w = wurzel(i), x = P.getX(i), y = P.getY(i), z = P.getZ(i);
-    let q = T.get(w);
-    if (!q) T.set(w, q = { a: [1e9, 1e9, 1e9], b: [-1e9, -1e9, -1e9], tief: 1e9 });
-    q.a[0] = Math.min(q.a[0], x); q.a[1] = Math.min(q.a[1], y); q.a[2] = Math.min(q.a[2], z);
-    q.b[0] = Math.max(q.b[0], x); q.b[1] = Math.max(q.b[1], y); q.b[2] = Math.max(q.b[2], z);
-    y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-  }
-  // Unterseiten gehören zu der Etage, an deren unterem Rand sie hängen – nicht zu der, auf der sie aufliegen. Vom Rand
-  // aus geht es von Dreieck zu Dreieck nach innen
-  const breit = (q) => Math.max(q.b[0] - q.a[0], q.b[2] - q.a[2]) / 2, etage = (q) => q.b[1] - q.a[1] >= 0.3 && breit(q) >= 0.3; // sonst Halme, einzelne Blätter
-  const hang = new Map(), drunter = new Uint8Array(n);
-  for (const i of unten) if (laub[i]) {
-    const q = T.get(wurzel(i));
-    drunter[i] = 1;
-    if (etage(q) && P.getY(i) < q.a[1] + (q.b[1] - q.a[1]) * 0.35) hang.set(ort[i], q);
-  }
-  for (let neu = true; neu;) {
-    neu = false;
-    for (let t = 0; t < unten.length; t += 3) {
-      const q = hang.get(ort[unten[t]]) || hang.get(ort[unten[t + 1]]) || hang.get(ort[unten[t + 2]]);
-      if (q) for (let e = 0; e < 3; e++) if (!hang.has(ort[unten[t + e]])) { hang.set(ort[unten[t + e]], q); neu = true; }
-    }
-  }
-  for (const [i, q] of hang) if (art[i] === A) q.tief = Math.min(q.tief, P.getY(i));
-  // Etagen, auf denen die nächste sitzt (Tanne): Ihr oberes Ende liegt im Schatten
-  const E = [...T.values()];
-  for (const q of E) {
-    q.frei = !E.some((o) => o !== q && o.b[1] > q.b[1] + 0.1 && Math.min(o.a[1], o.tief) < q.b[1] + 0.1 && Math.hypot(o.a[0] + o.b[0] - q.a[0] - q.b[0], o.a[2] + o.b[2] - q.a[2] - q.b[2]) < breit(q));
-  }
-  // Der Stamm endet oft genau unter der Krone; durch die Lücken im Saum sähe man dort Luft. Er wächst ein Stück hinein
-  const rock = E.filter(etage).sort((a, b) => a.a[1] - b.a[1])[0];
-  if (rock) {
-    const ziel = rock.a[1] + 0.25 * (rock.b[1] - rock.a[1]);
-    let ende = -1e9;
-    for (let i = 0; i < n; i++) if (!laub[i]) ende = Math.max(ende, P.getY(i));
-    if (ende < ziel && ende > Math.min(rock.a[1], rock.tief) - 0.15) for (let i = 0; i < n; i++) if (!laub[i] && P.getY(i) > ende - 0.02) P.setY(i, ziel);
-  }
-  const W = new Uint8Array(n * 3), u8 = (v) => Math.round(clamp(v, 0, 1) * 255);
-  for (let i = 0; i < n; i++) if (laub[i]) {
-    const q = (drunter[i] && hang.get(ort[i])) || T.get(wurzel(i)), r = breit(q);
-    if (!etage(q)) continue;
-    const dx = (P.getX(i) - (q.a[0] + q.b[0]) / 2) / r, dz = (P.getZ(i) - (q.a[2] + q.b[2]) / 2) / r, h = (P.getY(i) - q.a[1]) / (q.b[1] - q.a[1]);
-    const seite = N.getY(i) >= -0.25; // Unterseiten zählen ganz zum Saum
-    W[i * 3] = seite ? u8(h) : 0; W[i * 3 + 1] = Math.max(4, u8((P.getY(i) - y0) / (y1 - y0 || 1))); W[i * 3 + 2] = (u8(Math.hypot(dx, dz)) >> 1) + (q.frei ? 128 : 0);
-    if (!seite && art[i] === A) continue; // flache Böden der Nadel-Etagen; Laubkugeln sind auch unten rund
-    _kA.set(dx, h * 1.1 - 0.3, dz).normalize();
-    _kB.fromBufferAttribute(N, i).multiplyScalar(0.45).addScaledVector(_kA, 0.55).normalize();
-    N.setXYZ(i, _kB.x, _kB.y, _kB.z);
-  }
-  return { W, laub };
+  for (let i = 0; i < art.length; i++) if (art[i] === A || art[i] === B) laub[i] = any = true;
+  return any ? { W: new Uint8Array(art.length * 3), laub } : null;
 };
 
 // ---------- Helle Kanten (Stylized Edge Highlights) ----------

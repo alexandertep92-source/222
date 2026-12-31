@@ -79,9 +79,9 @@ function clearMap() {
 function clearDeco() {
   const S = W.scene;
   for (const t of Deco.types) {
-    for (const m of [t.mesh, t.lodMesh, t.shadowMesh]) if (m) { S.remove(m); m.dispose(); }
+    for (const m of [t.mesh, t.shadowMesh].concat(t.lodMesh || [])) if (m) { S.remove(m); m.dispose(); }
     dropGeo(t.geo);
-    if (t.lod) dropGeo(t.lod.geo);
+    if (t.lod) for (const l of t.lod) dropGeo(l.geo);
   }
   for (const m of Deco.sites) { S.remove(m); dropGeo(m.geometry); }
   for (const m of Deco.extra) { S.remove(m); m.traverse((o) => { if (o.geometry) dropGeo(o.geometry); }); }
@@ -146,6 +146,7 @@ function applyLook(L) {
   blobMaterial().uniforms.uColor.value.fromArray(L.blob);
   Rampe.karte(W.map, GFX.sunDir.y); // Farbrampe Schatten → Licht (rampe.js)
   Surf.look(L);
+  Wind.karte(L); Biege.leeren(); // wind.js
   W.terrainMat.userData.poolC.value.fromArray(L.pools && L.pools.player ? L.pools.player : [0, 0, 0]);
   if (L.pools) poolMaterial().uniforms.uColor.value.fromArray(L.pools.color);
   setupWeather(L.weather);
@@ -1095,12 +1096,14 @@ function decoReach(kind) {
   if (kind === 'mittel') return low ? 78 : 100;
   return FOG_END + 8;
 }
-// lod: { geo, dist } – gröbere Fassung für Kacheln, die weiter als dist (m) von der Kamera liegen
+// lod: { geo, dist } oder eine Liste davon – gröbere Fassungen für alles, was weiter als dist (m) von der Kamera steht
 function decoMesh(geo, material, cap, shadow, reach, lod) {
   // Erst die Art jeder Ecke nach den reinen Farben bestimmen (surface.js), dann die Verdeckung (dunklere Unterseiten
   // und Ansätze) in die Eckenfarben rechnen (eckenAO, light.js); beides nicht auf Niedrig
-  Surf.tag(geo); if (lod) Surf.tag(lod.geo);
-  const t = { geo: eckenAO(geo), material, cap, shadow: shadow && GFX.shadows, items: [], count: 0, shadowMesh: null, mesh: null, far: reach || decoReach('weit'), lod: lod ? Object.assign({}, lod, { geo: eckenAO(lod.geo) }) : null, lodMesh: null };
+  if (lod && !Array.isArray(lod)) lod = [lod];
+  Surf.tag(geo); if (lod) for (const l of lod) Surf.tag(l.geo);
+  if (material.userData.wiegt) for (const g of [geo].concat(lod ? lod.map((l) => l.geo) : [])) if (!g.attributes.aWind) g.setAttribute('aWind', new THREE.BufferAttribute(new Uint8Array(g.attributes.position.count * 4), 4, true));
+  const t = { geo: eckenAO(geo), material, cap, shadow: shadow && GFX.shadows, items: [], count: 0, shadowMesh: null, mesh: null, far: reach || decoReach('weit'), lod: lod ? lod.map((l) => ({ geo: eckenAO(l.geo), dist: l.dist })) : null, lodMesh: null };
   Deco.types.push(t);
   return t;
 }
@@ -1174,25 +1177,27 @@ function finalizeDeco() {
     W.scene.add(m);
     t.mesh = m;
     if (t.lod) {
-      const lm = new THREE.InstancedMesh(t.lod.geo, t.material, t.items.length);
-      decoFill(lm, t.items);
-      lm.frustumCulled = false; lm.castShadow = false;
-      W.scene.add(lm);
-      t.lodMesh = lm;
+      t.lodMesh = t.lod.map((l) => {
+        const lm = new THREE.InstancedMesh(l.geo, t.material, t.items.length);
+        decoFill(lm, t.items);
+        lm.frustumCulled = false; lm.castShadow = false;
+        W.scene.add(lm);
+        return lm;
+      });
     }
     let R = null;
     for (const r of Deco.ranges) if (r.far === t.far) R = r;
     if (!R) {
       // fine: kurze Reichweite – dann zählt beim Befüllen jedes Exemplar einzeln (Kacheln sind dafür zu grob),
       // und nach ein paar Metern Kamerafahrt wird neu befüllt
-      R = { far: t.far, keep: new Uint8Array(NT), full: new Uint8Array(NT), lodDist: 0, types: [], need: true, margin: Math.min(14, Math.max(6, t.far * 0.1)), fine: t.far < 150, fx: 0, fz: 0 };
+      R = { far: t.far, keep: new Uint8Array(NT), lod: false, types: [], need: true, margin: Math.min(14, Math.max(6, t.far * 0.1)), fine: t.far < 150, fx: 0, fz: 0 };
       Deco.ranges.push(R);
     }
-    if (t.lod) R.lodDist = Math.max(R.lodDist, t.lod.dist);
+    if (t.lod) R.lod = true;
     R.types.push(t);
     if (t.shadow) {
       if (!Deco.casterMat) Deco.casterMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-      const sm = new THREE.InstancedMesh(t.geo, Deco.casterMat, 140);
+      const sm = new THREE.InstancedMesh(t.lod ? t.lod[0].geo : t.geo, Deco.casterMat, 140);
       sm.setColorAt(0, _white); // Instanzfarben von Anfang an: dieselbe Schatten-Fassung wie später
       sm.castShadow = true; sm.frustumCulled = false; sm.count = 0; sm.visible = false;
       W.scene.add(sm);
@@ -1298,9 +1303,8 @@ function updateDecoCull() {
     for (let r = 0; r < ranges.length; r++) {
       const R = ranges[r];
       if (R.need) continue;
-      if (R.fine && (cx - R.fx) ** 2 + (cz - R.fz) ** 2 > R.margin * R.margin * 0.25) { R.need = true; continue; }
-      // schon da – aber vielleicht nur grob, obwohl die Kamera inzwischen nahe ist
-      if (R.keep[ti]) { if (!R.full[ti] && d2 < R.lodDist * R.lodDist) R.need = true; continue; }
+      if ((R.fine || R.lod) && (cx - R.fx) ** 2 + (cz - R.fz) ** 2 > (R.lod ? 16 : R.margin * R.margin * 0.25)) { R.need = true; continue; }
+      if (R.keep[ti]) continue;
       if (d2 > R.far * R.far) continue;
       if (vis < 0) vis = imBlick(box, o, 0) ? 1 : 0;
       if (vis) R.need = true;
@@ -1308,16 +1312,17 @@ function updateDecoCull() {
   }
   for (let r = 0; r < ranges.length; r++) if (ranges[r].need) fillDecoRange(ranges[r], cx, cz);
 }
-// Kopiert die Exemplare der gewählten Kacheln (keep, und full === want, falls full gegeben) an den Anfang
-// des Puffers von m und lädt nur diesen Teil hoch. maxD2 > 0: nur Exemplare näher als √maxD2 an (cx, cz).
-function packDecoTiles(t, m, keep, full, want, cx, cz, maxD2) {
+// Kopiert die Exemplare der gewählten Kacheln an den Anfang des Puffers von m und lädt nur diesen Teil hoch. Es kommen
+// nur die mit, deren Abstand zu (cx, cz) im Quadrat zwischen ab2 und bis2 liegt: So wählt jedes seine Feinheit selbst.
+function packDecoTiles(t, m, keep, cx, cz, ab2, bis2) {
   const NT = Deco.nt * Deco.nt, dm = m.instanceMatrix.array, sm = t.allM, ic = m.instanceColor, dc = ic && ic.array, sc = t.allC;
   let n = 0;
   for (let ti = 0; ti < NT; ti++) {
-    if (!keep[ti] || (full && full[ti] !== want)) continue;
+    if (!keep[ti]) continue;
     const a = t.start[ti], b = t.start[ti + 1];
     for (let i = a; i < b; i++) {
-      if (maxD2 > 0) { const dx = sm[i * 16 + 12] - cx, dz = sm[i * 16 + 14] - cz; if (dx * dx + dz * dz > maxD2) continue; }
+      const dx = sm[i * 16 + 12] - cx, dz = sm[i * 16 + 14] - cz, d2 = dx * dx + dz * dz;
+      if (d2 < ab2 || d2 >= bis2) continue;
       for (let k = i * 16, e = k + 16, w = n * 16; k < e; k++, w++) dm[w] = sm[k];
       if (dc) { dc[n * 3] = sc[i * 3]; dc[n * 3 + 1] = sc[i * 3 + 1]; dc[n * 3 + 2] = sc[i * 3 + 2]; }
       n++;
@@ -1331,18 +1336,20 @@ function packDecoTiles(t, m, keep, full, want, cx, cz, maxD2) {
 }
 function fillDecoRange(R, cx, cz) {
   R.need = false;
-  const box = Deco.tileBox, NT = Deco.nt * Deco.nt, keep = R.keep, full = R.full, far = R.far + R.margin, lod = R.lodDist + R.margin;
+  const box = Deco.tileBox, NT = Deco.nt * Deco.nt, keep = R.keep, far = R.far + R.margin;
   for (let ti = 0; ti < NT; ti++) {
     const o = ti * 6;
-    keep[ti] = 0; full[ti] = 0;
+    keep[ti] = 0;
     if (box[o] > box[o + 3]) continue;
-    const dx = Math.max(box[o] - cx, 0, cx - box[o + 3]), dz = Math.max(box[o + 2] - cz, 0, cz - box[o + 5]), d2 = dx * dx + dz * dz;
-    if (d2 <= far * far && imBlick(box, o, R.margin)) { keep[ti] = 1; full[ti] = d2 <= lod * lod ? 1 : 0; }
+    const dx = Math.max(box[o] - cx, 0, cx - box[o + 3]), dz = Math.max(box[o + 2] - cz, 0, cz - box[o + 5]);
+    if (dx * dx + dz * dz <= far * far && imBlick(box, o, R.margin)) keep[ti] = 1;
   }
-  const d2 = R.fine ? far * far : 0;
+  const ganz = R.fine ? far * far : 1e12;
   R.fx = cx; R.fz = cz;
   for (const t of R.types) {
-    if (t.lodMesh) { packDecoTiles(t, t.mesh, keep, full, 1, cx, cz, d2); packDecoTiles(t, t.lodMesh, keep, full, 0, cx, cz, d2); } else packDecoTiles(t, t.mesh, keep, null, 0, cx, cz, d2);
+    let ab2 = 0;
+    if (t.lod) t.lod.forEach((l, i) => { const bis2 = Math.min(l.dist * l.dist, ganz); packDecoTiles(t, i ? t.lodMesh[i - 1] : t.mesh, keep, cx, cz, ab2, bis2); ab2 = bis2; });
+    packDecoTiles(t, t.lod ? t.lodMesh[t.lod.length - 1] : t.mesh, keep, cx, cz, ab2, ganz);
   }
 }
 function hideDecoCasters() {
@@ -1398,6 +1405,23 @@ function drawDecoGlows(x, z) {
     FX.glow.add(g.x, g.y, g.z, g.size * (0.9 + 0.1 * f), g.r, g.g, g.b, g.a * f);
   }
 }
+
+// Bäume und Büsche der Karte (MAP_LOOKS.*.pflanzen, Formen aus pflanzen.js). Je Eintrag drei Feinheiten: nah, mittel, fern
+// (Niedrig: mittel und fern). Gibt [{ t, w, dick }] zurück; waehlen(liste, zahl) nimmt nach Gewicht eine Art, zahl 0…1.
+function pflanzenArten(liste, material, reach, nah, fern) {
+  const F = GFX.hq ? [2, 1, 0] : [1, 0], D = GFX.hq ? [nah, fern] : [fern * 0.6];
+  return liste.map((a) => {
+    const g = F.map((f) => Pflanzen.geo(a.art, a.farben, f, a.nr, a.o));
+    return { t: decoMesh(g[0], material, 520, true, reach, D.map((dist, i) => ({ geo: g[i + 1], dist }))), w: a.w, dick: a.dick || 1, hoch: a.hoch || 1 };
+  });
+}
+function waehlen(liste, zahl) {
+  let r = zahl * liste.reduce((a, k) => a + k.w, 0);
+  for (const k of liste) { r -= k.w; if (r <= 0) return k; }
+  return liste[liste.length - 1];
+}
+// Bäume stehen nie ganz gerade: leichte Schräglage, aus dem Ort gewürfelt (verbraucht keine Zufallszahl der Karte)
+function schraeg(it, viel) { if (it) { const a = it.x * 12.9898 + it.z * 78.233; it.n = new THREE.Vector3(Math.sin(a) * viel, 1, Math.cos(a * 1.7) * viel).normalize(); } return it; }
 
 // Deko der gewählten Karte: Grüne Hügel mit ihren eigenen Erbauern, die übrigen Karten mit buildDecoMap
 // (gesteuert von MAP_LOOKS.*.deco). Ohne Paket (oder wenn es kaputt ist) aus Grundformen.
@@ -1461,37 +1485,11 @@ function buildDecorationsShapes() {
   W.ruins = ruins;
 
   // Bäume (wiegen sich im Wind)
-  const pineOf = (cyl, cone) => mergeParts([
-    { geo: cyl, color: 0x7a4f2a, pos: [0, 0.9, 0], scale: [0.45, 1.8, 0.45] },
-    { geo: cone, color: 0x2c7a3f, pos: [0, 2.3, 0], scale: [2.8, 2.2, 2.8] },
-    { geo: cone, color: 0x379048, pos: [0, 3.4, 0], scale: [2.2, 2.0, 2.2] },
-    { geo: cone, color: 0x45a556, pos: [0, 4.4, 0], scale: [1.5, 1.7, 1.5] },
-  ]);
-  const roundOf = (cyl, ball) => mergeParts([
-    { geo: cyl, color: 0x86592f, pos: [0, 1.0, 0], scale: [0.5, 2.0, 0.5] },
-    { geo: ball, color: 0x4f9e3c, pos: [0, 2.9, 0], scale: [3.0, 2.5, 3.0] },
-    { geo: ball, color: 0x63b447, pos: [0.7, 3.5, 0.4], scale: [2.0, 1.7, 2.0] },
-    { geo: ball, color: 0x5aa842, pos: [-0.7, 3.3, -0.5], scale: [1.8, 1.6, 1.8] },
-    { geo: ball, color: 0x76c255, pos: [0.1, 4.0, -0.1], scale: [1.4, 1.2, 1.4] },
-  ]);
-  const pineGeo = pineOf(GEO.cyl12, GEO.cone12), pineLow = pineOf(GEO.cyl, GEO.cone);
-  const roundGeo = roundOf(GEO.cyl12, GEO.ball1), roundLow = roundOf(GEO.cyl, GEO.ball);
-  const bushOf = (ball) => mergeParts([
-    { geo: ball, color: 0x4f9e3c, pos: [0, 0.45, 0], scale: [1.4, 1.0, 1.3] },
-    { geo: ball, color: 0x63b447, pos: [0.5, 0.55, 0.2], scale: [0.9, 0.8, 0.9] },
-    { geo: ball, color: 0x5aa842, pos: [-0.45, 0.4, -0.25], scale: [0.9, 0.7, 0.8] },
-  ]);
-  const bushGeo = Surf.tag(bushOf(GEO.ball1), 'busch'), bushLow = Surf.tag(bushOf(GEO.ball), 'busch');
-  const nearR = decoReach('klein'), midR = decoReach('mittel');
-  const pineMat = vc({ rough: 0.9 }), roundMat = vc({ rough: 0.85 }), bushMat = vc({ rough: 0.85 });
-  addWind(pineMat, 0.035); addWind(roundMat, 0.045); addWind(bushMat, 0.02, midR);
-  const pines = decoMesh(pineGeo, pineMat, 460, true, 0, { geo: pineLow, dist: farLod });
-  const rounds = decoMesh(roundGeo, roundMat, 220, true, 0, { geo: roundLow, dist: farLod });
-  const bushes = decoMesh(bushGeo, bushMat, 260, true, midR, { geo: bushLow, dist: GFX.hq ? 40 : 30 });
+  const nearR = decoReach('klein'), midR = decoReach('mittel'), arten = MAP_LOOKS.hills.pflanzen;
+  const baeume = pflanzenArten(arten.baeume, decoMat(0.03, 0.85, decoReach('weit')), decoReach('weit'), 21, 52), buesche = pflanzenArten(arten.buesche, decoMat(0.04, 0.85, midR, 1), midR, 17, 40);
   const placeTree = (x, z, collide) => {
-    const s = 0.8 + rng() * 0.6, y = groundHeight(x, z) - 0.2;
-    if (rng() < 0.55 || !collide) decoAdd(pines, x, y, z, rng() * TAU, s, s * (0.9 + rng() * 0.3), s, jitter(1));
-    else decoAdd(rounds, x, y, z, rng() * TAU, s, s * (0.9 + rng() * 0.25), s, jitter(1));
+    const s = 0.8 + rng() * 0.6, y = groundHeight(x, z) - 0.1;
+    schraeg(decoAdd(waehlen(baeume, collide ? rng() : 0.999).t, x, y, z, rng() * TAU, s, s * (0.9 + rng() * 0.3), s, jitter(1)), 0.06);
     if (collide) addObstacle(x, z, 0.42 * s + 0.15, 99);
   };
   for (let k = 0; k < 16; k++) {
@@ -1513,11 +1511,12 @@ function buildDecorationsShapes() {
     const x = side === 0 ? off : side === 1 ? -off : t, z = side === 2 ? off : side === 3 ? -off : t;
     if (groundHeight(x, z) < 14) placeTree(x, z, false);
   }
-  for (let i = 0; i < 400 && bushes.count < 240; i++) {
+  for (let i = 0, n = 0; i < 400 && n < 240; i++) {
     const x = (rng() * 2 - 1) * (H - 3), z = (rng() * 2 - 1) * (H - 3);
     if (!free(x, z, 1.2)) continue;
     const s = 0.7 + rng() * 0.7;
-    decoAdd(bushes, x, groundHeight(x, z) - 0.1, z, rng() * TAU, s, s * (0.8 + rng() * 0.4), s, jitter(1));
+    decoAdd(waehlen(buesche, (i * 0.618) % 1).t, x, groundHeight(x, z) - 0.06, z, rng() * TAU, s, s * (0.8 + rng() * 0.4), s, jitter(1));
+    n++;
   }
 
   // Felsen (kleine kann man überspringen)
@@ -1612,7 +1611,7 @@ function buildDecorationsProps() {
   const nearR = decoReach('klein'), midR = decoReach('mittel');
   const windMat = (amount, rough, far) => decoMat(amount, rough || 0.9, far);
   const still = windMat(0, 0.9, midR), stillNear = windMat(0, 0.9, nearR), treeMat = windMat(0.03, 0.85, decoReach('weit'));
-  const bushMat = windMat(0.02, 0.85, midR), reedMat = windMat(0.1, 0.8, nearR);
+  const bushMat = decoMat(0.04, 0.85, midR, 1), reedMat = decoMat(0.1, 0.8, nearR, 1);
   const P = (k, s, o) => Props.geo(k, s, o);
 
   // --- Orte: Ruinen und Friedhöfe, je ein zusammengebackenes Mesh ---
@@ -1760,17 +1759,11 @@ function buildDecorationsProps() {
   }
 
   // --- Bäume (wiegen sich im Wind) ---
-  const pines = decoMesh(P('pine', 4.2), treeMat, 520, true);
-  const rounds = decoMesh(P('pineRound', 4.0), treeMat, 240, true);
-  const autumnO = decoMesh(P('pineAutumn', 0.95), treeMat, 70, true);
-  const autumnY = decoMesh(P('pineAutumnY', 1.15), treeMat, 70, true);
+  const arten = MAP_LOOKS.hills.pflanzen, baeume = pflanzenArten(arten.baeume, treeMat, decoReach('weit'), 21, 52), bunt = pflanzenArten(arten.akzent, treeMat, decoReach('weit'), 21, 52);
   const placeTree = (x, z, collide, autumn) => {
-    const s = 0.8 + rng() * 0.6, y = gh(x, z) - 0.08;
-    let t;
-    if (autumn) t = rng() < 0.5 ? autumnO : autumnY;
-    else t = rng() < 0.58 || !collide ? pines : rounds;
-    decoAdd(t, x, y, z, rng() * TAU, s, s * (0.9 + rng() * 0.3), s, jitter(1));
-    if (collide) { addObstacle(x, z, 0.42 * s + 0.15, 99); decoBlob(x, z, (t === pines ? 1.5 : 1.8) * s, 0.8); }
+    const s = 0.8 + rng() * 0.6, y = gh(x, z) - 0.08, k = waehlen(autumn ? bunt : baeume, autumn || collide ? rng() : 0.999);
+    schraeg(decoAdd(k.t, x, y, z, rng() * TAU, s, s * (0.9 + rng() * 0.3), s, jitter(1)), 0.06);
+    if (collide) { addObstacle(x, z, 0.42 * s + 0.15, 99); decoBlob(x, z, 1.7 * s, 0.8); }
   };
   for (let k = 0; k < 16; k++) {
     const cx = (rng() * 2 - 1) * (H - 10), cz = (rng() * 2 - 1) * (H - 10);
@@ -1801,25 +1794,15 @@ function buildDecorationsProps() {
     addObstacle(x, z, 0.3 * s, 0.8 * s); decoBlob(x, z, 0.6 * s, 0.6);
   }
 
-  // Büsche: weich schattierte, grobe Kugelhaufen in den Farben der KayKit-Bäume
-  // (eigene Kugel mit 7×4 Segmenten: 42 Dreiecke je Ballen statt 80 – bei 240 Büschen zählt das)
-  // Weiter weg (ab etwa 40 m) dieselben Ballen mit 5×3 Segmenten: 80 statt 168 Dreiecke je Busch
-  const bushOf = (lobe) => mergeParts([
-    { geo: lobe, color: 0x179c57, pos: [0, 0.42, 0], scale: [1.5, 1.05, 1.35] },
-    { geo: lobe, color: 0x2ab568, pos: [0.5, 0.62, 0.18], scale: [0.95, 0.85, 0.95], rot: [0, 0.7, 0] },
-    { geo: lobe, color: 0x128f52, pos: [-0.48, 0.42, -0.25], scale: [0.95, 0.75, 0.85], rot: [0, 1.9, 0] },
-    { geo: lobe, color: 0x45c47a, pos: [0.05, 0.82, -0.05], scale: [0.7, 0.55, 0.7], rot: [0, 0.4, 0] },
-  ]);
-  const lobe = new THREE.SphereGeometry(0.5, 7, 4), lobeLow = new THREE.SphereGeometry(0.5, 5, 3);
-  const bushGeo = Surf.tag(bushOf(lobe), 'busch'), bushLow = Surf.tag(bushOf(lobeLow), 'busch');
-  lobe.dispose(); lobeLow.dispose();
-  const bushes = decoMesh(bushGeo, bushMat, 260, true, midR, { geo: bushLow, dist: GFX.hq ? 40 : 30 });
-  for (let i = 0; i < 400 && bushes.count < 240; i++) {
+  // Büsche und Farne
+  const buesche = pflanzenArten(arten.buesche, bushMat, midR, 17, 40);
+  for (let i = 0, n = 0; i < 400 && n < 240; i++) {
     const x = (rng() * 2 - 1) * (H - 3), z = (rng() * 2 - 1) * (H - 3);
     if (!free(x, z, 1.2)) continue;
     const s = 0.7 + rng() * 0.7;
-    decoAdd(bushes, x, gh(x, z) - 0.1, z, rng() * TAU, s, s * (0.8 + rng() * 0.4), s, jitter(1));
+    decoAdd(waehlen(buesche, (i * 0.618) % 1).t, x, gh(x, z) - 0.06, z, rng() * TAU, s, s * (0.8 + rng() * 0.4), s, jitter(1));
     decoBlob(x, z, 1.0 * s, 0.55);
+    n++;
   }
 
   // Felsen (kleine kann man überspringen)
@@ -1901,11 +1884,11 @@ function buildDecorationsProps() {
 // aus Grundformen (MAP_SHAPES). Alle Materialien kommen aus decoMat: dieselben Programme wie auf den Grünen
 // Hügeln (Windstärken 0 / 0,02 / 0,03 / 0,1).
 const _decoMats = {};
-function decoMat(amount, rough, far) {
-  const k = amount + '|' + rough + '|' + far;
+function decoMat(amount, rough, far, druck) {
+  const k = amount + '|' + rough + '|' + far + '|' + (druck || 0);
   if (_decoMats[k]) return _decoMats[k];
   const m = mat({ vertexColors: true, rough, art: false });
-  addWind(m, amount, far);
+  addWind(m, amount, far, druck);
   return (_decoMats[k] = m);
 }
 
@@ -2105,7 +2088,7 @@ function buildDecoMap(D, kk) {
   const C = {
     D, kk, rng, H, WL, gh, dry, free, jitter, nearR, midR, farR, map: W.map,
     still: decoMat(0, 0.9, midR), stillNear: decoMat(0, 0.9, nearR), stillFar: decoMat(0, 0.9, farR),
-    treeMat: decoMat(0.03, 0.85, farR), bushMat: decoMat(0.02, 0.85, midR), reedMat: decoMat(0.1, 0.8, nearR),
+    treeMat: decoMat(0.03, 0.85, farR), bushMat: decoMat(0.04, 0.85, midR, 1), reedMat: decoMat(0.1, 0.8, nearR, 1),
     G: (key, s, opts) => mapGeo(key, s, kk, opts),
     // dieselbe Umfärbung nur einmal je Umbau
     paint(geo, mode) {
@@ -2163,22 +2146,13 @@ function buildDecoMap(D, kk) {
   }
   for (const kind in D.sites) MAP_SITES[kind](C, D.sites[kind] - (D.hero && D.hero.kind === kind ? 1 : 0));
   // --- Bäume ---
-  const sumW = D.trees.reduce((a, t) => a + t.w, 0), total = D.groves * (D.grovePer[0] + D.grovePer[1]) / 2 + D.scatter + D.border;
-  const kinds = D.trees.map((t) => {
-    const geo = C.paint(C.G(t.key, t.s), t.paint);
-    const dead = t.key.startsWith('deadTree');
-    return { t: decoMesh(geo, C.treeMat, Math.ceil((total * t.w) / sumW * 1.5) + 20, true), w: t.w, dead, r: dead ? 0.4 : 0.42 };
-  });
-  const pickKind = (list) => {
-    let r = rng() * list.reduce((a, k) => a + k.w, 0);
-    for (const k of list) { r -= k.w; if (r <= 0) return k; }
-    return list[list.length - 1];
-  };
+  const arten = MAP_LOOKS[W.map].pflanzen, kinds = pflanzenArten(arten.baeume, C.treeMat, farR, 21, 52);
+  const pickKind = (list) => waehlen(list, rng());
   const placeTree = (x, z, collide, k) => {
     const s = 0.8 + rng() * 0.6, y = gh(x, z) - 0.08, ry = rng() * TAU, sy = s * (0.9 + rng() * 0.3), c = jitter(1);
     if (!k) return; // nur mitgezählt (Waldrand auf Niedrig)
-    decoAdd(k.t, x, y, z, ry, s, sy, s, c);
-    if (collide) { addObstacle(x, z, k.r * s + 0.15, 99); decoBlob(x, z, (k.dead ? 1.2 : 1.6) * s, 0.75); }
+    schraeg(decoAdd(k.t, x, y, z, ry, s, sy, s, c), 0.07);
+    if (collide) { addObstacle(x, z, 0.42 * s + 0.15, 99); decoBlob(x, z, 1.6 * s, 0.75); }
   };
   for (let k = 0; k < D.groves; k++) {
     const cx = (rng() * 2 - 1) * (H - 10), cz = (rng() * 2 - 1) * (H - 10);
@@ -2194,7 +2168,7 @@ function buildDecoMap(D, kk) {
     const x = (rng() * 2 - 1) * (H - 4), z = (rng() * 2 - 1) * (H - 4);
     if (free(x, z, 3)) placeTree(x, z, true, pickKind(kinds));
   }
-  const borderKinds = D.borderMix.map((i) => kinds[i]).filter(Boolean);
+  const borderKinds = arten.rand.map((i) => kinds[i]).filter(Boolean);
   for (let i = 0; i < D.border; i++) {
     const side = Math.floor(rng() * 4), t = (rng() * 2 - 1) * (CONFIG.WORLD_HALF - 6);
     const off = H + 6 + rng() * 26;
@@ -2215,28 +2189,15 @@ function buildDecoMap(D, kk) {
     decoAdd(stumps, x, gh(x, z) - 0.1, z, rng() * TAU, s, s * (0.6 + rng() * 0.5), s, jitter(1));
     addObstacle(x, z, 0.3 * s, 0.8 * s); decoBlob(x, z, 0.6 * s, 0.6);
   }
-  // --- Büsche: Kugelhaufen in den Farben der Karte (Frost: verschneit) ---
-  const bc = D.bushes.colors;
-  const bushOf = (lobe) => mergeParts([
-    { geo: lobe, color: bc[0], pos: [0, 0.42, 0], scale: [1.5, 1.05, 1.35] },
-    { geo: lobe, color: bc[1], pos: [0.5, 0.62, 0.18], scale: [0.95, 0.85, 0.95], rot: [0, 0.7, 0] },
-    { geo: lobe, color: bc[2], pos: [-0.48, 0.42, -0.25], scale: [0.95, 0.75, 0.85], rot: [0, 1.9, 0] },
-    { geo: lobe, color: bc[3], pos: [0.05, 0.82, -0.05], scale: [0.7, 0.55, 0.7], rot: [0, 0.4, 0] },
-  ]);
-  const lobe = new THREE.SphereGeometry(0.5, 7, 4), lobeLow = new THREE.SphereGeometry(0.5, 5, 3);
-  let bushGeo = Surf.tag(bushOf(lobe), 'busch'), bushLow = Surf.tag(bushOf(lobeLow), 'busch');
-  lobe.dispose(); lobeLow.dispose();
-  if (D.bushes.snow) {
-    const a = paintGeo(bushGeo, 'snow'), b = paintGeo(bushLow, 'snow');
-    bushGeo.dispose(); bushLow.dispose(); bushGeo = a; bushLow = b;
-  }
-  const bushes = decoMesh(bushGeo, C.bushMat, D.bushes.n + 20, true, midR, { geo: bushLow, dist: GFX.hq ? 40 : 30 });
-  for (let i = 0; i < D.bushes.n * 2 && bushes.count < D.bushes.n; i++) {
+  // --- Büsche, Farne, Gestrüpp ---
+  const buesche = pflanzenArten(arten.buesche, C.bushMat, midR, 17, 40);
+  for (let i = 0, n = 0; i < D.bushes * 2 && n < D.bushes; i++) {
     const x = (rng() * 2 - 1) * (H - 3), z = (rng() * 2 - 1) * (H - 3);
     if (!free(x, z, 1.2)) continue;
     const s = 0.7 + rng() * 0.7;
-    decoAdd(bushes, x, gh(x, z) - 0.1, z, rng() * TAU, s, s * (0.8 + rng() * 0.4), s, jitter(1));
+    decoAdd(waehlen(buesche, (i * 0.618) % 1).t, x, gh(x, z) - 0.06, z, rng() * TAU, s, s * (0.8 + rng() * 0.4), s, jitter(1));
     decoBlob(x, z, 1.0 * s, 0.55);
+    n++;
   }
   // --- Felsen (kleine kann man überspringen) ---
   const rockPaint = snowy ? 'frost' : W.map === 'moor' ? 'dark' : null;

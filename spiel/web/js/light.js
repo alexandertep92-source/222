@@ -1009,7 +1009,7 @@ const Licht = {
       if (!m.isMeshStandardMaterial || m.transparent) { if (GFX.bloom && m.transparent && m.blending === THREE.NormalBlending) this.deckung(m); return; }
       root.receiveShadow = true;
       // Kleinkram (Blumen, Pilze, Schilf) und die einfache Fassung ferner Gegner spiegeln sich nicht
-      for (const t of Deco.types) if ((t.mesh === root || t.lodMesh === root) && t.far <= 60) return;
+      for (const t of Deco.types) if ((t.mesh === root || (t.lodMesh && t.lodMesh.includes(root))) && t.far <= 60) return;
       for (const k in Enemies.far) if (Enemies.far[k] && Enemies.far[k].mesh === root) return;
       root.layers.enable(SPIEGEL_EBENE);
       return;
