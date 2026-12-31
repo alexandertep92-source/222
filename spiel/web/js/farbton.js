@@ -9,10 +9,12 @@
 //   tief/hoch  Farbstich für Schatten/Lichter (wird addiert)   satt  Sättigung   kurve  Kontrast 0…1
 //   farben     [Farbwinkel 0–360, Breite, Drehung, Sättigung ×, Helligkeit ×]
 const FARBTON_KARTEN = {
-  hills: { tief: [-0.012, 0.004, 0.028], hoch: [0.028, 0.014, -0.022], satt: 1.02, kurve: 0.12, farben: [[105, 45, -3, 0.86, 0.98], [205, 40, -6, 1.14, 1.01]] },
-  autumn: { tief: [0.012, -0.012, 0.03], hoch: [0.03, 0.012, -0.03], satt: 1, kurve: 0.14, farben: [[25, 30, 4, 1.06, 1.02], [75, 35, -8, 0.9, 1]] },
-  moor: { tief: [-0.008, -0.004, 0.03], hoch: [0.03, 0.014, -0.01], satt: 1.02, kurve: 0.1, farben: [[235, 40, 6, 0.92, 1.04], [35, 30, -2, 1.18, 1.05], [140, 40, 8, 1.12, 1.03]] },
-  frost: { tief: [-0.018, 0.0, 0.034], hoch: [0.022, 0.008, -0.012], satt: 1.04, kurve: 0.12, farben: [[215, 45, -4, 1.06, 1], [25, 35, 2, 1.12, 1.02]] },
+  hills: { tief: [-0.01, 0.006, 0.024], hoch: [0.03, 0.014, -0.02], satt: 1, kurve: 0.14, farben: [[120, 50, -16, 0.72, 0.95], [205, 40, -6, 0.96, 1]] },
+  autumn: { tief: [0.014, -0.012, 0.042], hoch: [0.026, 0.012, -0.02], satt: 1, kurve: 0.1, farben: [[8, 26, 7, 0.8, 1], [36, 26, 2, 0.92, 1.02], [120, 50, -26, 0.62, 0.92]] },
+  moor: { tief: [-0.01, 0.006, 0.02], hoch: [0.022, 0.016, -0.006], satt: 1.02, kurve: 0.05, farben: [[240, 34, -20, 0.8, 1.04], [30, 30, -2, 1.2, 1.06], [105, 34, 0, 1.16, 1.05]] },
+  frost: { tief: [-0.014, 0.0, 0.024], hoch: [0.018, 0.008, -0.008], satt: 1, kurve: 0.16, farben: [[218, 45, -8, 0.8, 0.98], [25, 35, 2, 1.2, 1.03]] },
+  // Dämonische Ebene (kommt später): alles kippt nach Ruß und Glut, Grün und Blau sterben ab. Farbton.karte('daemon')
+  daemon: { tief: [0.026, -0.014, 0.012], hoch: [0.044, 0.004, -0.03], satt: 1.02, kurve: 0.26, farben: [[120, 60, -58, 0.5, 0.8], [220, 55, 70, 0.55, 0.82], [14, 30, -2, 1.24, 1.05]] },
 };
 const FARBTON_STIMMUNG = {
   boss: { tief: [0.014, -0.012, 0.012], hoch: [0.026, 0.004, -0.014], satt: 0.94, kurve: 0.3, farben: [[10, 35, 0, 1.2, 1.04]] },

@@ -16,9 +16,9 @@
 // 5) Durchlicht (Subsurface Scattering): Licht läuft weich um die Schattenkante (je Farbkanal verschieden weit –
 //    Haut rötlich, Schnee bläulich) und scheint im Gegenlicht durch Blätter, Gras, Pilze, Kürbisse und Gelee.
 //    Der Schatten anderer Dinge dämpft es mit.
-// 6) Randlicht (Fresnel): Kanten, an denen der Blick streift, fangen Licht – kräftig auf der Seite zur Sonne und im
-//    Gegenlicht, schwach vom Himmel, in der Farbe der Karte, im Schatten gedämpft. Helden und Bosse deutlich,
-//    Gegner etwas weniger, Truhen, Beute und Requisiten dezent (ersetzt das feste Randlicht aus gfx.js).
+// 6) Randlicht (Rim Light): Figuren bekommen auf der Lichtseite eine gezeichnete Kante – ein klarer Strich gleicher
+//    Breite innen am Umriss, in der Farbe der Karte, im Gegenlicht kräftiger, im Schatten gedämpft. So heben sie sich
+//    von jedem Hintergrund ab. Helden und Bosse deutlich, Gegner etwas weniger; Requisiten nur ein weicher Hauch.
 //
 // Auf Niedrig (oder ohne WebGL2) ist alles aus: Surf.on = false, die Materialien bleiben unverändert.
 
@@ -26,12 +26,14 @@ const Surf = {
   on: false,      // Mittel/Hoch mit WebGL2
   fine: false,    // Hoch: bei schrägem Blick schärfer gefiltert, Moos bzw. Schnee auf Fels und Mauern
   tex: null, ms: 0, ready: false,
+  randN: new Float32Array([1, 0.9, 0.75, 1]), // Randlicht der Karte für Niedrig (addRim in gfx.js); das Feld teilen sich alle Materialien
   init() {
     const r = W.renderer;
     this.on = GFX.hq && !!r && r.capabilities.isWebGL2 && r.capabilities.maxVaryings >= 15;
     this.fine = this.on && Settings.quality === 'high';
     if (!this.on) return;
     this.tex = SURF_U.uRausch.value = surfTexture();
+    Rampe.init();
     for (const k in GEO) this.kanten(GEO[k]); // Grundformen, aus denen die Bosse gebaut sind
   },
 };
@@ -367,7 +369,9 @@ const SURF_U = {
   uRausch: { value: null },
   // Lage und Kacheln je Meter stecken zusammen in x (ganze Zahl = Lage, Nachkommateil = Kacheln / 8)
   uArten: { value: Object.values(SURF_ARTEN).map((a) => new THREE.Vector4(SURF_LAGEN.indexOf(a[0]) + a[1] / 8, a[2], a[3], a[4])) },
-  uGlanz: { value: Object.values(SURF_ARTEN).map((a) => new THREE.Vector4(...(a.length > 5 ? a.slice(5) : [0, 0.3, 0.5, 1]))) },
+  // w: Zeile der Farbrampe (ganze Zahl, rampe.js) und Randlicht (Nachkommateil, halbiert)
+  uGlanz: { value: Object.keys(SURF_ARTEN).map((k) => { const a = SURF_ARTEN[k], g = a.length > 5 ? a.slice(5) : [0, 0.3, 0.5, 1]; return new THREE.Vector4(g[0], g[1], g[2], Rampe.nr(k) + g[3] * 0.49); }) },
+  uRampe: Rampe.uRampe,
   uHimmel: { value: [new THREE.Color(0x3f8fe0), new THREE.Color(0xcbe8fb), new THREE.Color(0x3a4a28)] }, // oben, Horizont, Boden
   uDurch: { value: new THREE.Vector4(0.5, 0.6, 0.1, 1) }, // Farbe durchleuchteter Blätter und Halme, w: Verstärkung für Bäume und Büsche
   // Boden: Grundlage (Gras oder Schnee), Erde, Laub bzw. Torf, Fels – je (Lage + Kacheln / 8, Relief, Rauheit, Fleckigkeit)
@@ -393,22 +397,22 @@ vec3 surfHimmel(vec3 r, float rauh) {
 // ---------- Eigenes Lichtmodell (Stylized PBR, Custom BRDF) ----------
 // Ersetzt das Modell von three auf Boden, Requisiten und Figuren. Rauheit und Metall wirken wie dort, aber gezeichnet
 // statt fotografiert – und mit weniger Rechenschritten je Punkt:
-// - Streulicht: klare Lichtfläche mit kurzer, satter Schattenkante statt langem Verlauf (surfS.w: wie stark)
+// - Streulicht: gemalter Weg vom Schatten ins Licht aus der Farbrampe (rampe.js; surfS.w: ihre Zeile). Geworfene
+//   Schatten schieben den Winkel zur Sonne in den dunklen Teil der Rampe, statt das Licht nur zu dimmen
 // - Glanz: GGX in der sparsamen Form für Handys (Karis 2015, wie in Unity); harte Stoffe wie Stahl, Gold, Juwelen und
 //   Gelee bekommen einen gestochenen Rand (surfS.y), Haar und Fell ein Glanzband quer zu den Strähnen (surfS.y < 0)
 // - Tuch: Samtschimmer am Rand in der eigenen Farbe (surfS.x)
-const SURF_STIL = `
-vec4 surfS = vec4(0.0, 0.3, 0.0, 0.0);
+const SURF_STIL = RAMPE_GLSL + `
+vec4 surfS = vec4(0.0, 0.3, 0.0, ${(0.5 / Rampe.zeilen.length).toFixed(5)});
+vec3 surfLi = vec3(0.0); float surfSch = 1.0; // Licht der Sonne ohne geworfenen Schatten und dieser Schatten (0…1)
 void RE_Direct_Stil(const in IncidentLight directLight, const in vec3 pos, const in vec3 n, const in vec3 v, const in vec3 cn, const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
   vec3 l = directLight.direction, h = normalize(l + v), c = material.diffuseColor;
-  // Laub (surfS.z < 0) lässt Licht um die Krone herum: weicher, freundlicher Übergang wie gemalt
-  float nl = saturate(surfS.z < 0.0 ? dot(n, l) * 0.74 + 0.26 : dot(n, l)), nh = saturate(dot(n, h)), lh = saturate(dot(l, h));
-  float stufe = smoothstep(0.03, 0.62, nl), d = mix(nl, stufe * (0.72 + 0.23 * nl), surfS.w);
-  float saum = stufe * (1.0 - stufe) * surfS.w; // satter Saum an der Schattenkante
-  c *= 1.0 + saum * (c / (max(c.r, max(c.g, c.b)) + 0.02) * 1.6 - 0.7);
+  float x = dot(n, l), nl = saturate(x), nh = saturate(dot(n, h)), lh = saturate(dot(l, h));
+  vec4 r = rampe(mix(${RAMPE_TIEF.toFixed(2)}, x, surfSch), surfS.w);
+  c *= 1.0 + r.a * (c / (max(c.r, max(c.g, c.b)) + 0.02) * 0.4 - 0.17); // satter Saum zwischen Licht und Schatten
   float tuch = 1.0 - saturate(dot(n, v));
   c *= 1.0 + surfS.x * tuch * tuch * 1.8;
-  reflectedLight.directDiffuse += directLight.color * (d * RECIPROCAL_PI) * c;
+  reflectedLight.directDiffuse += surfLi * r.rgb * RECIPROCAL_PI * c;
   float glanz;
   if (surfS.y < 0.0) {
     vec3 t = normalize(viewMatrix[1].xyz - n * (dot(viewMatrix[1].xyz, n) - 0.12));
@@ -443,15 +447,21 @@ const SURF_DURCH = `
       vec3 rand = max(nl + surfW, 0.0) / (1.0 + surfW) - max(nl, 0.0);
       float gegen = saturate(dot(geometryViewDir, -normalize(directLight.direction + geometryNormal * 0.45)));
       float hinten = saturate(-dot(geometryViewDir, directLight.direction));
-      reflectedLight.directSpecular += directLight.color * uRand.rgb * (surfR * saturate(dot(nonPerturbedNormal, directLight.direction) * 0.65 + 0.35) * (0.6 + 1.6 * hinten * hinten));
+      reflectedLight.directSpecular += directLight.color * uRand.rgb * (surfR * smoothstep(-0.2, 0.3, dot(nonPerturbedNormal, directLight.direction)) * (0.75 + 1.25 * hinten * hinten));
       float innen = 0.5 - 0.5 * nl, gel = max(surfD - 1.0, 0.0);
       reflectedLight.directDiffuse += directLight.color * RECIPROCAL_PI * (rand * material.diffuseColor + surfT * (min(surfD, 1.0) * (0.1 * innen + gegen * gegen * gegen * (1.0 - 0.6 * gel)) + gel * innen * innen * 0.7));
     }`;
 // Licht-Baustein von three mit dem Durchlicht hinter der (einen) Sonne. Der Text kommt erst beim Übersetzen aus
 // THREE.ShaderChunk – Änderungen am Schatten (light.js) bleiben so erhalten.
+// Die Farbrampe braucht das Licht ohne geworfenen Schatten und den Schatten für sich (Wolken dimmen nur).
 function surfLicht() {
-  const t = THREE.ShaderChunk.lights_fragment_begin, d = t.indexOf('NUM_DIR_LIGHTS > 0'), r = t.indexOf('RE_Direct(', d), e = t.indexOf(';', r) + 1;
-  return d < 0 || r < 0 ? t : t.slice(0, e) + SURF_DURCH + t.slice(e);
+  let t = THREE.ShaderChunk.lights_fragment_begin;
+  const d = t.indexOf('NUM_DIR_LIGHTS > 0'), r = t.indexOf('RE_Direct(', d), e = t.indexOf(';', r) + 1;
+  if (d < 0 || r < 0) return t;
+  let s = t.slice(d, e);
+  const info = 'getDirectionalLightInfo( directionalLight, directLight );', ab = s.indexOf('directLight.color *= '), bis = s.indexOf(';', ab) + 1;
+  if (ab > 0) s = s.slice(0, ab) + (Sonne.an ? s.slice(ab, bis) + '\nif ( receiveShadow ) { surfSch = sonneS; surfLi *= vDirectionalShadowCoord[ i ].w; }' : 'surfSch = ' + s.slice(ab + 21, bis) + '\ndirectLight.color *= surfSch;') + s.slice(bis);
+  return t.slice(0, d) + s.replace(info, info + '\nsurfLi = directLight.color;') + SURF_DURCH + t.slice(e);
 }
 const surfPut = (src, mark, code) => src.replace('#include <' + mark + '>', '#include <' + mark + '>\n' + code);
 function surfUse(sh, names) { for (const n of names) sh.uniforms[n] = SURF_U[n]; }
@@ -470,9 +480,10 @@ function surfHook(m, key, fn) {
 Surf.terrain = function (m) {
   if (!this.on) return;
   surfHook(m, 'boden', (sh) => {
-    surfUse(sh, ['uRausch', 'uHimmel', 'uRand', 'uLagen', 'uFarben', 'uNass', 'uPfad', 'uPfadC']);
-    sh.vertexShader = 'attribute vec4 aGrund;\nvarying vec4 vGrund;\n' + surfPut(sh.vertexShader, 'begin_vertex', 'vGrund = aGrund;');
-    let f = 'uniform sampler2DArray uRausch;\nuniform vec4 uLagen[4];\nuniform vec3 uFarben[5];\nuniform vec3 uNass;\nuniform vec4 uPfad;\nuniform vec2 uPfadC;\nvarying vec4 vGrund;\n'
+    surfUse(sh, ['uRausch', 'uRampe', 'uHimmel', 'uRand', 'uLagen', 'uFarben', 'uNass', 'uPfad', 'uPfadC']);
+    Netz.anhaengen(sh);
+    sh.vertexShader = 'attribute vec4 aGrund;\nvarying vec4 vGrund;\n' + NETZ_BODEN + surfPut(surfPut(sh.vertexShader, 'begin_vertex', 'vGrund = aGrund;'), 'project_vertex', NETZ_AUFRUF);
+    let f = 'uniform sampler2DArray uRausch;\nuniform vec4 uLagen[4];\nuniform vec3 uFarben[5];\nuniform vec3 uNass;\nuniform vec4 uPfad;\nuniform vec2 uPfadC;\nvarying vec4 vGrund;\nvarying vec4 vNetz;\n'
       + SURF_HIMMEL + SURF_WERTE + sh.fragmentShader;
     f = surfPut(f, 'normal_fragment_maps', `
       {
@@ -507,7 +518,7 @@ Surf.terrain = function (m) {
         // Nässe: Ufer und Pfützen dunkler, glatt, fast ohne Relief
         float nass = smoothstep(0.55, 0.95, vGrund.w) * uNass.x + w.x * (1.0 - max(w.y, w.z)) * smoothstep(0.6, 0.68, M.a) * uNass.y;
         c *= 1.0 - 0.45 * nass;
-        diffuseColor.rgb = c;
+        diffuseColor.rgb = c * vNetz.a; // dunkler Waldboden (lichtnetz.js)
         roughnessFactor = mix(clamp(L.z + (D.a - 0.5) * 0.3, 0.1, 1.0), 0.14, nass);
         vec2 g = (D.rg - 0.5) * L.y * (1.0 - nass * 0.9);
         normal = normalize(normal - viewMatrix[0].xyz * g.x - viewMatrix[2].xyz * g.y);
@@ -522,7 +533,7 @@ Surf.terrain = function (m) {
           surfR = (1.0 - smoothstep(0.4, 1.2, korn)) * smoothstep(0.8, 1.0, sin(h.z * 40.0 + dot((cameraPosition - vGPos) / weit, vec3(23.0, 11.0, 17.0)))) * smoothstep(34.0, 10.0, weit) * (1.0 - max(w.x, w.y)) * (0.3 + 3.7 * h.x * h.y) * uNass.z;
         }
       }`);
-    f = surfPut(f.replace('#include <lights_fragment_begin>', surfLicht()), 'lights_physical_pars_fragment', SURF_STIL);
+    f = surfPut(f.replace('#include <lights_fragment_begin>', surfLicht() + '\nirradiance += vNetz.rgb; reflectedLight.indirectDiffuse += vNetz.rgb * 0.022;'), 'lights_physical_pars_fragment', SURF_STIL);
     f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; radiance += surfHimmel(reflect(-geometryViewDir, normal), material.roughness) * gl * gl * 1.4; }`);
     sh.fragmentShader = f;
   });
@@ -636,9 +647,14 @@ const surfArtFrag = (welt, moos) => `
           diffuseColor.rgb += (diffuseColor.rgb * 0.9 + 0.09) * max(kante, 0.0);
         }
         totalEmissiveRadiance += diffuseColor.rgb * (max(vArt.w - 1.0, 0.0) * uGlut);
-        float fres = 1.0 - saturate(dot(nonPerturbedNormal, normalize(vViewPosition)));
-        surfR = fres * fres * fres * ${welt ? '0.22' : 'uFigur.z'} * vGlanz.w;
-        surfS = vec4(vGlanz.xyz, 0.75);
+        ${welt ? `float fres = 1.0 - saturate(dot(nonPerturbedNormal, normalize(vViewPosition)));
+        surfR = fres * fres * fres * 0.22 * fract(vGlanz.w) * 2.04;` : `{ // Gezeichnete Kante: ein Strich gleicher Breite innen am Umriss. Wie weit es bis dorthin ist, sagt die Steigung
+          float nv = saturate(dot(nonPerturbedNormal, normalize(vViewPosition)));
+          float breit = 0.1 / max(min(length(dFdx(vViewPosition)), length(dFdy(vViewPosition))), 1e-4); // 5 cm am Modell
+          breit = clamp(breit, 2.2, 12.0);
+          surfR = (1.0 - smoothstep(breit * 0.7, breit * 1.3, nv / max(fwidth(nv), 1e-4))) * (1.0 - smoothstep(0.45, 0.7, nv)) * uFigur.z * fract(vGlanz.w) * 2.04;
+        }`}
+        surfS = vec4(vGlanz.xyz, (floor(vGlanz.w) + 0.5) / ${Rampe.zeilen.length}.0);
         diffuseColor.rgb *= 1.0 + 0.7 * metalnessFactor; // Metall spiegelt mehr, als die Farbpalette hergibt: gleich hell wie vorher
         surfD = max(-vArt.w, 0.0);
         surfW = min(surfD, 1.0) * 0.7 * diffuseColor.rgb / (max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) + 0.05);
@@ -647,17 +663,18 @@ const surfArtFrag = (welt, moos) => `
       }`;
 const SURF_ART_PARS = 'uniform sampler2DArray uRausch;\nuniform vec4 uDurch;\nuniform float uGlut;\nflat varying vec4 vArt;\nflat varying vec4 vGlanz;\nvarying vec3 vKante;\n' + SURF_HIMMEL + SURF_WERTE;
 function surfArt(sh, welt, moos) {
-  surfUse(sh, ['uRausch', 'uHimmel', 'uRand', 'uArten', 'uGlanz', 'uDurch', 'uGlut']);
+  surfUse(sh, ['uRausch', 'uRampe', 'uHimmel', 'uRand', 'uArten', 'uGlanz', 'uDurch', 'uGlut']);
   if (welt) { surfUse(sh, ['uWiese', 'uPfad', 'uPfadC', 'uFarben']); Object.assign(sh.uniforms, groundUniforms()); }
   sh.vertexShader = `attribute float aArt;\nattribute vec3 aKante;\nvarying vec3 vKante;\nuniform vec4 uArten[${SURF_U.uArten.value.length}];\nuniform vec4 uGlanz[${SURF_U.uArten.value.length}];\nflat varying vec4 vArt;\nflat varying vec4 vGlanz;\n${welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n'}`
     + surfPut(sh.vertexShader, 'project_vertex', welt ? `vKante = aKante; int nr = int(aArt + 0.5); vArt = uArten[nr]; vGlanz = uGlanz[nr];
       vFuss = vec4(0.0, 0.0, 0.0, 9.0);
       if (distance(vWPos, cameraPosition) < 60.0) { float gh = groundH(vWPos.xz); vFuss = vec4(wiese(vWPos.xz, gh), gh < ${(CONFIG.WATER_LEVEL + 0.15).toFixed(2)} ? 9.0 : vWPos.y - gh); }` : `vKante = aKante; int nr = int(aArt + uFigur.x + 0.5); vArt = uArten[nr]; vGlanz = uGlanz[nr];
       vRuhe = position * (uFigur.y > 0.0 ? vec3(uFigur.y) : vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz)));`);
+  if (!welt) { Netz.anhaengen(sh); sh.vertexShader = NETZ_VERT + surfPut(sh.vertexShader, 'project_vertex', NETZ_AUFRUF); } // Umgebungslicht (lichtnetz.js)
   if (moos) surfUse(sh, ['uMoos']);
   if (welt) sh.vertexShader = 'varying vec4 vFuss;\n' + SURF_WIESE + GLSL_GROUND + sh.vertexShader;
-  let f = SURF_ART_PARS + (welt ? 'uniform vec4 uPfad;\nuniform vec2 uPfadC;\nuniform vec3 uFarben[5];\nvarying vec4 vFuss;\n' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n') + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
-  f = surfPut(f.replace('#include <lights_fragment_begin>', surfLicht()), 'lights_physical_pars_fragment', SURF_STIL);
+  let f = SURF_ART_PARS + (welt ? 'uniform vec4 uPfad;\nuniform vec2 uPfadC;\nuniform vec3 uFarben[5];\nvarying vec4 vFuss;\n' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\nvarying vec4 vNetz;\nvarying vec4 vNetzL;\n') + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
+  f = surfPut(f.replace('#include <lights_fragment_begin>', surfLicht() + (welt ? '' : NETZ_FRAG)), 'lights_physical_pars_fragment', SURF_STIL);
   f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; vec3 h = surfHimmel(reflect(-geometryViewDir, normal), material.roughness);
     // Metall spiegelt die Helligkeit des Himmels, kaum seine Farbe: Unter blauem Himmel würde Gold sonst oliv
     radiance += mix(h, vec3(dot(h, vec3(0.32, 0.56, 0.12))), metalnessFactor) * gl * (0.4 + 1.2 * metalnessFactor);
@@ -895,6 +912,8 @@ Surf.kantenRechnen = function (P, N, I, laub) {
 // ---------- Karte ----------
 // Werte der Karte (applyLook): Umgebungshimmel, Farbe des Durchlichts, Lagen und Farben des Bodens
 Surf.look = function (L) {
+  const rf = (L.surf && L.surf.rand) || [1.0, 0.8, 0.5, 1.15, 0.35];
+  for (let i = 0; i < 3; i++) this.randN[i] = rf[i] * rf[3] * 2.2;
   if (!this.on) return;
   // Bodenfarben stehen in TC (world.js, schon auf die Karte eingestellt): Nicht jede Karte nennt alle
   const U = SURF_U, c = L.colors, H = U.uHimmel.value, F = U.uFarben.value, G = U.uLagen.value, ex = c.extra, s = L.surf || {};
@@ -920,7 +939,7 @@ Surf.look = function (L) {
   const mo = _surfC.set(s.moos ? s.moos[0] : 0x6f9a3c);
   U.uMoos.value.set(mo.r, mo.g, mo.b, s.moos ? s.moos[1] : 0.9);
   // Randlicht: Zielfarbe der Karte geteilt durch das Sonnenlicht (im Shader kommt das Licht samt Schatten wieder dazu)
-  const rf = s.rand || [1.0, 0.92, 0.76, 1.5, 0.35], sl = _surfC.set(L.sun.color).multiplyScalar(L.sun.power);
+  const sl = _surfC.set(L.sun.color).multiplyScalar(L.sun.power);
   U.uRand.value.set((rf[0] * rf[3]) / sl.r, (rf[1] * rf[3]) / sl.g, (rf[2] * rf[3]) / sl.b, rf[4]);
   const d = s.durch || [0.55, 0.62, 0.08, 1];
   U.uDurch.value.set(d[0] * d[3], d[1] * d[3], d[2] * d[3], d[4] || 1);

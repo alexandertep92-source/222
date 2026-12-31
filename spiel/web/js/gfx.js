@@ -34,6 +34,8 @@ function setupRenderer(canvas) {
   W.renderer = renderer;
   W.maxAniso = renderer.capabilities.getMaxAnisotropy();
   Farbton.waehlen(); // Farbtafel (farbton.js)
+  Rampe.niedrig(); // Farbrampe im einfachen Lichtmodell (rampe.js)
+  Netz.init(renderer); // Umgebungslicht (lichtnetz.js)
   Schaerfe.aufbau(renderer); // Hochrechnung auf die Anzeige (schaerfe.js)
   Licht.aufbau(renderer); // weiche Schatten, Spiegelung, AO (light.js): vor dem ersten Material
   atmosAufbau(renderer); // Nebel mit Höhe, Leuchten (atmos.js): ebenfalls vor dem ersten Material
@@ -120,6 +122,7 @@ function updateSun(x, z) {
     if (Sonne.an) { Sonne.mx = lr; Sonne.my = lu; Sonne.jeBild(GFX.time); }
     updateDecoShadows(x, z);
   }
+  Netz.jeBild(GFX.time);
   drawDecoGlows(x, z);
   drawMapFx(x, z);
 }
@@ -152,20 +155,24 @@ function mat(o = {}) {
   return m;
 }
 
-// Heller Rand. Mit Oberflächen (Mittel/Hoch) übernimmt das Fresnel-Randlicht in Surf.figur (surface.js): Hier wird
-// dann nur die Stärke gemerkt.
+// Heller Rand (Rim Light). Mit Oberflächen (Mittel/Hoch) zeichnet ihn Surf.figur (surface.js): Hier wird dann nur die
+// Stärke gemerkt.
 function addRim(m, strength, rand) {
   if (Surf.on && m.isMeshStandardMaterial) { m.userData.rand = rand === undefined ? strength * 2.6 : rand; return; }
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (sh, r) => {
     if (prev) prev(sh, r);
-    sh.uniforms.rimStrength = { value: strength };
-    sh.fragmentShader = 'uniform float rimStrength;\n' + sh.fragmentShader.replace('#include <tonemapping_fragment>', `
-      {
-        float facing = clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);
-        float rimF = pow(1.0 - facing, 2.6) * rimStrength;
-        gl_FragColor.rgb += vec3(1.0, 0.96, 0.88) * rimF;
-      }
+    sh.uniforms.rimStrength = { value: strength }; sh.uniforms.uRandN = { value: Surf.randN };
+    if (Netz.an) { // Umgebungslicht (lichtnetz.js)
+      sh.uniforms.uNetz = Netz.uNetz;
+      sh.vertexShader = NETZ_LV + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>' + NETZ_AUFRUF);
+      sh.fragmentShader = 'varying vec4 vNetz;\n' + sh.fragmentShader.replace('#include <lights_fragment_begin>', '#include <lights_fragment_begin>' + NETZ_LF);
+    }
+    // Niedrig: dieselbe gezeichnete Kante auf der Lichtseite in der Farbe der Karte, ohne Messung der Breite
+    sh.fragmentShader = 'uniform float rimStrength; uniform vec4 uRandN;\n' + sh.fragmentShader.replace('#include <tonemapping_fragment>', `
+      #if NUM_DIR_LIGHTS > 0
+        gl_FragColor.rgb += uRandN.rgb * (rimStrength * smoothstep(0.46, 0.26, abs(dot(normal, normalize(vViewPosition)))) * smoothstep(-0.2, 0.3, dot(normal, directionalLights[0].direction)));
+      #endif
       #include <tonemapping_fragment>`);
   };
   m.customProgramCacheKey = () => 'rim' + (prev ? '+' : '');

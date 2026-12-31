@@ -144,6 +144,7 @@ function applyLook(L) {
     W.grass.geometry.instanceCount = Math.max(1, Math.round(W.grassCount * gr.density));
   }
   blobMaterial().uniforms.uColor.value.fromArray(L.blob);
+  Rampe.karte(W.map, GFX.sunDir.y); // Farbrampe Schatten → Licht (rampe.js)
   Surf.look(L);
   W.terrainMat.userData.poolC.value.fromArray(L.pools && L.pools.player ? L.pools.player : [0, 0, 0]);
   if (L.pools) poolMaterial().uniforms.uColor.value.fromArray(L.pools.color);
@@ -515,6 +516,7 @@ function makeTerrainChunks(half, seg, N, cs, n1, cell, nv, edge, skirt) {
   const m = W.terrainMat = mat({ vertexColors: true, map: Surf.on ? null : groundDetailTexture(), rough: 0.96, art: false });
   // Licht um die Spielfigur (Geistermoor: warmer Schein auf dem Boden, schmiegt sich an jeden Hang).
   // uPool: Mitte und Halbmesser, uPoolC: Farbe mal Stärke (auf den anderen Karten 0 – gleiches Programm)
+  if (!GFX.hq) m.defines = { RAMPE_BODEN: '' }; // Niedrig: einfacher Verlauf (rampe.js)
   const pool = { value: new THREE.Vector4(0, -999, 0, 8) }, poolC = { value: new THREE.Vector3() };
   m.userData.pool = pool; m.userData.poolC = poolC;
   m.onBeforeCompile = (sh) => {
@@ -1143,6 +1145,9 @@ function finalizeDeco() {
   const box = new Float32Array(NT * 6);
   for (let i = 0; i < NT; i++) { box.fill(1e9, i * 6, i * 6 + 3); box.fill(-1e9, i * 6 + 3, i * 6 + 6); }
   Deco.nt = nt; Deco.tileBox = box; Deco.ranges = [];
+  // Umgebungslicht der Karte; jedes Exemplar nimmt es gleich in seine Farbe auf (lichtnetz.js)
+  Netz.bauen();
+  for (const t of Deco.types) for (const it of t.items) (it.c || (it.c = new THREE.Color(1, 1, 1))).multiply(Netz.farbe(it.x, it.z, t.far > 150 ? NETZ_BAUM * 0.8 : 0.1, _netzC));
   const cellOf = (v) => clamp(Math.floor((v + WH) / DECO_TILE), 0, nt - 1);
   for (const t of Deco.types) {
     if (!t.items.length) continue;

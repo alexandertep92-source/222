@@ -361,6 +361,7 @@ const Film = {
   knall(x, y, z, r, klein, ton = 0) {
     if (!this.an) return false;
     for (const f of this.list) if (f.a === FILM_ARTEN.knall && f.t < 0.1 && (f.x - x) ** 2 + (f.z - z) ** 2 < r * r * 0.25) return true;
+    Netz.blitz(x, y + 0.8, z, 2.5 + r * 2.1, GLUT_FARBEN[ton], klein ? 3 : 6, klein ? 0.24 : 0.42); // beleuchtet kurz die Umgebung (lichtnetz.js)
     return this.zeigen('knall', x, y + r * 0.42, z, r * (klein ? 2.3 : 2.7), (klein ? 0.62 : 0.86) + r * 0.07, GLUT_FARBEN[ton], RAUCH_FARBEN[ton], 0.96);
   },
   // Staub rundum am Boden: n Wolken, die nach außen ziehen (Landungen, Stampfer, einstürzende Brocken)
