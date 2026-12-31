@@ -381,6 +381,7 @@ const SURF_U = {
   uWiese: { value: [0, 1, 2, 3, 4, 5].map(() => new THREE.Color()) }, uWieseLicht: { value: new THREE.Vector3(1, 1, 1) }, // Wiesenfarben und Licht darauf (Gras)
   uSonne: { value: GFX.sunDir }, // Richtung zur Sonne (Welt)
   uRand: { value: new THREE.Vector4(1, 1, 1, 0.3) }, // Randlicht: Farbe (bezogen auf das Sonnenlicht), w: Anteil vom Himmel
+  uTon: { value: new THREE.Vector4(1, 1, 1, 1) }, // Grundton der Gegner je Karte: Farbe mal, Sattheit (auf Schnee dunkel, auf Laub etwas heller)
   uMoos: { value: new THREE.Vector4(0.15, 0.32, 0.05, 1) }, // Moos bzw. Schnee auf Fels und Mauern (Hoch): Farbe, Deckung
   uGlut: { value: 1 }, // Verstärkung für alles, was selbst leuchtet (Arten glut, leuchtpilz)
   uNass: { value: new THREE.Vector3() }, // Nässe am Ufer, Pfützen auf den Wegen, Schnee (Glitzern, bläulicher Schatten)
@@ -447,7 +448,7 @@ const SURF_DURCH = `
       vec3 rand = max(nl + surfW, 0.0) / (1.0 + surfW) - max(nl, 0.0);
       float gegen = saturate(dot(geometryViewDir, -normalize(directLight.direction + geometryNormal * 0.45)));
       float hinten = saturate(-dot(geometryViewDir, directLight.direction));
-      reflectedLight.directSpecular += directLight.color * uRand.rgb * (surfR * smoothstep(-0.2, 0.3, dot(nonPerturbedNormal, directLight.direction)) * (0.75 + 1.25 * hinten * hinten));
+      reflectedLight.directSpecular += directLight.color * uRand.rgb * (surfR * smoothstep(0.0, 0.5, dot(nonPerturbedNormal, directLight.direction)) * (0.75 + 1.25 * hinten * hinten));
       float innen = 0.5 - 0.5 * nl, gel = max(surfD - 1.0, 0.0);
       reflectedLight.directDiffuse += directLight.color * RECIPROCAL_PI * (rand * material.diffuseColor + surfT * (min(surfD, 1.0) * (0.1 * innen + gegen * gegen * gegen * (1.0 - 0.6 * gel)) + gel * innen * innen * 0.7));
     }`;
@@ -617,28 +618,13 @@ const surfArtFrag = (welt, moos) => `
           roughnessFactor = mix(roughnessFactor, 0.85, fuss); metalnessFactor *= 1.0 - fuss;
           normal = normalize(mix(normal, viewMatrix[1].xyz, fuss * 0.6));
         }` : ''}
-        if (vGlanz.z < 0.0 && vKante.y > 0.004) { // Baumkrone (Surf.krone): unten und innen kühl und tief, Spitzen warm und hell
-          float w = textureLod(uRausch, vec3(vRuhe.xz * 0.16 + vRuhe.y * 0.11, 8.0), 1.0).b - 0.5;
-          float frei = step(0.502, vKante.z), hoch = vKante.x * (1.0 - (1.0 - frei) * smoothstep(0.4, 0.9, vKante.x)); // unter der nächsten Etage wird es dunkel
-          float h = hoch * 0.62 + vKante.y * 0.28 + w * 0.5 + (D.b - 0.5) * 0.55 + (vKante.z * 2.0 - frei - 0.7) * 0.2;
-          // gezackter Saum unten an jeder Etage: Nadeln statt glatter Kegel (in der Ferne nur noch glatt)
-          float zack = abs(fract(q.x / k * 3.6 + D.b * 0.8) * 2.0 - 1.0);
-          float innen = 0.0, oben = dot(nonPerturbedNormal, viewMatrix[1].xyz);
-          float saum = (0.03 + 0.13 * zack) * (1.0 - smoothstep(24.0, 42.0, vViewPosition.z));
-          if (vKante.x < saum) {
-            // Unten und am Umriss ausgeschnitten; vor der nächsten Etage sieht man in den Lücken deren tiefen Schatten.
-            // Von unten gesehen (Baum am Hang, tiefe Kamera) bleibt alles zu: Hinter den Lücken läge der Himmel statt des Baums
-            vec3 zurKamera = normalize(vViewPosition);
-            if ((dot(nonPerturbedNormal, zurKamera) < 0.42 || (vKante.y < 0.12 && lage == ${SURF_LAGEN.indexOf('gras')}.0))
-              && smoothstep(0.0, 0.06, dot(zurKamera, viewMatrix[1].xyz)) > fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))))) discard;
-            innen = smoothstep(-0.9, -0.5, oben);
-          }
-          float hk = smoothstep(0.1, 0.92, h);
-          vec3 kt = mix(vec3(0.58, 0.70, 0.84), vec3(1.2, 1.12, 0.84), hk);
-          float hell = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), bunt = 1.0 - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)) / (hell + 0.001);
-          kt = diffuseColor.rgb * mix(mix(vec3(0.66, 0.82, 1.0), vec3(1.06), hk), kt, min(bunt * 1.6, 1.0)); // Schnee auf den Zweigen bleibt weiß
-          // Büschel: einzelne Nadel- und Blattspitzen fangen das Licht
-          diffuseColor.rgb = kt * (1.0 + 0.55 * smoothstep(0.58, 0.8, D.b) * smoothstep(0.35, 0.8, h) * smoothstep(-0.2, 0.5, oben)) * (1.0 - 0.8 * innen);
+        if (vGlanz.z < 0.0 && vKante.y > 0.004) { // Laub und Nadeln (pflanzen.js): Die großen Verläufe stecken in den Eckenfarben
+          float quer = abs(vKante.z * 2.0 - 1.0), nah = 1.0 - smoothstep(12.0, 30.0, vViewPosition.z);
+          // Gezeichnetes Blatt: dunkle Mittelrippe, heller Saum zur Spitze (weiter weg nur noch Farbe, sonst flimmert es)
+          diffuseColor.rgb *= 1.0 + nah * (0.3 * smoothstep(0.35, 1.0, vKante.x * 0.7 + quer * 0.45) - 0.28 * (1.0 - smoothstep(0.02, 0.17, quer)) * smoothstep(0.08, 0.3, vKante.x));
+          // Flecken über die Krone, wärmer und kühler; Unterseiten liegen im Schatten
+          float w = textureLod(uRausch, vec3(vRuhe.xz * 0.16 + vRuhe.y * 0.11, 8.0), 1.0).b;
+          diffuseColor.rgb *= mix(vec3(0.86, 0.95, 1.08), vec3(1.14, 1.05, 0.86), w) * (1.0 - 0.5 * smoothstep(0.05, -0.4, dot(nonPerturbedNormal, normalize(vViewPosition))));
         } else if (vGlanz.z > 0.0) { // Helle, etwas abgewetzte Kanten: vKante ist an der Kante 1; die Steigung macht daraus den Abstand in Pixeln
           vec3 kl = 1.0 - vKante, kn = kl / max(fwidth(kl), vec3(1e-4));
           float px = min(length(dFdx(vViewPosition)), length(dFdy(vViewPosition))), kb = ${welt ? '0.05' : '0.024'} * (0.35 + 1.3 * D.a) / px;
@@ -651,9 +637,17 @@ const surfArtFrag = (welt, moos) => `
         surfR = fres * fres * fres * 0.22 * fract(vGlanz.w) * 2.04;` : `{ // Gezeichnete Kante: ein Strich gleicher Breite innen am Umriss. Wie weit es bis dorthin ist, sagt die Steigung
           float nv = saturate(dot(nonPerturbedNormal, normalize(vViewPosition)));
           float breit = 0.1 / max(min(length(dFdx(vViewPosition)), length(dFdy(vViewPosition))), 1e-4); // 5 cm am Modell
+          // Weiter weg läuft sie aus: Eine Kante von einem Bildpunkt Breite sähe aus wie ausgeschnittenes Papier
+          surfR = smoothstep(1.7, 5.0, breit) * uFigur.z * fract(vGlanz.w) * 2.04;
           breit = clamp(breit, 2.2, 12.0);
-          surfR = (1.0 - smoothstep(breit * 0.7, breit * 1.3, nv / max(fwidth(nv), 1e-4))) * (1.0 - smoothstep(0.45, 0.7, nv)) * uFigur.z * fract(vGlanz.w) * 2.04;
-        }`}
+          surfR *= (1.0 - smoothstep(breit * 0.35, breit * 1.45, nv / max(fwidth(nv), 1e-4))) * (1.0 - smoothstep(0.45, 0.7, nv));
+        }
+        #if defined(AUGE_GLUT) && !defined(AUGE_IRIS)
+        if (vArt.w <= 1.0) { // Gegner heben sich vom Boden der Karte ab, Glut bleibt. Eis und Gelee leuchten von innen: noch etwas mehr
+          surfTon = vArt.w < 0.0 ? uTon.rgb * min(uTon.rgb * 1.25, vec3(1.0)) : uTon.rgb;
+          diffuseColor.rgb = gegnerTon(diffuseColor.rgb, vec4(surfTon, uTon.w));
+        }
+        #endif`}
         surfS = vec4(vGlanz.xyz, (floor(vGlanz.w) + 0.5) / ${Rampe.zeilen.length}.0);
         diffuseColor.rgb *= 1.0 + 0.7 * metalnessFactor; // Metall spiegelt mehr, als die Farbpalette hergibt: gleich hell wie vorher
         surfD = max(-vArt.w, 0.0);
@@ -661,6 +655,14 @@ const surfArtFrag = (welt, moos) => `
         surfT = diffuseColor.rgb;
         if (surfD > 0.55 && surfD <= 1.0) surfT = surfT * 1.1 + uDurch.rgb * uDurch.w * dot(surfT, vec3(0.3, 0.5, 0.2));
       }`;
+// Grundton der Gegner: ganz dunkle Stellen bleiben, Helles nimmt die Farbe der Karte an
+const SURF_TON = `
+vec3 surfTon = vec3(1.0);
+vec3 gegnerTon(vec3 c, vec4 ton) {
+  float l = dot(c, vec3(0.3, 0.59, 0.11));
+  return max(mix(vec3(l), c, ton.w), 0.0) * mix(vec3(1.0), ton.rgb, smoothstep(0.01, 0.2, l));
+}
+`;
 const SURF_ART_PARS = 'uniform sampler2DArray uRausch;\nuniform vec4 uDurch;\nuniform float uGlut;\nflat varying vec4 vArt;\nflat varying vec4 vGlanz;\nvarying vec3 vKante;\n' + SURF_HIMMEL + SURF_WERTE;
 function surfArt(sh, welt, moos) {
   surfUse(sh, ['uRausch', 'uRampe', 'uHimmel', 'uRand', 'uArten', 'uGlanz', 'uDurch', 'uGlut']);
@@ -670,14 +672,14 @@ function surfArt(sh, welt, moos) {
       vFuss = vec4(0.0, 0.0, 0.0, 9.0);
       if (distance(vWPos, cameraPosition) < 60.0) { float gh = groundH(vWPos.xz); vFuss = vec4(wiese(vWPos.xz, gh), gh < ${(CONFIG.WATER_LEVEL + 0.15).toFixed(2)} ? 9.0 : vWPos.y - gh); }` : `vKante = aKante; int nr = int(aArt + uFigur.x + 0.5); vArt = uArten[nr]; vGlanz = uGlanz[nr];
       vRuhe = position * (uFigur.y > 0.0 ? vec3(uFigur.y) : vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz)));`);
-  if (!welt) { Netz.anhaengen(sh); sh.vertexShader = NETZ_VERT + surfPut(sh.vertexShader, 'project_vertex', NETZ_AUFRUF); } // Umgebungslicht (lichtnetz.js)
+  if (!welt) { surfUse(sh, ['uTon']); Netz.anhaengen(sh); sh.vertexShader = NETZ_VERT + surfPut(sh.vertexShader, 'project_vertex', NETZ_AUFRUF); } // Umgebungslicht (lichtnetz.js)
   if (moos) surfUse(sh, ['uMoos']);
   if (welt) sh.vertexShader = 'varying vec4 vFuss;\n' + SURF_WIESE + GLSL_GROUND + sh.vertexShader;
-  let f = SURF_ART_PARS + (welt ? 'uniform vec4 uPfad;\nuniform vec2 uPfadC;\nuniform vec3 uFarben[5];\nvarying vec4 vFuss;\n' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\nvarying vec4 vNetz;\nvarying vec4 vNetzL;\n') + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
+  let f = SURF_ART_PARS + (welt ? 'uniform vec4 uPfad;\nuniform vec2 uPfadC;\nuniform vec3 uFarben[5];\nvarying vec4 vFuss;\n' : 'uniform vec3 uFigur;\nuniform vec4 uTon;\nvarying vec3 vRuhe;\nvarying vec4 vNetz;\nvarying vec4 vNetzL;\n' + SURF_TON) + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
   f = surfPut(f.replace('#include <lights_fragment_begin>', surfLicht() + (welt ? '' : NETZ_FRAG)), 'lights_physical_pars_fragment', SURF_STIL);
   f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; vec3 h = surfHimmel(reflect(-geometryViewDir, normal), material.roughness);
     // Metall spiegelt die Helligkeit des Himmels, kaum seine Farbe: Unter blauem Himmel würde Gold sonst oliv
-    radiance += mix(h, vec3(dot(h, vec3(0.32, 0.56, 0.12))), metalnessFactor) * gl * (0.4 + 1.2 * metalnessFactor);
+    radiance += mix(h, vec3(dot(h, vec3(0.32, 0.56, 0.12))), metalnessFactor) * gl * (0.4 + 1.2 * metalnessFactor)${welt ? '' : ' * surfTon'};
     reflectedLight.indirectSpecular += uHimmel[1] * (uRand.w * surfR * saturate(dot(nonPerturbedNormal, viewMatrix[1].xyz) * 0.6 + 0.5)); }`);
   sh.fragmentShader = f;
 }
@@ -749,88 +751,13 @@ Surf.tag = function (geo, key) {
   geo.setAttribute('aArt', new THREE.BufferAttribute(art, 1));
   return this.kanten(geo, this.krone(geo, art));
 };
-// ---------- Baumkronen (Stylized Tree Shading) ----------
-// Kiefern, Laubbäume und Büsche bestehen aus wenigen groben Kegeln und Kugeln. Damit sie wie gemalte Kronen aussehen
-// statt wie Plastik, bekommt jede Ecke des Laubs zwei Dinge: eine Normale, die zur Hälfte weich vom Kern ihrer Etage
-// nach außen zeigt (runde Lichtflächen, die Facetten bleiben zu ahnen), und drei Werte für den Shader – Höhe in der
-// Etage (Unterseiten 0), Höhe in der ganzen Krone (0: keine Krone, nur Halme und einzelne Blätter), Abstand vom Stamm
-// (0…127, bei freien Etagen 128…255). Gibt es kein Laub, kommt null zurück; sonst die Werte und welche Ecken Laub sind.
+// Laub fremder Modelle (Seerosen, Rüben, Halme): keine hellen Kanten und keine Blattzeichnung, also überall 0. Bäume und
+// Büsche bringen ihre Werte selbst mit (pflanzen.js).
 Surf.krone = function (geo, art) {
-  const P = geo.attributes.position, N = geo.attributes.normal, I = geo.index, n = P.count, A = SURF_NR.nadeln, B = SURF_NR.blaetter;
-  if (!N) return null;
+  const A = SURF_NR.nadeln, B = SURF_NR.blaetter, laub = new Uint8Array(art.length);
   let any = false;
-  for (let i = 0; i < n && !any; i++) any = art[i] === A || art[i] === B;
-  if (!any) return null;
-  // zusammenhängende Teile (Etagen, Kugeln) finden: gleiche Orte und Dreiecke verbinden
-  const eltern = new Int32Array(n), ort = new Int32Array(n), orte = new Map(), wurzel = (i) => { while (eltern[i] !== i) i = eltern[i] = eltern[eltern[i]]; return i; };
-  for (let i = 0; i < n; i++) {
-    const k = Math.round(P.getX(i) * 500) + ',' + Math.round(P.getY(i) * 500) + ',' + Math.round(P.getZ(i) * 500) + ',' + art[i], o = orte.get(k);
-    if (o === undefined) orte.set(k, i);
-    eltern[i] = ort[i] = o === undefined ? i : o;
-  }
-  const unten = [];
-  for (let t = 0, c = I ? I.count : n; t < c; t += 3) {
-    const a = I ? I.getX(t) : t, b = I ? I.getX(t + 1) : t + 1, d = I ? I.getX(t + 2) : t + 2;
-    if (art[a] !== art[b] || art[a] !== art[d]) continue;
-    // Unterseiten trennen die Etagen: Das Modell ist oft aus einem Stück
-    _kA.fromBufferAttribute(P, a); _kB.fromBufferAttribute(P, b).sub(_kA); _kC.fromBufferAttribute(P, d).sub(_kA);
-    if (_kB.cross(_kC).normalize().y < -0.25) { unten.push(a, b, d); continue; }
-    const w = wurzel(a); eltern[wurzel(b)] = w; eltern[wurzel(d)] = w;
-  }
-  const T = new Map(), laub = new Uint8Array(n);
-  let y0 = 1e9, y1 = -1e9;
-  for (let i = 0; i < n; i++) if (art[i] === A || art[i] === B) {
-    laub[i] = 1;
-    const w = wurzel(i), x = P.getX(i), y = P.getY(i), z = P.getZ(i);
-    let q = T.get(w);
-    if (!q) T.set(w, q = { a: [1e9, 1e9, 1e9], b: [-1e9, -1e9, -1e9], tief: 1e9 });
-    q.a[0] = Math.min(q.a[0], x); q.a[1] = Math.min(q.a[1], y); q.a[2] = Math.min(q.a[2], z);
-    q.b[0] = Math.max(q.b[0], x); q.b[1] = Math.max(q.b[1], y); q.b[2] = Math.max(q.b[2], z);
-    y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-  }
-  // Unterseiten gehören zu der Etage, an deren unterem Rand sie hängen – nicht zu der, auf der sie aufliegen. Vom Rand
-  // aus geht es von Dreieck zu Dreieck nach innen
-  const breit = (q) => Math.max(q.b[0] - q.a[0], q.b[2] - q.a[2]) / 2, etage = (q) => q.b[1] - q.a[1] >= 0.3 && breit(q) >= 0.3; // sonst Halme, einzelne Blätter
-  const hang = new Map(), drunter = new Uint8Array(n);
-  for (const i of unten) if (laub[i]) {
-    const q = T.get(wurzel(i));
-    drunter[i] = 1;
-    if (etage(q) && P.getY(i) < q.a[1] + (q.b[1] - q.a[1]) * 0.35) hang.set(ort[i], q);
-  }
-  for (let neu = true; neu;) {
-    neu = false;
-    for (let t = 0; t < unten.length; t += 3) {
-      const q = hang.get(ort[unten[t]]) || hang.get(ort[unten[t + 1]]) || hang.get(ort[unten[t + 2]]);
-      if (q) for (let e = 0; e < 3; e++) if (!hang.has(ort[unten[t + e]])) { hang.set(ort[unten[t + e]], q); neu = true; }
-    }
-  }
-  for (const [i, q] of hang) if (art[i] === A) q.tief = Math.min(q.tief, P.getY(i));
-  // Etagen, auf denen die nächste sitzt (Tanne): Ihr oberes Ende liegt im Schatten
-  const E = [...T.values()];
-  for (const q of E) {
-    q.frei = !E.some((o) => o !== q && o.b[1] > q.b[1] + 0.1 && Math.min(o.a[1], o.tief) < q.b[1] + 0.1 && Math.hypot(o.a[0] + o.b[0] - q.a[0] - q.b[0], o.a[2] + o.b[2] - q.a[2] - q.b[2]) < breit(q));
-  }
-  // Der Stamm endet oft genau unter der Krone; durch die Lücken im Saum sähe man dort Luft. Er wächst ein Stück hinein
-  const rock = E.filter(etage).sort((a, b) => a.a[1] - b.a[1])[0];
-  if (rock) {
-    const ziel = rock.a[1] + 0.25 * (rock.b[1] - rock.a[1]);
-    let ende = -1e9;
-    for (let i = 0; i < n; i++) if (!laub[i]) ende = Math.max(ende, P.getY(i));
-    if (ende < ziel && ende > Math.min(rock.a[1], rock.tief) - 0.15) for (let i = 0; i < n; i++) if (!laub[i] && P.getY(i) > ende - 0.02) P.setY(i, ziel);
-  }
-  const W = new Uint8Array(n * 3), u8 = (v) => Math.round(clamp(v, 0, 1) * 255);
-  for (let i = 0; i < n; i++) if (laub[i]) {
-    const q = (drunter[i] && hang.get(ort[i])) || T.get(wurzel(i)), r = breit(q);
-    if (!etage(q)) continue;
-    const dx = (P.getX(i) - (q.a[0] + q.b[0]) / 2) / r, dz = (P.getZ(i) - (q.a[2] + q.b[2]) / 2) / r, h = (P.getY(i) - q.a[1]) / (q.b[1] - q.a[1]);
-    const seite = N.getY(i) >= -0.25; // Unterseiten zählen ganz zum Saum
-    W[i * 3] = seite ? u8(h) : 0; W[i * 3 + 1] = Math.max(4, u8((P.getY(i) - y0) / (y1 - y0 || 1))); W[i * 3 + 2] = (u8(Math.hypot(dx, dz)) >> 1) + (q.frei ? 128 : 0);
-    if (!seite && art[i] === A) continue; // flache Böden der Nadel-Etagen; Laubkugeln sind auch unten rund
-    _kA.set(dx, h * 1.1 - 0.3, dz).normalize();
-    _kB.fromBufferAttribute(N, i).multiplyScalar(0.45).addScaledVector(_kA, 0.55).normalize();
-    N.setXYZ(i, _kB.x, _kB.y, _kB.z);
-  }
-  return { W, laub };
+  for (let i = 0; i < art.length; i++) if (art[i] === A || art[i] === B) laub[i] = any = true;
+  return any ? { W: new Uint8Array(art.length * 3), laub } : null;
 };
 
 // ---------- Helle Kanten (Stylized Edge Highlights) ----------
@@ -914,6 +841,8 @@ Surf.kantenRechnen = function (P, N, I, laub) {
 Surf.look = function (L) {
   const rf = (L.surf && L.surf.rand) || [1.0, 0.8, 0.5, 1.15, 0.35];
   for (let i = 0; i < 3; i++) this.randN[i] = rf[i] * rf[3] * 2.2;
+  const ton = (L.surf && L.surf.gegner) || [1, 1, 1, 1];
+  SURF_U.uTon.value.set(...ton);
   if (!this.on) return;
   // Bodenfarben stehen in TC (world.js, schon auf die Karte eingestellt): Nicht jede Karte nennt alle
   const U = SURF_U, c = L.colors, H = U.uHimmel.value, F = U.uFarben.value, G = U.uLagen.value, ex = c.extra, s = L.surf || {};
