@@ -76,7 +76,7 @@ export const HERBST = {
   // hinter dem Wurzelgitter im hohlen Bauch brennt es, in der Schulter steckt noch ihre Axt
   golemLord() {
     const F = HORDE.autumn.treant(), B = F.B, holz = 0x74553a, dunkel = 0x1d130c, hell = 0xceaa76, moos = 0x6e762c, glut = 0xff8a1e, alt = F.stuecke[0]; F.stuecke.splice(8, 2); Object.assign(F, { id: 'boss_autumn_golemLord', stufen: STUFEN, mass: 1, gitter: 0.022 });
-    for (const S of F.stuecke) if (S.o.art === 'rinde') for (const t of S.T) t.farbe = t.farbe.map((v) => v * 1.5); // heller als seine kleinen Brüder, sonst verschwindet er im Wald
+    for (const S of F.stuecke) if (S.o.art === 'rinde') for (const t of S.T) t.farbe = t.farbe.map((v) => v * 1.22); // heller als seine kleinen Brüder, sonst verschwindet er im Wald
     const m = beide(wie(hell, 0.25, 1, 0.5), flecken(0x3a281a, 0.42, 0.45, 0.8)), H = (o) => F.stueck({ art: 'rinde', k: 0.045, farbe: holz, wichtig: 1.1, malen: m, ...o });
     // Bauch: aufgerissen, innen Glut, Gitter aus Wurzeln, dahinter ein Schädel, eine Knochenhand greift heraus
     alt.o.malen = beide(alt.o.malen, linie(glut, 0.027, (x, y) => x + 0.09 * Math.sin(y * 13) + 0.02, (x, y, z) => Math.max(0.12 + z, Math.abs(y - 1.14) - 0.36), 'glut'), linie(glut, 0.022, (x, y) => y - 1.2 - (Math.abs(x) - 0.05) * 0.9 - 0.04 * Math.sin(x * 25), (x, y, z) => Math.max(0.1 + z, Math.abs(x) - 0.34, 0.04 - Math.abs(x)), 'glut'));

@@ -1,7 +1,7 @@
 // Arschhero – Bausatz der Bosse: was sich die Bosse aller vier Karten teilen (bosse.mjs, bosse-herbst.mjs, bosse-moor.mjs,
 // bosse-frost.mjs). Der Körper des Schleimkönigs samt eigenem Skelett und Kleinkram, der in den Bossen steckt.
 import { K, Figur, TAU, stufe, lin, treffer, richtung } from './knete.mjs';
-import { masse, mische, auge, wie, unten, beide, flecken } from './mensch.mjs';
+import { masse, mische, auge, wie, unten, beide, flecken, kante } from './mensch.mjs';
 import { KNOCHENFARBE, BEIN, rostig, zufall, gebein } from './horde.mjs';
 
 export const STUFEN = [{ dreiecke: 11500, augen: [4, 18] }];
@@ -52,6 +52,40 @@ export function steckschwert(F, p, d, l, an, o = {}) { const n = Math.hypot(...d
 
 // ================================ Bausteine, die mehrere Bosse tragen ================================
 const plus = (a, b, t = 1) => a.map((v, i) => v + b[i] * t);
+// Eigenes Achsenkreuz: Fuß p, y zeigt nach hoch, z möglichst nach vorn, Maßstab s. q(x, y, z): Punkt in der Welt, d: Richtung, M: für
+// die Grundkörper
+export function rahmen(p, hoch, vorn, s = 1) {
+  const n = (v) => { const l = Math.hypot(...v); return v.map((w) => w / l); }, kreuz = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], y = n(hoch), x = n(kreuz(y, vorn)), z = kreuz(x, y), d = (a, b, c) => [0, 1, 2].map((i) => x[i] * a + y[i] * b + z[i] * c);
+  return { s, d, q: (a, b, c) => plus(p, d(a, b, c), s), M: [x[0], y[0], z[0], x[1], y[1], z[1], x[2], y[2], z[2]] };
+}
+// Grabstein mit eingemeißeltem Kreuz auf beiden Seiten, abgeschlagener Ecke und Moos. o.licht: das Kreuz glüht
+export function grabstein(F, R, an, o = {}) {
+  const { q, M, s } = R, g = (L) => L.map((v) => v.map((w) => w * s)), kreuz = K.platte(q(0, 0.29, 0), g([[-0.024, -0.15], [0.024, -0.15], [0.024, 0.035], [0.088, 0.035], [0.088, 0.078], [0.024, 0.078], [0.024, 0.14], [-0.024, 0.14], [-0.024, 0.078], [-0.088, 0.078], [-0.088, 0.035], [-0.024, 0.035]]), 0.4 * s, 0.001, { M });
+  const S = F.stueck({ art: 'mauer', k: 0.012 * s, farbe: o.farbe || 0x5e6866, wichtig: 1.1, malen: beide(wie(0xa6b4ae, 0.25, 1, 0.5), flecken(0x262e2c, 0.35, 0.55, 1.3), flecken(0x5a7a30, 0.45, 0.8, 1.05), kante(o.licht || 0x141a18, 0, kreuz.d, o.licht ? 'glut' : undefined)), ...an });
+  S.dazu(K.platte(q(0, 0.2, 0), g([[-0.17, -0.32], [0.17, -0.32], [0.18, 0.1], [0.165, 0.22], [0.1, 0.3], [0, 0.33], [-0.1, 0.3], [-0.165, 0.22], [-0.18, 0.1]]), 0.105 * s, 0.02 * s, { M }));
+  return S.weg(K.stein(q(0.185, 0.45, 0), [0.075 * s, 0.09 * s, 0.12 * s], 5, { M, n: 9 }), 0.008 * s).weg(K.stein(q(-0.21, 0.1, 0.02), [0.055 * s, 0.05 * s, 0.1 * s], 8, { M, n: 9 }), 0.008 * s);
+}
+// Grabkreuz aus Stein mit Ring, an den Enden verbreitert
+export function grabkreuz(F, R, an, o = {}) {
+  const { q, M, s, d } = R, S = F.stueck({ art: 'mauer', k: 0.012 * s, farbe: o.farbe || 0x5e6866, wichtig: 1.1, malen: beide(wie(0xa6b4ae, 0.25, 1, 0.5), flecken(0x262e2c, 0.35, 0.55, 1.3), flecken(0x5a7a30, 0.45, 0.8, 1.05)), ...an });
+  S.dazu(K.kasten(q(0, 0.16, 0), [0.05 * s, 0.4 * s, 0.042 * s], 0.012 * s, { M })).dazu(K.kasten(q(0, 0.34, 0), [0.21 * s, 0.048 * s, 0.042 * s], 0.012 * s, { M })).dazu(K.ring(q(0, 0.34, 0), 0.128 * s, 0.026 * s, { dir: d(0, 0, 1) }));
+  for (const [x, y, a, b] of [[0.205, 0.34, 0.022, 0.07], [-0.205, 0.34, 0.022, 0.07], [0, 0.55, 0.074, 0.022]]) S.dazu(K.kasten(q(x, y, 0), [a * s, b * s, 0.05 * s], 0.01 * s, { M }));
+  if (o.licht) F.stueck({ art: 'glut', k: 0.004, farbe: o.licht, ao: 0, grat: 0, wichtig: 0.8, ...an }).dazu(K.ei(q(0, 0.34, 0), [0.036 * s, 0.036 * s, 0.056 * s], { M }));
+  return S.weg(K.stein(q(-0.22, 0.42, 0.02), [0.06 * s, 0.05 * s, 0.09 * s], 4, { M, n: 9 }), 0.006 * s);
+}
+// Arm eines Gerippes: ragt bei p heraus, greift nach d, der Handrücken zeigt nach n. s: Größe
+export function knochenarm(F, p, d, n, s, an, o = {}) {
+  const { q, M } = rahmen(p, d, n, s), S = F.stueck({ art: 'knochen', k: 0.012 * s, farbe: BEIN, malen: gebein, wichtig: 1, ...an, ...o }), r = (L) => L.map((v) => v * s);
+  S.dazu(K.kap(q(0.02, -0.12, 0.004), q(0.016, 0.3, 0.004), 0.022 * s, 0.018 * s)).dazu(K.kap(q(-0.022, -0.12, -0.008), q(-0.015, 0.3, -0.004), 0.02 * s, 0.017 * s)).dazu(K.ei(q(0, 0.32, 0), r([0.042, 0.03, 0.028]), { M })).dazu(K.ei(q(0, 0.375, 0), r([0.05, 0.05, 0.022]), { M }));
+  for (const [x, l, w] of [[-0.04, 0.86, 0.02], [-0.014, 1.08, 0], [0.014, 1.12, -0.01], [0.042, 0.92, 0.01]]) S.dazu(K.kette([q(x, 0.4, 0), q(x * 1.8, 0.4 + 0.085 * l, 0.022 + w), q(x * 2.3, 0.4 + 0.15 * l, 0.006 + w), q(x * 2.3, 0.4 + 0.165 * l, -0.07 + w)], r([0.0165, 0.0145, 0.0135, 0.003])));
+  return S.dazu(K.kette([q(-0.04, 0.345, 0), q(-0.1, 0.38, -0.012), q(-0.12, 0.42, -0.06)], r([0.0165, 0.014, 0.003])));
+}
+// Schilf: Halme [Fuß, Richtung, Länge], dazwischen Rohrkolben, wenn das vierte Element gesetzt ist
+export function schilf(F, L, an) {
+  const z = zufall(31); F.laub(L.map(([p, d, l], i) => ({ p, d, n: [z() - 0.5, 0.3, 1], l, b: 0.026 + z() * 0.012, farbe: i % 2 ? 0x3e5426 : 0x4e6a2c, spitze: i % 3 ? 0x9a9a4a : 0xb8a45a, bieg: 0.12 + z() * 0.25 })), { ...an, umriss: [[0, 0.5], [0.25, 1], [0.6, 0.85], [0.85, 0.4], [1, 0]], knick: 0.6 });
+  const K1 = L.filter((q) => q[3]); if (!K1.length) return; const S = F.stueck({ art: 'griff', k: 0.004, farbe: 0x6a7038, wichtig: 0.8, grat: 0, ...an }), S2 = F.stueck({ art: 'moos', k: 0.01, farbe: 0x5a3820, wichtig: 0.9, malen: wie(0x9a6a40, 0.1, 1, 0.5), ...an });
+  for (const [p, d, l] of K1) { const n = Math.hypot(...d), q = (t) => plus(p, d, (t * l) / n); S.dazu(K.kap(q(0), q(1.12), 0.0125, 0.008)); S2.dazu(K.kap(q(0.78), q(1.0), 0.036)); }
+}
 // Kürbis aus Rippen um die Mitte c. r: [quer, hoch, tief], o.achse: wohin der Stiel zeigt, o.paar: links und rechts. Zurück
 // kommt das Stück, es lässt sich weiter aufschneiden
 export function kuerbis(F, c, r, o = {}) {

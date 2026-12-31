@@ -42,7 +42,7 @@ function flach(n) {
 const EINS = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 // Körper mit eigener Lage: f rechnet in seinen Koordinaten (Mitte 0, ungedreht), halb = halbe Ausdehnung
 function lage(c, o, halb, f) {
-  let M = o.dir ? richtung(o.dir) : o.nach ? flach(o.nach) : o.rot ? dreh(o.rot) : EINS;
+  let M = o.M || (o.dir ? richtung(o.dir) : o.nach ? flach(o.nach) : o.rot ? dreh(o.rot) : EINS);
   if (o.dreh) { const a = Math.cos(o.dreh), b = Math.sin(o.dreh), m = M; M = [a * m[0] + b * m[6], a * m[1] + b * m[7], a * m[2] + b * m[8], m[3], m[4], m[5], a * m[6] - b * m[0], a * m[7] - b * m[1], a * m[8] - b * m[2]]; }
   if (o.roll) { const a = Math.cos(o.roll), b = Math.sin(o.roll), m = M; M = [a * m[0] + b * m[2], m[1], a * m[2] - b * m[0], a * m[3] + b * m[5], m[4], a * m[5] - b * m[3], a * m[6] + b * m[8], m[7], a * m[8] - b * m[6]]; } // um die eigene y-Achse
   const [cx, cy, cz] = c, B = o.bieg;
@@ -57,7 +57,7 @@ function lage(c, o, halb, f) {
 const spiegelBox = (b) => [-b[3], b[1], b[2], -b[0], b[4], b[5]];
 
 // ---------- Grundkörper ----------
-// Alle liefern { d(x, y, z), box }. o: { rot | dir (+y zeigt dorthin) | nach (+z zeigt dorthin), bieg: [quer, längs] } –
+// Alle liefern { d(x, y, z), box }. o: { rot | dir (+y zeigt dorthin) | nach (+z zeigt dorthin) | M (Drehung aus rahmen, bosse-bau.mjs), bieg: [quer, längs] } –
 // bieg krümmt den Körper in y
 export const K = {
   ei(c, r, o = {}) {
