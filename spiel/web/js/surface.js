@@ -16,9 +16,9 @@
 // 5) Durchlicht (Subsurface Scattering): Licht läuft weich um die Schattenkante (je Farbkanal verschieden weit –
 //    Haut rötlich, Schnee bläulich) und scheint im Gegenlicht durch Blätter, Gras, Pilze, Kürbisse und Gelee.
 //    Der Schatten anderer Dinge dämpft es mit.
-// 6) Randlicht (Fresnel): Kanten, an denen der Blick streift, fangen Licht – kräftig auf der Seite zur Sonne und im
-//    Gegenlicht, schwach vom Himmel, in der Farbe der Karte, im Schatten gedämpft. Helden und Bosse deutlich,
-//    Gegner etwas weniger, Truhen, Beute und Requisiten dezent (ersetzt das feste Randlicht aus gfx.js).
+// 6) Randlicht (Rim Light): Figuren bekommen auf der Lichtseite eine gezeichnete Kante – ein klarer Strich gleicher
+//    Breite innen am Umriss, in der Farbe der Karte, im Gegenlicht kräftiger, im Schatten gedämpft. So heben sie sich
+//    von jedem Hintergrund ab. Helden und Bosse deutlich, Gegner etwas weniger; Requisiten nur ein weicher Hauch.
 //
 // Auf Niedrig (oder ohne WebGL2) ist alles aus: Surf.on = false, die Materialien bleiben unverändert.
 
@@ -26,6 +26,7 @@ const Surf = {
   on: false,      // Mittel/Hoch mit WebGL2
   fine: false,    // Hoch: bei schrägem Blick schärfer gefiltert, Moos bzw. Schnee auf Fels und Mauern
   tex: null, ms: 0, ready: false,
+  randN: new Float32Array([1, 0.9, 0.75, 1]), // Randlicht der Karte für Niedrig (addRim in gfx.js); das Feld teilen sich alle Materialien
   init() {
     const r = W.renderer;
     this.on = GFX.hq && !!r && r.capabilities.isWebGL2 && r.capabilities.maxVaryings >= 15;
@@ -446,7 +447,7 @@ const SURF_DURCH = `
       vec3 rand = max(nl + surfW, 0.0) / (1.0 + surfW) - max(nl, 0.0);
       float gegen = saturate(dot(geometryViewDir, -normalize(directLight.direction + geometryNormal * 0.45)));
       float hinten = saturate(-dot(geometryViewDir, directLight.direction));
-      reflectedLight.directSpecular += directLight.color * uRand.rgb * (surfR * saturate(dot(nonPerturbedNormal, directLight.direction) * 0.65 + 0.35) * (0.6 + 1.6 * hinten * hinten));
+      reflectedLight.directSpecular += directLight.color * uRand.rgb * (surfR * smoothstep(-0.2, 0.3, dot(nonPerturbedNormal, directLight.direction)) * (0.75 + 1.25 * hinten * hinten));
       float innen = 0.5 - 0.5 * nl, gel = max(surfD - 1.0, 0.0);
       reflectedLight.directDiffuse += directLight.color * RECIPROCAL_PI * (rand * material.diffuseColor + surfT * (min(surfD, 1.0) * (0.1 * innen + gegen * gegen * gegen * (1.0 - 0.6 * gel)) + gel * innen * innen * 0.7));
     }`;
@@ -645,8 +646,13 @@ const surfArtFrag = (welt, moos) => `
           diffuseColor.rgb += (diffuseColor.rgb * 0.9 + 0.09) * max(kante, 0.0);
         }
         totalEmissiveRadiance += diffuseColor.rgb * (max(vArt.w - 1.0, 0.0) * uGlut);
-        float fres = 1.0 - saturate(dot(nonPerturbedNormal, normalize(vViewPosition)));
-        surfR = fres * fres * fres * ${welt ? '0.22' : 'uFigur.z'} * fract(vGlanz.w) * 2.04;
+        ${welt ? `float fres = 1.0 - saturate(dot(nonPerturbedNormal, normalize(vViewPosition)));
+        surfR = fres * fres * fres * 0.22 * fract(vGlanz.w) * 2.04;` : `{ // Gezeichnete Kante: ein Strich gleicher Breite innen am Umriss. Wie weit es bis dorthin ist, sagt die Steigung
+          float nv = saturate(dot(nonPerturbedNormal, normalize(vViewPosition)));
+          float breit = 0.1 / max(min(length(dFdx(vViewPosition)), length(dFdy(vViewPosition))), 1e-4); // 5 cm am Modell
+          breit = clamp(breit, 2.2, 12.0);
+          surfR = (1.0 - smoothstep(breit * 0.7, breit * 1.3, nv / max(fwidth(nv), 1e-4))) * (1.0 - smoothstep(0.45, 0.7, nv)) * uFigur.z * fract(vGlanz.w) * 2.04;
+        }`}
         surfS = vec4(vGlanz.xyz, (floor(vGlanz.w) + 0.5) / ${Rampe.zeilen.length}.0);
         diffuseColor.rgb *= 1.0 + 0.7 * metalnessFactor; // Metall spiegelt mehr, als die Farbpalette hergibt: gleich hell wie vorher
         surfD = max(-vArt.w, 0.0);
@@ -904,6 +910,8 @@ Surf.kantenRechnen = function (P, N, I, laub) {
 // ---------- Karte ----------
 // Werte der Karte (applyLook): Umgebungshimmel, Farbe des Durchlichts, Lagen und Farben des Bodens
 Surf.look = function (L) {
+  const rf = (L.surf && L.surf.rand) || [1.0, 0.8, 0.5, 1.15, 0.35];
+  for (let i = 0; i < 3; i++) this.randN[i] = rf[i] * rf[3] * 2.2;
   if (!this.on) return;
   // Bodenfarben stehen in TC (world.js, schon auf die Karte eingestellt): Nicht jede Karte nennt alle
   const U = SURF_U, c = L.colors, H = U.uHimmel.value, F = U.uFarben.value, G = U.uLagen.value, ex = c.extra, s = L.surf || {};
@@ -929,7 +937,7 @@ Surf.look = function (L) {
   const mo = _surfC.set(s.moos ? s.moos[0] : 0x6f9a3c);
   U.uMoos.value.set(mo.r, mo.g, mo.b, s.moos ? s.moos[1] : 0.9);
   // Randlicht: Zielfarbe der Karte geteilt durch das Sonnenlicht (im Shader kommt das Licht samt Schatten wieder dazu)
-  const rf = s.rand || [1.0, 0.92, 0.76, 1.5, 0.35], sl = _surfC.set(L.sun.color).multiplyScalar(L.sun.power);
+  const sl = _surfC.set(L.sun.color).multiplyScalar(L.sun.power);
   U.uRand.value.set((rf[0] * rf[3]) / sl.r, (rf[1] * rf[3]) / sl.g, (rf[2] * rf[3]) / sl.b, rf[4]);
   const d = s.durch || [0.55, 0.62, 0.08, 1];
   U.uDurch.value.set(d[0] * d[3], d[1] * d[3], d[2] * d[3], d[4] || 1);
