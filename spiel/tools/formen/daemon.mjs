@@ -92,14 +92,14 @@ class Teile extends Figur {
   // d Richtungen von der Wurzel zur Spitze · L Länge · r Dicke [breit, flach] an der Wurzel · ringe, n: Auflösung · voll: wie lange es dick bleibt ·
   // farben: Verlauf · kringel: dreht sich um die Achse (Vorgabe: nach außen) · bruch: [wo, Farbe innen] · rillen: Wülste (Anteil) · tief: Wurzel im Körper ·
   // fern: Ringe der fernen Stufe, null: fehlt dort · dornen: [[t, Winkel, Länge], …] · an: hängt woanders als am Treffer ·
-  // knick: krumm gewachsen (Anteil) · gabeln: [[t, Richtung, Länge, Dorne?], …] Seitenäste
+  // profil: Dicke als Funktion statt voll · knick: krumm gewachsen (Anteil) · gabeln: [[t, Richtung, Länge, Dorne?], …] Seitenäste
   horn(auf, o) {
     for (const s of o.paar ? [1, -1] : [1]) {
       const m = ([x, y, z]) => [x * s, y, z], S = Array.isArray(auf) ? this.sitz(auf.map(m), o.nur && o.nur.map((i) => this.U.stuecke[i])) : { p: m(auf.p), an: auf.an }, D = o.d.map(m), r = Array.isArray(o.r) ? o.r : [o.r, o.r], k = o.ringe || 6, ende = o.bruch ? o.bruch[0] : 1, an = o.an ? (typeof o.an === 'function' ? o.an(s) : o.an) : S.an;
-      const ri = (t) => (o.kringel ? plus(drehe(norm(D[0]), norm(m(o.achse || [1, 0, 0])), s * o.kringel * t), m(o.steig || [0, 0, 0])) : lenken(D, t)), dick = (t) => Math.pow(Math.max(0, 1 - Math.pow(t, o.voll || 1.3)), 0.8) * (1 + (o.fuss || 0) * Math.max(0, 1 - t * 6));
+      const ri = (t) => (o.kringel ? plus(drehe(norm(D[0]), norm(m(o.achse || [1, 0, 0])), s * o.kringel * t), m(o.steig || [0, 0, 0])) : lenken(D, t)), dick = o.profil || ((t) => Math.pow(Math.max(0, 1 - Math.pow(t, o.voll || 1.3)), 0.8));
       const zk = zufall((o.seed || 1) * 3 + (s < 0 ? 7 : 0)), schief = Array.from({ length: k + 1 }, () => [0, 1, 2].map(() => (zk() - 0.5) * 2 * (o.knick || 0)));
       let q = plus(S.p, norm(ri(0)), -(o.tief === undefined ? 0.7 : o.tief) * Math.min(r[0], r[1])); const R = [];
-      for (let i = 0; i <= k; i++) { const t = (i / k) * ende, w = i && i < k && o.rillen ? 1 + o.rillen * (i % 2 ? 1 : -1) : 1, f = 0.5 + 0.5 * stufe(0, 0.16 * (this.mass || 1), t * o.L); R.push({ p: q, t, r: t >= 1 ? [0, 0] : [r[0] * dick(t) * w, r[1] * dick(t) * w], c: verlauf(o.farben, t).map((v) => v * f) }); const h = t + (0.5 / k) * ende; q = plus(q, norm(plus(norm(ri(h)), schief[i])), ((o.L * ende) / k) * (o.kringel ? 1.35 - 0.7 * h : 1)); }
+      for (let i = 0; i <= k; i++) { const t = (i / k) * ende, w = i && i < k && o.rillen ? 1 + o.rillen * (i % 2 ? 1 : -1) : 1, f = 0.5 + 0.5 * stufe(0, 0.16 * (this.mass || 1), t * o.L); R.push({ p: q, t, r: t >= 1 && !o.bruch ? [0, 0] : [r[0] * dick(t) * w, r[1] * dick(t) * w], c: verlauf(o.farben, t).map((v) => v * f) }); const h = t + (0.5 / k) * ende; q = plus(q, norm(plus(norm(ri(h)), schief[i])), ((o.L * ende) / k) * (o.kringel ? 1.35 - 0.7 * h : 1)); }
       const quer = o.quer && m(o.quer), eigen = { quer, hart: o.hart, roll: o.roll, seed: (o.seed || 1) + (s < 0 ? 5 : 0), bruch: o.bruch && o.bruch[1] };
       this.dran(an, o.art || 'knochen', (fern) => { if (!fern) return rohr(R, o.n || 6, eigen); if (o.fern === null) return null; const f = o.fern || 2; return rohr(Array.from({ length: f + 1 }, (_, i) => R[Math.round((i / f) * k)]), Math.min(o.n || 6, o.nf || 3), eigen); });
       // Seitendornen: kleine Kegel, die schräg nach vorn aus dem Ast stehen
@@ -111,6 +111,23 @@ class Teile extends Figur {
   dorn(auf, o) { return this.horn(auf, { art: 'eisen', n: 4, ringe: 2, hart: true, voll: 1.6, fern: 1, farben: EISEN, ...o }); }
   // Verbrannter Ast: krumm, voller Dornen (Anzahl in dornen), die Spitzen glimmen
   ast(auf, o) { const z = zufall((o.seed || 1) + 40), D = typeof o.dornen === 'number' ? Array.from({ length: o.dornen }, (_, i) => [0.14 + (i / o.dornen) * 0.72, i * 2.4 + z(), (o.dl || 0.13) * (1.15 - 0.6 * (i / o.dornen))]) : o.dornen; return this.horn(auf, { art: 'rinde', n: 5, ringe: 6, knick: 0.22, voll: 1.5, farben: BRAND, ...o, dornen: D }); }
+  // Rippe: flach, gebogen, bis kurz vor der Spitze gleich dick · Röhrenknochen: Knäufe an den Enden
+  rippe(auf, o) { return this.horn(auf, { n: 4, ringe: 5, voll: 2.6, roll: 0.5, farben: KNOCHEN, ...o, r: Array.isArray(o.r) ? o.r : [o.r, o.r * 0.62] }); }
+  gebein(auf, o) { return this.horn(auf, { n: 6, ringe: 6, profil: (t) => (t < 0.1 ? 1.35 : t < 0.2 ? 1.1 : t > 0.93 ? 1.25 : t > 0.8 ? 1.5 : 0.86), bruch: [1, 0xb8a47c], farben: BLEICH, ...o }); }
+  // Von etwas durchbohrt: mach(Strahl, Richtung, vorn?) für beide Enden der Achse v durch c
+  durch(c, v, mach) { mach(um(c, v), norm(v), false); const w = v.map((x) => -x); mach(um(c, w), norm(w), true); return this; }
+  // Rohr entlang der Punkte P (Catmull-Rom), r(t): Dicke
+  strang(an, P, o) {
+    const m = P.length - 1, ort = (t) => { const u = Math.min(m - 1e-6, t * m), i = Math.floor(u), f = u - i, a = P[Math.max(0, i - 1)], b = P[i], c = P[i + 1], d = P[Math.min(m, i + 2)]; return [0, 1, 2].map((k) => 0.5 * (2 * b[k] + (c[k] - a[k]) * f + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * f * f + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * f * f * f)); };
+    const R = Array.from({ length: o.ringe + 1 }, (_, i) => { const t = i / o.ringe, r = o.r(t, i); return { p: ort(t), r: Array.isArray(r) ? r : [r, r], c: verlauf(o.farben, t).map((v) => v * (o.hell ? o.hell(t, i) : 1)) }; });
+    this.dran(an, o.art || 'knochen', (fern) => rohr(fern ? R.filter((_, i) => i % 3 === 0 || i === R.length - 1) : R, fern ? 3 : o.n || 6, o)); return { ort, richtung: (t) => norm(plus(ort(Math.min(1, t + 0.01)), ort(Math.max(0, t - 0.01)), -1)) };
+  }
+  // Rinderschädel: Mitte p, Blick nach v, Maß s
+  rinderschaedel(p, v, s, an) {
+    const f = norm(v), r = norm(kreuz([0, 1, 0], f)), h = kreuz(f, r), q = (x, y, z) => plus(plus(plus(p, r, x * s), h, y * s), f, z * s), S = this.stueck({ art: 'knochen', k: 0.05 * s, farbe: 0xd8caa4, wichtig: 1.2, malen: ([x, y, z], n, c) => c.map((w) => w * (0.55 + 0.45 * stufe(-0.4, 0.5, n[1]))), ...(an.kn ? { knochen: an.kn } : { gelenk: an.g || undefined, gewicht: () => an.w }) });
+    S.dazu(K.ei(q(0, 0, 0), [0.18 * s, 0.14 * s, 0.17 * s])).dazu(K.kap(q(0, -0.02, 0.12), q(0, -0.12, 0.5), 0.125 * s, 0.07 * s)); for (const x of [1, -1]) S.dazu(K.kap(q(x * 0.1, 0.04, 0.05), q(x * 0.19, 0.02, 0.0), 0.06 * s, 0.06 * s)).weg(K.ei(q(x * 0.135, 0.0, 0.17), [0.055 * s, 0.055 * s, 0.07 * s]), 0.012 * s, 0x0c0806).weg(K.ei(q(x * 0.035, -0.09, 0.56), [0.022 * s, 0.03 * s, 0.05 * s]), 0.006 * s, 0x0c0806);
+    return q;
+  }
   // Totenschädel, aufgespießt oder umgehängt: Mitte p, Größe r, Blick nach n
   schaedel(p, r, n, an, o = {}) { const S = totenkopf(this, p, r, n, { farbe: 0xe0d4b4, wichtig: 1.1, ...(an.kn ? { knochen: an.kn } : { gelenk: an.g || undefined, gewicht: () => an.w }), ...o }); return S; }
   // Kettenglieder entlang der Punkte Q, abwechselnd quer
@@ -140,6 +157,9 @@ const HORN = [[0, 0x2e211b], [0.35, 0x1a1411], [0.75, 0x5a483a], [1, 0xc0ab8c]];
 const KNOCHENGLUT = [[0, 0x4a3828], [0.25, 0xa08a62], [0.62, 0x6a4a34], [0.82, 0xa03010], [1, GLUT]]; // angekohlter Knochen
 const BALKEN = [[0, 0x35241a], [0.5, 0x1c130e], [1, 0x2c1a10]];
 const KNOCHEN = [[0, 0x5a4632], [0.25, 0xa8946c], [1, 0xe8dcbc]];
+const BLEICH = [[0, 0x8a7452], [0.2, 0xcdbd94], [1, 0xd8c8a0]]; // Röhrenknochen
+const BLUTBEIN = [[0, 0x5a1a12], [0.4, 0x8a5a40], [1, 0xd8c8a0]];
+const RUSSBEIN = [[0, 0x2a2018], [0.4, 0x3a2a20], [0.75, 0x7a6048], [1, 0xd8c8a0]]; // verrußter Knochen, für Figuren aus hellem Gebein
 const EISEN = [[0, 0x3a2a22], [0.3, 0x5c5450], [1, 0xb8b2aa]];
 
 const BRUST = { kn: { chest: 1 } }, KOPFAN = { kn: { head: 1 } }; // an einem Knochen allein
@@ -326,7 +346,89 @@ const HERBST = {
   },
 };
 
+// ================================ Geistermoor: Knochen, Rippen, Schädel ================================
+const MOOR = {
+  // Kriechschädel: ein aufgebrochener Brustkorb wölbt sich über ihn
+  crawler(T) { for (const [z, L, b] of [[0.12, 1.05, 0.25], [-0.08, 1.1, 0], [-0.26, 0.95, -0.3]]) T.rippe(um([0, 0.34, z], [1, 0, b * 0.3]), { paar: true, an: { g: null, w: 0 }, d: [[1, 0.35, b], [0.75, 1, b * 0.7], [-0.25, 1, 0], [-0.9, 0.5, 0]], L, r: 0.05, ringe: 7, farben: RUSSBEIN, fern: 2 }); },
+  // Flammenschädel: Hauer wie ein Stier, auf dem Scheitel ein Kamm aus Knochenklingen
+  wisp(T) {
+    T.horn(um([0, 0.3, 0.02], [1, -0.05, 0.3]), { paar: true, d: [[1, -0.25, 0.35], [0.8, 0.35, 1], [-0.1, 0.9, 0.9], [-0.35, 1, 0.1]], L: 0.85, r: 0.07, ringe: 7, fern: 3, farben: RUSSBEIN });
+    for (const [z, l] of [[0.14, 0.3], [0.03, 0.42], [-0.08, 0.36]]) T.horn(oben(0, z), { d: [[0, 1, -0.1], [0, 1, -0.6]], L: l, r: [0.03, 0.075], quer: [1, 0, 0], ringe: 3, n: 4, hart: true, farben: RUSSBEIN });
+  },
+  // Blutfledermaus: aus den Schwingen brechen Knochenspieße, zwei lange Hörner
+  bat(T) {
+    for (const [x, z, d, l] of [[0.5, -0.24, [0.05, 0.05, -1], 0.42], [0.72, -0.28, [0.25, 0.05, -1], 0.5], [0.98, -0.12, [0.7, 0.1, -1], 0.5], [0.6, 0.34, [0.35, 0.25, 1], 0.42]]) T.horn(oben(x, z), { nur: [8, 9], paar: true, d: [d, [d[0] * 1.5, d[1] + 0.2, d[2]]], L: l, r: 0.036, ringe: 3, n: 4, tief: 1, fern: 1, farben: KNOCHEN });
+    T.horn(um([0, 0.62, 0.22], [0.35, 1, 0.1]), { nur: [0], paar: true, d: [[0.4, 1, 0.3], [0.5, 1, -0.5], [0.1, 0.8, -1]], L: 0.6, r: 0.045, ringe: 5, n: 5, farben: KNOCHEN });
+  },
+  // Giftkröte: aus dem Rücken klafft ein offener Brustkorb
+  toad(T) { for (const [z, L] of [[0.12, 0.72], [-0.1, 0.92], [-0.33, 0.98], [-0.56, 0.8]]) T.rippe(um([0, 0.5, z], [0.5, 1, 0]), { nur: [0], paar: true, d: [[1, 0.9, z * 0.5], [0.45, 1, 0], [-0.75, 0.9, 0], [-1, 0.2, 0]], L, r: 0.065, ringe: 6, fern: 2 }); },
+  // Seuchenschleim: auf seinem Kopf treibt der Schädel eines Moorrinds
+  bogSlime(T) {
+    const an = T.sitz(oben(0, 0.05)).an, q = T.rinderschaedel([0, 1.24, 0.12], [0, 0.12, 1], 1.35, an);
+    T.horn({ p: q(0.2, 0.03, 0), an }, { paar: true, tief: 0.3, d: [[1, 0.1, -0.15], [1, 0.35, 0.1], [0.3, 1, 0.3], [-0.2, 1, 0.1]], L: 1.1, r: 0.095, ringe: 7, fern: 3, farben: RUSSBEIN });
+    for (const [x, z, l] of [[0.05, -0.5, 0.5], [-0.35, -0.52, 0.4]]) T.rippe(oben(x, z), { d: [[x, 1, -0.4], [x, 1, 0.6]], L: l, r: 0.055, ringe: 4, fern: 1 });
+  },
+  // Nachtmahr: eine Lanze aus Bein auf der Stirn, Schwingen ohne Haut
+  nightmare(T) {
+    T.horn(um([0, 1.82, 0.98], [0, 1, 0.5]), { nur: [3], d: [[0, 0.65, 1], [0, 0.75, 1]], L: 1.0, r: 0.055, ringe: 9, n: 5, rillen: 0.14, voll: 1.1, fern: 1, farben: KNOCHEN });
+    const an = { g: null, w: 0 }; T.beide((s, m) => {
+      const a = m([0.1, 1.36, 0.08]), b = m([0.62, 1.98, -0.12]), d = plus(b, a, -1); T.gebein({ p: a, an }, { d: [d], L: Math.hypot(...d), r: 0.05, n: 5, tief: 0, fern: 1 });
+      for (const [e, l] of [[[0.8, 0.45, -0.6], 1.0], [[0.6, 0.05, -1], 1.05], [[0.3, -0.35, -1], 0.9]]) T.horn({ p: b, an }, { d: [m(e), m([e[0], e[1] - 0.75, e[2]])], L: l, r: 0.042, ringe: 4, n: 4, tief: 0, fern: 1, voll: 1.8, farben: KNOCHEN });
+    });
+  },
+  // Schemen: ein Geweih aus Bein durchstößt die Kapuze
+  shade(T) { T.horn(um([0, 1.56, -0.04], [0.6, 1, 0]), { nur: [0], paar: true, knick: 0.1, d: [[0.6, 1, -0.2], [1, 0.8, -0.35], [0.5, 1, 0.1], [-0.15, 1, 0.45]], L: 1.05, r: 0.05, ringe: 7, n: 5, fern: 3, farben: KNOCHEN, gabeln: [[0.24, [[0, 0.7, 1], [0, 1, 0.5]], 0.4], [0.5, [[-0.5, 1, 0.5], [-0.3, 1, 0.3]], 0.42], [0.72, [[0.9, 0.9, -0.2]], 0.34]] }); },
+  // Klagegeist: ihr Brautkleid spannt sich über einen Reifrock aus Rippen, Halseisen mit Dornen, ein Kamm aus Knochen im Haar
+  ghost(T) {
+    for (let i = 0; i < 8; i++) { const a = ((i + 0.5) / 8) * TAU, v = [Math.sin(a), 0, Math.cos(a)]; T.rippe(um([0, 0.98, 0], v, 0.7), { nur: [0, 3], an: { g: [0, 1, 0, 8], w: 0.8 }, d: [[v[0], 0.5, v[2]], [v[0], -0.7, v[2]], [v[0] * 0.25, -1, v[2] * 0.25], [v[0] * 0.7, -0.8, v[2] * 0.7]], L: 1.08, r: 0.04, ringe: 5, fern: 2, farben: KNOCHEN }); }
+    const S = T.sitz(um([0, 1.27, 0.01], [0, 0, -1], 0.6)); T.schelle(S.an, [0, 1.27, 0.02], [0, 1, 0.1], 0.1, { d: [0.03, 0.045] }); for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU + 0.26, v = [Math.sin(a), 0.25, Math.cos(a)]; T.dorn({ p: plus([0, 1.27, 0.02], v, 0.11), an: S.an }, { d: [v], L: 0.26, r: 0.036, ringe: 1, fern: null }); }
+  },
+  // Knochenkrieger: ein Kamm aus Knochenklingen von der Stirn bis zur Hüfte, Sicheln an den Ellbogen
+  skel_skeleton(T, k) {
+    for (const [v, l] of [[[0, 0.75, 0.75], 0.36], [[0, 1, 0.2], 0.5], [[0, 1, -0.45], 0.52], [[0, 0.55, -1], 0.42]]) T.horn(um(k, v), { an: KOPFAN, d: [v, [0, v[1] + 0.3, v[2] - 1]], L: l, r: [0.032, 0.09], quer: [1, 0, 0], ringe: 3, n: 4, hart: true, tief: 1.5, fern: 1, farben: RUSSBEIN });
+    for (const [y, l] of [[1.46, 0.46], [1.31, 0.58], [1.15, 0.54], [0.99, 0.42]]) T.horn(hinten(0, y), { an: { kn: { [y > 1.1 ? 'chest' : 'spine']: 1 } }, d: [[0, 0.55, -1], [0, 1, -0.7]], L: l, r: [0.032, 0.075], quer: [1, 0, 0], ringe: 3, n: 4, hart: true, tief: 2, fern: 1, farben: RUSSBEIN });
+    T.horn(um([0.62, 1.46, -0.02], [0, 0, -1]), { paar: true, d: [[-0.3, 0.1, -1], [-1, 0.1, -0.6]], L: 0.5, r: [0.03, 0.07], quer: [0, 1, 0], ringe: 3, n: 4, hart: true, fern: 1, farben: RUSSBEIN });
+  },
+  // Moorleiche: aus der rechten Schulter wuchern Knochen, aus dem linken Unterarm wächst eine Klinge
+  skel_zombie(T, k) {
+    for (const [c, v, l, r] of [[[-0.3, 1.4, 0], [-0.3, 1, -0.1], 0.85, 0.085], [[-0.36, 1.4, 0], [-0.85, 1, 0.1], 0.66, 0.07], [[-0.2, 1.4, -0.05], [0.1, 1, -0.7], 0.7, 0.07], [[-0.38, 1.38, -0.05], [-0.8, 0.7, -0.8], 0.55, 0.065], [[-0.34, 1.4, 0.05], [-0.35, 1, 0.7], 0.45, 0.06]]) T.horn(um(c, v), { an: BRUST, d: [v, [v[0] * 0.5, 1.1, v[2] * 0.5]], L: l, r: [r, r * 0.7], ringe: 3, n: 5, hart: true, tief: 1, knick: 0.12, fern: 1, farben: KNOCHEN });
+    T.horn(um([0.88, 1.42, 0], [0, 0.4, -1]), { d: [[0.1, 0.2, -1], [-0.6, 0.2, -1]], L: 0.7, r: [0.04, 0.11], quer: [0, 1, 0], ringe: 4, n: 4, hart: true, tief: 1.5, farben: KNOCHEN });
+    T.horn(um([0, 1.7, 0.1], [0.75, -0.2, 1]), { paar: true, an: KOPFAN, d: [[0.9, -0.2, 0.8], [0.3, 1, 0.6], [-0.2, 1, 0]], L: 0.4, r: 0.042, ringe: 4, n: 5, farben: KNOCHEN });
+  },
+  // Totenbeschwörer: ein Rad aus Rippen hinter den Schultern, drei Schädel darauf gespießt
+  skel_necromancer(T) {
+    for (let i = 0; i < 7; i++) { const a = (i - 3) * 0.45, v = [Math.sin(a), Math.cos(a), -0.35], p = [v[0] * 0.12, 1.4 + v[1] * 0.1, -0.2], l = i % 2 ? 1.2 : 1.4; T.rippe({ p, an: BRUST }, { d: [v, [v[0], v[1], 0], [v[0], v[1] * 0.8, 0.7]], L: l, r: 0.06, ringe: 4, tief: 0, fern: 1 }); if (i % 2) T.schaedel(plus(plus(p, v, l * 0.56), [0, 0, 1], 0.04), 0.1, [v[0] * 0.5, -0.05, 1], BRUST); }
+  },
+  // Gruftwächter: auf dem Rücken eine Standarte aus Knochen und Schädeln
+  skel_shieldBearer(T) {
+    const d = norm([-0.14, 1, -0.1]), p = [0.02, 1.0, -0.3], q = (t) => plus(p, d, t); T.horn({ p, an: BRUST }, { art: 'rinde', d: [d], L: 1.95, r: 0.045, ringe: 2, n: 5, voll: 5, tief: 0, fern: 1, farben: [[0, 0x2a1d14], [1, 0x4a3626]] });
+    T.schaedel(q(1.72), 0.16, [-0.1, -0.05, 1], BRUST); T.schaedel(q(1.4), 0.12, [0.15, -0.05, 1], BRUST);
+    for (const s of [1, -1]) { T.gebein({ p: q(1.22), an: BRUST }, { d: [[s, 0.08 * s + 0.12, 0]], L: 0.5, r: 0.042, n: 4, ringe: 5, tief: 0, fern: 1 }); T.rippe({ p: plus(q(1.22), [s, 0.2, 0], 0.36), an: BRUST }, { d: [[s * 0.6, -0.4, 0.1], [0, -1, 0]], L: 0.42, r: 0.036, ringe: 3, tief: 0, fern: null }); }
+  },
+  // Schwarzer Ritter: ein Käfig aus Rippen steigt aus den Schultern um den Helm
+  skel_darkKnight(T) { for (const [a, l] of [[0.35, 0.85], [0.85, 0.95], [1.35, 0.95], [1.8, 0.75]]) { const v = [Math.sin(a), 0, -Math.cos(a)]; T.rippe(um([v[0] * 0.12, 1.42, v[2] * 0.05], [v[0], 0.7, v[2]]), { paar: true, an: BRUST, tief: 1.2, d: [[v[0], 0.5, v[2]], [v[0] * 0.7, 1, v[2] * 0.7], [-v[0] * 0.35, 1, -v[2] * 0.35]], L: l, r: 0.052, ringe: 5, fern: 2 }); } },
+  // Der Knochenkoloss: zwei weitere Arme aus Totengebein greifen über seine Schultern
+  boss_moor_golemLord(T) {
+    T.beide((s, m) => {
+      const a = m([0.3, 1.5, -0.42]), b = m([0.98, 2.42, -0.62]), c = m([1.22, 2.3, 0.42]), st = (p, q, r, o) => { const d = plus(q, p, -1); T.gebein({ p, an: BRUST }, { d: [d], L: Math.hypot(...d), r, tief: 0, ...o }); };
+      st(a, b, 0.105, { n: 7 }); st(plus(b, m([0.05, 0, 0]), 1), plus(c, m([0.05, 0.04, 0]), 1), 0.07, { n: 6 }); st(plus(b, m([-0.07, -0.02, 0]), 1), plus(c, m([-0.05, -0.02, 0]), 1), 0.06, { n: 6 });
+      T.horn({ p: b, an: BRUST }, { d: [m([0.35, 0.7, -1]), m([0.2, 1, -0.6])], L: 0.62, r: 0.085, ringe: 4, tief: 0.3, farben: KNOCHEN });
+      [[-0.75, 0.5, 0.42], [-0.3, 0.62, 0.56], [0.12, 0.62, 0.58], [0.55, 0.5, 0.5]].forEach(([x, f, l]) => { const e = norm(m([x, 0.25, 1])), g = plus(c, e, f * 0.75); T.gebein({ p: c, an: BRUST }, { d: [e], L: f * 0.75, r: 0.05, n: 5, ringe: 5, tief: 0 }); T.horn({ p: g, an: BRUST }, { d: [m([x * 0.6, -0.5, 0.9]), m([x * 0.2, -1, 0.1])], L: l, r: 0.052, ringe: 4, n: 5, tief: 0.5, farben: [[0, 0xa8946c], [0.4, 0x3a2c20], [1, 0x14100c]] }); });
+    });
+    for (const [y, l] of [[1.55, 0.7], [1.3, 0.85], [1.02, 0.7]]) T.horn(hinten(0, y), { an: BRUST, d: [[0, 0.5, -1], [0, 1, -0.7]], L: l, r: [0.05, 0.12], quer: [1, 0, 0], ringe: 3, n: 4, hart: true, tief: 1.5, farben: KNOCHEN });
+  },
+  // Der Moorkönig: ein Skorpionschweif aus Wirbeln schlägt über seine Krone, Rippenschwingen am Rücken
+  boss_moor_finalBoss(T) {
+    const an = { kn: { spine: 1 } }, w = 15, P = [[0, 1.0, -0.2], [0.12, 0.62, -0.62], [0.42, 0.72, -1.2], [0.6, 1.35, -1.5], [0.55, 2.1, -1.42], [0.36, 2.7, -1.05], [0.16, 2.98, -0.5], [0.04, 2.92, 0.02]];
+    const S = T.strang(an, P, { ringe: w * 2, n: 6, r: (t, i) => (0.105 - 0.045 * t) * (i % 2 ? 0.62 : 1.12), farben: [[0, 0x6a5638], [0.3, 0xb8a67c], [1, 0xd8c8a0]], hell: (t, i) => (i % 2 ? 0.45 : 1) });
+    for (let i = 2; i < w; i++) { const t = i / w, p = S.ort(t), e = S.richtung(t), v = norm(plus(kreuz(e, [1, 0, 0]), e, -0.35)), a = v[2] > 0 && t < 0.5 ? v.map((x) => -x) : v; T.horn({ p, an }, { d: [a, plus(a, e, -0.4)], L: 0.34 - 0.12 * t, r: [0.024, 0.05], quer: [1, 0, 0], ringe: 2, n: 4, hart: true, tief: 0, farben: KNOCHEN }); }
+    T.horn({ p: S.ort(1), an }, { d: [[0, -0.15, 1], [-0.02, -0.7, 0.8], [0, -1, 0.1]], L: 0.95, r: [0.05, 0.15], quer: [1, 0, 0], ringe: 6, n: 4, hart: true, tief: 0.6, voll: 1.5, farben: [[0, 0x8a7452], [0.3, 0x3a2a1e], [1, 0x8a1c10]] });
+    for (const [a, l] of [[0.5, 1.15], [0.85, 1.35], [1.2, 1.3], [1.55, 1.05]]) { const v = [Math.sin(a), Math.cos(a), -0.5]; T.rippe({ p: [v[0] * 0.14, 1.34 + v[1] * 0.1, -0.24], an: BRUST }, { paar: true, tief: 0, d: [v, [v[0], v[1] + 0.2, 0], [v[0] * 0.5, v[1], 0.9]], L: l, r: 0.06, ringe: 6 }); }
+  },
+};
+
 export const DAEMON = {
   hills: satz(TIERE.hills, HORDE.hills, BOSSE.hills, HUEGEL),
   autumn: satz(TIERE.autumn, HORDE.autumn, BOSSE.autumn, HERBST),
+  moor: satz(TIERE.moor, HORDE.moor, BOSSE.moor, MOOR),
 };
