@@ -35,6 +35,7 @@ function setupRenderer(canvas) {
   W.maxAniso = renderer.capabilities.getMaxAnisotropy();
   Farbton.waehlen(); // Farbtafel (farbton.js)
   Rampe.niedrig(); // Farbrampe im einfachen Lichtmodell (rampe.js)
+  Netz.init(renderer); // Umgebungslicht (lichtnetz.js)
   Schaerfe.aufbau(renderer); // Hochrechnung auf die Anzeige (schaerfe.js)
   Licht.aufbau(renderer); // weiche Schatten, Spiegelung, AO (light.js): vor dem ersten Material
   atmosAufbau(renderer); // Nebel mit Höhe, Leuchten (atmos.js): ebenfalls vor dem ersten Material
@@ -121,6 +122,7 @@ function updateSun(x, z) {
     if (Sonne.an) { Sonne.mx = lr; Sonne.my = lu; Sonne.jeBild(GFX.time); }
     updateDecoShadows(x, z);
   }
+  Netz.jeBild(GFX.time);
   drawDecoGlows(x, z);
   drawMapFx(x, z);
 }
@@ -161,6 +163,11 @@ function addRim(m, strength, rand) {
   m.onBeforeCompile = (sh, r) => {
     if (prev) prev(sh, r);
     sh.uniforms.rimStrength = { value: strength }; sh.uniforms.uRandN = { value: Surf.randN };
+    if (Netz.an) { // Umgebungslicht (lichtnetz.js)
+      sh.uniforms.uNetz = Netz.uNetz;
+      sh.vertexShader = NETZ_LV + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>' + NETZ_AUFRUF);
+      sh.fragmentShader = 'varying vec4 vNetz;\n' + sh.fragmentShader.replace('#include <lights_fragment_begin>', '#include <lights_fragment_begin>' + NETZ_LF);
+    }
     // Niedrig: dieselbe gezeichnete Kante auf der Lichtseite in der Farbe der Karte, ohne Messung der Breite
     sh.fragmentShader = 'uniform float rimStrength; uniform vec4 uRandN;\n' + sh.fragmentShader.replace('#include <tonemapping_fragment>', `
       #if NUM_DIR_LIGHTS > 0

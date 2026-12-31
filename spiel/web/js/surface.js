@@ -481,8 +481,9 @@ Surf.terrain = function (m) {
   if (!this.on) return;
   surfHook(m, 'boden', (sh) => {
     surfUse(sh, ['uRausch', 'uRampe', 'uHimmel', 'uRand', 'uLagen', 'uFarben', 'uNass', 'uPfad', 'uPfadC']);
-    sh.vertexShader = 'attribute vec4 aGrund;\nvarying vec4 vGrund;\n' + surfPut(sh.vertexShader, 'begin_vertex', 'vGrund = aGrund;');
-    let f = 'uniform sampler2DArray uRausch;\nuniform vec4 uLagen[4];\nuniform vec3 uFarben[5];\nuniform vec3 uNass;\nuniform vec4 uPfad;\nuniform vec2 uPfadC;\nvarying vec4 vGrund;\n'
+    Netz.anhaengen(sh);
+    sh.vertexShader = 'attribute vec4 aGrund;\nvarying vec4 vGrund;\n' + NETZ_BODEN + surfPut(surfPut(sh.vertexShader, 'begin_vertex', 'vGrund = aGrund;'), 'project_vertex', NETZ_AUFRUF);
+    let f = 'uniform sampler2DArray uRausch;\nuniform vec4 uLagen[4];\nuniform vec3 uFarben[5];\nuniform vec3 uNass;\nuniform vec4 uPfad;\nuniform vec2 uPfadC;\nvarying vec4 vGrund;\nvarying vec4 vNetz;\n'
       + SURF_HIMMEL + SURF_WERTE + sh.fragmentShader;
     f = surfPut(f, 'normal_fragment_maps', `
       {
@@ -517,7 +518,7 @@ Surf.terrain = function (m) {
         // Nässe: Ufer und Pfützen dunkler, glatt, fast ohne Relief
         float nass = smoothstep(0.55, 0.95, vGrund.w) * uNass.x + w.x * (1.0 - max(w.y, w.z)) * smoothstep(0.6, 0.68, M.a) * uNass.y;
         c *= 1.0 - 0.45 * nass;
-        diffuseColor.rgb = c;
+        diffuseColor.rgb = c * vNetz.a; // dunkler Waldboden (lichtnetz.js)
         roughnessFactor = mix(clamp(L.z + (D.a - 0.5) * 0.3, 0.1, 1.0), 0.14, nass);
         vec2 g = (D.rg - 0.5) * L.y * (1.0 - nass * 0.9);
         normal = normalize(normal - viewMatrix[0].xyz * g.x - viewMatrix[2].xyz * g.y);
@@ -532,7 +533,7 @@ Surf.terrain = function (m) {
           surfR = (1.0 - smoothstep(0.4, 1.2, korn)) * smoothstep(0.8, 1.0, sin(h.z * 40.0 + dot((cameraPosition - vGPos) / weit, vec3(23.0, 11.0, 17.0)))) * smoothstep(34.0, 10.0, weit) * (1.0 - max(w.x, w.y)) * (0.3 + 3.7 * h.x * h.y) * uNass.z;
         }
       }`);
-    f = surfPut(f.replace('#include <lights_fragment_begin>', surfLicht()), 'lights_physical_pars_fragment', SURF_STIL);
+    f = surfPut(f.replace('#include <lights_fragment_begin>', surfLicht() + '\nirradiance += vNetz.rgb; reflectedLight.indirectDiffuse += vNetz.rgb * 0.022;'), 'lights_physical_pars_fragment', SURF_STIL);
     f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; radiance += surfHimmel(reflect(-geometryViewDir, normal), material.roughness) * gl * gl * 1.4; }`);
     sh.fragmentShader = f;
   });
@@ -669,10 +670,11 @@ function surfArt(sh, welt, moos) {
       vFuss = vec4(0.0, 0.0, 0.0, 9.0);
       if (distance(vWPos, cameraPosition) < 60.0) { float gh = groundH(vWPos.xz); vFuss = vec4(wiese(vWPos.xz, gh), gh < ${(CONFIG.WATER_LEVEL + 0.15).toFixed(2)} ? 9.0 : vWPos.y - gh); }` : `vKante = aKante; int nr = int(aArt + uFigur.x + 0.5); vArt = uArten[nr]; vGlanz = uGlanz[nr];
       vRuhe = position * (uFigur.y > 0.0 ? vec3(uFigur.y) : vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz)));`);
+  if (!welt) { Netz.anhaengen(sh); sh.vertexShader = NETZ_VERT + surfPut(sh.vertexShader, 'project_vertex', NETZ_AUFRUF); } // Umgebungslicht (lichtnetz.js)
   if (moos) surfUse(sh, ['uMoos']);
   if (welt) sh.vertexShader = 'varying vec4 vFuss;\n' + SURF_WIESE + GLSL_GROUND + sh.vertexShader;
-  let f = SURF_ART_PARS + (welt ? 'uniform vec4 uPfad;\nuniform vec2 uPfadC;\nuniform vec3 uFarben[5];\nvarying vec4 vFuss;\n' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n') + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
-  f = surfPut(f.replace('#include <lights_fragment_begin>', surfLicht()), 'lights_physical_pars_fragment', SURF_STIL);
+  let f = SURF_ART_PARS + (welt ? 'uniform vec4 uPfad;\nuniform vec2 uPfadC;\nuniform vec3 uFarben[5];\nvarying vec4 vFuss;\n' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\nvarying vec4 vNetz;\nvarying vec4 vNetzL;\n') + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
+  f = surfPut(f.replace('#include <lights_fragment_begin>', surfLicht() + (welt ? '' : NETZ_FRAG)), 'lights_physical_pars_fragment', SURF_STIL);
   f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; vec3 h = surfHimmel(reflect(-geometryViewDir, normal), material.roughness);
     // Metall spiegelt die Helligkeit des Himmels, kaum seine Farbe: Unter blauem Himmel würde Gold sonst oliv
     radiance += mix(h, vec3(dot(h, vec3(0.32, 0.56, 0.12))), metalnessFactor) * gl * (0.4 + 1.2 * metalnessFactor);

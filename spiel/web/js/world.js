@@ -1145,6 +1145,9 @@ function finalizeDeco() {
   const box = new Float32Array(NT * 6);
   for (let i = 0; i < NT; i++) { box.fill(1e9, i * 6, i * 6 + 3); box.fill(-1e9, i * 6 + 3, i * 6 + 6); }
   Deco.nt = nt; Deco.tileBox = box; Deco.ranges = [];
+  // Umgebungslicht der Karte; jedes Exemplar nimmt es gleich in seine Farbe auf (lichtnetz.js)
+  Netz.bauen();
+  for (const t of Deco.types) for (const it of t.items) (it.c || (it.c = new THREE.Color(1, 1, 1))).multiply(Netz.farbe(it.x, it.z, t.far > 150 ? NETZ_BAUM * 0.8 : 0.1, _netzC));
   const cellOf = (v) => clamp(Math.floor((v + WH) / DECO_TILE), 0, nt - 1);
   for (const t of Deco.types) {
     if (!t.items.length) continue;
