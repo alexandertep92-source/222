@@ -186,6 +186,9 @@ function createPlayer(charDef) {
 // Helden selbst, damit er dessen Beine nicht verdeckt. Dazu läuft er in der Liste der undurchsichtigen
 // Teile mit (transparent: false, Mischung von Hand), und der Held kommt mit HERO_ORDER direkt danach.
 const HERO_RING = { geo: null, edge: null, mats: null }, HERO_ORDER = 32;
+// Farbe von Ring und Silhouette: helles Gold trägt überall, nur auf Schnee nicht
+const HERO_LICHT = { frost: [0xff8a1e, 0xff7a1a, 0.85] }, HERO_GOLD = [0xffe25a, 0xffe9a8, 0.5];
+const heroLicht = () => HERO_LICHT[G && G.map] || HERO_GOLD;
 function heroMarker() {
   if (!HERO_RING.geo) {
     // Vier schmale Bögen mit Rauten dazwischen; vorn sitzt eine Spitze in Blickrichtung. p: so viel breiter (dunkler Rand)
@@ -459,12 +462,12 @@ function renderPlayer(a, dt) {
     if (p.slowT > 0) E.setRGB(0.06, 0.2, 0.4);
     E.r += invK + hitK * 0.6; E.g += invK * 0.95 + hitK * 0.04; E.b += invK * 0.85 + hitK * 0.05;
   }
-  if (p.slowT > 0 && dt > 0 && Math.random() < 0.4) spawnSpark(x + rand(-0.45, 0.45), y + rand(0.2, 1.6), z + rand(-0.45, 0.45), 0, -0.6, 0, 0.5, 0.32, 0xbff4ff, 0);
+  if (p.slowT > 0 && dt > 0 && fxRand(0, 1) < 0.4) spawnSpark(x + fxRand(-0.45, 0.45), y + fxRand(0.2, 1.6), z + fxRand(-0.45, 0.45), 0, -0.6, 0, 0.5, 0.32, 0xbff4ff, 0);
   if (p.ghost) {
     const want = ending ? 0 : smoothstep(0.25, 0.9, heroCover(p));
     p.cover += (want - p.cover) * (1 - Math.exp(-rdt * (want > p.cover ? 14 : 7)));
     p.ghost.visible = p.cover > 0.03;
-    p.ghost.material.opacity = 0.62 * p.cover;
+    p.ghost.material.color.setHex(heroLicht()[1]); p.ghost.material.opacity = 0.74 * p.cover;
   }
   const gh = groundHeight(x, z);
   if (p.ring) {
@@ -473,7 +476,8 @@ function renderPlayer(a, dt) {
     p.ring.position.y = gh - y + 0.07;
     tiltRing(p.ring, x, z, m.rotation.y);
     const low = p.hp < s.maxHp * 0.3;
-    p.ring.children[1].material.color.setHex(low && Math.sin(t * 9) > 0 ? 0xff5a5a : 0xffe25a);
+    p.ring.children[1].material.color.setHex(low && Math.sin(t * 9) > 0 ? 0xff5a5a : heroLicht()[0]);
+    p.ring.children[0].material.opacity = heroLicht()[2];
   }
   if (p.shadow.visible) {
     p.shadow.position.set(x, gh + 0.06, z);
@@ -1325,7 +1329,7 @@ const Enemies = {
     const nearD = (G.camDist || 11) * this.lodK * (ENEMY_LOD[q] || 1.4), band = ENEMY_LOD.band;
     const in2 = (nearD - band) * (nearD - band), out2 = (nearD + band) * (nearD + band);
     const ol = GFX.outline, olEnd = nearD - band, fade = ENEMY_LOD.fade;
-    const shadowX = q === 'high' && GFX.shadows ? 1 : 0, Bz = this.blitz;
+    const shadowX = q === 'high' && GFX.shadows ? 1 : 0, Bz = this.blitz, viele = BlitzMenge.jeBild();
     let cost = 0;
     for (const k in this.far) { const f = this.far[k]; if (f) f.want = 0; }
     // Vorlauf: sichtbar? Detailstufe, Umriss-Stärke. Gegner mit Umriss kommen zuerst in die
@@ -1481,7 +1485,7 @@ const Enemies = {
         if (zerf) fl = auf;
         else if (bz < BLITZ_HELL + BLITZ_ROT) {
           if (bz > BLITZ_HELL) { const q = 1 - (bz - BLITZ_HELL) / BLITZ_ROT; r *= 1 + q * 0.7; g *= 1 - q * 0.45; b *= 1 - q * 0.5; }
-          fl = 0.92 * clamp(1 - (bz - BLITZ_HELL) / BLITZ_WEG, 0, 1);
+          fl = 0.92 * viele * clamp(1 - (bz - BLITZ_HELL) / BLITZ_WEG, 0, 1);
           if (fl > 0) { const h = Bz > 1 ? 1 : S ? 1.08 : 1.5; r += (h - r) * fl; g += (h - g) * fl; b += (h - b) * fl; fl *= Bz; }
         }
         if (S) {
@@ -1544,6 +1548,12 @@ const Enemies = {
 let KNALL = false; // true, solange explode() Schaden verteilt
 // Trefferblitz der Gegner in echter Zeit: zwei Bilder hell, dann rot ausklingend. Dauerfeuer lässt ihn nicht stehen bleiben
 const BLITZ_HELL = 0.034, BLITZ_WEG = 0.04, BLITZ_ROT = 0.13, BLITZ_PAUSE = 0.15;
+// Blitzen viele zugleich, blitzt jeder schwächer: Sonst wird bei Flächenangriffen der ganze Schirm weiß und flackert
+const BlitzMenge = {
+  n: 0, t: 0,
+  neu(e) { this.n++; e.blitzT = GFX.time; },
+  jeBild() { const d = clamp(GFX.time - this.t, 0, 1); this.t = GFX.time; this.n *= Math.exp(-d / 0.16); return Math.max(0.16, 1 / (1 + Math.max(0, this.n - 14) / 16)); },
+};
 function festhalten(e, s) {
   if (G.time < e.haltT + e.haltD + HALT_PAUSE) return;
   e.haltT = G.time; e.haltD = s; e.haltX = e.x; e.haltY = e.y; e.haltZ = e.z;
@@ -1567,7 +1577,7 @@ function damageEnemy(e, amount, w, dirX, dirZ, knock) {
   e.hp -= dmg;
   e.flash = 0.08;
   e.hitAt = G.time;
-  if (GFX.time - e.blitzT > BLITZ_PAUSE) e.blitzT = GFX.time;
+  if (GFX.time - e.blitzT > BLITZ_PAUSE) BlitzMenge.neu(e);
   if (w) w.dmg += dealt;
   G.totalDamage += dealt;
   if (w && e.vis !== 0) { // e.vis: im letzten Bild zu sehen (Bosse kennen es nicht)
