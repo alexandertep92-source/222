@@ -151,12 +151,12 @@ const SCHWUNG_HELD = {
   dwarf: [SCHWUNG_WAFFE(/^Waffe$/, 'handslotr', 1), SCHWUNG_BART(/^Bart$/, [[0, 1.21, 0.12], [0, 1.0, 0.22], [0, 0.81, 0.2]], [[-1.22, -1.08], [-1.04, -0.9]], { k: 150, reib: 6, max: [0.45, 0.4] })],
 };
 
-// Legt die Zusatzknochen an (die Figur steht in der Ruhepose). Rückgabe: neue Knochen.
-Schwung.knochen = function (id, f) {
+// Legt die Zusatzknochen an (die Figur steht in der Ruhepose). liste: Ketten wie in SCHWUNG_HELD. Rückgabe: neue Knochen.
+Schwung.knochen = function (liste, f) {
   const neu = [];
   f.schwung = [];
   f.root.updateMatrixWorld(true);
-  for (const c of SCHWUNG_HELD[id] || []) {
+  for (const c of liste || []) {
     const an = f.bones[c.an];
     if (!an) continue;
     const o = _sv.setFromMatrixPosition(an.matrixWorld).clone();
@@ -190,6 +190,27 @@ Schwung.gewichte = function (K, v, out) {
     vor = nach;
   }
   return out;
+};
+// Punkte der losen Teile weich auf die Glieder ihrer Kette verteilen. teile: [Name, erste Ecke, Ecken] der Figur, A: Geometrie
+// Hängt ein Teil an mehreren Knochen (c.misch; Fahne auf der Schulter), gehört der Kette nur der Anteil ihres Trägers: So
+// bleibt das Teil an dem, was unter ihm sitzt.
+Schwung.verteilen = function (f, teile, A) {
+  const nr = new Map(f.liste.map((b, i) => [b.name, i])), gl = [], v = new THREE.Vector3(), J = A.skinIndex.array, G = A.skinWeight.array;
+  for (const kette of f.schwung) for (const [t, v0, vn] of teile) {
+    if (!kette.c.teile.test(t)) continue;
+    const an = nr.get(kette.an.name);
+    for (let i = v0; i < v0 + vn; i++) {
+      this.gewichte(kette, v.fromBufferAttribute(A.position, i), gl);
+      const L = [];
+      let teil = 255;
+      if (kette.c.misch) for (let k = 0; k < 4; k++) if (G[i * 4 + k] && J[i * 4 + k] !== an) { L.push([J[i * 4 + k], G[i * 4 + k]]); teil -= G[i * 4 + k]; }
+      for (let k = 0; k < gl.length; k += 2) L.push([gl[k] < 0 ? an : nr.get(kette.namen[gl[k]]), Math.round(gl[k + 1] * teil)]);
+      L.sort((a, b) => b[1] - a[1]);
+      L.length = Math.min(L.length, 4);
+      L[0][1] += 255 - L.reduce((n, q) => n + q[1], 0);
+      for (let k = 0; k < 4; k++) { const q = L[k]; J[i * 4 + k] = q && q[1] ? q[0] : 0; G[i * 4 + k] = q ? q[1] : 0; }
+    }
+  }
 };
 // Jedes Bild nach der Skelett-Animation. Die Füße stoßen den Umhang beim Laufen nach hinten weg.
 const _fuss = [new THREE.Vector3(), new THREE.Vector3()];

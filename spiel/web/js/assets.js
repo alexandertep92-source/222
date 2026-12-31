@@ -85,6 +85,16 @@ const Assets = {
     for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
     return buf;
   },
+  // Dasselbe in Stücken von 48 kB (für Strom, strom.js)
+  * bytesNach(b64) {
+    const n = b64.length, buf = new Uint8Array((n / 4) * 3 - (b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0));
+    for (let i = 0, o = 0; i < n; i += 65536) {
+      const bin = atob(b64.slice(i, i + 65536));
+      for (let k = 0; k < bin.length; k++) buf[o++] = bin.charCodeAt(k);
+      yield;
+    }
+    return buf;
+  },
 
   // Animationspaket -> AnimationClips. Das Format erzeugt (und erklärt) tools/anim-packen.mjs: nur sichtbare Knochen,
   // nur nötige Schlüsselbilder, Drehungen mit 6 statt 16 Bytes.

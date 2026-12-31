@@ -516,7 +516,7 @@ const MAPS = {
       rootling: [0, 10, 1.5, 700], wolf: [20, 0.8, 1.1], raven: [95, 3, 2.2], spider: [165, 1.6, 2], mimic: [215, 0.2, 0.25], bomber: [240, 1.8, 2.2], boar: [315, 1.4, 2.4],
       pumpkin: [390, 1.7, 1.7], hedgehog: [470, 1.3, 1.7], beetle: [560, 1.1, 1.8], druid: [640, 0.6, 0.9], scarecrow: [730, 1, 1.6], treant: [820, 1, 1.9], bear: [910, 1.7, 2.6],
     },
-    need: 'slimeKing', needText: 'Besiege den Schleimkönig',
+    need: 'slimeKing', needText: 'Besiege den ersten Zwischenboss',
   },
   moor: {
     name: 'Geistermoor', info: 'Untote, Geister und Gift', hp: 1.25, dmg: 1.1, stars: 1.4,
@@ -524,7 +524,7 @@ const MAPS = {
       crawler: [0, 10, 1, 650], skeleton: [20, 3.5, 4.5], wisp: [85, 0.8, 0.8], bat: [150, 3, 2.2], mimic: [215, 0.2, 0.25], toad: [235, 1.7, 1.6], shade: [310, 1.5, 1.8],
       zombie: [385, 1.3, 2.3], bogSlime: [465, 1.1, 1.5], nightmare: [550, 1.3, 2], ghost: [635, 2.4, 3], necromancer: [725, 0.6, 0.9], shieldBearer: [815, 1.1, 1.8], darkKnight: [910, 2, 3],
     },
-    need: 'golemLord', needText: 'Besiege den Golemfürsten',
+    need: 'golemLord', needText: 'Besiege den zweiten Zwischenboss',
   },
   frost: {
     name: 'Frostgipfel', info: 'Der Eisclan und seine Bestien', hp: 1.4, dmg: 1.15, stars: 1.6,
@@ -537,25 +537,55 @@ const MAPS = {
 };
 
 
+// ---------- Bosse ----------
+// Vier Rollen, auf jeder Karte dieselben: Stärke, Lohn und Art zu kämpfen. Wer sie spielt, steht in BOSS_VOLK. Erfolge,
+// Spielstände und Tests nennen die Rolle.
 const BOSSES = {
-  slimeKing: {
-    name: 'Schleimkönig', info: 'Kommt nach 5 Minuten. Springt hoch und ruft seinen Hofstaat.', hp: 4800, speed: 3.0, dmg: 18, r: 2.3, h: 3.6, xp: 160, gold: 100,
-    attacks: ['slam', 'summon', 'slam'], model: 'slimeKing',
+  slimeKing: { hp: 4800, speed: 3.0, dmg: 18, r: 2.3, h: 3.6, xp: 160, gold: 100, model: 'slimeKing' },
+  golemLord: { hp: 45000, speed: 2.8, dmg: 34, r: 2.5, h: 5.2, xp: 400, gold: 200, model: 'golemLord' },
+  witch: { hp: 65000, speed: 4.4, dmg: 36, r: 1.5, h: 4.6, xp: 600, gold: 260, model: 'witch', hover: true, keep: 8 },
+  finalBoss: { hp: 260000, speed: 3.4, dmg: 42, r: 3.0, h: 7, xp: 0, gold: 0, model: 'finalBoss', final: true },
+};
+// Jede Karte hat vier eigene Bosse. Modell: assets/formen_<karte>_bosse.js, Name boss_<karte>_<rolle>; Bewegungen je stil in
+// bosskoerper.js. wen: Name im 4. Fall · gross: Maßstab der Figur · zauber: Farbe der Kugeln und Ringe · rauch: Wolke beim
+// Verschwinden · pfuetze: was die Pfützen sind (gift, feuer) · boden: Farbe der Schleimpfützen · brocken: was abplatzt · stimme: Klang und Tonhöhe
+// (sonst die der Rolle, audio.js) · alles andere ersetzt den Wert der Rolle
+const BOSS_VOLK = {
+  hills: {
+    slimeKing: { name: 'Schleimkönig', wen: 'den Schleimkönig', info: 'Hat eine Krone verschluckt und ihren König dazu. Springt hoch, kracht herunter und ruft seinen Hofstaat.', stil: 'schleim', gross: 2.15, attacks: ['slam', 'summon', 'slam'], zauber: 0x8fff3a, boden: [0.2, 0.42, 0.08] },
+    golemLord: { name: 'Golemfürst', wen: 'den Golemfürsten', info: 'Eine Burgruine, die aufgestanden ist. Stampft, stürmt los und wirft mit Mauern.', stil: 'faust', gross: 2.6, attacks: ['slam', 'charge', 'rocks', 'charge'], zauber: 0xffae30 },
+    witch: { name: 'Schamane Urgoth', wen: 'den Schamanen Urgoth', info: 'Spricht mit den Toten seines Stammes. Schickt Totenköpfe, Giftpfützen und Verstärkung.', stimme: ['stimmeRummser', 1.35], stil: 'stab', gross: 1.95, hover: false, attacks: ['homing', 'summon', 'puddles', 'spiral', 'blink', 'homing', 'puddles', 'spiral'], zauber: 0x9dff3a, rauch: 0x4a5a34, pfuetze: 'gift' },
+    finalBoss: { name: 'Kriegsherr Brakka', wen: 'Kriegsherrn Brakka', info: 'Der Herr der Hügel. Seine Axt hat noch niemand zweimal gesehen – und wütend wird er schneller.', stil: 'waffe', gross: 3, attacks: ['slam', 'charge', 'burst', 'rocks', 'summon', 'burst'], zauber: 0xff7b3a },
   },
-  golemLord: {
-    name: 'Golemfürst', info: 'Kommt nach 10 Minuten. Stampft, stürmt los und lässt Felsen regnen.', hp: 45000, speed: 2.8, dmg: 34, r: 2.5, h: 5.2, xp: 400, gold: 200,
-    attacks: ['slam', 'charge', 'rocks', 'charge'], model: 'golemLord',
+  autumn: {
+    slimeKing: { name: 'Faulschlund', wen: 'den Faulschlund', info: 'Laub, Pilze und alles, was im Wald verrottet. Springt hoch und spuckt seine Brut aus.', stimme: ['stimmeSchleim', 0.88], stil: 'schleim', gross: 2.15, attacks: ['slam', 'summon', 'slam'], zauber: 0xffb040, boden: [0.3, 0.17, 0.05] },
+    golemLord: { name: 'Wurzelvater', wen: 'den Wurzelvater', info: 'Der älteste Baum des Waldes. Er hat Füße bekommen, und er ist nicht gut gelaunt.', stimme: ['stimmeGolem', 0.85], stil: 'faust', gross: 2.6, attacks: ['slam', 'rocks', 'charge', 'summon'], brocken: 0x5a3d22, zauber: 0xff9a2a },
+    witch: { name: 'Hexe Morla', wen: 'die Hexe Morla', info: 'Schwebt über dem Laub, zaubert Kugelspiralen und kocht aus Wanderern Giftpfützen.', stil: 'stab', gross: 1.95, attacks: ['spiral', 'homing', 'blink', 'puddles', 'summon', 'spiral', 'blink', 'homing'], zauber: 0xc07aff, rauch: 0x6a4a8a, pfuetze: 'gift' },
+    finalBoss: { name: 'Der Erntefürst', wen: 'den Erntefürsten', info: 'Unter dem Kürbis ist nur Feuer. Er mäht, bis nichts mehr steht.', stimme: ['stimmeRummser', 1.12], stil: 'waffe', gross: 3, attacks: ['burst', 'charge', 'slam', 'summon', 'burst', 'rocks'], brocken: 0x9a4a18, zauber: 0xff8a20 },
   },
-  witch: {
-    name: 'Hexe Morla', info: 'Kommt nach 12:30 Minuten. Schwebt, zaubert Kugelspiralen und Giftpfützen.', hp: 65000, speed: 4.4, dmg: 36, r: 1.5, h: 4.6, xp: 600, gold: 260,
-    attacks: ['spiral', 'homing', 'blink', 'puddles', 'summon', 'spiral', 'blink', 'homing'], model: 'witch',
-    hover: true, keep: 8,
+  moor: {
+    slimeKing: { name: 'Seelenpfuhl', wen: 'den Seelenpfuhl', info: 'Das Moor selbst, voll mit denen, die darin versanken. Springt hoch und lässt sie frei.', stimme: ['stimmeSchleim', 0.75], stil: 'schleim', gross: 2.15, attacks: ['slam', 'summon', 'slam'], zauber: 0x58ff9a, boden: [0.05, 0.14, 0.09] },
+    golemLord: { name: 'Knochenkoloss', wen: 'den Knochenkoloss', info: 'Aus hundert Gräbern zusammengesetzt. Schlägt mit den Fäusten derer zu, die er zerdrückt hat.', stimme: ['stimmeGolem', 1.15], stil: 'faust', gross: 2.6, attacks: ['charge', 'slam', 'rocks', 'slam'], brocken: 0xc4b794, zauber: 0x6affb0 },
+    witch: { name: 'Banshee', wen: 'die Banshee', info: 'Wer sie schreien hört, hat nicht mehr viel Zeit. Taucht auf, verschwindet, schreit wieder.', stimme: ['stimmeHexe', 1.3], stil: 'stab', gross: 1.95, attacks: ['blink', 'spiral', 'homing', 'blink', 'summon', 'homing', 'spiral'], brocken: 0x9aa8a0, zauber: 0x7affd0, rauch: 0x3a5a58, pfuetze: 'gift' },
+    finalBoss: { name: 'Der Moorkönig', wen: 'den Moorkönig', info: 'Seit vierhundert Jahren tot und immer noch im Amt. Sein Schwert ist schwerer als du.', stimme: ['stimmeRummser', 0.86], stil: 'waffe', gross: 3, attacks: ['slam', 'summon', 'burst', 'charge', 'rocks', 'burst'], brocken: 0x6a4c36, zauber: 0x4affa0 },
   },
-  finalBoss: {
-    name: 'Der Große Rummser', info: 'Der Endboss nach 15 Minuten. Kann alles – und wird wütend.', hp: 260000, speed: 3.4, dmg: 42, r: 3.0, h: 7, xp: 0, gold: 0,
-    attacks: ['slam', 'charge', 'burst', 'rocks', 'summon', 'burst'], model: 'finalBoss', final: true,
+  frost: {
+    slimeKing: { name: 'Frostschlund', wen: 'den Frostschlund', info: 'Eis, das Hunger hat. Springt hoch, und wo er landet, splittert der Boden.', stimme: ['stimmeSchleim', 1.12], stil: 'schleim', gross: 2.15, attacks: ['slam', 'summon', 'slam'], zauber: 0x9fe4ff, boden: [0.4, 0.62, 0.75] },
+    golemLord: { name: 'Gletscherfürst', wen: 'den Gletscherfürsten', info: 'Hat tausend Jahre geschlafen. Du hast ihn geweckt. Stürmt los und schleudert Eisblöcke.', stimme: ['stimmeGolem', 0.92], stil: 'faust', gross: 2.6, attacks: ['slam', 'charge', 'rocks', 'charge'], brocken: 0x9fcbe0, zauber: 0x8fdcff },
+    witch: { name: 'Winterhexe Skadra', wen: 'die Winterhexe Skadra', info: 'Der Wind gehorcht ihr. Schwebt, friert den Boden ein und schickt Splitter, die dich finden.', stimme: ['stimmeHexe', 0.88], stil: 'stab', gross: 1.95, attacks: ['homing', 'spiral', 'blink', 'puddles', 'summon', 'spiral', 'blink', 'homing'], brocken: 0xa8d4e6, zauber: 0x8fe0ff, rauch: 0x8aa4b8, pfuetze: 'gift' },
+    finalBoss: { name: 'Frostriese Hrungnir', wen: 'den Frostriesen Hrungnir', info: 'Der letzte der Riesen. Sein Hammer ist ein Stück Gletscher, und er zielt gut.', stimme: ['stimmeRummser', 0.74], stil: 'waffe', gross: 3, attacks: ['slam', 'rocks', 'charge', 'burst', 'summon', 'slam'], brocken: 0x9fcbe0, zauber: 0x7fe0ff },
   },
 };
+// Alles über den Boss einer Rolle auf einer Karte (einmal zusammengesetzt)
+const BOSS_DEF = {};
+function bossDef(rolle, karte) {
+  const k = (karte || (G && G.map) || 'hills') + ':' + rolle;
+  return BOSS_DEF[k] || (BOSS_DEF[k] = Object.assign({ rolle, karte: k.split(':')[0], figur: 'boss_' + k.replace(':', '_') }, BOSSES[rolle], BOSS_VOLK[k.split(':')[0]][rolle]));
+}
+// Im Gegnerbuch heißt jeder Boss wie seine Figur
+const BOSS_FIGUREN = {};
+for (const k in BOSS_VOLK) for (const r in BOSSES) BOSS_FIGUREN['boss_' + k + '_' + r] = [r, k];
+function bossFigur(id) { const f = BOSS_FIGUREN[id]; return f ? bossDef(f[0], f[1]) : null; }
 
 // ---------- Freischaltbares ----------
 // Sterne gibt es am Ende jeder Runde und für Erfolge. In der Werkstatt werden sie gegen
@@ -594,9 +624,9 @@ function sprenger(prof) { let n = 0; for (const id in ENEMIES) if (ENEMIES[id].f
 // run: Zusammenfassung der gerade beendeten Runde, prof: Spielerprofil, rec: Rekorde je Held
 const ACHIEVEMENTS = [
   { id: 'firstWin', name: 'Erster Sieg', desc: 'Gewinne eine Runde.', stars: 20, hat: 'crown', extra: 'Albtraum und Karte Frostgipfel', check: (run) => run.victory },
-  { id: 'slimeKing', name: 'Schleimbezwinger', desc: 'Besiege den Schleimkönig.', stars: 5, hat: 'slime', extra: 'Karte Herbstwald', check: (run) => run.bosses.includes('slimeKing') },
-  { id: 'golemLord', name: 'Steinbrecher', desc: 'Besiege den Golemfürsten.', stars: 10, hat: 'tophat', extra: 'Karte Geistermoor', check: (run) => run.bosses.includes('golemLord') },
-  { id: 'witch', name: 'Hexenjäger', desc: 'Besiege Hexe Morla.', stars: 15, hat: 'witch', check: (run) => run.bosses.includes('witch') },
+  { id: 'slimeKing', name: 'Schleimbezwinger', desc: 'Besiege den ersten Zwischenboss.', stars: 5, hat: 'slime', extra: 'Karte Herbstwald', check: (run) => run.bosses.includes('slimeKing') },
+  { id: 'golemLord', name: 'Kolossbrecher', desc: 'Besiege den zweiten Zwischenboss.', stars: 10, hat: 'tophat', extra: 'Karte Geistermoor', check: (run) => run.bosses.includes('golemLord') },
+  { id: 'witch', name: 'Hexenjäger', desc: 'Besiege den dritten Zwischenboss.', stars: 15, hat: 'witch', check: (run) => run.bosses.includes('witch') },
   { id: 'kills', name: 'Arschtritt-Maschine', desc: 'Besiege 1000 Gegner in einer Runde.', stars: 10, hat: 'party', check: (run) => run.kills >= 1000 },
   { id: 'level', name: 'Überflieger', desc: 'Erreiche Stufe 60 in einer Runde.', stars: 15, hat: 'propeller', check: (run) => run.level >= 60 },
   { id: 'shrines', name: 'Pilger', desc: 'Nutze 5 Schreine in einer Runde.', stars: 10, hat: 'flowers', check: (run) => run.shrines >= 5 },

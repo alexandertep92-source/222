@@ -130,7 +130,7 @@ function initWeaponVisuals() {
   };
   // Klingen und Kugeln aus Stahl, Beschläge aus Gold, Schäfte aus Holz (nach der Farbe, siehe surface.js)
   for (const k in Projectiles.inst) Surf.tag(Projectiles.inst[k].mesh.geometry, SURF_KEYS[k] ? k : 'waffe');
-  EnemyShots.inst = new Instancer(GEO.ball1, kugelMaterial(), 400, true);
+  EnemyShots.inst = new Instancer(kugelGeo(), kugelMaterial(), 400, true);
 }
 
 function newWeapon(id, slot) {

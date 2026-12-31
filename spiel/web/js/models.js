@@ -179,20 +179,8 @@ function buildHero(id) {
 const HELD_DATEN = {};
 function heldDaten(id, f) {
   if (HELD_DATEN[id]) return HELD_DATEN[id];
-  const { geo: g, kopf: K } = Formen.verbinden('hero_' + id, 'waffe_' + id + '0'), A = g.attributes, J = A.skinIndex.array, G = A.skinWeight.array;
-  // Nachschwingen: Punkte weich auf die Glieder ihrer Kette verteilen (schwung.js)
-  const nr = new Map(f.liste.map((b, i) => [b.name, i])), gl = [], v = new THREE.Vector3();
-  for (const kette of f.schwung) for (const [t, v0, vn] of K.t) {
-    if (!kette.c.teile.test(t)) continue;
-    for (let i = v0; i < v0 + vn; i++) {
-      Schwung.gewichte(kette, v.fromBufferAttribute(A.position, i), gl);
-      let rest = 255;
-      for (let k = 3; k >= 0; k--) {
-        const j = gl[k * 2], w = j === undefined ? 0 : k ? Math.round(gl[k * 2 + 1] * 255) : rest;
-        J[i * 4 + k] = w ? nr.get(j < 0 ? kette.an.name : kette.namen[j]) : 0; G[i * 4 + k] = w; rest -= w;
-      }
-    }
-  }
+  const { geo: g, kopf: K } = Formen.verbinden('hero_' + id, 'waffe_' + id + '0'), A = g.attributes;
+  Schwung.verteilen(f, K.t, A);
   // Umriss: ohne Sehne und Pfeil (zu dünn, die Hülle wäre dicker als sie selbst) und ohne Augen (zöge Kreise aufs Gesicht)
   const I = g.index.array, um = [], auge = (v) => K.e.some(([a, m]) => v >= a && v < a + m);
   let vorn = 0, helm = I.length, umVorn = 0, umHelm = 0;
@@ -393,7 +381,7 @@ function heroOutlineMaterial() {
 function buildKayHero(id) {
   const cfg = HERO_KAY[id], bau = Formen.bau('hero_' + id), f = Object.assign(Formen.skelett(bau), { clips: Formen.bewegungen('anim_held', bau), bau });
   if (cfg.rig) f.liste.push(...cfg.rig(f));
-  f.liste.push(...Schwung.knochen(id, f)); // die Figur steht noch in der Ruhepose
+  f.liste.push(...Schwung.knochen(SCHWUNG_HELD[id], f)); // die Figur steht noch in der Ruhepose
   const data = heldDaten(id, f), skel = new THREE.Skeleton(f.liste), material = heldMaterial(data.iris), fig = f.root;
   if (f.bones.bowarrow) f.bones.bowarrow.scale.setScalar(0.001); // Pfeil nur beim Schießen sichtbar
   const netz = (i, m) => {

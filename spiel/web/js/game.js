@@ -226,7 +226,8 @@ function cleanupRun() {
   if (!G) return;
   clearWeaponVisuals();
   if (G.player) { W.scene.remove(G.player.model, G.player.shadow); Nachbild.weg(); }
-  for (const b of G.bosses) W.scene.remove(b.mesh);
+  for (const b of G.bosses) { W.scene.remove(b.mesh); bossKoerperWeg(b.mesh); }
+  BossPrep.leeren();
   for (const it of Pickups.items) W.scene.remove(it.mesh);
   for (const w of EnemyShots.waves) W.scene.remove(w.mesh);
   Pickups.gems.length = 0; Pickups.coins.length = 0; Pickups.items.length = 0;
@@ -273,6 +274,7 @@ function startRun(charId, daily, saved) {
     }
     recalcStats(); G.player.hp = G.stats.maxHp;
   }
+  BossLager.hole(G.map); // die Bosse dieser Karte laden im Hintergrund (strom.js)
   if (saved) RunSave.restore(saved);
   placeChestsAndShrines(saved);
   G.camT.set(G.player.x, G.player.y + 1.4, G.player.z);
@@ -1164,6 +1166,7 @@ function loop(now) {
   if (G) UI.updateHud(dt);
   // Rechenzeit ohne Zeichnen: Daran sieht trackFps, ob eine kleinere Auflösung überhaupt helfen kann
   App.cpuAcc += performance.now() - t0 - (tr2 - tr);
+  Strom.jeBild(G && App.state === 'playing' ? Strom.MS : Strom.MENU_MS); // im Hintergrund nachladen (strom.js)
 }
 
 // Passt die Auflösung an, wenn das Handy nicht hinterherkommt.
@@ -1673,13 +1676,7 @@ Warmup.add(() => { // Silhouette und Nachbilder des Helden (siehe heroGhost, Nac
   if (k) { heroGhost(k).visible = true; const n = new THREE.SkinnedMesh(k.mesh.geometry, Nachbild.material(0)); n.bind(k.mesh.skeleton, k.mesh.bindMatrix); h.add(n); }
   return h;
 });
-Warmup.add(() => {
-  const g = new THREE.Group();
-  for (const id in BOSSES) {
-    try { g.add(bossModel(id)); } catch (_) { /* überspringen */ }
-  }
-  return g;
-});
+Warmup.add(() => bossProbe()); // Bosse laden erst in der Runde nach; ihre Shader stehen damit schon bereit
 Warmup.add(() => { for (const k of ['ring', 'disc', 'warn', 'slash']) Effects.get(k).visible = false; return null; });
 // (Die Helden mit Skelett stehen beim Übersetzen schon in der Menüszene, siehe boot().)
 // einfache durchsichtige Fläche (z. B. Spielerschatten ohne Schattenwurf)

@@ -107,20 +107,22 @@ const Guide = {
 };
 
 // ---------- Gegnerbuch ----------
-// Kapitel: jede Karte mit ihren Gegnern, dann wer überall vorkommt, zuletzt die Bosse. FOE_LIST ist zugleich die Reihenfolge
-// der Bilder in assets/foes.webp (FOE_COLS Felder je Zeile, siehe tools/render-foes.mjs).
+// Kapitel: jede Karte mit ihren Gegnern und ihren vier Bossen, zuletzt, wer überall vorkommt. FOE_LIST ist zugleich die
+// Reihenfolge der Bilder in assets/foes.webp (FOE_COLS Felder je Zeile, siehe tools/render-foes.mjs).
 const FOE_BUCH = [
-  ...Object.keys(MAPS).map((id) => ({ name: MAPS[id].name, ids: volkVon(id).filter((e) => !ENEMY_UEBERALL.includes(e)) })),
+  ...Object.keys(MAPS).map((id) => ({ name: MAPS[id].name, ids: [...volkVon(id).filter((e) => !ENEMY_UEBERALL.includes(e)), ...Object.keys(BOSSES).map((r) => bossDef(r, id).figur)] })),
   { name: 'Auf jeder Karte', ids: ENEMY_UEBERALL },
-  { name: 'Bosse', ids: Object.keys(BOSSES) },
 ];
 const FOE_LIST = FOE_BUCH.flatMap((k) => k.ids), FOE_COLS = 8;
 const Foes = {
   book() {
     if (!Profile.foes || typeof Profile.foes !== 'object') Profile.foes = {};
-    return Profile.foes;
+    const b = Profile.foes;
+    // Früher gab es auf allen Karten dieselben vier Bosse: Ihre Einträge gehören jetzt den Grünen Hügeln
+    for (const r in BOSSES) if (b[r] !== undefined) { const id = bossDef(r, 'hills').figur; b[id] = (b[id] || 0) + b[r]; delete b[r]; }
+    return b;
   },
-  def(id) { return ENEMIES[id] || BOSSES[id]; },
+  def(id) { return ENEMIES[id] || bossFigur(id); },
   known(id) { return this.book()[id] !== undefined; },
   count() { return FOE_LIST.filter((id) => this.known(id)).length; },
   // Bild aus dem Bogen assets/foes.webp
@@ -134,19 +136,19 @@ const Foes = {
     if (fresh) { this.book()[id] = 0; saveProfile(); }
     if (d.hint) Toast.show({ id: `foe-${id}`, prio: 99, foe: true, icon: this.icon(id), title: `${fresh ? 'Neu: ' : ''}${d.name}`, text: d.hint, dur: fresh ? 4.5 : 2.6 });
   },
-  // Bosse kündigt das große Banner an, sie kommen nur ins Buch
-  meetBoss(id) { if (!this.known(id)) { this.book()[id] = 0; saveProfile(); } },
+  // Bosse kündigt das große Banner an, sie kommen nur ins Buch (rolle: slimeKing, golemLord …)
+  meetBoss(rolle) { const id = bossDef(rolle).figur; if (!this.known(id)) { this.book()[id] = 0; saveProfile(); } },
   // Rundenende: Besiegte dazuzählen
   add(kills, bosses) {
     const b = this.book();
     for (const id in kills) b[id] = (b[id] || 0) + kills[id];
-    for (const id of bosses) b[id] = (b[id] || 0) + 1;
+    for (const r of bosses) { const id = bossDef(r).figur; b[id] = (b[id] || 0) + 1; }
   },
   render() {
     const b = this.book();
     $('#foe-count').textContent = `${this.count()} / ${FOE_LIST.length}`;
     const karte = (id) => {
-      const d = this.def(id), ok = this.known(id), boss = !!BOSSES[id];
+      const d = this.def(id), ok = this.known(id), boss = !!BOSS_FIGUREN[id];
       return `<div class="foe-card${ok ? '' : ' unknown'}${boss ? ' boss' : ''}">${this.icon(id)}<div><b>${ok ? esc(d.name) : '???'}</b>`
         + `<small>${ok ? esc(d.info || d.hint) : boss ? 'Diesem Boss bist du noch nicht begegnet.' : 'Noch nicht begegnet.'}</small>`
         + `${ok ? `<em>${b[id].toLocaleString('de-DE')}× besiegt</em>` : ''}</div></div>`;

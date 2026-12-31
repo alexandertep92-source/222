@@ -62,10 +62,10 @@ const Aufloesen = {
   },
   // Kartenwechsel: Netze der alten Gegner freigeben. Ihre Programme halten die Muster aus Enemies.proben am Leben
   leeren() { for (const k in this.weg) this.weg[k].dispose(); this.weg = {}; },
-  // Aufsteigende Glut über einem zerfallenden Körper
+  // Aufsteigende Glut über einem zerfallenden Körper. art: Rolle (AUF_FUNKEN) oder gleich die Farbe
   funken(x, y, z, r, h, art, n) {
     ohneSpielzufall(() => {
-      for (let i = 0; i < n; i++) spawnSpark(x + fxRand(-r, r), y + fxRand(0, h), z + fxRand(-r, r), fxRand(-0.6, 0.6), fxRand(1.2, 3.4), fxRand(-0.6, 0.6), fxRand(0.5, 1.1), fxRand(0.16, 0.4), AUF_FUNKEN[art] || AUF_FUNKEN.elite, -1.2);
+      for (let i = 0; i < n; i++) spawnSpark(x + fxRand(-r, r), y + fxRand(0, h), z + fxRand(-r, r), fxRand(-0.6, 0.6), fxRand(1.2, 3.4), fxRand(-0.6, 0.6), fxRand(0.5, 1.1), fxRand(0.16, 0.4), typeof art === 'number' ? art : AUF_FUNKEN[art] || AUF_FUNKEN.elite, -1.2);
     });
   },
 };

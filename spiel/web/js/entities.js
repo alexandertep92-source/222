@@ -1744,20 +1744,37 @@ function mayShoot(e, cost) {
 const EnemyShots = { list: [], inst: null, waves: [], rocks: [], blasts: [], pools: [], fires: [] };
 // Eine gemeinsame Farbe pro Kugelfarbe (wird nur gelesen) statt einer neuen pro Schuss
 const _orbColors = {};
-// Geschosse der Gegner: dunkler Rand, satte Farbe, heller Kern – so heben sie sich von Schnee, Wiese und Moor ab
+// Geschosse der Gegner: ein dunkler Kern mit glühenden Adern, der einen Flammenschweif nach sich zieht. Der dunkle Kern hebt
+// sich von Schnee und Wiese ab, die Glut vom Moor
+function kugelGeo() {
+  const g = new THREE.LatheGeometry([[0.001, -1.35], [0.09, -1.02], [0.2, -0.66], [0.33, -0.36], [0.45, -0.08], [0.48, 0.12], [0.4, 0.33], [0.22, 0.47], [0.001, 0.51]].map(([r, y]) => new THREE.Vector2(r, y)), 12);
+  return g.rotateX(Math.PI / 2); // der Schweif zeigt nach −z
+}
 function kugelMaterial() {
   const m = new THREE.MeshBasicMaterial({ color: 0xffffff });
   m.onBeforeCompile = (s) => {
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying float vStirn;')
+    s.uniforms.uTime = GFX.timeUniform;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTime;\nvarying float vStirn;\nvarying vec4 vKern;')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        float ph = 0.0;
+        #ifdef USE_INSTANCING
+          ph = instanceMatrix[3].x * 0.9 + instanceMatrix[3].z * 0.7;
+        #endif
+        float schweif = clamp(-position.z / 1.35, 0.0, 1.0);
+        vKern = vec4(position, uTime * 2.6 + ph * 0.4);
+        transformed.xy += vec2(sin(uTime * 19.0 + position.z * 7.0 + ph), cos(uTime * 16.0 + position.z * 6.0 + ph * 1.3)) * 0.13 * schweif;
+        transformed.z *= 1.0 + 0.16 * schweif * sin(uTime * 23.0 + ph * 2.0);`)
       .replace('#include <project_vertex>', `#include <project_vertex>
         vec3 kn = normal;
         #ifdef USE_INSTANCING
           kn = mat3(instanceMatrix) * kn;
         #endif
         vStirn = dot(normalize(mat3(modelViewMatrix) * kn), normalize(-mvPosition.xyz));`);
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vStirn;')
-      .replace('#include <opaque_fragment>', `outgoingLight *= mix(0.12, 1.0, smoothstep(0.42, 0.56, vStirn));
-        outgoingLight = mix(outgoingLight, outgoingLight * 1.6 + 0.7, smoothstep(0.78, 1.0, vStirn));
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vStirn;\nvarying vec4 vKern;')
+      .replace('#include <opaque_fragment>', `vec3 q = vKern.xyz * 9.0;
+        float n = sin(q.x * 1.1 + 2.1 * sin(q.y * 0.8 - vKern.w)) + sin(q.y * 1.2 + 2.1 * sin(q.z * 0.7 + vKern.w * 1.3)), ader = pow(max(0.0, 1.0 - abs(n) * 0.9), 4.0);
+        float hinten = clamp(-vKern.z * 0.9 + 0.1 * n, 0.0, 1.0), rand = smoothstep(0.6, 0.1, vStirn);
+        outgoingLight = outgoingLight * (0.05 + 1.3 * ader + 1.2 * rand * rand + 1.5 * hinten) + 0.35 * ader * ader * ader + 0.4 * hinten * hinten * hinten;
         #include <opaque_fragment>`);
   };
   m.customProgramCacheKey = () => 'kugel';
@@ -1904,7 +1921,7 @@ function renderEnemyShots(a) {
   inst.begin();
   for (const s of EnemyShots.list) {
     const x = ilerp(s.px, s.x, a), y = ilerp(s.py, s.y, a), z = ilerp(s.pz, s.z, a);
-    inst.add(x, y, z, 0, 0, 0, s.r * 2.2, s.r * 2.2, s.r * 2.2, s.color.r, s.color.g, s.color.b);
+    inst.add(x, y, z, 0, Math.atan2(s.vx, s.vz), 0, s.r * 2.2, s.r * 2.2, s.r * 2.2, s.color.r, s.color.g, s.color.b);
     FX.glow.add(x, y, z, s.homing !== undefined ? 3 : 1.6, s.color.r, s.color.g, s.color.b, 0.55);
   }
   inst.end();
@@ -2126,8 +2143,15 @@ function renderPickups(a) {
 // schnell aufquellen und langsam verblassen. Teilchen-Objekte werden wiederverwendet (kein Müll pro Treffer).
 const Particles = { list: [], inst: null, sparks: [], smoke: [], streaks: null, pool: [], dustT: 0, airVy: 0, inAir: false };
 const FX = { glow: null, soft: null, dt: 1 / 60 };
+// Ein schiefer, scharfkantiger Splitter
+function splitterGeo() {
+  const P = [[0.06, 0.66, -0.04], [0.36, 0.05, 0.1], [0.02, -0.1, 0.38], [-0.38, 0.08, 0.04], [-0.05, 0.02, -0.32], [-0.08, -0.56, 0.05]], g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([0, 2, 1, 0, 3, 2, 0, 4, 3, 0, 1, 4, 5, 1, 2, 5, 2, 3, 5, 3, 4, 5, 4, 1].flatMap((i) => P[i]), 3));
+  g.computeVertexNormals();
+  return g;
+}
 function initParticles() {
-  Particles.inst = new Instancer(GEO.rbox, mat({ color: 0xffffff, rough: 0.7, art: false }), 520, true);
+  Particles.inst = new Instancer(splitterGeo(), mat({ color: 0xffffff, rough: 0.7, art: false }), 520, true);
   Particles.streaks = new Instancer(GEO.box, new THREE.MeshBasicMaterial({
     color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false,
   }), 600, true);

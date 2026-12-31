@@ -461,7 +461,9 @@ const Sound = {
   sample() { if (this.ok('sample', 0.14) && !this.play('probeton')) this.tone('sine', 420, 90, 0.12, 0.35); },
 
   // ---------- Bosse ----------
+  // Stimme je Rolle; ein Boss kann eine eigene haben (stimme: [Klang, Tonhöhe] in BOSS_VOLK, data.js)
   BOSS_VOICE: { slimeKing: 'stimmeSchleim', golemLord: 'stimmeGolem', witch: 'stimmeHexe', finalBoss: 'stimmeRummser' },
+  bossStimme(b, laut = 1, wann = 0) { const [klang, hoch] = b.def.stimme || [this.BOSS_VOICE[b.id] || 'stimmeGolem', 1]; return this.play(klang, -1, laut, hoch, wann); },
   // Ein Aufruf für alles Bedrohliche: neuer Boss, Boss in Wut, Horde – oder der Boss setzt zum Ansturm an
   boss() {
     let fresh = null, angry = null;
@@ -478,7 +480,7 @@ const Sound = {
       Music.bossSoon(fresh);
       if (!this.ctx || !Settings.sfx) return;
       this.duck(12, 2.0, 0.5);
-      if (this.play('bossDa')) { this.play(this.BOSS_VOICE[fresh.id] || 'stimmeGolem', -1, 1, 1, 0.32); return; }
+      if (this.play('bossDa')) { this.bossStimme(fresh, 1, 0.32); return; }
       this.bossTone();
       return;
     }
@@ -487,6 +489,7 @@ const Sound = {
       if (!this.ok('wut', 1)) return;
       this.duck(7, 1.0, 0.5);
       if (!this.play('bossWut')) this.bossTone();
+      this.bossStimme(angry, 0.8, 0.15);
       return;
     }
     if (!this.ok('boss', 1)) return;

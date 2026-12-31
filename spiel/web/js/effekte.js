@@ -436,21 +436,23 @@ function krachen(x, z, r, wolken, o, staub = 1) {
   Spuren.setzen('riss', x, z, r, o);
   return Film.staub(x, z, r * 1.05 * staub, wolken, staubFarbe(), 0.95 * (0.5 + staub * 0.5));
 }
-// Boss landet, stampft oder fällt. Der Schleimkönig hinterlässt eine Pfütze, beim Endboss glühen die Risse
-const SCHLEIM_KOENIG = { farbe: [0.27, 0.66, 0.2], dauer: 16, deck: 0.8 }, RISS_GLUT = { glut: 1.1, relief: 3 };
+// Boss landet, stampft oder fällt. Schleim hinterlässt eine Pfütze in seiner Farbe, beim Endboss glühen die Risse
+const schleimSpur = (b) => ({ farbe: b.def.boden || [0.27, 0.66, 0.2], dauer: 16, deck: 0.8 }), RISS_GLUT = { glut: 1.1, relief: 3 };
 function bossKrachen(b, k, wolken, staub = 1) {
   const r = b.r * k, art = b.def.model;
-  if (art === 'slimeKing') { Spuren.setzen('klecks', b.x, b.z, r, SCHLEIM_KOENIG); return Film.staub(b.x, b.z, r * staub, wolken, staubFarbe(), 0.9); }
+  if (art === 'slimeKing') { Spuren.setzen('klecks', b.x, b.z, r, schleimSpur(b)); return Film.staub(b.x, b.z, r * staub, wolken, staubFarbe(), 0.9); }
   return krachen(b.x, b.z, r, wolken, art === 'finalBoss' ? RISS_GLUT : art === 'witch' ? { glut: 0.9, ton: 1 } : _leer, staub);
 }
 // Bosse zu Fuß: bei jedem Auftreten ein Abdruck (Schleim: kleine Pfütze); die Hexe schwebt
 function bossTritt(b, alt) {
   if (b.mv < 0.25 || b.def.hover || Math.floor(alt / Math.PI) === Math.floor(b.gait / Math.PI)) return;
+  const slime = b.def.model === 'slimeKing';
+  if (slime && b.mesh.userData.koerper) { if (!(Math.floor(b.gait / Math.PI) & 1)) return; b.landAt = G.time; } // ein Aufklatschen je Hüpfer
   Wucht.stampf(b.x, b.z, b.def.final ? 0.55 : 0.48, 9); // je näher, desto mehr zittert der Boden
   if (!Spuren.an) return;
-  if (b.def.model === 'slimeKing') { Spuren.setzen('klecks', b.x, b.z, b.r * 0.85, SCHLEIM_KOENIG); return; }
+  if (slime) { Spuren.setzen('klecks', b.x, b.z, b.r * 0.85, schleimSpur(b)); return; }
   const s = (Math.floor(b.gait / Math.PI) & 1 ? 1 : -1) * b.r * 0.36, a = b.vrot;
-  Spuren.setzen('tritt', b.x + Math.cos(a) * s, b.z - Math.sin(a) * s, b.r * 0.42, { dreh: Math.PI - a, farbe: Spuren.spurF && Spuren.spurF.farbe });
+  Spuren.setzen('tritt', b.x + Math.cos(a) * s, b.z - Math.sin(a) * s, b.r * 0.42, { dreh: Math.PI - a - (b.quer || 0), farbe: Spuren.spurF && Spuren.spurF.farbe });
 }
 // Kettenblitz: kleiner Brandfleck mit blauer Glut; Giftpfützen der Hexe
 const BLITZ_SPUR = { deck: 0.55, dauer: 6, glut: 1.2, ton: 3 }, GIFT_SPUR = { farbe: [0.2, 0.5, 0.08], dauer: 10 }, BEBEN_SPUR = { dauer: 5, deck: 0.8 };

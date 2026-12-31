@@ -1,21 +1,27 @@
 'use strict';
 // Arschhero – Zwischenbosse (5:00, 10:00, 12:30) und der Endboss nach 15 Minuten.
 
-// Auftritt je Modell: fällt vom Himmel, steigt aus dem Boden oder erscheint in einer Rauchwolke
+// Auftritt je Rolle: fällt vom Himmel, steigt aus dem Boden oder erscheint in einer Rauchwolke
 const BOSS_INTRO = { slimeKing: 'drop', golemLord: 'rise', witch: 'poof', finalBoss: 'drop' };
 const BOSS_INTRO_T = { drop: 0.55, rise: 1.0, poof: 0.6 };
-// Schrittlänge (m pro Doppelschritt) und Federhärte der Drehung (schwere Bosse drehen träger)
+// Schrittlänge (m pro Doppelschritt, nur für die einfachen Modelle) und Federhärte der Drehung (schwere Bosse drehen träger)
 const BOSS_GAIT = { slimeKing: [3.4, 8], golemLord: [3.8, 7], witch: [3.2, 8], finalBoss: [4.4, 7.5] };
 // Angriffe, die mit Magie angekündigt werden (lila), sonst mit Kraft (rot-orange)
 const BOSS_MAGIC = { burst: 1, spiral: 1, homing: 1, puddles: 1, summon: 1, blink: 1 };
-const BOSS_WIND = 0.55; // so lange vor einem Angriff holt der Boss sichtbar aus (nur Darstellung)
+const BOSS_WIND = 0.55; // so lange vor einem Angriff holt der Boss sichtbar aus
+const BOSS_STEHT = 0.35; // … und die letzten Augenblicke davon bleibt er dafür stehen
 
-// Das Modell des nächsten Bosses schon während des Countdowns („Zwischenboss in … s“, beim Endboss
-// die letzten 30 s) bauen: Der Auftritt selbst muss dann weder Modell noch Umriss erzeugen.
-const BossPrep = { id: '', mesh: null, outline: false };
+// Das Modell des nächsten Bosses schon während des Countdowns („Zwischenboss in … s“, beim Endboss die letzten 30 s) bauen
+// und der Grafikkarte einmal zeigen: Beim Auftritt selbst ist dann alles da.
+const BossPrep = {
+  id: '', mesh: null, outline: false,
+  leeren() { if (this.mesh) { W.scene.remove(this.mesh); bossKoerperWeg(this.mesh); } this.id = ''; this.mesh = null; Strom.weg('boss'); },
+};
 function bossModel(id) {
-  const m = buildBossModel(BOSSES[id].model);
-  m.userData.auf = Aufloesen.regler(BOSSES[id].model);
+  const d = bossDef(id);
+  if (bossBereit(d)) { try { return bossKoerper(d); } catch (e) { console.warn('Boss nicht gebaut, nutze einfaches Modell:', d.figur, e); } }
+  const m = buildBossModel(d.model);
+  m.userData.auf = Aufloesen.regler(d.model);
   addOutline(m, 0.08, true);
   return seeThrough(m); // steht er vor der Kamera, bleibt der Held trotzdem sichtbar
 }
@@ -24,17 +30,27 @@ function bossPrepare() {
   const mb = CONFIG.MINI_BOSSES[G.miniIdx];
   const id = mb && mb.t - G.time < 30 ? mb.id : !G.finalSpawned && CONFIG.ROUND_SECONDS - G.time < 30 ? 'finalBoss' : '';
   if (!id || !BOSSES[id] || (BossPrep.id === id && BossPrep.outline === !!GFX.outline)) return;
-  BossPrep.id = id; BossPrep.outline = !!GFX.outline; BossPrep.mesh = null;
-  try { BossPrep.mesh = bossModel(id); } catch (_) { /* dann eben beim Auftritt bauen */ }
+  BossPrep.leeren();
+  BossPrep.id = id; BossPrep.outline = !!GFX.outline;
+  Strom.an('boss', function * () {
+    yield Strom.an('bosse:' + G.map, () => bossStrom(G.map)); // falls sie noch unterwegs sind
+    const m = bossModel(id);
+    BossPrep.mesh = m; m.position.y = -300; // tief unter der Welt: gezeichnet, aber nicht zu sehen
+    W.scene.add(m);
+    yield 'bild'; yield 'bild';
+    if (BossPrep.mesh === m) W.scene.remove(m);
+  });
 }
 function bossTakeModel(id) {
   const m = BossPrep.id === id && BossPrep.outline === !!GFX.outline ? BossPrep.mesh : null;
-  BossPrep.id = ''; BossPrep.mesh = null;
+  if (m) BossPrep.mesh = null; else BossPrep.leeren();
+  BossPrep.id = '';
+  Strom.weg('boss');
   return m || bossModel(id);
 }
 
 function spawnBoss(id) {
-  const def = BOSSES[id], p = G.player;
+  const def = bossDef(id), p = G.player;
   let x = 0, z = 0;
   for (let i = 0; i < 12; i++) {
     const a = Math.random() * TAU;
@@ -55,13 +71,14 @@ function spawnBoss(id) {
     px: x, pz: z, pvy: groundHeight(x, z), prot: 0, hitAt: -9, emitT: 0, circle: Math.random() < 0.5 ? -1 : 1,
     // nur Darstellung: Blickrichtung (Feder), Schritt, Auftritt, Landung, Tod
     vrot: 0, pvrot: 0, vrotV: 0, gait: 0, mv: 0, introT: 0, landAt: -9, deathFx: 0, schattenlos: false,
-    gaitD: 0, akt: '', blende: new ZahlenBlende(BOSS_HALTUNG, 6),
+    gaitD: 0, akt: '', blende: new ZahlenBlende(BOSS_HALTUNG, 6), quer: 0, lauf: [0, 0],
+    intro: BOSS_INTRO[def.model], introZ: BOSS_INTRO_T[BOSS_INTRO[def.model]], bruell: 0, fall: mesh.userData.koerper ? 1.1 : 0.9,
   };
   b.prot = b.vrot = b.pvrot = b.rot;
   mesh.userData.parts.rig.rotation.order = 'YXZ';
   mesh.position.set(x, b.y, z);
-  if (BOSS_INTRO[def.model] === 'poof') { smokeBurst(x, b.y + 2, z, 12, 0x6a4a8a, 2.4, 3); ringFx(x, z, 4, 0xc58bff, 0.5, 0.2); Wucht.knall(x, z, 0.8, 16); }
-  if (BOSS_INTRO[def.model] === 'rise') smokeBurst(x, b.y + 0.4, z, 10, 0x8a7a66, 2.2, 2.5);
+  if (b.intro === 'poof') { smokeBurst(x, b.y + 2, z, 12, def.rauch || 0x5a5048, 2.4, 3); ringFx(x, z, 4, def.zauber, 0.5, 0.2); Wucht.knall(x, z, 0.8, 16); }
+  if (b.intro === 'rise') smokeBurst(x, b.y + 0.4, z, 10, 0x8a7a66, 2.2, 2.5);
   G.bosses.push(b);
   G.bossBar = b;
   Sound.boss();
@@ -85,8 +102,16 @@ function startBossAttack(b) {
   }
 }
 
+// Was von ihm abplatzt: Brocken aus seinem Stoff, dazwischen Splitter seiner Magie
+const BOSS_BROCKEN = { golemLord: 0x7d766a, witch: 0x51424c, finalBoss: 0x85745c };
+function bossSplitter(b, x, y, z, n, v, gr) {
+  const q = b.def.boden, stoff = b.def.brocken || (q ? _pc.setRGB(q[0], q[1], q[2]).getHex() : BOSS_BROCKEN[b.def.rolle]);
+  spawnBurst(x, y, z, Math.ceil(n * 0.65), stoff, v, gr * 1.15);
+  spawnBurst(x, y, z, Math.floor(n * 0.35), b.def.zauber, v * 1.15, gr * 0.7);
+}
+
 // Zerfall eines besiegten Bosses, 0…1. Beim Endboss etwas früher: Danach kommt der Siegbildschirm
-function bossZerfall(b) { return clamp(b.def.final ? (b.deathT - 0.95) / 1.2 : (b.deathT - 1.05) / 1.6, 0, 1); }
+function bossZerfall(b) { return clamp(b.def.final ? (b.deathT - b.fall - 0.05) / 1.2 : (b.deathT - b.fall - 0.15) / 1.6, 0, 1); }
 
 function updateBosses(dt) {
   const p = G.player;
@@ -97,27 +122,27 @@ function updateBosses(dt) {
       // Taumeln (0–0,5 s), in die Knie gehen (bis 0,9 s), Aufprall, Zerfallen (bossZerfall) – Bild in renderBosses
       b.deathT += dt;
       if (b.flash > 0) b.flash -= dt; // sonst bliebe er bis zuletzt weiß
-      if (b.deathT < 0.9 && !b.def.hover) Wucht.beben(b.x, b.z, 0.35 + 0.5 * b.deathT, 0.12, 18); // er wankt, der Boden grollt
+      if (b.deathT < b.fall && !b.def.hover) Wucht.beben(b.x, b.z, 0.35 + 0.5 * b.deathT, 0.12, 18); // er wankt, der Boden grollt
       b.px = b.x; b.pz = b.z; b.pvy = b.y + b.lift; b.pvrot = b.vrot;
       if (b.lift > 0) b.lift = Math.max(0, b.lift - dt * (4 + b.deathT * 30)); // im Sprung besiegt: erst landen
-      if (b.deathT < 0.9 && Math.random() < 0.5) spawnBurst(b.x + rand(-2, 2), b.y + rand(1, b.h), b.z + rand(-2, 2), 4, 0xffc93c, 6, 0.6);
+      if (b.deathT < b.fall && Math.random() < 0.5) bossSplitter(b, b.x + rand(-2, 2), b.y + rand(1, b.h * 0.8), b.z + rand(-2, 2), 4, 6, 0.5);
       if (b.deathT >= 0.5 && !(b.deathFx & 1)) {
         b.deathFx |= 1;
         smokeBurst(b.x, b.y + 0.3, b.z, 5, 0xd8c9a8, b.r * 0.55, 1.4);
       }
-      if (b.deathT >= 0.9 && !(b.deathFx & 2)) {
+      if (b.deathT >= b.fall && !(b.deathFx & 2)) {
         b.deathFx |= 2;
-        const purple = b.def.model === 'witch';
+        const purple = b.def.model === 'witch', zauber = b.def.zauber;
         // flacher Staub am Boden: Der Körper soll beim Zerfallen zu sehen sein
-        if (!bossKrachen(b, 2.1, 8, 0.42)) smokeBurst(b.x, b.y + 0.3, b.z, 8, purple ? 0x6a4a8a : 0xb0a58f, b.r * 0.6, 3);
-        spawnBurst(b.x, b.y + 1.5, b.z, 30, purple ? 0xc58bff : 0xffc93c, 11, 0.7);
-        ringFx(b.x, b.z, b.r + 4, purple ? 0xc58bff : 0xffd27a, 0.5, 0.2);
+        if (!bossKrachen(b, 2.1, 8, 0.42)) smokeBurst(b.x, b.y + 0.3, b.z, 8, (purple && b.def.rauch) || 0xb0a58f, b.r * 0.6, 3);
+        bossSplitter(b, b.x, b.y + 1.5, b.z, 30, 11, 0.6);
+        ringFx(b.x, b.z, b.r + 4, zauber, 0.5, 0.2);
         Sound.stomp(); vibrate(80);
         Wucht.stampf(b.x, b.z, 1, 16);
       }
       const auf = bossZerfall(b);
-      if (auf > 0 && auf < 0.9) Aufloesen.funken(b.x, b.y, b.z, b.r * 1.1, b.h * 0.5, b.def.model, 2);
-      if (auf >= 1) { W.scene.remove(b.mesh); G.bosses.splice(i, 1); }
+      if (auf > 0 && auf < 0.9) Aufloesen.funken(b.x, b.y, b.z, b.r * 1.1, b.h * 0.5, b.def.zauber, 2);
+      if (auf >= 1) { W.scene.remove(b.mesh); bossKoerperWeg(b.mesh); G.bosses.splice(i, 1); }
       continue;
     }
     b.px = b.x; b.pz = b.z; b.pvy = b.y + b.lift; b.prot = b.rot;
@@ -127,7 +152,7 @@ function updateBosses(dt) {
     if (b.flash > 0) b.flash -= dt;
     const slow = b.slowT > 0 ? 1 - b.slow : 1;
     if (!b.enraged && b.hp < b.maxHp * 0.5) {
-      b.enraged = true; b.speed *= 1.2;
+      b.enraged = true; b.speed *= 1.2; b.wut = true; // brüllt, sobald der laufende Angriff vorbei ist
       UI.banner(`${b.def.name} wird wütend!`, '', 1.6);
       Sound.boss(); Wucht.beben(b.x, b.z, 0.7, 0.7, 18);
     }
@@ -135,19 +160,25 @@ function updateBosses(dt) {
     let lift = b.def.hover ? 0.9 + Math.sin(G.time * 2) * 0.25 : 0;
     const face = (rate) => { b.rot += angleDiff(b.rot, Math.atan2(dx, dz)) * Math.min(1, dt * rate); };
     switch (b.state) {
-      case 'walk':
+      case 'walk': {
         face(4);
+        // Nach dem Auftritt und wenn er wütend wird, bleibt er stehen und brüllt
+        if (b.wut) { b.wut = false; bossBruellt(b); }
+        if (b.introT < b.introZ) break;
+        if (b.bruell > 0) { b.bruell -= dt; if (b.atkCd > BOSS_WIND) b.atkCd = Math.max(BOSS_WIND, b.atkCd - dt); break; }
+        const los = clamp(b.atkCd / BOSS_STEHT, 0, 1); // holt er aus, bleibt er stehen
         if (b.def.keep) {
           // Abstand halten und seitlich um den Spieler kreisen
           const want = b.def.keep;
           let mx = (-dz / d) * 0.7 * b.circle, mz = (dx / d) * 0.7 * b.circle;
           if (d > want + 3) { mx += dx / d; mz += dz / d; } else if (d < want - 3) { mx -= dx / d; mz -= dz / d; }
           if (Math.random() < dt * 0.15) b.circle *= -1;
-          b.x += mx * b.speed * slow * dt; b.z += mz * b.speed * slow * dt;
-        } else if (d > b.r + 0.4) { b.x += (dx / d) * b.speed * slow * dt; b.z += (dz / d) * b.speed * slow * dt; }
+          b.x += mx * b.speed * slow * los * dt; b.z += mz * b.speed * slow * los * dt;
+        } else if (d > b.r + 0.4) { b.x += (dx / d) * b.speed * slow * los * dt; b.z += (dz / d) * b.speed * slow * los * dt; }
         b.atkCd -= dt;
         if (b.atkCd <= 0) startBossAttack(b);
         break;
+      }
       case 'slam': {
         const T = 1.0, k = Math.min(1, b.stateT / T);
         lift = Math.sin(k * Math.PI) * 4.5;
@@ -184,7 +215,7 @@ function updateBosses(dt) {
           const n = 16, off = b.waves * 0.2;
           for (let k = 0; k < n; k++) {
             const a = off + (k / n) * TAU;
-            const o = fireEnemyOrb(b.x + Math.sin(a) * b.r, groundHeight(b.x, b.z) + 0.55, b.z + Math.cos(a) * b.r, Math.sin(a), Math.cos(a), 8, b.dmg * 0.45, 0xff7b3a);
+            const o = fireEnemyOrb(b.x + Math.sin(a) * b.r, groundHeight(b.x, b.z) + 0.55, b.z + Math.cos(a) * b.r, Math.sin(a), Math.cos(a), 8, b.dmg * 0.45, b.def.zauber);
             if (o) { o.low = true; o.src = 'boss'; }
           }
           b.waves++;
@@ -215,12 +246,12 @@ function updateBosses(dt) {
             const x = b.x + Math.sin(a) * (b.r + 3), z = b.z + Math.cos(a) * (b.r + 3);
             Enemies.spawn(pickSpawnType(), clamp(x, -CONFIG.MAP_HALF, CONFIG.MAP_HALF), clamp(z, -CONFIG.MAP_HALF, CONFIG.MAP_HALF));
           }
-          ringFx(b.x, b.z, b.r + 3, 0xc58bff, 0.5, 0.3);
+          ringFx(b.x, b.z, b.r + 3, b.def.zauber, 0.5, 0.3);
         }
         if (b.stateT > 1.0) { b.state = 'walk'; b.atkCd = rand(1.5, 2.5) * cdMul; }
         break;
       }
-      // ---- Hexe Morla ----
+      // ---- Zauberer: Schamane, Hexe, Banshee, Winterhexe ----
       case 'spiral': {
         // Drei Arme aus niedrigen Kugeln drehen sich nach außen: drüberspringen oder durch die Lücken
         face(2);
@@ -230,7 +261,7 @@ function updateBosses(dt) {
             b.emitT -= 0.09;
             for (let k = 0; k < 3; k++) {
               const a = b.stateT * 2.6 * b.circle + (k / 3) * TAU;
-              const o = fireEnemyOrb(b.x + Math.sin(a) * b.r, groundHeight(b.x, b.z) + 0.55, b.z + Math.cos(a) * b.r, Math.sin(a), Math.cos(a), 7.5, b.dmg * 0.35, 0xb06aff);
+              const o = fireEnemyOrb(b.x + Math.sin(a) * b.r, groundHeight(b.x, b.z) + 0.55, b.z + Math.cos(a) * b.r, Math.sin(a), Math.cos(a), 7.5, b.dmg * 0.35, b.def.zauber);
               if (o) { o.low = true; o.src = 'boss'; }
             }
           }
@@ -246,7 +277,7 @@ function updateBosses(dt) {
           b.waves = 1;
           for (let k = 0; k < 3; k++) {
             const a = b.rot + (k - 1) * 0.8;
-            const sh = fireEnemyOrb(b.x + Math.sin(a) * 1.6, b.y + lift + 3.2, b.z + Math.cos(a) * 1.6, Math.sin(a), Math.cos(a), 6.4, b.dmg * 0.55, 0x9dff5a);
+            const sh = fireEnemyOrb(b.x + Math.sin(a) * 1.6, b.y + lift + 3.2, b.z + Math.cos(a) * 1.6, Math.sin(a), Math.cos(a), 6.4, b.dmg * 0.55, b.def.zauber);
             if (sh) { sh.homing = 4.2; sh.r = 0.55; sh.life = 6.5; sh.src = 'boss'; }
           }
           Sound.whoom();
@@ -258,12 +289,12 @@ function updateBosses(dt) {
         // verschwindet in einer Rauchwolke und taucht woanders wieder auf
         if (b.stateT >= 0.45 && b.waves === 0) {
           b.waves = 1;
-          smokeBurst(b.x, b.y + 2, b.z, 10, 0x6a4a8a, 2.2, 3);
+          smokeBurst(b.x, b.y + 2, b.z, 10, b.def.rauch || 0x5a5048, 2.2, 3);
           const a = Math.random() * TAU, r = rand(8, 11), H = CONFIG.MAP_HALF - 4;
           b.x = clamp(p.x + Math.sin(a) * r, -H, H); b.z = clamp(p.z + Math.cos(a) * r, -H, H);
           b.px = b.x; b.pz = b.z;
-          smokeBurst(b.x, groundHeight(b.x, b.z) + 2, b.z, 10, 0x6a4a8a, 2.2, 3);
-          ringFx(b.x, b.z, 3, 0xc58bff, 0.4, 0.2);
+          smokeBurst(b.x, groundHeight(b.x, b.z) + 2, b.z, 10, b.def.rauch || 0x5a5048, 2.2, 3);
+          ringFx(b.x, b.z, 3, b.def.zauber, 0.4, 0.2);
           Sound.whoom();
         }
         if (b.stateT > 0.9) { b.state = 'walk'; b.atkCd = 0.5; }
@@ -300,15 +331,32 @@ function updateBosses(dt) {
   }
 }
 
+// Gebrüll: Er bleibt stehen, die Erde bebt
+function bossBruellt(b) {
+  if (!b.mesh.userData.koerper) return; // die einfachen Modelle haben keine Bewegung dafür
+  b.bruell = BOSS_BRUELL;
+  Wucht.beben(b.x, b.z, 0.6, 0.9, 20);
+}
+
 // Nur Darstellung: Schrittphase, Tempo, weiche Drehung (Feder), Auftritt
 function bossVisualStep(b, dt) {
-  const gt = BOSS_GAIT[b.def.model] || BOSS_GAIT.golemLord;
-  const mvd = b.state === 'slam' ? 0 : Math.hypot(b.x - b.px, b.z - b.pz);
+  const gt = BOSS_GAIT[b.def.model] || BOSS_GAIT.golemLord, K = b.mesh.userData.koerper;
+  const ddx = b.x - b.px, ddz = b.z - b.pz, mvd = b.state === 'slam' ? 0 : Math.hypot(ddx, ddz);
   const g0 = b.gait;
-  b.gaitD = (mvd / gt[0]) * TAU;
+  // Wohin er läuft, von seiner Blickrichtung aus: Quer zum Helden gehen die Beine in Laufrichtung, rückwärts laufen sie rückwärts
+  let quer = 0, zurueck = 1;
+  const si = Math.sin(b.vrot), co = Math.cos(b.vrot), k = Math.min(1, dt * 6), sprung = mvd > 1 ? 0 : 1 / dt;
+  b.lauf[0] += ((ddx * co - ddz * si) * sprung - b.lauf[0]) * k; b.lauf[1] += ((ddx * si + ddz * co) * sprung - b.lauf[1]) * k;
+  if (K && !b.def.hover && b.def.keep && mvd > 0.004) {
+    quer = Math.atan2(b.lauf[0], b.lauf[1]);
+    if (Math.abs(quer) > 1.75) { zurueck = -1; quer = angleDiff(Math.PI, quer); }
+    quer = clamp(quer, -1.2, 1.2);
+  }
+  b.quer += (quer - b.quer) * k;
+  b.gaitD = ((mvd * zurueck) / (K ? K.anim.weite() : gt[0])) * TAU;
   b.gait += b.gaitD;
   bossTritt(b, g0);
-  if (b.gait > 628.3185) b.gait -= 628.3185;
+  if (b.gait > 628.3185) b.gait -= 628.3185; else if (b.gait < 0) b.gait += 628.3185;
   b.mv += (Math.min(1.5, mvd / dt / Math.max(0.1, b.def.speed)) - b.mv) * Math.min(1, dt * 6);
   b.pvrot = b.vrot;
   const w = gt[1];
@@ -316,11 +364,12 @@ function bossVisualStep(b, dt) {
   b.vrot += b.vrotV * dt;
   if (b.vrot > Math.PI) b.vrot -= TAU; else if (b.vrot < -Math.PI) b.vrot += TAU;
   // Auftritt: Landung bzw. Ende des Aufsteigens mit Staub und Rumms
-  const kind = BOSS_INTRO[b.def.model], T = BOSS_INTRO_T[kind];
+  const kind = b.intro, T = b.introZ;
   if (b.introT < T) {
     b.introT += dt;
     if (kind === 'rise') Wucht.beben(b.x, b.z, 0.75, 0.12, 22);
     if (kind === 'rise' && Math.random() < dt * 12) smokeBurst(b.x + rand(-1.5, 1.5), b.y + 0.3, b.z + rand(-1.5, 1.5), 1, 0x8a7a66, 1.4, 2);
+    if (b.introT >= T) bossBruellt(b);
     if (b.introT >= T && kind !== 'poof') {
       b.landAt = G.time;
       if (!bossKrachen(b, 2, 8)) smokeBurst(b.x, b.y + 0.4, b.z, 12, 0xd8c9a8, b.r * 1.1, 3);
@@ -350,6 +399,14 @@ function renderBosses(a, dt) {
     const m = b.mesh, P = m.userData.parts, rig = P.rig, model = b.def.model, st = b.stateT + da;
     m.position.set(ilerp(b.px, b.x, a), ilerp(b.pvy, b.y + b.lift, a), ilerp(b.pz, b.z, a));
     m.rotation.y = alerp(b.pvrot, b.vrot, a);
+    // Ankündigung: kurz vor dem nächsten Angriff sichtbar ausholen
+    let wu = 0, next = '';
+    if (b.state === 'walk' && !b.dying) {
+      wu = clamp(1 - (b.atkCd - da) / BOSS_WIND, 0, 1);
+      wu = wu * wu * (3 - 2 * wu);
+      if (wu > 0) next = b.def.attacks[b.atkIdx % b.def.attacks.length];
+    }
+    if (m.userData.koerper) { bossBild(b, a, dt || 0, t, da, next, wu); bossGlut(b, m, wu, next, b.dying && b.deathT + da < 0.6 && Math.sin((b.deathT + da) * 30) > 0.3, t); continue; }
     const mv = b.dying ? 0 : Math.min(1, b.mv), ph = b.gait + b.gaitD * a, slime = model === 'slimeKing', witch = model === 'witch';
     let ry = 0, sx = 1, sy = 1, sz = 1, tilt = 0, roll = 0, spin = 0;
     let aL = 0, aR = 0, aLz = 0, aRz = 0, lL = 0, lR = 0, hx = 0, hy = 0, glowK = 1;
@@ -374,13 +431,6 @@ function renderBosses(a, dt) {
     if (witch) { const f = b.phase + da * 5; aL = Math.sin(f) * 0.3; aR = -0.3 - Math.sin(f) * 0.2; roll += Math.sin(f * 0.7) * 0.05; }
     // in Kurven hineinlegen
     roll += clamp(-b.vrotV * 0.05, -0.16, 0.16);
-    // Ankündigung: kurz vor dem nächsten Angriff sichtbar ausholen
-    let wu = 0, next = '';
-    if (b.state === 'walk' && !b.dying) {
-      next = b.def.attacks[b.atkIdx % b.def.attacks.length];
-      wu = clamp(1 - (b.atkCd - da) / BOSS_WIND, 0, 1);
-      wu = wu * wu * (3 - 2 * wu);
-    }
     if (wu > 0) {
       if (next === 'slam') { sy -= 0.14 * wu; sx += 0.07 * wu; sz += 0.07 * wu; aL -= 2.5 * wu; aR -= 2.5 * wu; tilt -= 0.12 * wu; }
       else if (next === 'charge') { tilt += 0.22 * wu; hx += 0.3 * wu; aL += 0.6 * wu; aR += 0.6 * wu; roll += Math.sin(t * 30) * 0.03 * wu; }
@@ -466,7 +516,7 @@ function renderBosses(a, dt) {
     }
     sx *= mal * tx; sy *= mal * ty; sz *= mal * tx;
     // Auftritt
-    const kind = BOSS_INTRO[model], IT = BOSS_INTRO_T[kind];
+    const kind = b.intro, IT = b.introZ;
     if (b.introT < IT && !b.dying) {
       const k = clamp((b.introT + a * SIM_DT) / IT, 0, 1);
       if (kind === 'drop') { ry += 15 * (1 - k * k); sy += 0.2 * (1 - k); sx -= 0.08 * (1 - k); sz -= 0.08 * (1 - k); }
@@ -506,17 +556,20 @@ function renderBosses(a, dt) {
         else FX.glow.add(_bv.x, _bv.y, _bv.z, 1.6 * glowK, 1, 0.75, 0.2, 0.7);
       }
     }
-    // Leuchten: Treffer weiß, Ansturm rot, Ankündigung pulsierend (Kraft rot-orange, Magie lila), Tod blinkt
-    const pulse = wu * (0.6 + 0.4 * Math.sin(t * 18)) * 0.4, magic = BOSS_MAGIC[next];
-    for (const mt of m.userData.mats) {
-      if (!mt.userData.baseEmissive) mt.userData.baseEmissive = mt.emissive.clone();
-      if (b.flash > 0) mt.emissive.copy(CROWD_BLITZ.value).multiplyScalar(0.36 * Enemies.blitz); // Farbe je Karte wie bei den Gegnern
-      else if (blink) mt.emissive.setRGB(0.3, 0.27, 0.22);
-      else if (b.state === 'charge' && b.stateT < 0.85) mt.emissive.setRGB(0.7, 0.05, 0.05);
-      else {
-        mt.emissive.copy(mt.userData.baseEmissive);
-        if (pulse > 0) { mt.emissive.r += pulse * (magic ? 0.6 : 1); mt.emissive.g += pulse * (magic ? 0.2 : 0.3); mt.emissive.b += pulse * (magic ? 1 : 0.05); }
-      }
+    bossLeuchten(b, m, wu, next, blink, t);
+  }
+}
+// Leuchten: Treffer weiß, Ansturm rot, Ankündigung pulsierend (Kraft rot-orange, Magie lila), Tod blinkt
+function bossLeuchten(b, m, wu, next, blink, t) {
+  const pulse = wu * (0.6 + 0.4 * Math.sin(t * 18)) * 0.4, magic = BOSS_MAGIC[next];
+  for (const mt of m.userData.mats) {
+    if (!mt.userData.baseEmissive) mt.userData.baseEmissive = mt.emissive.clone();
+    if (b.flash > 0) mt.emissive.copy(CROWD_BLITZ.value).multiplyScalar(0.36 * Enemies.blitz); // Farbe je Karte wie bei den Gegnern
+    else if (blink) mt.emissive.setRGB(0.3, 0.27, 0.22);
+    else if (b.state === 'charge' && b.stateT < 0.85) mt.emissive.setRGB(0.7, 0.05, 0.05);
+    else {
+      mt.emissive.copy(mt.userData.baseEmissive);
+      if (pulse > 0) { mt.emissive.r += pulse * (magic ? 0.6 : 1); mt.emissive.g += pulse * (magic ? 0.2 : 0.3); mt.emissive.b += pulse * (magic ? 1 : 0.05); }
     }
   }
 }
@@ -533,7 +586,7 @@ function onBossKilled(b) {
   G.camKick = Math.max(G.camKick, 1);
   Wucht.schlag(0.09, 0, b.x - G.player.x, b.z - G.player.z, 1.3);
   vibrate(200);
-  spawnBurst(b.x, b.y + 2, b.z, 40, 0xffc93c, 12, 0.8);
+  bossSplitter(b, b.x, b.y + b.h * 0.5, b.z, 34, 12, 0.62);
   if (b.def.final) {
     UI.banner('Sieg!', `${b.def.name} ist gefallen.`, 3);
     endRun(true);

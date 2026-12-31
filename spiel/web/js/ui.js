@@ -63,7 +63,7 @@ const UI = {
       this.closeModal('resume');
       if (!s) { this.showScreen('select'); return; }
       this.tryFullscreen();
-      withMap(s.map, () => startRun(s.char, s.daily, s));
+      withMap(s.map, () => BossLager.vor(s).then(() => startRun(s.char, s.daily, s)));
     });
     click('#btn-discard', () => {
       this.closeModal('resume');
@@ -870,7 +870,7 @@ const UI = {
     $('#over-title').textContent = win ? 'Sieg!' : 'Besiegt!';
     $('#over-hero').innerHTML = this.portraitImg(G.char.id, 'big');
     $('#over-crown').innerHTML = win ? Icons.misc('crown') : '';
-    $('#over-sub').textContent = win ? `${hero} hat den Großen Rummser nach ${fmtTime(G.time)} bezwungen.` : this.overCheer();
+    $('#over-sub').textContent = win ? `${hero} hat ${bossDef('finalBoss').wen} nach ${fmtTime(G.time)} bezwungen.` : this.overCheer();
     $('#over-best').hidden = !G.newBest;
     // Sterne: groß die Summe, klein der Faktor von Schwierigkeit und Karte; woher sie kommen, steht bei den Zahlen
     const from = [['Runde', G.starsEarned], ['Erfolge', total - G.starsEarned - G.dailyStars], ['Tagesaufgabe', G.dailyStars]].filter((x) => x[1] > 0);
@@ -913,7 +913,7 @@ const UI = {
     return `<i class="weg-bar" style="--v:${Math.min(1, G.time / T).toFixed(3)}"></i>` + stops.map(([id, t]) => {
       const ok = G.bossIds.includes(id), b = !ok && G.bosses.find((q) => q.id === id && q.alive);
       const text = ok ? 'besiegt' : b ? `noch ${Math.max(1, Math.ceil((100 * b.hp) / b.maxHp))}\u00a0%` : fmtTime(t);
-      return `<span class="weg-boss${ok ? ' ok' : b ? ' da' : ''}" style="--x:${(t / T).toFixed(3)}" aria-label="${esc(BOSSES[id].name)}: ${text}">${Foes.icon(id)}${ok ? Icons.misc('check') : ''}<small>${text}</small></span>`;
+      return `<span class="weg-boss${ok ? ' ok' : b ? ' da' : ''}" style="--x:${(t / T).toFixed(3)}" aria-label="${esc(bossDef(id).name)}: ${text}">${Foes.icon(bossDef(id).figur)}${ok ? Icons.misc('check') : ''}<small>${text}</small></span>`;
     }).join('');
   },
   overNext() {
@@ -1029,7 +1029,7 @@ function topEntryKey(obj) {
 }
 function foeName(k) {
   if (k === 'boss') return 'Bosse';
-  return ENEMIES[k] ? ENEMIES[k].name : BOSSES[k] ? BOSSES[k].name : k;
+  return ENEMIES[k] ? ENEMIES[k].name : BOSSES[k] ? bossDef(k).name : k;
 }
 
 // Testhilfen für Paket A
