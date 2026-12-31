@@ -11,52 +11,8 @@ import {
   HORDE, amKopf, KNOCHENFARBE, ROST, EISEN, PATINA, BEIN, BEIN2, SPUK, REIF, rostig, morsch, zufall, zaehne, klauenfuss, krallenhand, wickel, riemen, knochenkette, orkHaut, orkleib, orkkopf, orkschurz, kolossleib, trollkopf, rinde, rindeX,
   kranz, buschPaar, laub, gebein, gerippe, klinge, heft, robe, reifpelz,
 } from './horde.mjs';
-
-const STUFEN = [{ dreiecke: 11500, augen: [4, 18] }];
-const boss = (id, bau, o) => { const F = new Figur('boss_' + id, { haut: true, gitter: 0.02, bau, stufen: STUFEN, ...o }); if (bau) F.B = masse(bau); return F; };
-
-// ================================ Der Schleimkönig: ein Bau, vier Karten ================================
-// Eigene Knochen [Name, Eltern, x, y, z], in Ruhe ungedreht. Bewegt wird er in js/bosse.js (SchleimKoerper): basis klebt am
-// Boden, leib, mitte und krone wabbeln nach, der Kiefer reißt auf, zwei Arme greifen.
-const SCHLEIM = [['root', -1, 0, 0, 0], ['basis', 0, 0, 0, 0], ['leib', 1, 0, 0.34, 0], ['mitte', 2, 0, 0.86, 0], ['krone', 3, 0, 1.36, 0], ['kiefer', 2, 0, 0.66, 0.16],
-  ...[['l', 1], ['r', -1]].flatMap(([q, s]) => [['arm' + q, 3, 0.5 * s, 1.02, 0.06], ['unterarm' + q, s > 0 ? 6 : 9, 0.99 * s, 1.0, 0.14], ['hand' + q, s > 0 ? 7 : 10, 1.2 * s, 0.6, 0.46]])];
-const ARM = K.kette([[0.36, 1.0, 0.03], [0.68, 1.06, 0.06], [0.99, 1.0, 0.14], [1.16, 0.8, 0.32], [1.2, 0.6, 0.46], [1.19, 0.48, 0.55]], [0.27, 0.22, 0.19, 0.18, 0.2, 0.17]), BAUCH = [K.ei([0, 0.52, 0], [0.84, 0.58, 0.78]), K.ei([0, 1.0, -0.04], [0.6, 0.55, 0.55]), K.ei([0, 1.34, -0.03], [0.4, 0.32, 0.37])];
-// Gewichte der Knochen an einem Punkt des Leibs
-function amSchleim(x, y, z) {
-  const u = stufe(0.05, 0.36, y), m = stufe(0.5, 1.02, y), k = stufe(1.2, 1.52, y), b = Math.abs(x), W = { basis: 1 - u, leib: u * (1 - m), mitte: u * m * (1 - k), krone: u * m * k };
-  const kf = stufe(0.2, 0.52, z) * stufe(0.84, 0.7, y) * stufe(0.16, 0.42, y) * stufe(0.66, 0.36, b), a = stufe(-0.1, 0.12, Math.min(...BAUCH.map((q) => q.d(b, y, z))) - ARM.d(b, y, z) * 0.6) * stufe(0.4, 0.62, b) * stufe(0.2, 0.34, y), t = ARM.t(b, y, z), q = x > 0 ? 'l' : 'r', e = stufe(0.32, 0.48, t), h = stufe(0.68, 0.86, t);
-  for (const n in W) W[n] *= (1 - kf) * (1 - a);
-  W.kiefer = kf * (1 - a); W['arm' + q] = a * (1 - e); W['unterarm' + q] = a * e * (1 - h); W['hand' + q] = a * e * h;
-  return W;
-}
-// o: farbe, dunkel, hell, maul (Rachen), zahn, zahnArt, kralle, augen [[x, y, Halbmesser, Öffnung]…], sorte, faeden (Farbe)
-function schleimkoenig(id, o) {
-  const F = boss(id, null, { glut: o.glut, skelett: SCHLEIM, mass: 1.2, gitter: 0.026 }), an = (...p) => ({ knochen: amSchleim(...p) });
-  const S = F.S = F.stueck({ art: o.art || 'gelee', k: 0.24, farbe: o.farbe, knochen: amSchleim, wichtig: 1.1, malen: beide(([x, y, z], n, c) => mische(mische(c, lin(o.dunkel), 0.88 * (1 - stufe(0.02, 0.5, y))), lin(o.hell), 0.55 * stufe(0.9, 1.5, y + 0.12 * Math.sin(x * 6 + z * 4))), flecken(o.dunkel, 0.45, 0.55, 0.8), o.malen || (() => {})) });
-  for (const b of BAUCH) S.dazu(b); S.dazu(K.ei([0, 0.1, 0], [1.04, 0.14, 0.98])).paar(ARM, { k: 0.2 }).paar(K.ei([1.2, 0.5, 0.52], [0.21, 0.17, 0.19]), { k: 0.12 });
-  // Brauen über den Augen, Lippen um den Rachen, Fladen am Boden
-  S.paar(K.kap([0.05, 1.29, 0.42], [0.34, 1.41, 0.24], 0.095, 0.07), { k: 0.1 }).paar(K.kette([[0, 0.985, 0.6], [0.27, 1.0, 0.55], [0.47, 0.95, 0.42]], [0.075, 0.075, 0.05]), { k: 0.09 }).paar(K.kette([[0, 0.58, 0.73], [0.27, 0.62, 0.68], [0.5, 0.78, 0.47]], [0.09, 0.085, 0.06]), { k: 0.1 });
-  const z = zufall(o.seed || 4); for (let i = 0; i < 13; i++) { const a = (i / 13) * TAU + z() * 0.3, r = 0.96 + z() * 0.16; S.dazu(K.ei([Math.sin(a) * r, 0.065, Math.cos(a) * r], [0.16 + z() * 0.12, 0.08, 0.16 + z() * 0.12]), { k: 0.12 }); }
-  for (const [x, y, w, r] of [[0.52, 0.62, 0.5, 0.13], [-0.6, 0.5, 0.36, 0.15], [0.32, 1.2, -0.42, 0.12], [-0.28, 1.05, -0.5, 0.14], [-0.44, 1.22, 0.12, 0.1], [0.7, 0.42, -0.3, 0.14]]) S.dazu(K.ei([x, y, w], [r, r, r * 0.9]), { k: 0.1 }); // Blasen
-  S.weg(K.ei([0, 0.79, 0.72], [0.43, 0.165, 0.4], { bieg: [0.5, 0] }), 0.03, o.maul, 0.012);
-  // Zähne: oben und unten, außen die langen Hauer; Schleimfäden dazwischen
-  const Z = F.stueck({ art: o.zahnArt || 'knochen', k: 0.004, farbe: o.zahn || KNOCHENFARBE, knochen: amSchleim, wichtig: 1, grat: 0, ao: 0.5, malen: o.zahnMalen || ((q, n, c) => c) });
-  for (const [y0, kr, b, n, l, r] of [[0.955, 0.42, 0.37, 9, -0.2, 0.038], [0.625, 0.5, 0.33, 8, 0.17, 0.036]]) for (let i = 0; i < n; i++) { const t = (i / (n - 1)) * 2 - 1, x = b * t, q = treffer(S, [x, y0 + kr * x * x, 2], [0, 0, -1], 0.05).p, L = l * (i === 1 || i === n - 2 ? 1.5 : i % 2 ? 0.95 : 0.7) * (0.9 + z() * 0.25); Z.dazu(K.kette([q, [q[0] * 1.02, q[1] + L * 0.55, q[2] + 0.035], [q[0] * 0.98, q[1] + L, q[2] - 0.01]], [r, r * 0.75, 0.003])); }
-  const Fd = F.stueck({ art: o.art || 'gelee', k: 0.02, farbe: o.faeden || o.hell, knochen: amSchleim, wichtig: 0.8, grat: 0, fein: 0.012 }); for (const [x, w] of [[-0.2, 0.62], [0.06, 0.66], [0.27, 0.58]]) Fd.dazu(K.kette([[x, 0.98, w], [x + 0.01, 0.8, w - 0.02], [x - 0.01, 0.6, w + 0.03]], [0.026, 0.0085, 0.024]));
-  // Augen: verschieden groß, wie zufällig aufgegangen
-  for (const [x, y, r, auf] of o.augen) { const q = treffer(S, [x, y, 2], [0, 0, -1], r * 0.3), l = Math.sign(x) || 1; F.auge(q.p, [r, r * 0.8, r * 0.7], { blick: [q.n[0] * 0.7, 0.05, 1], lid: mischHex(o.farbe, o.dunkel, 0.55), sorte: auge(o.sorte || 3, 2, auf), kipp: 0.22 * l, ...an(...q.p) }); }
-  // Krallenhände
-  const Kr = F.stueck({ art: o.krallenArt || 'knochen', k: 0.012, farbe: o.kralle || 0xb8a67c, knochen: amSchleim, wichtig: 1, grat: 0, malen: o.krallenMalen || (([x, y], n, c) => mische(c, lin(0x2a1e14), 0.75 * stufe(0.36, 0.12, y))) }), Fi = F.stueck({ art: o.art || 'gelee', k: 0.06, farbe: o.farbe, knochen: amSchleim, wichtig: 0.9, malen: unten(o.dunkel, 0.5, 0.2, 0.6) });
-  for (const [dx, dz, l] of [[-0.17, 0.14, 0.26], [-0.055, 0.2, 0.32], [0.07, 0.19, 0.32], [0.18, 0.11, 0.27], [-0.2, -0.04, 0.2]]) { const p = [1.19 + dx, 0.42, 0.55 + dz], q = [1.19 + dx * 1.35, 0.3, 0.55 + dz * 1.55]; Fi.paar(K.kap([1.19 + dx * 0.4, 0.5, 0.55 + dz * 0.4], p, 0.08, 0.055)); Kr.paar(K.kette([p, q, [1.19 + dx * 1.3, 0.3 - l * 0.8, 0.55 + dz * 1.75]], [0.046, 0.04, 0.003])); }
-  // Knochen des Letzten, den er gefressen hat, stecken in den Armen
-  const Kn = F.stueck({ art: 'knochen', k: 0.02, farbe: BEIN, malen: gebein, knochen: amSchleim, wichtig: 0.9 }); for (const s of [1, -1]) { const a = [s * 0.76, 1.24, 0.14], b = [s * 1.12, 1.1, 0.26]; Kn.dazu(K.kap(a, b, 0.036)); for (const [p, w] of [[a, -1], [b, 1]]) for (const e of [1, -1]) Kn.dazu(K.ei([p[0] + s * w * 0.02, p[1] + e * 0.035, p[2]], [0.045, 0.045, 0.045])); }
-  F.an = an; return F;
-}
-const mischHex = (a, b, t) => { const f = (v, s) => (v >> s) & 255; return [16, 8, 0].reduce((s, q) => s | (Math.round(f(a, q) + (f(b, q) - f(a, q)) * t) << q), 0); };
-// Pfeil, der bei p in Richtung d herausragt
-function pfeil(F, p, d, l, an, feder = 0x8a2a1c) { const n = Math.hypot(...d), e = d.map((v) => v / n), q = (t) => p.map((v, i) => v + e[i] * t); F.stueck({ art: 'griff', k: 0.004, farbe: 0x4a3524, wichtig: 0.7, ...an }).dazu(K.kap(q(-0.1), q(l), 0.014)); const Fe = F.stueck({ art: 'blaetter', k: 0.003, farbe: feder, wichtig: 0.7, grat: 0, ...an }); for (let i = 0; i < 3; i++) Fe.dazu(K.blatt(q(l * 0.72), [l * 0.34, 0.04, 0.007], { dir: e, roll: (i / 3) * TAU, form: [0.4, 0.8, 1, 1, 0.95, 0.5] })); }
-// Schwert, das bei p steckt: d zeigt zum Griff
-function steckschwert(F, p, d, l, an, o = {}) { const n = Math.hypot(...d), e = d.map((v) => v / n), q = (t) => p.map((v, i) => v + e[i] * t), s = o.s || 1; F.stueck({ art: o.art || 'stahl', k: 0.006, farbe: o.farbe || 0x7c8088, wichtig: 1, malen: o.malen || rostig(0.9), ...an }).dazu(K.kristall(q(l), [l + 0.18, 0.085 * s], { dir: e.map((v) => -v), kanten: 4, fuss: 1, spitz: 0.2, k: 0.02, seed: 3 })); const u = [e[1], -e[0], 0], m = Math.hypot(...u) || 1; F.stueck({ art: 'gold', k: 0.01, farbe: o.gold || 0x8a6a38, wichtig: 0.9, malen: flecken(0x3a2814, 0.3, 0.6), ...an }).dazu(K.kap(q(l).map((v, i) => v + (u[i] / m) * 0.19 * s), q(l).map((v, i) => v - (u[i] / m) * 0.19 * s), 0.028 * s)).dazu(K.ei(q(l + 0.3 * s), [0.045 * s, 0.045 * s, 0.045 * s])); F.stueck({ art: 'griff', k: 0.004, farbe: 0x2e2018, wichtig: 0.8, ...an }).dazu(K.kap(q(l), q(l + 0.28 * s), 0.026 * s)); }
+import { STUFEN, boss, schleimkoenig, pfeil, steckschwert } from './bosse-bau.mjs';
+import { HERBST } from './bosse-herbst.mjs';
 
 // ================================ Grüne Hügel: der Kriegszug der Orks ================================
 const HUEGEL = {
@@ -201,5 +157,5 @@ const HUEGEL = {
     return F;
   },
 };
-export const BOSSE = { hills: HUEGEL };
+export const BOSSE = { hills: HUEGEL, autumn: HERBST };
 export const EINZELN = Object.fromEntries(Object.entries(BOSSE).flatMap(([k, D]) => Object.entries(D).map(([n, f]) => [k + '_' + n, f])));
