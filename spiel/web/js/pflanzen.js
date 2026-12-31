@@ -84,7 +84,7 @@ const Pflanzen = (() => {
       const Q = grob ? ACHT : KUGEL, a = this.P.length / 3;
       for (const v of Q.V) {
         const x = this.v(0.86, 1.1), e = [p[0] + v[0] * r * x, p[1] + v[1] * h * x, p[2] + v[2] * r * x], y = this.hoch(e[1]);
-        this.ecke(e, nrm(add(v, OBEN, 0.25)), mal(this.laubton(F, zw(0.34 * (v[1] * 0.5 + 0.5) + 0.26 * y, 0, 1)), 0.5 + 0.3 * (v[1] * 0.5 + 0.5)), 'blaetter', [0.3, y, 0.25], [w[0], w[1], 0, 0]);
+        this.ecke(e, nrm(add(v, OBEN, 0.25)), mal(this.laubton(F, zw(0.34 * (v[1] * 0.5 + 0.5) + 0.26 * y, 0, 1)), 0.58 - 0.12 * v[1]), 'blaetter', [0.3, y, 0.25], [w[0], w[1], 0, 0]);
       }
       for (let i = 0; i < Q.I.length; i += 3) this.dreieck(a + Q.I[i], a + Q.I[i + 1], a + Q.I[i + 2]);
     }
@@ -93,6 +93,12 @@ const Pflanzen = (() => {
       const m = o.bauch || 0.42, y = this.hoch(b[1] + a[1] * L * 0.5), flat = o.flattern === undefined ? 1 : o.flattern, sp = o.spitze || 1.14, an = o.ansatz || 0.55, sch = o.schwung || 0;
       const q = add(b, a, L * m), t = add(b, a, L); t[1] -= (o.haengt || 0) * L;
       const k = o.falte ? add(q, n, -o.falte * B) : q;
+      if (this.fein === 2 && o.rund) { // nah: geschwungener Rand statt Raute
+        const e = (u, br, z2, c, kr) => { const x = add(add(b, a, L * u), s, B * br); x[1] -= (o.haengt || 0) * L * u * u; return this.ecke(add(x, n, kr * B), nrm(add(n, s, br * 0.7)), mal(f, c), art, [u, y, z2], [w[0] + sch * u, w[1], u * flat, w[2]]); };
+        const q0 = e(0, 0, 0.5, an, 0), l1 = e(0.3, -0.46, 0, 0.88, -0.1), r1 = e(0.3, 0.46, 1, 0.94, -0.1), l2 = e(0.68, -0.34, 0.14, 0.98, -0.02), r2 = e(0.68, 0.34, 0.86, 1.04, -0.02), t2 = e(1, 0.04, 0.5, sp, -0.12);
+        this.beide(q0, r1, l1); this.beide(l1, r1, l2); this.beide(l2, r1, r2); this.beide(l2, r2, t2);
+        return;
+      }
       const e0 = this.ecke(b, n, mal(f, an), art, [0, y, 0.5], [w[0], w[1], 0, w[2]]);
       const e1 = this.ecke(add(k, s, -B / 2), nrm(add(n, s, -0.3)), mal(f, 0.94), art, [m, y, 0], [w[0] + sch * m, w[1], 0.4 * flat, w[2]]);
       const e2 = this.ecke(add(k, s, B / 2), nrm(add(n, s, 0.3)), mal(f, 1.0), art, [m, y, 1], [w[0] + sch * m, w[1], 0.4 * flat, w[2]]);
@@ -125,22 +131,22 @@ const Pflanzen = (() => {
       m = mal(m, 1 / g);
       K.forEach((q, j) => {
         const w = [q.w === undefined ? 0.6 : q.w, q.takt === undefined ? (j * 0.37) % 1 : q.takt];
-        if (!o.ohneKern) this.kern([q.p[0], q.p[1] - q.h * 0.2, q.p[2]], q.r * 0.7, q.h * 0.58, F, w, f === 0);
+        if (!o.ohneKern) this.kern([q.p[0], q.p[1] - q.h * 0.24, q.p[2]], q.r * 0.7, q.h * 0.5, F, w, f === 0);
         const n = Math.max(5, Math.round(q.r * (q.r + q.h) * 0.5 * 58 * (o.dichte || 1) * vi)), start = this.v(0, 6.28);
         for (let i = 0; i < n; i++) {
-          // gleichmäßig über die Kugel, unten weniger
-          const y = 1 - (i + 0.5) / n * 1.62 + this.v(-0.09, 0.09), a = start + i * 2.399963 + this.v(-0.25, 0.25), r = Math.sqrt(Math.max(0, 1 - y * y));
+          // über die Kugel verteilt, oben dichter: Dorthin schaut die Kamera
+          const y = 1 - Math.pow((i + 0.5) / n, 1.4) * 1.62 + this.v(-0.08, 0.08), a = start + i * 2.399963 + this.v(-0.25, 0.25), r = Math.sqrt(Math.max(0, 1 - y * y));
           const d = [Math.cos(a) * r, zw(y, -1, 1), Math.sin(a) * r];
           if (o.luecken && this.y() < o.luecken) continue;
           const tief = this.v(0.62, 0.88) + Math.max(0, d[1]) * 0.1, p = [q.p[0] + d[0] * q.r * tief, q.p[1] + d[1] * q.h * tief, q.p[2] + d[2] * q.r * tief];
           // Tiefe: Wie weit steckt die Stelle in einem anderen Büschel, wie weit ist sie von oben verdeckt?
-          let licht = 1;
+          let licht = 1, innen = 9;
           for (const e of K) if (e !== q) {
             const v = ab(add(p, d, 0.2), e.p), t = Math.hypot(v[0] / e.r, v[1] / e.h, v[2] / e.r);
-            licht = Math.min(licht, 0.35 + 0.65 * smoothstep(0.7, 1.25, t));
+            innen = Math.min(innen, t); licht = Math.min(licht, 0.35 + 0.65 * smoothstep(0.7, 1.25, t));
             if (e.p[1] > q.p[1] + 0.2) licht = Math.min(licht, 0.55 + 0.45 * smoothstep(0.5, 1.2, Math.hypot(v[0], v[2]) / e.r));
           }
-          if (licht < 0.42) continue; // steckt ganz im Nachbarn
+          if (innen < 0.68) continue; // steckt ganz im Nachbarn
           // Die meisten Blätter liegen wie Schindeln an (nach unten außen), einige stehen ab und zerfransen den Umriss
           const wirr = o.wirr === undefined ? 0.5 : o.wirr, frei = this.y() < 0.3, dreh = this.v(0, 6.28);
           let tal = add([0, -1, 0], d, d[1]); tal = len(tal) < 0.35 ? [Math.cos(dreh), -0.1, Math.sin(dreh)] : nrm(tal);
@@ -149,12 +155,12 @@ const Pflanzen = (() => {
           const rolle = this.v(-0.5, 0.5), c = Math.cos(rolle), si = Math.sin(rolle), quer = kreuz(ri, s); s = nrm(add(mal(s, c), quer, si));
           let nn = kreuz(s, ri); if (pkt(nn, d) < 0) nn = mal(nn, -1);
           const aus = nrm(ab(p, m)), N = nrm(add(add(add(mal(d, 0.62), aus, 0.34), OBEN, 0.22), nn, 0.3));
-          const L = (o.laenge || 0.5) * gr * this.v(0.75, 1.25), B = (o.breite || 0.3) * gr * this.v(0.85, 1.15);
+          const L = (o.laenge || 0.5) * gr * this.v(0.75, 1.25) * (1 + 0.2 * Math.max(0, d[1])), B = (o.breite || 0.3) * gr * this.v(0.85, 1.15);
           const t = zw(0.42 * (d[1] * 0.5 + 0.5) + 0.36 * this.hoch(p[1]) + this.v(-0.05, 0.27), 0, 1) * licht;
           let fa = this.laubton(F, t);
           if (f && o.akzent && F.akzent && this.y() < o.akzent && t > 0.3) fa = mix(fa, F.akzent, 0.75);
           fa = mal(fa, (0.62 + 0.38 * licht) * this.v(0.9, 1.1));
-          this.blatt(p, ri, s, L, B, N, fa, 'blaetter', [w[0] * (0.7 + 0.3 * r), w[1], this.y()], { haengt: 0.12, falte: 0.12 });
+          this.blatt(p, ri, s, L, B, N, fa, 'blaetter', [w[0] * (0.7 + 0.3 * r), w[1], this.y()], { haengt: 0.12, falte: 0.12, rund: true });
         }
       });
     }
