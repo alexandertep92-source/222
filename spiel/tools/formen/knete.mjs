@@ -42,7 +42,7 @@ function flach(n) {
 const EINS = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 // Körper mit eigener Lage: f rechnet in seinen Koordinaten (Mitte 0, ungedreht), halb = halbe Ausdehnung
 function lage(c, o, halb, f) {
-  let M = o.dir ? richtung(o.dir) : o.nach ? flach(o.nach) : o.rot ? dreh(o.rot) : EINS;
+  let M = o.M || (o.dir ? richtung(o.dir) : o.nach ? flach(o.nach) : o.rot ? dreh(o.rot) : EINS);
   if (o.dreh) { const a = Math.cos(o.dreh), b = Math.sin(o.dreh), m = M; M = [a * m[0] + b * m[6], a * m[1] + b * m[7], a * m[2] + b * m[8], m[3], m[4], m[5], a * m[6] - b * m[0], a * m[7] - b * m[1], a * m[8] - b * m[2]]; }
   if (o.roll) { const a = Math.cos(o.roll), b = Math.sin(o.roll), m = M; M = [a * m[0] + b * m[2], m[1], a * m[2] - b * m[0], a * m[3] + b * m[5], m[4], a * m[5] - b * m[3], a * m[6] + b * m[8], m[7], a * m[8] - b * m[6]]; } // um die eigene y-Achse
   const [cx, cy, cz] = c, B = o.bieg;
@@ -57,7 +57,7 @@ function lage(c, o, halb, f) {
 const spiegelBox = (b) => [-b[3], b[1], b[2], -b[0], b[4], b[5]];
 
 // ---------- Grundkörper ----------
-// Alle liefern { d(x, y, z), box }. o: { rot | dir (+y zeigt dorthin) | nach (+z zeigt dorthin), bieg: [quer, längs] } –
+// Alle liefern { d(x, y, z), box }. o: { rot | dir (+y zeigt dorthin) | nach (+z zeigt dorthin) | M (Drehung aus rahmen, bosse-bau.mjs), bieg: [quer, längs] } –
 // bieg krümmt den Körper in y
 export const K = {
   ei(c, r, o = {}) {
@@ -457,6 +457,31 @@ export class Figur {
       if (j) for (let i = 0; i < seiten; i++) { const c = (j - 1) * seiten + i, d = (j - 1) * seiten + ((i + 1) % seiten); I.push(c, d, d + seiten, c, d + seiten, c + seiten); }
     }
     this.fest.push({ P: Float32Array.from(Q), N: Float32Array.from(N), C: Float32Array.from({ length: Q.length }, (_, i) => C[i % 3]), G: new Int32Array(n * seiten), W: new Float32Array(n * seiten), I: Uint32Array.from(I), gelenke: [null], art: o.art, knochen: kn, K: W, teil: o.teil });
+  }
+  // Blätter, Federn, Fetzen als fertiges Netz: zum Kneten zu dünn, ihr Umriss soll scharf bleiben. L: [{ p Wurzel, d Richtung,
+  // n Oberseite, l Länge, b halbe Breite, farbe, spitze: Farbe am Ende, bieg }…]. o.umriss: [Ort 0…1, Breite 0…1]… von der Wurzel zur
+  // Spitze · o.knick: Seiten hochgeklappt (Bogenmaß) · o.bieg: hängt zur Spitze durch (Anteil der Länge) · o.rippe: Helligkeit der Mitte.
+  // Jedes Blatt folgt als Ganzes den Knochen an seiner Wurzel (o.starr: false – jeder Punkt für sich)
+  laub(L, o) {
+    const U = o.umriss || [[0, 0.1], [0.2, 0.75], [0.33, 0.5], [0.55, 1], [0.7, 0.5], [1, 0]], P = [], N = [], C = [], I = [], KN = [], R = this.raum, ck = Math.cos(o.knick === undefined ? 0.35 : o.knick), sk = Math.sin(o.knick === undefined ? 0.35 : o.knick);
+    const norm = (v) => { const m = Math.hypot(...v) || 1; return v.map((q) => q / m); }, kreuz = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], wo = (p) => { const k = typeof o.knochen === 'function' ? o.knochen(...p) : o.knochen; return typeof k === 'string' ? { [k.replace('*', p[0] > 0 ? 'l' : 'r')]: 1 } : k; };
+    for (const q of L) {
+      const d = norm(q.d); let s = kreuz(d, q.n || [0, 1, 0]); if (Math.hypot(...s) < 0.05) s = kreuz(d, [0, 0, 1]); s = norm(s);
+      const n = kreuz(s, d), w0 = wo(q.p), a = lin(q.farbe), e = lin(q.spitze === undefined ? q.farbe : q.spitze), D = o.dick || 0.007, bieg = q.bieg === undefined ? (o.bieg === undefined ? 0.2 : o.bieg) : q.bieg;
+      for (const v of [1, -1]) {
+        const z = P.length / 3;
+        U.forEach(([t, w]) => {
+          const m = q.p.map((x, i) => x + d[i] * q.l * t - n[i] * (bieg * t * t * q.l - v * D)), h = norm(n.map((x, i) => x + d[i] * 2 * bieg * t));
+          for (const u of [0, 1, -1]) {
+            const p = m.map((x, i) => x + (s[i] * u * ck + n[i] * Math.abs(u) * sk) * w * q.b), c = a.map((x, i) => (x + (e[i] - x) * t) * (u ? 1 : o.rippe || 0.72));
+            P.push(...hinaus(R, p)); N.push(...norm(h.map((x, i) => v * x * (u ? 0.75 : 1) + s[i] * u * 0.66))); C.push(...c); KN.push(o.starr === false ? wo(p) : w0);
+          }
+        });
+        for (let i = 1; i < U.length; i++) { const x = z + (i - 1) * 3, y = z + i * 3, T = [[x, x + 1, y + 1], [x, y + 2, x + 2]]; if (U[i][1] > 0) T.push([x, y + 1, y], [x, y, y + 2]); for (const [f, g, k] of T) I.push(f, ...(v > 0 ? [g, k] : [k, g])); }
+      }
+    }
+    const kn = [...new Set(KN.flatMap((k) => Object.keys(k).filter((b) => k[b] > 0.02)))], nr = P.length / 3, W = new Float32Array(nr * kn.length); KN.forEach((k, i) => { for (const b in k) if (k[b] > 0.02) W[i * kn.length + kn.indexOf(b)] = k[b]; });
+    this.fest.push({ P: Float32Array.from(P), N: Float32Array.from(N), C: Float32Array.from(C), G: new Int32Array(nr), W: new Float32Array(nr), I: Uint32Array.from(I), gelenke: [null], art: o.art || 'blatt', knochen: kn, K: W, teil: o.teil }); return this;
   }
   augenPaar(c, r, o = {}) {
     for (const s of [1, -1]) this.auge([c[0] * s, c[1], c[2]], r, Object.assign({}, o, { blick: [(o.blick || [0, 0, 1])[0] * s, (o.blick || [0, 0, 1])[1], (o.blick || [0, 0, 1])[2]], kipp: (o.kipp || 0) * s }));

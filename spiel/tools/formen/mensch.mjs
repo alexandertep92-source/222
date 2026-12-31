@@ -227,7 +227,7 @@ export function schaedel(F, o = {}) {
   const T = F.stueck({ art: 'knochen', k: 0.003, farbe: o.zahn || 0xb8a67e, wichtig: 0.95, grat: 0, ao: 0.5, ...an }), n = o.zaehne || 7; for (let i = 0; i < n; i++) { const t = (i / (n - 1)) * 2 - 1, x = 0.076 * t, z = 0.188 - 0.05 * t * t, e = l * (i === 1 || i === n - 2 ? 1.5 : 1); T.dazu(K.kap([x, 1.742, z], [x * 1.02, 1.738 - e, z + 0.004], 0.0145, 0.005)); }
   const U = F.stueck({ art: 'knochen', k: 0.022, farbe: f, wichtig: 1.1, ao: 0.6, ...uk, malen: beide(flecken(d, 0.3, 0.6, 1.1), unten(d, 1.68, 1.58, 0.6)) }), y = 1.628 - auf; U.paar(K.kette([[0.158, 1.815, -0.01], [0.15, 1.69 - auf * 0.5, 0.02], [0.082, y, 0.13]], [0.026, 0.034, 0.03])).dazu(K.kap([-0.075, y, 0.138], [0.075, y, 0.138], 0.031)).dazu(K.ei([0, y - 0.014, 0.17], [0.05, 0.036, 0.03]));
   const Z = F.stueck({ art: 'knochen', k: 0.003, farbe: o.zahn || 0xb8a67e, wichtig: 0.85, grat: 0, ao: 0.5, ...uk }); for (let i = 0; i < n - 1; i++) { const t = (i / (n - 2)) * 2 - 1, x = 0.066 * t, z = 0.172 - 0.04 * t * t; Z.dazu(K.kap([x, y + 0.02, z], [x, y + 0.026 + l * 0.85, z + 0.004], 0.0135, 0.004)); }
-  F.augenPaar([0.082, 1.862, 0.15], o.auge || [0.04, 0.03, 0.03], { blick: [0.12, 0, 1], lid: tief, sorte: o.sorte || auge(2, 2, 6), kipp: 0.36, teil: o.teil, gelenk: an.gelenk });
+  F.augenPaar([0.082, 1.862, 0.15], o.auge || [0.04, 0.03, 0.03], { blick: [0.12, 0, 1], lid: tief, sorte: o.sorte || auge(2, 2, 6), kipp: 0.36, teil: o.teil, gelenk: an.gelenk, ...(typeof an.knochen === 'object' ? { knochen: an.knochen } : {}) });
   return S;
 }
 
