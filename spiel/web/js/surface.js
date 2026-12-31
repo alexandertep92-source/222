@@ -381,6 +381,7 @@ const SURF_U = {
   uWiese: { value: [0, 1, 2, 3, 4, 5].map(() => new THREE.Color()) }, uWieseLicht: { value: new THREE.Vector3(1, 1, 1) }, // Wiesenfarben und Licht darauf (Gras)
   uSonne: { value: GFX.sunDir }, // Richtung zur Sonne (Welt)
   uRand: { value: new THREE.Vector4(1, 1, 1, 0.3) }, // Randlicht: Farbe (bezogen auf das Sonnenlicht), w: Anteil vom Himmel
+  uTon: { value: new THREE.Vector4(1, 1, 1, 1) }, // Grundton der Gegner je Karte: Farbe mal, Sattheit (auf Schnee dunkel, auf Laub etwas heller)
   uMoos: { value: new THREE.Vector4(0.15, 0.32, 0.05, 1) }, // Moos bzw. Schnee auf Fels und Mauern (Hoch): Farbe, Deckung
   uGlut: { value: 1 }, // Verstärkung für alles, was selbst leuchtet (Arten glut, leuchtpilz)
   uNass: { value: new THREE.Vector3() }, // Nässe am Ufer, Pfützen auf den Wegen, Schnee (Glitzern, bläulicher Schatten)
@@ -447,7 +448,7 @@ const SURF_DURCH = `
       vec3 rand = max(nl + surfW, 0.0) / (1.0 + surfW) - max(nl, 0.0);
       float gegen = saturate(dot(geometryViewDir, -normalize(directLight.direction + geometryNormal * 0.45)));
       float hinten = saturate(-dot(geometryViewDir, directLight.direction));
-      reflectedLight.directSpecular += directLight.color * uRand.rgb * (surfR * smoothstep(-0.2, 0.3, dot(nonPerturbedNormal, directLight.direction)) * (0.75 + 1.25 * hinten * hinten));
+      reflectedLight.directSpecular += directLight.color * uRand.rgb * (surfR * smoothstep(0.0, 0.5, dot(nonPerturbedNormal, directLight.direction)) * (0.75 + 1.25 * hinten * hinten));
       float innen = 0.5 - 0.5 * nl, gel = max(surfD - 1.0, 0.0);
       reflectedLight.directDiffuse += directLight.color * RECIPROCAL_PI * (rand * material.diffuseColor + surfT * (min(surfD, 1.0) * (0.1 * innen + gegen * gegen * gegen * (1.0 - 0.6 * gel)) + gel * innen * innen * 0.7));
     }`;
@@ -636,9 +637,17 @@ const surfArtFrag = (welt, moos) => `
         surfR = fres * fres * fres * 0.22 * fract(vGlanz.w) * 2.04;` : `{ // Gezeichnete Kante: ein Strich gleicher Breite innen am Umriss. Wie weit es bis dorthin ist, sagt die Steigung
           float nv = saturate(dot(nonPerturbedNormal, normalize(vViewPosition)));
           float breit = 0.1 / max(min(length(dFdx(vViewPosition)), length(dFdy(vViewPosition))), 1e-4); // 5 cm am Modell
+          // Weiter weg läuft sie aus: Eine Kante von einem Bildpunkt Breite sähe aus wie ausgeschnittenes Papier
+          surfR = smoothstep(1.7, 5.0, breit) * uFigur.z * fract(vGlanz.w) * 2.04;
           breit = clamp(breit, 2.2, 12.0);
-          surfR = (1.0 - smoothstep(breit * 0.7, breit * 1.3, nv / max(fwidth(nv), 1e-4))) * (1.0 - smoothstep(0.45, 0.7, nv)) * uFigur.z * fract(vGlanz.w) * 2.04;
-        }`}
+          surfR *= (1.0 - smoothstep(breit * 0.35, breit * 1.45, nv / max(fwidth(nv), 1e-4))) * (1.0 - smoothstep(0.45, 0.7, nv));
+        }
+        #if defined(AUGE_GLUT) && !defined(AUGE_IRIS)
+        if (vArt.w <= 1.0) { // Gegner heben sich vom Boden der Karte ab, Glut bleibt. Eis und Gelee leuchten von innen: noch etwas mehr
+          surfTon = vArt.w < 0.0 ? uTon.rgb * min(uTon.rgb * 1.25, vec3(1.0)) : uTon.rgb;
+          diffuseColor.rgb = gegnerTon(diffuseColor.rgb, vec4(surfTon, uTon.w));
+        }
+        #endif`}
         surfS = vec4(vGlanz.xyz, (floor(vGlanz.w) + 0.5) / ${Rampe.zeilen.length}.0);
         diffuseColor.rgb *= 1.0 + 0.7 * metalnessFactor; // Metall spiegelt mehr, als die Farbpalette hergibt: gleich hell wie vorher
         surfD = max(-vArt.w, 0.0);
@@ -646,6 +655,14 @@ const surfArtFrag = (welt, moos) => `
         surfT = diffuseColor.rgb;
         if (surfD > 0.55 && surfD <= 1.0) surfT = surfT * 1.1 + uDurch.rgb * uDurch.w * dot(surfT, vec3(0.3, 0.5, 0.2));
       }`;
+// Grundton der Gegner: ganz dunkle Stellen bleiben, Helles nimmt die Farbe der Karte an
+const SURF_TON = `
+vec3 surfTon = vec3(1.0);
+vec3 gegnerTon(vec3 c, vec4 ton) {
+  float l = dot(c, vec3(0.3, 0.59, 0.11));
+  return max(mix(vec3(l), c, ton.w), 0.0) * mix(vec3(1.0), ton.rgb, smoothstep(0.01, 0.2, l));
+}
+`;
 const SURF_ART_PARS = 'uniform sampler2DArray uRausch;\nuniform vec4 uDurch;\nuniform float uGlut;\nflat varying vec4 vArt;\nflat varying vec4 vGlanz;\nvarying vec3 vKante;\n' + SURF_HIMMEL + SURF_WERTE;
 function surfArt(sh, welt, moos) {
   surfUse(sh, ['uRausch', 'uRampe', 'uHimmel', 'uRand', 'uArten', 'uGlanz', 'uDurch', 'uGlut']);
@@ -655,14 +672,14 @@ function surfArt(sh, welt, moos) {
       vFuss = vec4(0.0, 0.0, 0.0, 9.0);
       if (distance(vWPos, cameraPosition) < 60.0) { float gh = groundH(vWPos.xz); vFuss = vec4(wiese(vWPos.xz, gh), gh < ${(CONFIG.WATER_LEVEL + 0.15).toFixed(2)} ? 9.0 : vWPos.y - gh); }` : `vKante = aKante; int nr = int(aArt + uFigur.x + 0.5); vArt = uArten[nr]; vGlanz = uGlanz[nr];
       vRuhe = position * (uFigur.y > 0.0 ? vec3(uFigur.y) : vec3(length(modelMatrix[0].xyz), length(modelMatrix[1].xyz), length(modelMatrix[2].xyz)));`);
-  if (!welt) { Netz.anhaengen(sh); sh.vertexShader = NETZ_VERT + surfPut(sh.vertexShader, 'project_vertex', NETZ_AUFRUF); } // Umgebungslicht (lichtnetz.js)
+  if (!welt) { surfUse(sh, ['uTon']); Netz.anhaengen(sh); sh.vertexShader = NETZ_VERT + surfPut(sh.vertexShader, 'project_vertex', NETZ_AUFRUF); } // Umgebungslicht (lichtnetz.js)
   if (moos) surfUse(sh, ['uMoos']);
   if (welt) sh.vertexShader = 'varying vec4 vFuss;\n' + SURF_WIESE + GLSL_GROUND + sh.vertexShader;
-  let f = SURF_ART_PARS + (welt ? 'uniform vec4 uPfad;\nuniform vec2 uPfadC;\nuniform vec3 uFarben[5];\nvarying vec4 vFuss;\n' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\nvarying vec4 vNetz;\nvarying vec4 vNetzL;\n') + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
+  let f = SURF_ART_PARS + (welt ? 'uniform vec4 uPfad;\nuniform vec2 uPfadC;\nuniform vec3 uFarben[5];\nvarying vec4 vFuss;\n' : 'uniform vec3 uFigur;\nuniform vec4 uTon;\nvarying vec3 vRuhe;\nvarying vec4 vNetz;\nvarying vec4 vNetzL;\n' + SURF_TON) + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
   f = surfPut(f.replace('#include <lights_fragment_begin>', surfLicht() + (welt ? '' : NETZ_FRAG)), 'lights_physical_pars_fragment', SURF_STIL);
   f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; vec3 h = surfHimmel(reflect(-geometryViewDir, normal), material.roughness);
     // Metall spiegelt die Helligkeit des Himmels, kaum seine Farbe: Unter blauem Himmel würde Gold sonst oliv
-    radiance += mix(h, vec3(dot(h, vec3(0.32, 0.56, 0.12))), metalnessFactor) * gl * (0.4 + 1.2 * metalnessFactor);
+    radiance += mix(h, vec3(dot(h, vec3(0.32, 0.56, 0.12))), metalnessFactor) * gl * (0.4 + 1.2 * metalnessFactor)${welt ? '' : ' * surfTon'};
     reflectedLight.indirectSpecular += uHimmel[1] * (uRand.w * surfR * saturate(dot(nonPerturbedNormal, viewMatrix[1].xyz) * 0.6 + 0.5)); }`);
   sh.fragmentShader = f;
 }
@@ -824,6 +841,8 @@ Surf.kantenRechnen = function (P, N, I, laub) {
 Surf.look = function (L) {
   const rf = (L.surf && L.surf.rand) || [1.0, 0.8, 0.5, 1.15, 0.35];
   for (let i = 0; i < 3; i++) this.randN[i] = rf[i] * rf[3] * 2.2;
+  const ton = (L.surf && L.surf.gegner) || [1, 1, 1, 1];
+  SURF_U.uTon.value.set(...ton);
   if (!this.on) return;
   // Bodenfarben stehen in TC (world.js, schon auf die Karte eingestellt): Nicht jede Karte nennt alle
   const U = SURF_U, c = L.colors, H = U.uHimmel.value, F = U.uFarben.value, G = U.uLagen.value, ex = c.extra, s = L.surf || {};

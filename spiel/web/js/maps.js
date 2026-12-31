@@ -100,7 +100,7 @@ const MAP_LOOKS = {
     grade: { contrast: 1.08, sat: 1.02, edge: 0.7, low: [0.95, 0.94, 1.1], high: [1.03, 1.0, 0.94] },
     sun: { dir: [0.66, 0.38, 0.62], color: 0xffbd8a, power: 3.9 },
     hemi: { sky: 0xaaa4d8, ground: 0x4a3828, power: 1.25 },
-    surf: { durch: [0.95, 0.42, 0.05, 1], rand: [1.0, 0.58, 0.26, 1.35, 0.3], moos: [0x9a8a34, 0.85] },
+    surf: { durch: [0.95, 0.42, 0.05, 1], rand: [1.0, 0.58, 0.26, 1.35, 0.3], moos: [0x9a8a34, 0.85], gegner: [1.12, 1.1, 1.1, 1.06] },
     exposure: 1.22, clear: 0xc08a70,
     water: { shallow: [0.12, 0.24, 0.22], deep: [0.02, 0.055, 0.1], sky: [0.75, 0.45, 0.36], spec: [1.0, 0.66, 0.4], foam: [0.9, 0.78, 0.68], alpha: [0.6, 0.92], ice: 0, mirror: [0.42, 0.75, 1], caustics: [0.62, 0.46, 0.26] },
     clouds: { color: 0xf2c4b0, emissive: 0xb07a86, glow: 0.55 }, cloudShade: 0.38,
@@ -158,6 +158,7 @@ const MAP_LOOKS = {
     water: { shallow: [0.05, 0.13, 0.1], deep: [0.008, 0.02, 0.025], sky: [0.14, 0.26, 0.32], spec: [0.8, 0.95, 1.0], foam: [0.4, 0.62, 0.55], alpha: [0.75, 0.95], ice: 0, mirror: [0.55, 0.6, 0.8, 0.55], caustics: [0.07, 0.1, 0.19] },
     clouds: { color: 0x42586e, emissive: 0x1f3346, glow: 0.6 }, cloudShade: 0,
     blob: [0.01, 0.02, 0.03],
+    rauch: [0.72, 0.5, 2.1], // dünner, kürzer und heller: sonst bleibt im Dunkeln ein schwarzer Fleck stehen
     dust: [0.42, 0.42, 0.58], ring: 0x8f8fc0,
     tritt: { farbe: [0.1, 0.1, 0.12], deck: 0.5, relief: 2, dauer: 11 }, // Fußspuren (effekte.js)
     weather: { kind: 2, count: 70, colors: [0xc8ff6a, 0x9dff8a, 0xfff07a], size: 0.42 },
@@ -194,8 +195,8 @@ const MAP_LOOKS = {
       rim: 26, peak: 26, lake: 0.016, path: [0.033, 28, 0.03, 36, 4], pathB: 1,
     },
     colors: {
-      grassDeep: 0x9fb2ca, grassMid: 0xb4c4d8, grassLight: 0xc9d6e5, grassShade: 0x8499b6, grassSun: 0xdbe5ef,
-      dirtDark: 0x666e7b, meadow: 0xbccbdd, dirt: 0x868992, sand: 0xafbdce, lakeBed: 0x5d7690, rock: 0x454e5c, snow: 0xe6eef7,
+      grassDeep: 0x92a6bf, grassMid: 0xa5b6cc, grassLight: 0xbac8da, grassShade: 0x7a8fac, grassSun: 0xcdd9e6,
+      dirtDark: 0x666e7b, meadow: 0xadbcd0, dirt: 0x7d818c, sand: 0xa3b2c4, lakeBed: 0x5d7690, rock: 0x454e5c, snow: 0xe6eef7,
       snowY: 7, extra: 'frost',
     },
     grass: { base: [[0.3, 0.38, 0.5], [0.36, 0.44, 0.56]], tip: [[0.24, 0.2, 0.13], [0.32, 0.27, 0.17]], light: 0.95, density: 0.35 },
@@ -208,7 +209,7 @@ const MAP_LOOKS = {
     grade: { contrast: 1.14, sat: 1.1, edge: 0.6, low: [0.95, 0.98, 1.06], high: [1.0, 1.0, 1.01] },
     sun: { dir: [0.6, 0.5, 0.6], color: 0xffe6cf, power: 3.4 },
     hemi: { sky: 0xa2b9e2, ground: 0x66758c, power: 1.05 },
-    surf: { durch: [0.4, 0.62, 0.45, 0.8], rand: [0.5, 0.76, 1.0, 1.0, 0.3], moos: [0xf2f7fd, 1] },
+    surf: { durch: [0.4, 0.62, 0.45, 0.8], rand: [0.5, 0.76, 1.0, 0.55, 0.15], moos: [0xdfe9f4, 1], gegner: [0.42, 0.5, 0.64, 1.25] },
     exposure: 1.1, clear: 0xa9c0da,
     water: { shallow: [0.34, 0.52, 0.68], deep: [0.1, 0.22, 0.38], sky: [0.6, 0.74, 0.9], spec: [1.0, 0.96, 0.9], foam: [0.85, 0.92, 1.0], alpha: [0.92, 0.97], ice: 1, mirror: [0.26, 0.6, 0.5], caustics: null },
     clouds: { color: 0xdfe8f4, emissive: 0xaebfd6, glow: 0.7 }, cloudShade: 0.4,

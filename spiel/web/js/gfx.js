@@ -164,16 +164,19 @@ function addRim(m, strength, rand) {
   const prev = m.onBeforeCompile;
   m.onBeforeCompile = (sh, r) => {
     if (prev) prev(sh, r);
-    sh.uniforms.rimStrength = { value: strength }; sh.uniforms.uRandN = { value: Surf.randN };
+    sh.uniforms.rimStrength = { value: strength }; sh.uniforms.uRandN = { value: Surf.randN }; sh.uniforms.uTon = SURF_U.uTon;
     if (Netz.an) { // Umgebungslicht (lichtnetz.js)
       sh.uniforms.uNetz = Netz.uNetz;
       sh.vertexShader = NETZ_LV + sh.vertexShader.replace('#include <project_vertex>', '#include <project_vertex>' + NETZ_AUFRUF);
       sh.fragmentShader = 'varying vec4 vNetz;\n' + sh.fragmentShader.replace('#include <lights_fragment_begin>', '#include <lights_fragment_begin>' + NETZ_LF);
     }
     // Niedrig: dieselbe gezeichnete Kante auf der Lichtseite in der Farbe der Karte, ohne Messung der Breite
-    sh.fragmentShader = 'uniform float rimStrength; uniform vec4 uRandN;\n' + sh.fragmentShader.replace('#include <tonemapping_fragment>', `
+    sh.fragmentShader = 'uniform float rimStrength; uniform vec4 uRandN; uniform vec4 uTon;\n' + SURF_TON + sh.fragmentShader.replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      #if defined(AUGE_GLUT) && !defined(AUGE_IRIS)
+        diffuseColor.rgb = gegnerTon(diffuseColor.rgb, uTon); // Gegner heben sich vom Boden der Karte ab (surface.js)
+      #endif`).replace('#include <tonemapping_fragment>', `
       #if NUM_DIR_LIGHTS > 0
-        gl_FragColor.rgb += uRandN.rgb * (rimStrength * smoothstep(0.46, 0.26, abs(dot(normal, normalize(vViewPosition)))) * smoothstep(-0.2, 0.3, dot(normal, directionalLights[0].direction)));
+        gl_FragColor.rgb += uRandN.rgb * (rimStrength * smoothstep(0.46, 0.26, abs(dot(normal, normalize(vViewPosition)))) * smoothstep(0.0, 0.5, dot(normal, directionalLights[0].direction)) * smoothstep(42.0, 16.0, vViewPosition.z));
       #endif
       #include <tonemapping_fragment>`);
   };

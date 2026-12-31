@@ -271,7 +271,7 @@ const _leer = {}, _spF = new THREE.Color(), _spG = new THREE.Color();
 // Flächen übereinander. Rot = Glut, Grün = Dichte, Blau = Licht auf dem Rauch; Farben je Einsatz. Zwischen zwei Bildern
 // wird übergeblendet, am Boden laufen sie weich aus. Ein Zeichenaufruf für alle.
 const FILM_ARTEN = { knall: [0, 32], staub: [32, 16], flamme: [48, 16] };
-const RAUCH_FARBEN = [[0.36, 0.32, 0.31], [0.38, 0.28, 0.48], [0.3, 0.38, 0.22], [0.56, 0.66, 0.76]], FEUER = GLUT_FARBEN[0];
+const RAUCH_FARBEN = [[0.36, 0.32, 0.31], [0.38, 0.28, 0.48], [0.3, 0.38, 0.22], [0.56, 0.66, 0.76]], FEUER = GLUT_FARBEN[0], RAUCH_NORMAL = [1, 1, 1], _rauchF = [0, 0, 0];
 const Film = {
   an: false, mesh: null, list: [], pool: [], dauer: [], zeit: 0, cap: 0, nF: 0, maxF: 0,
   MENGE: { low: 20, mid: 44, high: 64 }, FLAMMEN: { low: 6, mid: 16, high: 28 },
@@ -327,7 +327,7 @@ const Film = {
           float boden = smoothstep(0.0, 1.0, (vBoden.x + vBoden.y * vQ.x + vBoden.z * vQ.y) * vBoden.w);
           float frei = vFrei.w * (1.0 - smoothstep(0.6, 2.3, length(vFrei.xyz)));
           // Glut: Der stärkste Farbanteil kommt zuerst, die übrigen erst, wenn es heiß wird (rot → gelb → weiß, blau → weiß)
-          float e = min(t.r * vFeuer.w, 1.0) * (1.0 - 0.45 * frei);
+          float e = min(t.r * vFeuer.w, 1.0) * (1.0 - 0.65 * frei);
           vec3 heiss = pow(vec3(max(e, 0.0001)), 0.42 / (vFeuer.rgb + 0.07)) * smoothstep(0.0, 0.08, e);
           float dicht = smoothstep(0.02, 0.62, t.g) * vRauch.a * boden * (1.0 - 0.82 * frei);
           vec3 farbe = vRauch.rgb * uHell * (0.42 + 0.95 * t.b);
@@ -362,7 +362,11 @@ const Film = {
     if (!this.an) return false;
     for (const f of this.list) if (f.a === FILM_ARTEN.knall && f.t < 0.1 && (f.x - x) ** 2 + (f.z - z) ** 2 < r * r * 0.25) return true;
     Netz.blitz(x, y + 0.8, z, 2.5 + r * 2.1, GLUT_FARBEN[ton], klein ? 3 : 6, klein ? 0.24 : 0.42); // beleuchtet kurz die Umgebung (lichtnetz.js)
-    return this.zeigen('knall', x, y + r * 0.42, z, r * (klein ? 2.3 : 2.7), (klein ? 0.62 : 0.86) + r * 0.07, GLUT_FARBEN[ton], RAUCH_FARBEN[ton], 0.96);
+    // Im Gedränge (viele Bomben auf einmal) kleiner, kürzer und dünner: Der Held bleibt zu sehen. Dunkle Karten bringen
+    // eigene Werte für den Rauch mit (maps.js, rauch: Dauer, Deckung, Helligkeit), sonst stünde er dort als schwarzer Fleck
+    const voll = clamp((this.list.length - 6) / 14, 0, 1), [dauer, deck, hell] = (W.look && W.look.rauch) || RAUCH_NORMAL, f = RAUCH_FARBEN[ton];
+    for (let i = 0; i < 3; i++) _rauchF[i] = f[i] * hell;
+    return this.zeigen('knall', x, y + r * 0.42, z, r * (klein ? 2.3 : 2.7) * (1 - 0.35 * voll), ((klein ? 0.62 : 0.86) + r * 0.07) * dauer * (1 - 0.4 * voll), GLUT_FARBEN[ton], _rauchF, 0.96 * deck * (1 - 0.45 * voll));
   },
   // Staub rundum am Boden: n Wolken, die nach außen ziehen (Landungen, Stampfer, einstürzende Brocken)
   staub(x, z, r, n, farbe, dauer = 0.9, groesse = 1.4, deck = 0.85) {
