@@ -26,7 +26,7 @@ Bei den Welt-Modellen sind die Farben der Textur in Eckpunktfarben umgerechnet
 (keine Bilddateien) und alle Teile in einer Datei zusammengefasst. Herbstlaub, Schnee,
 Dachfarben und gelbe Kürbisse entstehen im Spiel durch Umfärben dieser Modelle.
 
-formen.js und formen_*.js (Helden, Gegner und Bosse aller Karten, ihre dämonischen Teile, Kopfbedeckungen,
+formen.js und formen_*.js (Helden, Gegner und Bosse aller Karten, ihre dämonischen Teile, Kopfbedeckungen, Waffen,
 Truhen, Portal):
 eigene Modelle, mit Skripten dieses Repositorys gebaut (spiel/tools/formen). Bewegt werden sie von den oben
 genannten KayKit-Animationen und eigenen.
