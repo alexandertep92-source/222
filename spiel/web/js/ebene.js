@@ -41,7 +41,7 @@ const Ebene = {
     this.welle = { x: b.x, z: b.z, r: 0 };
     for (const o of G.bosses) if (o.alive && o !== b) killEnemy(o, null, o.x - b.x, o.z - b.z);
     dropXp(b.x, b.z, b.def.xp); dropCoins(b.x, b.z, b.def.gold);
-    spawnChest(b.x + 2.5, b.z, true, 3);
+    bossTruhe(b, 0.5, 3);
     for (const q of Pickups.gems) q.att = true; // alles Liegende fliegt zum Helden
     for (const q of Pickups.coins) q.att = true;
     G.player.hp = Math.min(G.stats.maxHp, G.player.hp + G.stats.maxHp * 0.5);
@@ -263,12 +263,12 @@ function tiefLook(id) {
   for (const k in B.colors) colors[k] = typeof B.colors[k] === 'number' && k !== 'snowY' ? asche(B.colors[k], k === 'dirtDark' ? 0.24 : 0.44) : B.colors[k];
   colors.lakeBed = 0x2a0c06;
   const LAUB = { rinde: 0x120d0e, rindeHell: 0x3b2c2a, bruch: 0xb8431a, tief: 0x150a0a, mittel: 0x2c1614, hell: 0x5e2a1c, akzent: 0xf0581a };
-  const pfl = (a) => Object.assign({}, a, { farben: Object.assign({}, a.farben, LAUB), o: Object.assign({}, a.o, { luecken: Math.min(0.55, ((a.o && a.o.luecken) || 0) + 0.35), akzent: 0.16 }) });
+  const pfl = (a) => Object.assign({}, a, { farben: Object.assign({}, a.farben, LAUB), o: Object.assign({}, a.o, { luecken: Math.min(0.55, ((a.o && a.o.luecken) || 0) + 0.3), akzent: 0.06 }) });
   const D = B.deco, bunt = [0xff5a1e, 0xb3261a, 0x5a4a48];
   return (TIEF_LOOKS[id] = Object.assign({}, B, {
     tief: true, colors,
     pflanzen: B.pflanzen && Object.fromEntries(Object.entries(B.pflanzen).map(([k, v]) => [k, Array.isArray(v) && v[0] && v[0].art ? v.map(pfl) : v])),
-    grass: { base: [[0.028, 0.014, 0.013], [0.045, 0.02, 0.016]], tip: [[0.26, 0.05, 0.018], [0.42, 0.11, 0.028]], light: 0.95, density: Math.min(0.6, B.grass.density * 0.7) },
+    grass: { base: [[0.028, 0.014, 0.013], [0.045, 0.02, 0.016]], tip: [[0.045, 0.014, 0.01], [0.46, 0.1, 0.022]], light: 0.95, density: Math.min(0.6, B.grass.density * 0.7) },
     sky: { top: 0x12050c, mid: 0x3c1418, bottom: 0xb04a26, sun: [1.0, 0.42, 0.18], sunGlow: 1.35, moon: null, moonGlow: 0, stars: 0 },
     berge: Object.assign({}, B.berge, { zack: 0.95, schnee: 0, hoch: Math.max(0.26, B.berge.hoch), fern: 0x4a1a1a, nah: 0x1d0b0e }),
     fog: { color: 0x4c2420, near: Math.min(38, B.fog.near), far: Math.min(168, B.fog.far) },

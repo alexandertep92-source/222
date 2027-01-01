@@ -1056,7 +1056,7 @@ function updateMenuScene(dt) {
   Menu.warm = true;
   MenuFoes.draw(dt);
   updateSun(0, 0);
-  updateGrass(0, 0, -99);
+  updateGrass(0, 0);
 }
 
 function renderGameObjects(a, dt) {
@@ -1159,7 +1159,7 @@ function loop(now) {
     updateCamera(dt, alpha);
     const p = G.player;
     updateSun(ilerp(p.px, p.x, alpha), ilerp(p.pz, p.z, alpha));
-    updateGrass(ilerp(p.px, p.x, alpha), ilerp(p.pz, p.z, alpha), p.y);
+    updateGrass(ilerp(p.px, p.x, alpha), ilerp(p.pz, p.z, alpha));
   } else {
     updateMenuScene(dt);
     updateParticles(dt);

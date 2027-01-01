@@ -171,7 +171,7 @@ const Pflanzen = (() => {
           const L = (o.laenge || 0.5) * gr * this.v(0.75, 1.25) * (1 + 0.2 * Math.max(0, d[1])), B = (o.breite || 0.3) * gr * this.v(0.85, 1.15);
           const t = zw(0.42 * (d[1] * 0.5 + 0.5) + 0.36 * this.hoch(p[1]) + this.v(-0.05, 0.27), 0, 1) * licht;
           let fa = this.laubton(F, t);
-          if (f && o.akzent && F.akzent && this.y() < o.akzent && t > 0.3) fa = mix(fa, F.akzent, 0.75);
+          if (f && o.akzent && F.akzent && this.y() < o.akzent * 1.8 && t > 0.3) fa = mix(fa, F.akzent, this.v(0.2, 0.6));
           fa = mal(fa, (0.62 + 0.38 * licht) * this.v(0.9, 1.1));
           this.zweig(add(p, ri, -L * 0.35), ri, s, L, B * 1.25, N, fa, w, f === 2 ? (this.y() < 0.5 ? 4 : 5) : 3, { haengt: 0.1 + (o.haengt || 0) * 0.3, falte: f === 2 ? 0.16 : 0 });
         }

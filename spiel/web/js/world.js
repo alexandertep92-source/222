@@ -246,14 +246,15 @@ const Props = {
 // Viele feste Teile eines Ortes (Ruine, Friedhof) zu einem einzigen Mesh zusammenbacken:
 // ein Draw Call je Ort, und der ganze Ort wird außerhalb des Blickfelds übersprungen.
 class SiteBatch {
-  constructor() { this.items = []; }
+  constructor() { this.items = []; this.asche = W.ebene === 2; } // asche: dämonische Ebene, alles verkohlt
   // ry: Drehung um y; s: Zahl oder [x, y, z]; tilt: Neigung entlang der eigenen x-Achse (Zaun am Hang)
   add(geo, x, y, z, ry, s, tint, tilt) {
     this.items.push({ geo, x, y, z, ry: ry || 0, s: s || 1, tint: tint ? tint.clone() : null, tilt: tilt || 0 });
   }
   geometry() {
     if (!this.items.length) return null;
-    for (const it of this.items) it.geo = eckenAO(Surf.tag(it.geo)); // Arten vor der Verdeckung bestimmen (reine Farben)
+    const schwarz = new Map(), kohle = (g) => { if (!schwarz.has(g)) schwarz.set(g, paintGeo(g, 'asche')); return schwarz.get(g); };
+    for (const it of this.items) { const g = Surf.tag(it.geo); it.geo = eckenAO(this.asche && g.attributes.color ? kohle(g) : g); } // Arten vor der Verdeckung bestimmen (reine Farben)
     let nv = 0, ni = 0;
     for (const it of this.items) { const g = it.geo; nv += g.attributes.position.count; ni += g.index ? g.index.count : g.attributes.position.count; }
     const pos = new Float32Array(nv * 3), nor = new Float32Array(nv * 3), col = new Float32Array(nv * 3);
@@ -733,28 +734,27 @@ function waterMaterial() {
 }
 function inWater(x, z) { return groundHeight(x, z) < CONFIG.WATER_LEVEL - 0.05; }
 
-// ---------- Gras: wandert mit dem Spieler mit, wiegt sich im Wind, weicht aus ----------
+// ---------- Gras: wandert mit dem Spieler mit, wiegt sich in den Böen, weicht Figuren aus ----------
+// Jede Karte (ein Streifen aus vier Dreiecken, etwa quer zur Kamera) zeigt ein ganzes Büschel: Der Fragment-Shader
+// schneidet vier bis acht gebogene Halme aus, jeder verschieden hoch und getönt. So wird die Wiese dicht, ohne dass
+// jeder Halm eigene Dreiecke braucht.
 function buildGrass() {
   const count = QUALITY[Settings.quality].grass;
   if (!count) return;
   const size = Settings.quality === 'high' ? 58 : 48;
-  const blade = new THREE.BufferGeometry();
-  const bw = 0.11;
-  const bp = [-bw, 0, 0, bw, 0, 0, -bw * 0.8, 0.4, 0, bw * 0.8, 0.4, 0, -bw * 0.45, 0.75, 0, bw * 0.45, 0.75, 0, 0, 1, 0];
-  blade.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3));
-  blade.setIndex([0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5, 4, 5, 6]);
   const geo = new THREE.InstancedBufferGeometry();
-  geo.index = blade.index;
-  geo.setAttribute('position', blade.attributes.position);
+  geo.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, -1, 0.5, 0, 1, 0.5, 0, -1, 1, 0, 1, 1, 0], 3));
+  geo.setIndex([0, 1, 2, 2, 1, 3, 2, 3, 4, 4, 3, 5]);
   const off = new Float32Array(count * 2), scl = new Float32Array(count), ang = new Float32Array(count), tint = new Float32Array(count);
   const rng = mulberry32(99);
   let i = 0;
   while (i < count) {
-    const cx = rng() * size, cz = rng() * size, n = 4 + Math.floor(rng() * 8), cr = 0.4 + rng() * 0.9, t = rng();
+    // Nester aus vielen Büscheln, dazwischen einzelne
+    const cx = rng() * size, cz = rng() * size, n = rng() < 0.45 ? 1 : 3 + Math.floor(rng() * 7), cr = n > 1 ? 0.5 + rng() * 1.1 : 0, t = rng(), hoch = 0.8 + rng() * 0.45;
     for (let k = 0; k < n && i < count; k++, i++) {
       const a = rng() * TAU, r = Math.sqrt(rng()) * cr;
       off[i * 2] = cx + Math.cos(a) * r; off[i * 2 + 1] = cz + Math.sin(a) * r;
-      scl[i] = 0.32 + rng() * 0.32; ang[i] = rng() * Math.PI; tint[i] = clamp(t + (rng() - 0.5) * 0.3, 0, 1);
+      scl[i] = (0.3 + rng() * 0.34) * hoch * (n > 1 ? 1.12 - 0.35 * r / cr : 0.85); ang[i] = rng() * Math.PI; tint[i] = clamp(t + (rng() - 0.5) * 0.3, 0, 1);
     }
   }
   geo.setAttribute('aOffset', new THREE.InstancedBufferAttribute(off, 2));
@@ -766,18 +766,18 @@ function buildGrass() {
   const m = new THREE.ShaderMaterial({
     side: THREE.DoubleSide, fog: true,
     uniforms: Object.assign({}, THREE.UniformsLib.fog, groundUniforms(), {
-      uTime: GFX.timeUniform, uCenter: { value: new THREE.Vector2() }, uPlayer: { value: new THREE.Vector3(0, -99, 0) },
+      uTime: GFX.timeUniform, uWind: Wind.u, uBiege: Biege.uT, uBiegeM: Biege.uM, uCenter: { value: new THREE.Vector2() },
       uSize: { value: size }, uLight: { value: 1.0 },
       uPath: { value: new THREE.Vector4(0.035, 30, 0.029, 38) }, uPathC: { value: 12 },
       uBase0: { value: new THREE.Vector3(0.035, 0.14, 0.02) }, uBase1: { value: new THREE.Vector3(0.06, 0.2, 0.025) },
       uTip0: { value: new THREE.Vector3(0.15, 0.4, 0.05) }, uTip1: { value: new THREE.Vector3(0.28, 0.5, 0.07) },
     }),
-    vertexShader: `uniform float uTime; uniform vec2 uCenter; uniform vec3 uPlayer; uniform float uSize;
+    vertexShader: `uniform float uTime; uniform vec2 uCenter; uniform float uSize;
       uniform vec4 uPath; uniform float uPathC;
       attribute vec2 aOffset; attribute float aScale; attribute float aAngle; attribute float aTint;
-      varying float vH; varying float vTint; varying float vShade;
+      varying vec2 vQ; varying float vShade; flat varying vec3 vBusch; // Lage auf der Karte; Tönung, Würfelzahl, Halme
       #include <fog_pars_vertex>
-      ${GLSL_GROUND}
+      ${GLSL_GROUND}${WIND_GLSL}${Biege.an ? BIEGE_GLSL : ''}
       void main(){
         vec2 rel = mod(aOffset - uCenter + uSize * 0.5, uSize) - uSize * 0.5;
         vec2 wp = uCenter + rel;
@@ -789,48 +789,52 @@ function buildGrass() {
         fade *= smoothstep(${(CONFIG.WATER_LEVEL + 0.1).toFixed(2)}, ${(CONFIG.WATER_LEVEL + 0.5).toFixed(2)}, gh);
         fade *= step(max(abs(wp.x), abs(wp.y)), ${(CONFIG.MAP_HALF + 3).toFixed(1)});
         float h = aScale * fade;
-        float c = cos(aAngle), s = sin(aAngle);
-        vec3 p = vec3(position.x * c * (0.4 + fade * 0.6), position.y * h, position.x * s * (0.4 + fade * 0.6));
+        // ungefähr quer zur Kamera, jede etwas anders gedreht
+        vec2 re = normalize(vec2(viewMatrix[0][0], viewMatrix[2][0]));
+        float dreh = (aAngle - 1.5708) * 0.6, cd = cos(dreh), sd = sin(dreh), c = re.x * cd - re.y * sd, s = re.x * sd + re.y * cd;
+        float breit = (0.13 + aScale * 0.36) * (0.4 + fade * 0.6);
+        vec3 p = vec3(position.x * c * breit, position.y * h, position.x * s * breit);
         float bend = position.y * position.y;
-        float wind = sin(uTime * 1.7 + wp.x * 0.33 + wp.y * 0.21) * 0.6 + sin(uTime * 3.3 + wp.x * 0.8) * 0.2;
-        p.x += wind * 0.22 * bend * h;
-        p.z += wind * 0.08 * bend * h;
-        vec2 away = wp - uPlayer.xz; float ad = length(away);
-        float push = smoothstep(1.3, 0.15, ad) * step(uPlayer.y - gh, 1.2);
-        p.xz += (away / max(ad, 0.001)) * push * 0.5 * bend * h;
-        p.y *= 1.0 - push * 0.45;
+        float bo = boe(wp, uTime) * uWind.w, wind = uWind.z * 0.3 + bo * 0.85 + (0.09 + 0.24 * bo) * sin(uTime * (2.6 + aTint * 1.6) + wp.x * 1.1 + wp.y * 0.7);
+        p.xz += uWind.xy * (wind * bend * h * 0.9);
+        p.y *= 1.0 - 0.2 * wind * wind * position.y;
+        ${Biege.an ? `vec3 bi = biege(wp);
+        p.xz += bi.xy * (bend * (h + 0.12));
+        p.y *= 1.0 - 0.62 * bi.z;` : ''}
         vec3 world = vec3(wp.x, gh - 0.02, wp.y) + p;
-        vH = position.y; vTint = aTint; vShade = 0.85 + 0.15 * sin(wp.x * 0.07 + cos(wp.y * 0.05) * 2.2);
+        vQ = position.xy; vBusch = vec3(aTint, fract(aAngle * 5.3 + aScale * 17.0), 4.0 + floor(fract(aAngle * 11.7) * 4.99)); vShade = 0.85 + 0.15 * sin(wp.x * 0.07 + cos(wp.y * 0.05) * 2.2);
         vec4 mvPosition = viewMatrix * vec4(world, 1.0);
         gl_Position = projectionMatrix * mvPosition;
         #include <fog_vertex>
       }`,
     fragmentShader: `uniform float uLight; uniform vec3 uBase0; uniform vec3 uBase1; uniform vec3 uTip0; uniform vec3 uTip1;
-      varying float vH; varying float vTint; varying float vShade;
+      varying vec2 vQ; varying float vShade; flat varying vec3 vBusch;
       #include <fog_pars_fragment>
       void main(){
+        // Die Halme stehen wie ein Fächer: n Streifen, unten eng, nach oben auseinander. i: Nummer, f: quer im Streifen
+        float n = vBusch.z, v = clamp(vQ.y, 0.0, 1.0), auf = 0.3 + 0.7 * v * sqrt(v), g = (vQ.x / auf * 0.5 + 0.5) * n, i = floor(g), f = g - i - 0.5;
+        float z = fract(vBusch.y * 13.7 + i * (0.37 + vBusch.y * 0.5)), mitte = (i + 0.5) / n * 2.0 - 1.0;
+        float vH = v / ((0.56 + 0.44 * z) * (1.0 - 0.32 * mitte * mitte));
+        if (i < 0.0 || i >= n || vH > 1.0 || abs(f) * 2.0 / n * auf > 0.115 * (1.0 - vH * vH) + fwidth(vQ.x) * 0.35) discard;
+        float vTint = clamp(vBusch.x + (z - 0.5) * 0.7, 0.0, 1.0);
         vec3 base = mix(uBase0, uBase1, vTint);
         vec3 tip = mix(uTip0, uTip1, vTint);
-        vec3 c = mix(base, tip, smoothstep(0.0, 1.0, vH)) * uLight * vShade;
+        vec3 c = mix(base, tip, smoothstep(0.0, 1.0, vH * 0.6 + v * 0.4)) * uLight * vShade;
+        c *= 1.0 + 0.14 * sign(f) * (1.0 - vH); // in der Mitte gefaltet
         gl_FragColor = vec4(c, 1.0);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,
   });
-  if (Bilder.spuren) Spuren.gras(m); // Brandflecken und Druckwellen (effekte.js)
+  if (Bilder.spuren) Spuren.gras(m); // Brandflecken (effekte.js)
   Surf.gras(m);
   const mesh = new THREE.Mesh(geo, m);
   mesh.frustumCulled = false;
   W.scene.add(mesh);
   W.grass = mesh;
 }
-function updateGrass(x, z, py) {
-  if (!W.grass) return;
-  const u = W.grass.material.uniforms;
-  u.uCenter.value.set(x, z);
-  u.uPlayer.value.set(x, py, z);
-}
+function updateGrass(x, z) { if (W.grass) W.grass.material.uniforms.uCenter.value.set(x, z); }
 // Bodenform im Shader (Gras, Glühwürmchen): dieselbe Rechnung wie groundHeight in core.js, die Werte der
 // Karte kommen als Uniforms (uG: eigene Wellen, [19] Tiefe der Teiche; uGR: x eigene Wellen an, y Randwall, z Gipfel,
 // w zweiter Pfad)
@@ -1909,7 +1913,7 @@ function decoMat(amount, rough, far, druck) {
 const _paintC = new THREE.Color(), _paintH = { h: 0, s: 0, l: 0 }, _snowC = new THREE.Color(0xf2f6fb);
 function paintGeo(geo, mode) {
   const g = Surf.tag(geo).clone(); // Arten vor dem Umfärben bestimmen: Rotes Laub bleibt Laub
-  g.userData = {};
+  g.userData = geo.userData.ecken ? { ecken: true } : {}; // Verdeckung steckt schon in den Farben (eckenAO)
   const art = g.attributes.aArt, c = g.attributes.color, n = g.attributes.normal, S = THREE.SRGBColorSpace, hsl = _paintH, col = _paintC;
   const hue = { red: 0.012, orange: 0.055, gold: 0.115 }[mode];
   for (let i = 0; i < c.count; i++) {
