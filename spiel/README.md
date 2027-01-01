@@ -4,7 +4,8 @@ Ein 3D-Survival-Spiel im Stil von Megabonk fürs Handy. Du läufst mit einem von
 fünf Helden über eine Hügellandschaft, deine Waffen feuern von selbst, und die
 Gegnerhorden werden jede Minute größer. Eine Runde dauert **20 Minuten**, alle
 sechs Minuten rollt ein **Ansturm** mit einem Zwischenboss an. Danach erscheint
-der Endboss der Karte. Wer ihn besiegt, gewinnt die Runde.
+der Endboss der Karte. Wer ihn besiegt, gewinnt die Runde – und kann durch ein
+Portal in die **Dämonenwelt** der Karte weitergehen.
 
 ## Spielen
 
@@ -263,7 +264,7 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
 - **Truhen** zeigen beim Öffnen Lichtstrahlen in der Farbe der seltensten Karte.
 - **Physik:** Besiegte Gegner fliegen im hohen Bogen davon und kegeln andere um,
   eingequetschte Gegner klettern übereinander.
-- **Schatzkobold:** Etwa alle zwei Minuten taucht er mit einem Sack voll Gold auf und
+- **Schatzräuber:** Etwa alle zwei Minuten taucht er mit einem Sack voll Gold auf und
   rennt vor dir weg. Hat er Vorsprung, bleibt er stehen und lacht dich aus – dann holst
   du ihn ein. Jeder kräftige Treffer schüttelt Münzen heraus, gefangen regnet es Gold im
   Wert von anderthalb Truhen. Nach 22 Sekunden verschwindet er durch ein Portal; der
@@ -289,6 +290,17 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
 - Nach **20:00** erscheint der **Endboss** der Karte: Kriegsherr Brakka, der
   Erntefürst, der Moorkönig oder Frostriese Hrungnir. Solange er lebt, werden die
   Horden immer dichter.
+- **Portal und Dämonenwelt:** Fällt der Endboss, reißt seine Schockwelle die Horde um,
+  alles Liegende fliegt zu dir, und ein Portal bricht aus dem Boden. Die Runde ist damit
+  gewonnen: *Runde beenden* holt den Sieg ab. Oder du bleibst im Portal stehen und gehst
+  hinüber – in dieselbe Landschaft, aber verkohlt, mit Lava statt Wasser und
+  gehörnten, glühenden Gegnern. Sie halten ein Viertel mehr aus und schlagen ein Fünftel
+  härter zu. Dort gilt es **12 Minuten** zu überleben: Nach sechs kommt ein Ansturm mit
+  Zwischenboss, am Ende der Endboss in seiner dämonischen Gestalt. Wer drüben fällt,
+  behält den Sieg der ersten Ebene.
+- **Diamanten** gibt es für jede geschaffte Ebene: 20 für die erste, 40 für die
+  Dämonenwelt, beim ersten Mal je Karte 30 bzw. 60 dazu, auf *Albtraum* anderthalbmal
+  so viele.
 - **Bosse** kündigen jeden Angriff an: Sie springen und schicken Schockwellen
   (drüberspringen!), stürmen los (zur Seite!), werfen Felsen (raus aus dem roten
   Kreis!), schießen Spiralen aus niedrigen Kugeln, schicken verfolgende Totenköpfe
@@ -335,7 +347,7 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
   Hexenhut, Partyhut, Propellermütze, Blumenkranz, Pilzkappe, Heiligenschein,
   Teufelshörner), den du in der Heldenauswahl über **Hut** aufsetzt. Drei Erfolge
   schalten Karten frei. Nur Sterne gibt es für die Siege auf den neuen Karten,
-  *Schatzjäger* (10 Schatzkobolde fangen), *Tagwerk* (eine Tagesaufgabe schaffen),
+  *Schatzjäger* (10 Schatzräuber fangen), *Tagwerk* (eine Tagesaufgabe schaffen),
   *Dranbleiber* (5 Tage in Folge) und *Meisterheld* (ein Held auf Rang 5).
 - **Gegnerbuch** (Titelbild, *Erfolge*): Bild, Eigenart und Zahl der Besiegten
   für alle 54 Gegner und 16 Bosse. Wen du noch nicht getroffen hast, siehst du nur
@@ -343,16 +355,20 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
 - **Albtraum:** die dritte Schwierigkeitsstufe, frei nach dem ersten Sieg.
 
 Fortschritt, Rekorde und Einstellungen werden im Browser bzw. in der App
-gespeichert.
+gespeichert – in der App doppelt: Der Speicher der WebView kommt erst mit Verzug auf
+die Platte, deshalb legt das Spiel denselben Stand zusätzlich in den App-Daten von
+Android ab (`Store` in `js/core.js`, `Speicher` in `MainActivity.java`). So bleiben
+Runde, Sterne und Diamanten auch dann, wenn Android die App plötzlich beendet.
 
 ## Technik
 
 Reines HTML/JavaScript mit [three.js](https://threejs.org) r158 (liegt unter
-`web/js/three.min.js`, MIT-Lizenz). Es gibt keinen Build-Schritt. Die Figuren, ihre
-Animationen und die meisten Requisiten stammen aus den KayKit-Paketen (CC0) und liegen
-fertig verpackt in `web/assets/`; Schleime, Tiere, Bosse und viele Kleinteile entstehen
-im Code aus einfachen Formen. Fehlt ein Paket, springt überall ein Modell aus dem Code
-ein. Geräusche und Musik liegen in `web/audio/` (siehe *Ton*).
+`web/js/three.min.js`, MIT-Lizenz). Es gibt keinen Build-Schritt. Helden, Gegner, Bosse,
+Truhen und Portal sind selbst modelliert (`tools/formen/`), die meisten Bewegungen und
+viele Requisiten stammen aus den KayKit-Paketen (CC0); beides liegt fertig verpackt in
+`web/assets/`. Bäume, Büsche, Gras und Kleinteile entstehen im Code. Fehlt ein Paket,
+springt ein einfacheres Modell aus dem Code ein. Geräusche und Musik liegen in
+`web/audio/` (siehe *Ton*).
 
 Die Spiellogik läuft in festen Schritten (60 pro Sekunde); gezeichnet wird mit
 Zwischenwerten zwischen zwei Schritten. Dadurch bewegen sich Figuren und Kamera
@@ -369,11 +385,15 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/atmos.js` | Luft und Bild: Bodennebel, Lichtstrahlen, Leuchten, Farbstimmung |
 | `web/js/effekte.js` | Spuren am Boden (Brandflecken, Risse, Kleckse, Fußspuren) und Bildfolgen für Explosion, Staub und Feuer |
 | `web/js/schaerfe.js`, `web/assets/schaerfe.js` | Hochrechnung (Super Resolution): kleiner zeichnen, mit gelernter Kantentabelle scharf vergrößern |
-| `web/js/aufloesen.js` | Auflösen (Dissolve): besiegte Bosse, Elite-Gegner, Trolle, Mimiks und der Schatzkobold zerfallen mit glühendem Rand |
+| `web/js/aufloesen.js` | Auflösen (Dissolve): besiegte Bosse, Elite-Gegner, Trolle, Mimiks und der Schatzräuber zerfallen mit glühendem Rand |
 | `web/js/schwung.js` | Nachschwingen (Secondary Motion): Umhänge, Hüte, Stirnband, Waffen und lose Teile der Bosse hängen an Federn |
 | `web/js/blende.js` | Weiche Übergänge (Animation Blending): Haltung und Schwung der alten Bewegung klingen in der neuen aus |
 | `web/js/wackeln.js` | Wucht: kurzer Stillstand, Kamerastoß und Kamerawackeln (Camera Shake) mit Ort, Art und Gewöhnung |
 | `web/js/farbton.js` | Farbstimmung (Color Grading): Farbtafel je Karte und Stimmungen für Boss, wenig Leben, Sieg und Niederlage |
+| `web/js/rampe.js` | Farbrampe (Ramp Shading): eigener Farbverlauf von Schatten zu Licht je Karte |
+| `web/js/lichtnetz.js` | Umgebungslicht als Gitter (Light Probes): Feuer, Lava, Pilze und Blitze färben, was in der Nähe steht |
+| `web/js/wind.js` | Böen, die als Wellen über Bäume und Gras ziehen, und das Niederdrücken unter Figuren und Explosionen |
+| `web/js/pflanzen.js` | Bäume, Tannen, Büsche, Moos und Eiszapfen: wachsen beim Laden aus Stamm, Ästen und Zweigen |
 | `web/js/maps.js` | Aussehen der vier Karten: Boden, Farben, Himmel, Licht, Wetter, Bäume und Orte |
 | `web/js/world.js` | Landschaft, Teiche, Gras und Deko; baut die Karte um (`setMap`) |
 | `web/js/fund.js` | Truhen und Schreine: alle gleichen Teile in einem Zeichenaufruf |
@@ -385,9 +405,10 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/bosses.js` | Zwischenbosse und Endboss: Angriffe, Tod, Bewegung |
 | `web/js/bosskoerper.js` | Körper der Bosse je Karte: laden, zusammensetzen, animieren |
 | `web/js/ansturm.js` | Ansturm alle sechs Minuten: Warnung, Ring, Wellen, Anführer, Belohnung |
+| `web/js/ebene.js` | Zweite, dämonische Ebene: Portal, Übergang, Aussehen der Karte und der Figuren, Lava, Diamanten |
 | `web/js/gegner.js` | Aussehen und Bewegung der Gegner je Karte |
-| `web/js/formen.js`, `web/assets/formen_*.js` | Selbst modellierte Figuren (Helden, Gegner, Bosse), gepackt; gebaut mit `tools/formen/` |
-| `web/js/strom.js` | Nachladen im Hintergrund (Asset Streaming): Bosse einer Karte, in kleinen Häppchen je Bild |
+| `web/js/formen.js`, `web/assets/formen_*.js` | Selbst modellierte Figuren (Helden, Gegner, Bosse, Truhen, Portal), gepackt; `…_daemon.js` enthält die Hörner und Stacheln der Dämonenwelt; gebaut mit `tools/formen/` |
+| `web/js/strom.js` | Nachladen im Hintergrund (Asset Streaming): Bosse und Dämonenteile einer Karte, in kleinen Häppchen je Bild |
 | `web/js/game.js` | Rundenablauf, Eingabe, Kamera, Gegnerwellen, Kartenwahl, Hauptschleife |
 | `web/js/icons.js` | Eigene Symbole (SVG) für Waffen, Bücher und Knöpfe |
 | `web/js/ui.js` | Menüs, HUD und Dialoge |
@@ -416,7 +437,12 @@ laufen nur Filmkurve, Belichtung, Brandspuren und die neuen Explosionen.
 | Eigenes Lichtmodell (Stylized PBR, Custom BRDF): satte Schattenkante, klare Glanzlichter auf Stahl und Schleim, Glanzband im Haar, Samtschimmer auf Tuch | ja | ja | `surface.js` |
 | Helle, abgewetzte Kanten an Stein, Holz und Metall (Stylized Edge Highlights) | ja | ja | `surface.js` |
 | Übergänge aus dem Rauschen (Noise Based Texture Blending): Grasnarbe mit Schattenkante am Weg, Steine und Stämme wachsen am Fuß in den Boden | ja | ja | `surface.js` |
-| Gemalte Baumkronen (Stylized Tree Shading): runde Lichtflächen, kühle Tiefe, warme Spitzen, gezackter Nadelsaum an jeder Etage | ja | ja | `surface.js` |
+| Bäume und Büsche aus Zweigen mit ausgeschnittenen Blättern und Nadeln, auch auf Niedrig; dazu gemalte Kronen (Stylized Tree Shading): runde Lichtflächen, kühle Tiefe, warme Spitzen | ja | ja | `pflanzen.js`, `surface.js` |
+| Gras aus gebogenen Halmbüscheln, das sich in Böen wiegt, sich unter Figuren legt und vor Explosionen wegduckt | ja | ja, dichter | `world.js`, `wind.js` |
+| Farbrampe von Schatten zu Licht je Karte (Ramp Shading) | ja | ja | `rampe.js` |
+| Umgebungslicht als Gitter (Light Probes): Lichter färben Figuren und Boden | ja | ja | `lichtnetz.js` |
+| Kurzer Stillstand beim Treffer (Hit Stop), je nach Waffe und Wucht, auch auf Niedrig | ja | ja | `wackeln.js`, `entities.js` |
+| Wandernde Muster (UV Scrolling): Lava, Glut in Bodenrissen, Portalstrudel, auch auf Niedrig | ja | ja | `ebene.js` |
 | Spuren am Boden (Decals) mit Relief und Glut, dazu verbranntes Gras | ja | ja, mehr davon | `effekte.js` |
 | Explosion, Staub und Feuer als Bildfolge (Flipbook) | ja | ja, mehr davon | `effekte.js` |
 | Hochrechnung (Super Resolution) auf feine Anzeigen | ja | ja | `schaerfe.js` |

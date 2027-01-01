@@ -26,9 +26,12 @@ Bei den Welt-Modellen sind die Farben der Textur in Eckpunktfarben umgerechnet
 (keine Bilddateien) und alle Teile in einer Datei zusammengefasst. Herbstlaub, Schnee,
 Dachfarben und gelbe Kürbisse entstehen im Spiel durch Umfärben dieser Modelle.
 
+formen.js und formen_*.js (Helden, Gegner und Bosse aller Karten, ihre dämonischen Teile, Truhen, Portal):
+eigene Modelle, mit Skripten dieses Repositorys gebaut (spiel/tools/formen). Bewegt werden sie von den oben
+genannten KayKit-Animationen und eigenen.
+
 foes.webp und hero_*.webp (Bilder für Gegnerbuch und Menü): mit dem Spiel selbst gezeichnet
-(spiel/tools/render-foes.mjs und render-helden.mjs), die Figuren darauf sind die oben genannten von KayKit
-und eigene.
+(spiel/tools/render-foes.mjs und render-helden.mjs), die Figuren darauf sind eigene.
 
 effekte.js (Bildfolgen für Explosion, Staub und Feuer, Spuren am Boden): eigene Bilder, berechnet mit
 spiel/tools/effekte.py. Es steckt kein fremdes Material darin.
