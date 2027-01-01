@@ -1980,7 +1980,13 @@ const BROCKEN = {
   fels: { ton: [1, 1, 1], ring: 0x9a8a78, stueck: 0x8a8478, staub: 0xc9bfae },
   kuerbis: { ton: [1.9, 0.62, 0.12], ring: 0xff7a2a, stueck: 0xb8561a, staub: 0x8a6a5a, glut: [1, 0.5, 0.12] },
   eis: { ton: [0.95, 1.75, 2.3], ring: 0x8fe3ff, stueck: 0xbfeaff, staub: 0xe8f6ff, glut: [0.4, 0.8, 1] },
+  wurzel: { ton: [0.8, 0.5, 0.3], ring: 0xa8743c, stueck: 0x6a4526, staub: 0xa88a66 },
+  knochen: { ton: [1.7, 1.6, 1.3], ring: 0xcfd6b0, stueck: 0xd6cfae, staub: 0xb9c2ae },
+  lava: { ton: [0.34, 0.17, 0.14], ring: 0xff6a24, stueck: 0x4a2018, staub: 0x6a4a42, glut: [1, 0.4, 0.1] },
 };
+// Womit Bosse werfen: was ihre Karte hergibt
+const WURF = { hills: 'fels', autumn: 'wurzel', moor: 'knochen', frost: 'eis' };
+const bossWurf = () => (G.ebene === 2 ? 'lava' : WURF[G.map] || 'fels');
 function addRock(sx, sz, tx, tz, dmg, r = 2.2, src = 'boss', art = 'fels') {
   const T = 1.1;
   EnemyShots.rocks.push({ sx, sz, tx, tz, t: 0, T, dmg, r, src, art: BROCKEN[art], warn: warnFx(tx, tz, r, T) });

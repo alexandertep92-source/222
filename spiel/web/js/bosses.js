@@ -232,7 +232,7 @@ function updateBosses(dt) {
           const n = b.def.final ? 6 : 4;
           for (let k = 0; k < n; k++) {
             const a = Math.random() * TAU, r = k === 0 ? 0 : rand(2, 7);
-            addRock(b.x, b.z, p.x + Math.sin(a) * r + p.vx * 0.6, p.z + Math.cos(a) * r + p.vz * 0.6, b.dmg * 0.7);
+            addRock(b.x, b.z, p.x + Math.sin(a) * r + p.vx * 0.6, p.z + Math.cos(a) * r + p.vz * 0.6, b.dmg * 0.7, 2.2, 'boss', bossWurf());
           }
         }
         if (b.stateT > 1.2) { b.state = 'walk'; b.atkCd = rand(1.8, 2.6) * cdMul; }
@@ -576,6 +576,15 @@ function bossLeuchten(b, m, wu, next, blink, t) {
 }
 const _bv = new THREE.Vector3();
 
+// Truhe eines Bosses: neben dem fallenden Körper, zum Helden hin, auf freiem Boden
+function bossTruhe(b, seite, selten) {
+  const p = G.player, a0 = Math.atan2(p.x - b.x, p.z - b.z) + seite, r = b.r + 2.4;
+  for (const d of [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 2.3, -2.3, 3.1]) {
+    const x = b.x + Math.sin(a0 + d) * r, z = b.z + Math.cos(a0 + d) * r;
+    if (goodSpot(x, z, 1)) return spawnChest(x, z, true, selten);
+  }
+  spawnChest(b.x + 2, b.z, true, selten);
+}
 function onBossKilled(b) {
   b.alive = false; b.dying = true; b.deathT = 0;
   G.bossesKilled++;
@@ -597,8 +606,8 @@ function onBossKilled(b) {
   }
   dropXp(b.x, b.z, b.def.xp);
   dropCoins(b.x, b.z, b.def.gold);
-  spawnChest(b.x + 2, b.z, true, 3);
+  bossTruhe(b, 0.45, 3);
   const flott = Ansturm.bossTot(b); // noch mitten im Ansturm besiegt: eine zweite Truhe
-  if (flott) spawnChest(b.x - 2, b.z, true, 2);
+  if (flott) bossTruhe(b, -0.45, 2);
   UI.banner(`${b.def.name} besiegt!`, flott ? 'Mitten im Ansturm! Eine epische und eine seltene Truhe sind erschienen.' : 'Eine epische Truhe ist erschienen.', 2.5);
 }

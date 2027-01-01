@@ -41,7 +41,7 @@ const Ebene = {
     this.welle = { x: b.x, z: b.z, r: 0 };
     for (const o of G.bosses) if (o.alive && o !== b) killEnemy(o, null, o.x - b.x, o.z - b.z);
     dropXp(b.x, b.z, b.def.xp); dropCoins(b.x, b.z, b.def.gold);
-    spawnChest(b.x + 2.5, b.z, true, 3);
+    bossTruhe(b, 0.5, 3);
     for (const q of Pickups.gems) q.att = true; // alles Liegende fliegt zum Helden
     for (const q of Pickups.coins) q.att = true;
     G.player.hp = Math.min(G.stats.maxHp, G.player.hp + G.stats.maxHp * 0.5);

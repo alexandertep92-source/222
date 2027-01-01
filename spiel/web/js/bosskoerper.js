@@ -480,9 +480,9 @@ function bossBild(b, a, dt, t, da, next, wu) {
   rig.rotation.set(o.kipp, o.spin, o.roll);
   rig.scale.set(o.sx * mal, o.sy * mal, o.sz * mal);
   k.fig.rotation.y = b.quer; // Beine in Laufrichtung, der Oberkörper bleibt dem Helden zugewandt
-  // Augen: blinzeln selten, im Tod fallen sie zu
-  k.lid.value = b.dying ? smoothstep(0.5, 1.1, b.deathT + da) : Math.sin(t * 0.61 + b.circle) > 0.992 ? 1 : 0;
-  if (slime) { m.updateMatrixWorld(true); k.anim.schwingen(dt); } else Schwung.held(k, m, dt);
+  // Glühende Augen blinzeln nicht; im Tod verlöschen sie
+  k.lid.value = b.dying ? smoothstep(0.5, 1.1, b.deathT + da) : 0;
+  if (slime) { m.updateMatrixWorld(true); k.anim.schwingen(dt); } else Schwung.held(k, m, dt, b.dying);
   // Glut in den Augen und an der Waffe
   if (b.dying && b.deathT > 0.9) return;
   const g = k.glut, gl = 1 + wu * 0.8 + (b.enraged ? 0.35 : 0) + (b.bruell > 0 ? 0.6 : 0), W0 = d.gross * mal;

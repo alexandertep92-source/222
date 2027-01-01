@@ -36,6 +36,7 @@ const Schwung = {
       for (let j = 0; j < n; j++) { K.X[j].copy(K.S1[j]); K.V[j].set(0, 0, 0); K.T[j].copy(K.S1[j]); K.Q[j].identity(); }
     } else if (dt > 0) {
       const m = Math.min(12, Math.ceil(dt * 120)), h = dt / m, t = this.zeit + K.phase, wind = this.wind;
+      const g = K.fall * (K.stuerzt ? 3.5 : 1), gr = K.stuerzt ? 0 : g; // Ruhe enthält die Schwere schon (gr); im Sturz fällt der Umhang schwer auf den Rücken
       for (let s = 1; s <= m; s++) {
         const f = s / m, P = _sp.copy(K.P0).lerp(K.P1, f), tt = t - dt + s * h;
         _sq.identity();                                                    // Drehung des Glieds davor
@@ -47,10 +48,11 @@ const Schwung = {
           // Luft: Brise und Flattern, das mit dem Tempo zunimmt
           const v = V.length(), fl = K.flattern ? (0.25 * wind + 0.16 * v) * K.flattern : 0;
           const wx = wind * 0.8 + Math.sin(tt * 9.1 - j * 1.1) * fl, wy = Math.sin(tt * 12.7 - j * 1.5) * fl, wz = wind * 0.5 + Math.cos(tt * 7.9 - j * 1.3) * fl;
-          const g = K.fall, b = 1 / (1 + h * (K.luft + K.reib));
-          V.x = (V.x + h * (K.k * (tx - X.x) + K.reib * (tx - T.x) / h + K.luft * wx - g * r.x / len)) * b;
-          V.y = (V.y + h * (K.k * (ty - X.y) + K.reib * (ty - T.y) / h + K.luft * wy - g * (1 + r.y / len))) * b;
-          V.z = (V.z + h * (K.k * (tz - X.z) + K.reib * (tz - T.z) / h + K.luft * wz - g * r.z / len)) * b;
+          const b = 1 / (1 + h * (K.luft + K.reib));
+          V.x = (V.x + h * (K.k * (tx - X.x) + K.reib * (tx - T.x) / h + K.luft * wx - gr * r.x / len)) * b;
+          V.y = (V.y + h * (K.k * (ty - X.y) + K.reib * (ty - T.y) / h + K.luft * wy - g - gr * r.y / len)) * b;
+          V.z = (V.z + h * (K.k * (tz - X.z) + K.reib * (tz - T.z) / h + K.luft * wz - gr * r.z / len)) * b;
+          if (K.stuerzt && V.y > 0.3) V.y = 0.3;                           // er schwingt dabei nicht nach oben
           T.set(tx, ty, tz);
           const ax = X.x, ay = X.y, az = X.z;
           X.addScaledVector(V, h);
@@ -214,12 +216,13 @@ Schwung.verteilen = function (f, teile, A) {
 };
 // Jedes Bild nach der Skelett-Animation. Die Füße stoßen den Umhang beim Laufen nach hinten weg.
 const _fuss = [new THREE.Vector3(), new THREE.Vector3()];
-Schwung.held = function (k, modell, dt) {
+Schwung.held = function (k, modell, dt, stuerzt = false) {
   if (!k.schwung) return;
   modell.updateMatrixWorld(true);
   const B = k.anim.bones;
   if (B.footl && B.footr) { _fuss[0].setFromMatrixPosition(B.footl.matrixWorld); _fuss[1].setFromMatrixPosition(B.footr.matrixWorld); _fuss[0].r = _fuss[1].r = 0.2 * k.scale; }
   for (const K of k.schwung) {
+    K.stuerzt = stuerzt;
     if (K.enge !== undefined) K.hinten.copy(K.rueck).transformDirection(K.an.matrixWorld);
     this.rechnen(K, dt, K.an.matrixWorld, K.c.vorn ? null : _fuss);
     for (let j = 0; j < K.n; j++) {
