@@ -62,9 +62,9 @@ const Ebene = {
   },
   portalPlatz(b) {
     const p = G.player, H = CONFIG.MAP_HALF - 8;
-    for (let i = 0; i < 90; i++) {
-      const w = Math.random() * TAU, d = 5 + i * 0.25, x = clamp(b.x + Math.sin(w) * d, -H, H), z = clamp(b.z + Math.cos(w) * d, -H, H);
-      if (Math.hypot(x - p.x, z - p.z) > 7 && goodSpot(x, z, 2.6) && obstacleFree(x, z, 4.6 - i * 0.02) && G.chests.every((c) => Math.hypot(c.x - x, c.z - z) > 4)) return { x, z, rot: Math.atan2(p.x - x, p.z - z) };
+    for (let i = 0; i < 160; i++) {
+      const w = Math.random() * TAU, d = 5 + i * 0.16, x = clamp(b.x + Math.sin(w) * d, -H, H), z = clamp(b.z + Math.cos(w) * d, -H, H), rot = Math.atan2(p.x - x, p.z - z);
+      if (Math.hypot(x - p.x, z - p.z) > 7 && goodSpot(x, z, 2.6) && obstacleFree(x, z, 4.6 - i * 0.012) && G.chests.every((c) => Math.hypot(c.x - x, c.z - z) > 4) && Portal.gefaelle(x, z, rot) < 0.35 + i * 0.004) return { x, z, rot };
     }
     return { x: clamp(b.x, -H, H), z: clamp(b.z, -H, H), rot: 0 };
   },
@@ -77,6 +77,7 @@ const Ebene = {
     if (G.ebene === 2 && p.wet && !G.god) hurtPlayer(G.stats.maxHp * CONFIG.EBENE2.lava, 'lava'); // Lava
     const P = G.portal;
     if (!P || this.wechselt || G.time < P.auf) return;
+    if (!Portal.fest) Portal.pfeiler(P); // auch nach dem Fortsetzen einer gesicherten Runde
     if (!P.da) {
       P.da = 1;
       Wucht.beben(P.x, P.z, 0.9, 1.6); Sound.boss(); vibrate([80, 40, 160]);
@@ -156,51 +157,73 @@ const Portal = {
       // Zwei Spiralen laufen gegeneinander nach innen (UV Scrolling), der Rand flackert
       fragmentShader: `varying vec2 vP; uniform float uTime; uniform float uAuf; uniform float uSog;
         void main(){
-          vec2 p = vP / vec2(1.0, 1.32);
+          vec2 p = vP / vec2(1.72, 2.27); // 1 am Stein
           float r = length(p), w = atan(p.y, p.x), t = uTime * (1.0 + uSog * 2.0);
-          float l = log(r + 0.06);
+          float l = log(r + 0.035);
           float a = sin(w * 3.0 + l * 5.0 + t * 2.6), b = sin(w * 5.0 - l * 7.0 - t * 1.9 + a * 0.8), c = sin(w * 2.0 + l * 11.0 + t * 4.1 + b);
           float glut = pow(clamp(0.5 + 0.28 * a + 0.22 * b, 0.0, 1.0), 2.2) + 0.25 * pow(max(c, 0.0), 6.0);
           float rand = 1.0 + 0.045 * sin(w * 9.0 + uTime * 5.0) + 0.03 * sin(w * 17.0 - uTime * 7.0);
-          float innen = smoothstep(rand * uAuf, rand * uAuf - 0.16, r);
-          float saum = smoothstep(0.3, 0.0, abs(r - (rand * uAuf - 0.1)));
+          float innen = smoothstep(rand * uAuf, rand * uAuf - 0.09, r);
+          float saum = smoothstep(0.17, 0.0, abs(r - (rand * uAuf - 0.07)));
           vec3 col = mix(vec3(0.05, 0.004, 0.012), vec3(1.0, 0.13, 0.03), glut) + vec3(1.0, 0.55, 0.16) * (pow(glut, 3.0) * 1.1 + saum * 1.2);
-          col *= 0.35 + 0.65 * smoothstep(0.0, 0.42, r) + uSog * 1.5 * (1.0 - smoothstep(0.0, 0.8, r));
+          col *= 0.3 + 0.7 * smoothstep(0.0, 0.36, r) + uSog * 1.5 * (1.0 - smoothstep(0.0, 0.7, r));
           gl_FragColor = vec4(col, innen * step(0.01, uAuf));
           #include <colorspace_fragment>
         }`,
     }));
   },
+  // Einmal beim Laden (Warmup): gemeißelter Bogen, Runen als eigenes Netz (ihre Glut schwillt an), der Strudel dazwischen
   bauen() {
     if (this.mesh) return this.mesh;
-    const g = this.mesh = new THREE.Group(), stein = mat({ color: 0x2a2226, rough: 0.9 }), rng = mulberry32(666);
+    const g = this.mesh = new THREE.Group();
     this.scheibe = new THREE.Mesh(new THREE.CircleGeometry(1.75, 40), this.material());
     this.scheibe.geometry.scale(1, 1.32, 1); this.scheibe.position.y = 2.45; this.scheibe.renderOrder = 4;
-    // bis das gemeißelte Modell da ist: Brocken, die sich zum Bogen türmen, oben klafft eine Lücke
-    for (let i = 0; i < 15; i++) {
-      const w = -0.72 * Math.PI + (i / 14) * 1.44 * Math.PI, s = 0.62 + rng() * 0.32;
-      const m = part(g, GEO.box, stein, s, s * 1.25, 0.62 + rng() * 0.3, Math.sin(w) * 2.02, 2.45 + Math.cos(w) * 2.66, (rng() - 0.5) * 0.18, 0, (rng() - 0.5) * 0.4, -w + (rng() - 0.5) * 0.35);
-      m.receiveShadow = GFX.shadows;
+    try {
+      const netz = (id, m) => { const B = new SiteBatch(); B.asche = false; B.add(Formen.geo('ding_' + id, 0), 0, 0, 0, 0, 1); return new THREE.Mesh(B.geometry(), m); };
+      const bogen = netz('portal', mat({ vertexColors: true, rough: 0.9, rim: 0.2 }));
+      bogen.castShadow = bogen.receiveShadow = GFX.shadows;
+      this.runen = netz('portalRunen', mat({ vertexColors: true, rough: 0.9 }));
+      g.add(bogen, this.runen);
+      if (GFX.outline) g.add(new THREE.Mesh(bogen.geometry, outlineMaterial(0.035)));
+    } catch (e) { // ohne Modell: Brocken, die sich zum Bogen türmen
+      const stein = mat({ color: 0x2a2226, rough: 0.9 }), rng = mulberry32(666);
+      for (let i = 0; i < 15; i++) {
+        const w = -0.72 * Math.PI + (i / 14) * 1.44 * Math.PI, k = 0.62 + rng() * 0.32;
+        part(g, GEO.box, stein, k, k * 1.25, 0.62 + rng() * 0.3, Math.sin(w) * 2.02, 2.45 + Math.cos(w) * 2.66, (rng() - 0.5) * 0.18, 0, (rng() - 0.5) * 0.4, -w + (rng() - 0.5) * 0.35);
+      }
     }
-    for (const x of [-2.5, 2.5]) for (let k = 0; k < 3; k++) part(g, GEO.box, stein, 0.5 + rng() * 0.5, 0.5 + rng() * 0.4, 0.6 + rng() * 0.4, x + (rng() - 0.5) * 0.9, 0.2, (rng() - 0.5) * 1.6, rng(), rng() * 3, rng());
     g.add(this.scheibe);
     return g;
   },
-  weg() { if (this.mesh) W.scene.remove(this.mesh); },
+  weg() { if (this.mesh) W.scene.remove(this.mesh); this.fest = false; },
+  // Boden unter den Füßen des Bogens: tiefste Stelle bzw. Höhenunterschied
+  tief(x, z, rot, hoch = false) {
+    const c = Math.cos(rot), s = Math.sin(rot); let lo = groundHeight(x, z), hi = lo;
+    for (const [a, b] of [[2.7, 0], [-2.7, 0], [1.9, 1], [-1.9, 1], [1.9, -1], [-1.9, -1]]) { const h = groundHeight(x + c * a + s * b, z - s * a + c * b); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+    return hoch ? hi - lo : lo;
+  },
+  gefaelle(x, z, rot) { return this.tief(x, z, rot, true); },
+  // Die beiden Pfeiler halten auf, hindurch geht es nur in der Mitte
+  pfeiler(P) {
+    this.fest = true;
+    for (const s of [-1, 1]) addObstacle(P.x + Math.cos(P.rot) * 2.45 * s, P.z - Math.sin(P.rot) * 2.45 * s, 0.7, 5);
+    buildObstacleGrid();
+  },
   // Je Bild, aus renderGameObjects
   jeBild() {
     const P = G && G.portal;
-    if (!P || !P.da) { if (this.mesh && this.mesh.parent) this.weg(); return; }
-    const m = this.bauen(), y = groundHeight(P.x, P.z), auf = smoothstep(0, 1.5, G.time - P.auf), u = this.material().uniforms, t = GFX.time;
-    if (!m.parent) W.scene.add(m);
-    m.position.set(P.x, y - 0.15 - (1 - auf) * 5, P.z); m.rotation.y = P.rot;
+    if (!P || !P.da) { if (this.mesh && this.mesh.parent === W.scene) W.scene.remove(this.mesh); return; }
+    const m = this.bauen(), y = Math.min(groundHeight(P.x, P.z), this.tief(P.x, P.z, P.rot) + 0.2), auf = smoothstep(0, 1.5, G.time - P.auf), u = this.material().uniforms, t = GFX.time;
+    if (m.parent !== W.scene) W.scene.add(m);
+    m.position.set(P.x, y - (1 - auf) * 6.5, P.z); m.rotation.y = P.rot;
     u.uAuf.value = smoothstep(0.7, 2.2, G.time - P.auf); u.uSog.value = P.zu;
     const k = u.uAuf.value * (0.85 + 0.15 * Math.sin(t * 7) * Math.sin(t * 3.1));
+    if (this.runen) { const q = this.runen.material, h = 0.06 + u.uAuf.value * (0.9 + 0.3 * Math.sin(t * 2.1)) + P.zu * 0.9; q.color.setScalar(h); if (!Surf.on) q.emissive.setRGB(1, 0.28, 0.05).multiplyScalar(0.6 * h); }
     FX.glow.add(P.x, y + 2.4, P.z, 7.5 + P.zu * 3, 1, 0.2, 0.05, 0.42 * k);
     if (P.zu > 0) FX.glow.add(P.x, y + 2.4, P.z, 3 + P.zu * 5, 1, 0.6, 0.25, 0.5 * P.zu);
     if (fxRand(0, 1) < 0.35) ohneSpielzufall(() => { // Funken werden hineingezogen
       const w = fxRand(0, TAU), r = fxRand(2.2, 4.2), dx = Math.cos(P.rot) * Math.cos(w) * r, dz = -Math.sin(P.rot) * Math.cos(w) * r, dy = Math.sin(w) * r;
-      spawnSpark(P.x + dx, Math.max(y + 0.2, y + 2.4 + dy), P.z + dz, -dx * 1.4, -dy * 1.4, -dz * 1.4, 0.65, 0.32, 0xff7a2a, 0);
+      spawnSpark(P.x + dx, Math.max(y + 0.2, y + 2.4 + dy), P.z + dz, -dx * 1.4, -dy * 1.4, -dz * 1.4, 0.65, 0.22, 0xff6a1e, 0);
     });
   },
 };
