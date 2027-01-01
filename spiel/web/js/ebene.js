@@ -46,6 +46,7 @@ const Ebene = {
     for (const q of Pickups.coins) q.att = true;
     G.player.hp = Math.min(G.stats.maxHp, G.player.hp + G.stats.maxHp * 0.5);
     G.portal = Object.assign(this.portalPlatz(b), { auf: G.time + 2.6, zu: 0 });
+    Assets.load(formenPakete(G.map, 2)); // Hörner und Stacheln für drüben
     Sound.win();
     UI.banner('Ebene geschafft!', `${b.def.name} ist gefallen. Etwas reißt den Boden auf …`, 3.4);
     RunSave.save();
@@ -109,13 +110,14 @@ const Ebene = {
     Sound.boss(); vibrate(200);
     const app = document.getElementById('app'), g = G;
     app.classList.add('portal-fade');
-    setTimeout(() => {
+    const warte = (ms) => new Promise((ok) => setTimeout(ok, ms));
+    Promise.all([warte(480), Promise.race([Assets.load(formenPakete(g.map, 2)), warte(5000)])]).then(() => {
       this.wechselt = false;
       if (G !== g || App.state !== 'wechsel') { app.classList.remove('portal-fade'); return; }
       this.betreten();
       App.state = 'playing'; App.lastT = performance.now(); App.acc = 0;
       requestAnimationFrame(() => requestAnimationFrame(() => app.classList.remove('portal-fade')));
-    }, 480);
+    });
   },
   betreten() {
     const E = CONFIG.EBENE2, p = G.player;

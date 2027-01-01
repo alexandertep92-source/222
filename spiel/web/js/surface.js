@@ -621,12 +621,12 @@ const surfArtFrag = (welt, moos) => `
         if (vGlanz.z < 0.0 && vKante.y > 0.004) { // Laub und Nadeln (pflanzen.js): Die großen Verläufe stecken in den Eckenfarben
           float quer = abs(vKante.z * 2.0 - 1.0), nah = 1.0 - smoothstep(12.0, 30.0, vViewPosition.z);
           // Gezeichnetes Blatt: dunkle Mittelrippe, heller Saum zur Spitze (weiter weg nur noch Farbe, sonst flimmert es)
-          diffuseColor.rgb *= 1.0 + nah * (0.3 * smoothstep(0.35, 1.0, vKante.x * 0.7 + quer * 0.45) - 0.28 * (1.0 - smoothstep(0.02, 0.17, quer)) * smoothstep(0.08, 0.3, vKante.x));
+          diffuseColor.rgb *= vKante.w < 0.97 ? blattTon : 1.0 + nah * (0.3 * smoothstep(0.35, 1.0, vKante.x * 0.7 + quer * 0.45) - 0.28 * (1.0 - smoothstep(0.02, 0.17, quer)) * smoothstep(0.08, 0.3, vKante.x));
           // Flecken über die Krone, wärmer und kühler; Unterseiten liegen im Schatten
           float w = textureLod(uRausch, vec3(vRuhe.xz * 0.16 + vRuhe.y * 0.11, 8.0), 1.0).b;
           diffuseColor.rgb *= mix(vec3(0.86, 0.95, 1.08), vec3(1.14, 1.05, 0.86), w) * (1.0 - 0.5 * smoothstep(0.05, -0.4, dot(nonPerturbedNormal, normalize(vViewPosition))));
         } else if (vGlanz.z > 0.0) { // Helle, etwas abgewetzte Kanten: vKante ist an der Kante 1; die Steigung macht daraus den Abstand in Pixeln
-          vec3 kl = 1.0 - vKante, kn = kl / max(fwidth(kl), vec3(1e-4));
+          vec3 kl = 1.0 - vKante.xyz, kn = kl / max(fwidth(kl), vec3(1e-4));
           float px = min(length(dFdx(vViewPosition)), length(dFdy(vViewPosition))), kb = ${welt ? '0.05' : '0.024'} * (0.35 + 1.3 * D.a) / px;
           float kante = (1.0 - smoothstep(kb - 0.6, kb + 0.8, min(kn.x, min(kn.y, kn.z)))) * min(kb, 1.0) * vGlanz.z * (1.0 - fuss);
           kante *= (0.7 + 0.4 * dot(nonPerturbedNormal, viewMatrix[1].xyz)) * smoothstep(0.18, 0.5, D.b);
@@ -663,11 +663,38 @@ vec3 gegnerTon(vec3 c, vec4 ton) {
   return max(mix(vec3(l), c, ton.w), 0.0) * mix(vec3(1.0), ton.rgb, smoothstep(0.01, 0.2, l));
 }
 `;
-const SURF_ART_PARS = 'uniform sampler2DArray uRausch;\nuniform vec4 uDurch;\nuniform float uGlut;\nflat varying vec4 vArt;\nflat varying vec4 vGlanz;\nvarying vec3 vKante;\n' + SURF_HIMMEL + SURF_WERTE;
+// Zweigkarten (pflanzen.js, vKante.w unter 1): vKante.x läuft längs, q quer von −1 bis 1. Laub: Blattpaare stehen schräg an
+// einer Mittelachse, eins sitzt an der Spitze. Nadeln: Triebe laufen schräg nach vorn und werden zur Spitze hin kürzer. Alles
+// daneben fällt weg; blattTon malt Rippe, Saum und jedes Blatt etwas anders. px ist ein halber Bildpunkt: Was kleiner wird,
+// wächst um so viel zu – das Laub flimmert nicht und wird nicht löchrig.
+const LAUB_PARS = 'float blattTon = 1.0;\n';
+const LAUB_SCHNITT = `
+  if (vKante.w < 0.97) {
+    float code = floor(vKante.w * 255.0 + 0.5), q = vKante.z * 2.0 - 1.0, a = abs(q), seite = step(0.0, q), px = fwidth(vKante.x) * 0.5, drin, f, t, i, z, nah;
+    if (code > 239.5) {
+      float n = code - 236.0, s = (vKante.x - 0.6 * a) * n + 0.5 * seite;
+      i = floor(s); f = abs(s - i - 0.5); px *= n; nah = 1.0 - smoothstep(0.05, 0.16, px);
+      t = a / max(1.0 - (i + 0.5 - 0.5 * seite) / n, 0.02); z = fract((i * 0.37 + seite * 0.23) * 1.93);
+      float nadel = abs(fract(a * 11.0 + f * 2.4) - 0.5) * 2.0;
+      drin = max(0.48 * (1.0 - t * t) + px - f - nah * 0.13 * nadel, 0.05 + px * 0.1 - a);
+      blattTon = (0.74 + 0.3 * t + 0.14 * z) * (1.0 + nah * (0.2 - 0.5 * f - 0.22 * nadel));
+    } else {
+      float n = 3.0 + mod(code, 4.0), wurf = floor(code / 4.0), s = (vKante.x - 0.4 * a) * n + 0.4 * seite;
+      i = floor(s); f = abs(s - i - 0.5); px *= n; nah = 1.0 - smoothstep(0.08, 0.3, px); z = fract((i * 0.37 + seite * 0.23 + wurf * 0.171) * 1.93);
+      float h = (i + 0.5) / n * 1.7 - 0.62, e = (vKante.x - 0.84) / 0.16, sp = 0.26 * (1.0 - e * e) - a;
+      t = a / max((1.0 - h * h) * (0.8 + 0.25 * z), 0.01);
+      drin = i < 0.0 || i > n - 0.5 ? -1.0 : 1.24 * sqrt(t) * (1.0 - t) + px - f;
+      drin = max(drin, max(sp, 0.035 + px * 0.05 - a - step(0.8, vKante.x)));
+      if (sp > 0.0) { f = a * 1.6; t = vKante.x; z = 0.5; }
+      blattTon = (0.84 + 0.34 * z) * (1.0 + nah * (0.34 * t - 0.12 - 0.3 * (1.0 - smoothstep(0.02, 0.1, f))));
+    }
+    if (drin < 0.0) discard;
+  }`;
+const SURF_ART_PARS = 'uniform sampler2DArray uRausch;\nuniform vec4 uDurch;\nuniform float uGlut;\nflat varying vec4 vArt;\nflat varying vec4 vGlanz;\nvarying vec4 vKante;\n' + SURF_HIMMEL + SURF_WERTE;
 function surfArt(sh, welt, moos) {
   surfUse(sh, ['uRausch', 'uRampe', 'uHimmel', 'uRand', 'uArten', 'uGlanz', 'uDurch', 'uGlut']);
   if (welt) { surfUse(sh, ['uWiese', 'uPfad', 'uPfadC', 'uFarben']); Object.assign(sh.uniforms, groundUniforms()); }
-  sh.vertexShader = `attribute float aArt;\nattribute vec3 aKante;\nvarying vec3 vKante;\nuniform vec4 uArten[${SURF_U.uArten.value.length}];\nuniform vec4 uGlanz[${SURF_U.uArten.value.length}];\nflat varying vec4 vArt;\nflat varying vec4 vGlanz;\n${welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n'}`
+  sh.vertexShader = `attribute float aArt;\nattribute vec4 aKante;\nvarying vec4 vKante;\nuniform vec4 uArten[${SURF_U.uArten.value.length}];\nuniform vec4 uGlanz[${SURF_U.uArten.value.length}];\nflat varying vec4 vArt;\nflat varying vec4 vGlanz;\n${welt ? '' : 'uniform vec3 uFigur;\nvarying vec3 vRuhe;\n'}`
     + surfPut(sh.vertexShader, 'project_vertex', welt ? `vKante = aKante; int nr = int(aArt + 0.5); vArt = uArten[nr]; vGlanz = uGlanz[nr];
       vFuss = vec4(0.0, 0.0, 0.0, 9.0);
       if (distance(vWPos, cameraPosition) < 60.0) { float gh = groundH(vWPos.xz); vFuss = vec4(wiese(vWPos.xz, gh), gh < ${(CONFIG.WATER_LEVEL + 0.15).toFixed(2)} ? 9.0 : vWPos.y - gh); }` : `vKante = aKante; int nr = int(aArt + uFigur.x + 0.5); vArt = uArten[nr]; vGlanz = uGlanz[nr];
@@ -675,7 +702,9 @@ function surfArt(sh, welt, moos) {
   if (!welt) { surfUse(sh, ['uTon']); Netz.anhaengen(sh); sh.vertexShader = NETZ_VERT + surfPut(sh.vertexShader, 'project_vertex', NETZ_AUFRUF); } // Umgebungslicht (lichtnetz.js)
   if (moos) surfUse(sh, ['uMoos']);
   if (welt) sh.vertexShader = 'varying vec4 vFuss;\n' + SURF_WIESE + GLSL_GROUND + sh.vertexShader;
-  let f = SURF_ART_PARS + (welt ? 'uniform vec4 uPfad;\nuniform vec2 uPfadC;\nuniform vec3 uFarben[5];\nvarying vec4 vFuss;\n' : 'uniform vec3 uFigur;\nuniform vec4 uTon;\nvarying vec3 vRuhe;\nvarying vec4 vNetz;\nvarying vec4 vNetzL;\n' + SURF_TON) + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
+  let f = SURF_ART_PARS + (welt ? LAUB_PARS + 'uniform vec4 uPfad;\nuniform vec2 uPfadC;\nuniform vec3 uFarben[5];\nvarying vec4 vFuss;\n' : 'uniform vec3 uFigur;\nuniform vec4 uTon;\nvarying vec3 vRuhe;\nvarying vec4 vNetz;\nvarying vec4 vNetzL;\n' + SURF_TON) + (moos ? 'uniform vec4 uMoos;\n' : '') + surfPut(sh.fragmentShader, 'normal_fragment_maps', surfArtFrag(welt, moos));
+  if (welt) f = f.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + LAUB_SCHNITT);
+  else f = 'const float blattTon = 1.0;\n' + f;
   f = surfPut(f.replace('#include <lights_fragment_begin>', surfLicht() + (welt ? '' : NETZ_FRAG)), 'lights_physical_pars_fragment', SURF_STIL);
   f = surfPut(f, 'lights_fragment_maps', `{ float gl = 1.0 - material.roughness; vec3 h = surfHimmel(reflect(-geometryViewDir, normal), material.roughness);
     // Metall spiegelt die Helligkeit des Himmels, kaum seine Farbe: Unter blauem Himmel würde Gold sonst oliv

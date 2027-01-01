@@ -752,7 +752,8 @@ function newEnemy() {
 }
 const Enemies = {
   inst: {}, shadows: null, pool: [], queue: [],
-  volk: '',    // Karte, deren Gegner gerade aufgestellt sind
+  volk: '',    // Karte, deren Gegner gerade aufgestellt sind, und ihre Ebene
+  ebene: 0,
   lodK: 1,     // Faktor auf die Detail-Schwellen (Dreiecks-Budget, siehe ENEMY_LOD)
   far: {},     // Typ -> einfache Fassung für entfernte Gegner (ohne Umriss)
   view: null,  // Sichtkegel der Kamera (Hilfsobjekte, einmal angelegt)
@@ -792,19 +793,19 @@ const Enemies = {
   // Lädt ein fehlendes Paket nach und stellt das Volk der Karte damit neu auf
   nachladen(name) {
     if (Assets.failed[name]) return;
-    Assets.load([name]).then(() => { if (Assets.has(name) && (name === 'anim_skel' || name === 'formen_' + this.volk)) this.besetzen(this.volk, true); }).catch((err) => console.warn('Gegner nicht umgestellt:', err && err.message));
+    Assets.load([name]).then(() => { if (Assets.has(name) && (name === 'anim_skel' || name.startsWith('formen_' + this.volk))) this.besetzen(this.volk, true); }).catch((err) => console.warn('Gegner nicht umgestellt:', err && err.message));
   },
   // Stellt die Gegner einer Karte auf und gibt die der vorigen frei. neu: auch wenn die Karte schon steht
   besetzen(map, neu) {
-    if (this.volk === map && !neu) return;
+    if (this.volk === map && this.ebene === W.ebene && !neu) return;
     const t0 = performance.now(), ids = volkVon(map);
     for (const id in this.inst) { this.inst[id].dispose(); Formen.weg(id); }
     for (const id in this.far) if (this.far[id]) this.far[id].dispose();
     this.inst = {}; this.far = {}; this.skins = {};
     Aufloesen.leeren(); Crowd.weg();
-    this.volk = map; Crowd.volk = ids;
+    this.volk = map; this.ebene = W.ebene; Crowd.volk = ids;
     for (const id of ids) this.aufstellen(id);
-    if (!Assets.has('formen_' + map)) this.nachladen('formen_' + map);
+    for (const p of formenPakete(map, W.ebene)) if (!Assets.has(p)) this.nachladen(p);
     this.ms = Math.round(performance.now() - t0);
   },
   formMaterial(id) {

@@ -339,6 +339,10 @@ function addWind(m, amount, far, druck) {
         transformed *= 1.0 - smoothstep(uFar.x - uFar.y, uFar.x, distance(wp, cameraPosition.xz));
       #endif`).replace('#include <project_vertex>', '#include <project_vertex>' + (rest ? '' : SEE_VERT));
     sh.fragmentShader = 'uniform vec3 uFocus;\nvarying vec3 vWPos;\n' + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + SEE_FRAG);
+    if (!Surf.on) { // Niedrig: Zweigkarten der Pflanzen (LAUB_SCHNITT, surface.js); sonst macht das Surf.props
+      sh.vertexShader = 'attribute vec4 aKante;\nvarying vec4 vKante;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vKante = aKante;');
+      sh.fragmentShader = 'varying vec4 vKante;\n' + LAUB_PARS + sh.fragmentShader.replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>' + LAUB_SCHNITT).replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb *= blattTon;');
+    }
   };
   m.customProgramCacheKey = () => 'wind';
   Surf.props(m); // Relief, Rauheit und Durchlicht nach Art des Teils (surface.js)
