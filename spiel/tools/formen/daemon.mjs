@@ -167,7 +167,6 @@ const KNOCHENGLUT = [[0, 0x4a3828], [0.25, 0xa08a62], [0.62, 0x6a4a34], [0.82, 0
 const BALKEN = [[0, 0x35241a], [0.5, 0x1c130e], [1, 0x2c1a10]];
 const KNOCHEN = [[0, 0x5a4632], [0.25, 0xa8946c], [1, 0xe8dcbc]];
 const BLEICH = [[0, 0x8a7452], [0.2, 0xcdbd94], [1, 0xd8c8a0]]; // Röhrenknochen
-const BLUTBEIN = [[0, 0x5a1a12], [0.4, 0x8a5a40], [1, 0xd8c8a0]];
 const RUSSBEIN = [[0, 0x2a2018], [0.4, 0x3a2a20], [0.75, 0x7a6048], [1, 0xd8c8a0]]; // verrußter Knochen, für Figuren aus hellem Gebein
 const SCHWARZEIS = [[0, 0x060a12], [0.4, 0x0e1727], [0.7, 0x22304a], [0.84, 0x8a0a1a], [1, 0xff1a2c]]; // schwarzes Eis, zur Spitze blutrot
 const EISEN = [[0, 0x3a2a22], [0.3, 0x5c5450], [1, 0xb8b2aa]];
@@ -175,7 +174,7 @@ const EISEN = [[0, 0x3a2a22], [0.3, 0x5c5450], [1, 0xb8b2aa]];
 const BRUST = { kn: { chest: 1 } }, KOPFAN = { kn: { head: 1 } }; // an einem Knochen allein
 // Bequemer: Mitte des Kopfs je Körperbau (Köpfe sind um 1,9 herum gebaut, siehe amKopf in horde.mjs)
 const KOPF = { mensch: [0, 1.9, -0.02], horde: [0, 1.9, -0.02], goblin: [0, 1.335, 0.03], ork: [0, 1.815, 0.03], koloss: [0, 1.7, 0.11] };
-const oben = (x, z, h = 4) => [[x, h, z], [0, -1, 0]], hinten = (x, y) => [[x, y, -4], [0, 0, 1]], links = (y, z) => [[4, y, z], [-1, 0, 0]];
+const oben = (x, z, h = 4) => [[x, h, z], [0, -1, 0]], hinten = (x, y) => [[x, y, -4], [0, 0, 1]];
 // Eine Figur mit Teilen: fn(T, k) hängt sie an, k: Mitte des Kopfs
 const mit = (name, mach, fn) => () => { const T = new Teile(name, mach); fn(T, KOPF[T.bau]); return T; };
 const satz = (tiere, horde, bosse, T) => Object.fromEntries(Object.entries(T).map(([n, fn]) => { const q = n.match(/^boss_[a-z]+_(.+)$/), mach = q ? bosse[q[1]] : n.startsWith('skel_') ? horde[n.slice(5)] : tiere[n]; if (!mach) throw new Error('Figur unbekannt: ' + n); const f = mit(n, mach, fn); return [n, q ? () => Object.assign(f(), { stufen: [{ dreiecke: 1400 }] }) : f]; }));
@@ -519,9 +518,24 @@ const FROST = {
   },
 };
 
+// ================================ Auf jeder Karte ================================
+const ALLE = {
+  // Mimik: Spinnenbeine aus Knochen und zwei Hörner. Gelenkart 11: Schläft die Truhe, stecken sie in ihr und verraten nichts
+  mimic(T) {
+    [0.3, 0.02, -0.26].forEach((z, i) => T.beide((s, m) => T.horn({ p: m([0.5, 0.3, z]), an: { g: [0.42 * s, 0.34, z, 11.3 + i * 0.22 + (s < 0 ? 0.1 : 0)], w: 1 } }, { tief: 0, d: [[1, 0.9], [1, 0.5], [0.35, -1], [0.1, -1], [-0.1, -1]].map(([x, y]) => m([x, y, (i - 1) * -0.55])), L: 1.12, ringe: 6, n: 4, profil: (t) => (t < 0.35 ? 0.8 + t * 0.6 : t < 0.5 ? 1.25 : 1.1 - t) * (t > 0.99 ? 0 : 1), r: 0.068, fern: 2, farben: RUSSBEIN })));
+    T.beide((s, m) => T.horn({ p: m([0.5, 0.5, 0.28]), an: { g: [0.4 * s, 0.46, 0.2, 11.3], w: 0 } }, { tief: 0, d: [[1, 0.15, 0.1], [0.8, 0.4, 0.8], [0, 1, 0.8], [-0.4, 1, 0]].map(m), L: 0.95, r: 0.085, ringe: 7, fern: 2, farben: KOHLE }));
+  },
+  // Schatzgoblin: Widderhörner unter der Krone, der Sack gespickt mit Eisen, ein Schädel als Anhänger
+  skel_treasure(T, k) {
+    T.horn(um(k, [0.75, 0.75, -0.25]), { paar: true, an: KOPFAN, d: [[0.35, 1, -0.3]], achse: [0.8, 0.1, 0.6], kringel: -6.2, steig: [0.3, -0.06, 0.2], L: 1.35, r: 0.085, ringe: 10, rillen: 0.13, voll: 1.7, fern: 4, farben: HORN });
+    const c = [0, 1.0, -0.42]; for (const [v, l] of [[[0.25, 1, -0.5], 0.42], [[-0.3, 1, -0.3], 0.36], [[0.9, 0.5, -0.4], 0.38], [[-0.9, 0.45, -0.4], 0.38], [[0.35, 0.3, -1], 0.42], [[-0.4, 0.4, -1], 0.4]]) T.dorn(um(c, v), { nur: [26], an: BRUST, d: [v], L: l, r: 0.055 });
+  },
+};
+
 export const DAEMON = {
   hills: satz(TIERE.hills, HORDE.hills, BOSSE.hills, HUEGEL),
   autumn: satz(TIERE.autumn, HORDE.autumn, BOSSE.autumn, HERBST),
   moor: satz(TIERE.moor, HORDE.moor, BOSSE.moor, MOOR),
   frost: satz(TIERE.frost, HORDE.frost, BOSSE.frost, FROST),
+  alle: satz(TIERE.alle, HORDE.alle, {}, ALLE),
 };
