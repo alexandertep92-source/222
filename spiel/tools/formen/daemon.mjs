@@ -109,6 +109,15 @@ class Teile extends Figur {
   }
   // Eisendorn, Klinge: vierkantig, mit scharfen Graten
   dorn(auf, o) { return this.horn(auf, { art: 'eisen', n: 4, ringe: 2, hart: true, voll: 1.6, fern: 1, farben: EISEN, ...o }); }
+  // Klinge aus schwarzem Eis: r = [halbe Dicke, halbe Breite], die Breite liegt in der Ebene der Krümmung (quer: Lot darauf)
+  klinge(auf, o) { const D = o.d; return this.horn(auf, { art: 'stahl', n: 4, ringe: 4, hart: true, voll: 1.7, fern: 1, farben: SCHWARZEIS, quer: kreuz(norm(D[0]), norm(D[D.length - 1])), ...o }); }
+  // Schwert, das bis zur Parierstange im Leib steckt: c Mitte des Leibs, v zum Knauf hin, l freie Klinge, o.quer: Richtung der Parierstange, o.nah: fehlt in der fernen Stufe
+  schwert(c, v, l, o = {}) {
+    const S = this.sitz(um(c, v), o.nur && o.nur.map((i) => this.U.stuecke[i])), d = norm(v), an = o.an || S.an, g = norm(plus(o.quer || [1, 0, 0], d, -punkt(o.quer || [1, 0, 0], d))), b = o.b || 0.06, q = plus(S.p, d, l), H = lin(0x11192a), E = lin(0x4a4f58), L = lin(0x2c1d15), G = lin(0x7a5a24);
+    this.dran(an, 'stahl', (fern) => fern && o.nah ? null : rohr([{ p: plus(S.p, d, -0.06), r: [b, b * 0.3], c: lin(0x3a0810) }, { p: plus(S.p, d, l * 0.35), r: [b, b * 0.3], c: H }, { p: q, r: [b * 1.1, b * 0.3], c: E }].filter((_, i) => !fern || i !== 1), fern ? 3 : 4, { quer: g, hart: true }));
+    this.dran(an, 'eisen', (fern) => fern && o.nah ? null : rohr([{ p: plus(q, g, -b * 2.7), r: [0.012, 0.012], c: G }, { p: q, r: [b * 0.5, b * 0.62], c: E }, { p: plus(q, g, b * 2.7), r: [0, 0], c: G }], fern ? 3 : 4, { quer: d, hart: true }));
+    return this.dran(an, 'leder', (fern) => fern && o.nah ? null : rohr([{ p: q, r: [0.024, 0.024], c: L }, { p: plus(q, d, b * 3.2), r: [0.022, 0.022], c: L }, { p: plus(q, d, b * 3.5), r: [0.045, 0.045], c: G }, { p: plus(q, d, b * 4.4), r: [0, 0], c: G }].filter((_, i) => !fern || i === 0 || i === 3), fern ? 3 : 4, { hart: true }));
+  }
   // Verbrannter Ast: krumm, voller Dornen (Anzahl in dornen), die Spitzen glimmen
   ast(auf, o) { const z = zufall((o.seed || 1) + 40), D = typeof o.dornen === 'number' ? Array.from({ length: o.dornen }, (_, i) => [0.14 + (i / o.dornen) * 0.72, i * 2.4 + z(), (o.dl || 0.13) * (1.15 - 0.6 * (i / o.dornen))]) : o.dornen; return this.horn(auf, { art: 'rinde', n: 5, ringe: 6, knick: 0.22, voll: 1.5, farben: BRAND, ...o, dornen: D }); }
   // Rippe: flach, gebogen, bis kurz vor der Spitze gleich dick · Röhrenknochen: Knäufe an den Enden
@@ -160,6 +169,7 @@ const KNOCHEN = [[0, 0x5a4632], [0.25, 0xa8946c], [1, 0xe8dcbc]];
 const BLEICH = [[0, 0x8a7452], [0.2, 0xcdbd94], [1, 0xd8c8a0]]; // Röhrenknochen
 const BLUTBEIN = [[0, 0x5a1a12], [0.4, 0x8a5a40], [1, 0xd8c8a0]];
 const RUSSBEIN = [[0, 0x2a2018], [0.4, 0x3a2a20], [0.75, 0x7a6048], [1, 0xd8c8a0]]; // verrußter Knochen, für Figuren aus hellem Gebein
+const SCHWARZEIS = [[0, 0x060a12], [0.4, 0x0e1727], [0.7, 0x22304a], [0.84, 0x8a0a1a], [1, 0xff1a2c]]; // schwarzes Eis, zur Spitze blutrot
 const EISEN = [[0, 0x3a2a22], [0.3, 0x5c5450], [1, 0xb8b2aa]];
 
 const BRUST = { kn: { chest: 1 } }, KOPFAN = { kn: { head: 1 } }; // an einem Knochen allein
@@ -427,8 +437,91 @@ const MOOR = {
   },
 };
 
+// ================================ Frostgipfel: schwarze Eisklingen ================================
+const FROST = {
+  // Eisling: eine einzige große Rückenflosse, Sicheln an den Ellbogen
+  frostling(T) {
+    T.nur(0);
+    T.klinge(um([0, 0.5, -0.05], [0, 0.9, -1]), { d: [[0, 1, -0.5], [0, 1, -0.7], [0, 0.35, -1]], L: 1.1, r: [0.04, 0.19], ringe: 5, fern: 2 });
+    T.klinge(um([0.42, 0.45, -0.06], [0.6, 0.5, -1]), { paar: true, d: [[0.7, 0.3, -1], [0.5, 1, -0.9]], L: 0.62, r: [0.025, 0.085] });
+  },
+  // Frostwolf: Säbelzähne, drei Sicheln über dem Rückgrat, der Schwanz endet in einer Klinge
+  snowWolf(T) {
+    for (const [z, l] of [[0.4, 0.78], [0.08, 0.95], [-0.26, 0.74]]) T.klinge(oben(0, z), { nur: [0], d: [[0, 1, -0.2], [0, 1, -0.9], [0, 0.25, -1]], L: l, r: [0.032, 0.12] });
+    T.klinge(um([0, 0.84, 1.05], [1, -0.1, 0.2]), { nur: [0], paar: true, d: [[0.5, -0.6, 0.3], [0.05, -1, 0.1], [-0.1, -1, -0.5]], L: 0.52, r: [0.022, 0.05] });
+    T.klinge(um([0, 0.7, -1.0], [0, 0.1, -1]), { nur: [11], d: [[0, 0, -1], [0, 0.6, -1], [0, 1, -0.3]], L: 0.72, r: [0.028, 0.1] });
+  },
+  // Eisdrache: Sensen an den Schwingen greifen nach vorn, der Schwanz ist eine Doppelaxt
+  drake(T) {
+    T.klinge(oben(0.65, 0.37), { nur: [11], paar: true, d: [[0.5, 0.15, 1], [0, 0.1, 1], [-0.9, 0, 0.6]], L: 0.95, r: [0.026, 0.09], ringe: 5, fern: 2 });
+    T.klinge(oben(1.35, 0.06), { nur: [11], paar: true, d: [[1, 0.25, -0.1], [1, 0.3, -0.9]], L: 0.6, r: [0.022, 0.075] });
+    T.klinge(um([0, 0.42, -1.1], [1, 0, 0]), { nur: [0, 9], paar: true, d: [[1, 0, -0.9], [1, 0, 0.1], [0.5, 0, 1]], L: 0.6, r: [0.022, 0.085] });
+    for (const [z, l] of [[0.12, 0.45], [-0.14, 0.5]]) T.klinge(oben(0, z), { nur: [0], d: [[0, 1, -0.5], [0, 0.6, -1]], L: l, r: [0.022, 0.08], ringe: 3 });
+  },
+  // Eiszünder: drei armlange Klingen stecken quer durch die Kugel
+  icicle(T) {
+    T.nur(0); const c = [0, 0.72, 0];
+    for (const [v, a, b, q] of [[[0.85, 0.7, -0.15], 1.0, 0.5, [0.1, 0.1, 1]], [[-0.5, 1, -0.3], 1.05, 0.3, [0.2, 0.3, 1]], [[-0.15, 0.45, -1], 0.95, 0, [1, 0, 0]], [[-1, 0.1, -0.3], 0.8, 0.55, [0, 0.4, 1]]]) T.durch(c, v, (auf, d, vorn) => { if (vorn ? b : a) T.klinge(auf, { d: [d], quer: q, L: vorn ? b : a, r: vorn ? [0.035, 0.1] : [0.045, 0.14], ringe: 3, tief: 1.5 }); });
+  },
+  // Eisspinne: ein Fächer aus Klingen auf dem Hinterleib, vorn zwei Fangsicheln
+  iceSpider(T) {
+    for (const [a, l] of [[-1.15, 0.85], [-0.58, 1.02], [0, 1.15], [0.58, 1.02], [1.15, 0.85]]) { const v = [Math.sin(a), Math.cos(a), -0.2]; T.klinge(um([0, 0.62, -0.6], v), { nur: [1], d: [v, [v[0], v[1] + 0.15, -0.6]], quer: [0, 0.2, 1], L: l, r: [0.034, 0.12], tief: 1.5 }); }
+    T.klinge(um([0, 0.52, 0.3], [0.6, 0.4, 1]), { nur: [0, 7], paar: true, d: [[0.9, 0.7, 0.6], [0.5, 0.3, 1], [-0.7, -0.5, 1]], L: 0.95, r: [0.024, 0.075], ringe: 5, fern: 2 });
+  },
+  // Sturmbock: Sichelwagen auf vier Beinen – Sensen an Schultern und Keulen
+  ibex(T) {
+    T.nur(0);
+    T.klinge(um([0, 1.02, 0.26], [1, 0.1, 0.1]), { paar: true, d: [[1, 0.2, 0.1], [0.8, 0.1, 1], [-0.3, 0.05, 1]], L: 1.3, r: [0.034, 0.15], ringe: 5, fern: 2, tief: 1.5 });
+    T.klinge(um([0, 1.0, -0.48], [1, 0.4, -0.2]), { paar: true, d: [[1, 0.7, -0.2], [0.5, 0.9, -1]], L: 0.9, r: [0.03, 0.12], tief: 1.5 });
+    for (const [z, l] of [[0.02, 0.5], [-0.34, 0.5]]) T.klinge(oben(0, z), { d: [[0, 1, -0.4], [0, 0.7, -1]], L: l, r: [0.03, 0.1], ringe: 3 });
+  },
+  // Frostgeist: hinter dem Schädel ein dunkler Heiligenschein aus Klingen
+  iceGhost(T) {
+    const an = { g: [0, 1.27, 0.06, 9], w: 1 }, c = [0, 1.52, -0.2], n = [0, 0.12, 1]; T.schelle(an, c, n, 0.4, { d: [0.026, 0.034], n: 14, farbe: 0x141d30, fern: true });
+    for (let i = 0; i < 11; i++) { const a = (i - 5) * 0.47, v = [Math.sin(a), Math.cos(a), -0.12 * Math.cos(a)], l = i % 2 ? 0.62 : 0.4; T.klinge({ p: plus(c, v, 0.41), an }, { d: [v], quer: n, L: l, r: [0.022, 0.075], ringe: 2, voll: 1.4, fern: i % 2 ? 1 : null }); }
+  },
+  // Frosthexer: zwei gekreuzte Riesenklingen auf dem Rücken, eine auf der Stirn
+  skel_frost(T, k) {
+    for (const s of [1, -1]) { const p = [0, 1.2, -0.31 - 0.04 * s]; T.klinge({ p, an: BRUST }, { d: [[0.85 * s, 1, 0], [1.05 * s, 1, 0.05], [0.6 * s, 1, 0.1]], quer: [0, 0, 1], L: 1.5, r: [0.035, 0.15], tief: 0, fern: 2 }); T.klinge({ p, an: BRUST }, { d: [[-0.85 * s, -1, 0], [-1.1 * s, -1, 0]], quer: [0, 0, 1], L: 1.0, r: [0.035, 0.15], ringe: 3, tief: 0 }); }
+    T.klinge(um(k, [0, 0.75, 1]), { an: KOPFAN, d: [[0, 1, 0.5], [0, 1, -0.3]], L: 0.55, r: [0.025, 0.075] });
+  },
+  // Seherin: eine Mondsichel aus schwarzem Eis im Nacken, Nadeln in den Schultern
+  skel_seer(T) {
+    T.klinge({ p: [0, 1.42, -0.27], an: BRUST }, { paar: true, tief: 0, d: [[1, -0.25, 0], [1, 0.45, 0], [0.45, 1, 0], [-0.3, 1, 0.05], [-0.8, 0.8, 0.05]], quer: [0, 0, 1], L: 1.7, r: [0.04, 0.17], ringe: 7, voll: 1.5, fern: 3 });
+    for (const [x, v, l] of [[0.3, [0.7, 1, -0.1], 0.5], [0.24, [0.25, 1, -0.5], 0.42], [-0.3, [-0.8, 1, 0], 0.46]]) T.klinge(um([x, 1.42, 0], v), { an: BRUST, d: [v], quer: [0, 0, 1], L: l, r: [0.025, 0.05], ringe: 2 });
+  },
+  // Eisgolem: Flossen wie Beilklingen an den Unterarmen, Spitzen aus den Schultern
+  skel_iceGolem(T) {
+    T.klinge(um([0.95, 1.4, 0], [0, 0.3, -1]), { paar: true, d: [[0, 0.3, -1], [-0.8, 0.3, -1], [-1, 0.3, -0.3]], L: 1.05, r: [0.05, 0.19], tief: 1.5, fern: 2 });
+    for (const [x, v, l] of [[0.42, [0.5, 1, -0.1], 1.1], [-0.42, [-0.5, 1, -0.1], 0.95], [0.25, [0.15, 1, -0.7], 0.85], [-0.28, [-0.25, 1, -0.75], 1.05]]) T.klinge(um([x, 1.3, -0.05], v), { an: BRUST, d: [v, [v[0] * 1.3, 1, v[2]]], quer: [0, 0, 1], L: l, r: [0.05, 0.14], ringe: 3, tief: 1.5 });
+  },
+  // Yeti: Eissäulen sprengen den Buckel, Hauer aus schwarzem Eis
+  skel_yeti(T, k) {
+    for (const [x, y, v, l] of [[0.04, 1.5, [0.05, 1, -0.55], 1.25], [0.32, 1.35, [0.6, 1, -0.6], 1.0], [-0.34, 1.32, [-0.65, 1, -0.6], 1.1], [0.1, 1.12, [0.3, 0.6, -1], 0.85], [-0.16, 1.0, [-0.3, 0.45, -1], 0.75]]) T.klinge(hinten(x, y), { nur: [0], an: BRUST, d: [v], quer: [1, 0, 0], n: 5, L: l, r: [0.11, 0.13], ringe: 3, voll: 2.2, tief: 1.5 });
+    T.klinge(um(plus(k, [0, -0.16, 0]), [0.55, -0.1, 1]), { paar: true, an: KOPFAN, d: [[0.7, -0.2, 1], [0.5, 1, 0.6], [-0.1, 1, 0]], L: 0.52, r: [0.03, 0.045] });
+  },
+  // Draugr: von fünf Schwertern durchbohrt und doch nicht gefallen
+  skel_draugr(T) { for (const [c, v, l, q] of [[[0.12, 1.3, 0], [0.62, 1, -0.55], 0.66, [0.6, 0, 1]], [[-0.1, 1.28, 0], [-0.75, 0.9, -0.6], 0.72, [1, 0.5, 0]], [[0, 1.15, 0], [0.12, 0.55, -1], 0.62, [1, 0, 0]], [[0.05, 0.98, 0], [0.5, -0.1, -1], 0.55, [0.2, 1, 0]], [[-0.1, 1.14, 0], [-0.62, 0.3, 1], 0.42, [0.5, 1, 0]]]) T.schwert(c, v, l, { an: BRUST, quer: q, b: 0.082, nah: v[2] > 0 }); },
+  // Frostritter: Schwingen aus Klingen
+  skel_frostKnight(T) { for (const [v, l] of [[[0.45, 1, -0.3], 1.45], [[0.85, 0.72, -0.35], 1.35], [[1, 0.3, -0.45], 1.12], [[1, -0.15, -0.5], 0.85]]) T.klinge({ p: [0.1, 1.36, -0.22], an: BRUST }, { paar: true, tief: 0, d: [v, [v[0], v[1] + 0.05, v[2]], [v[0] * 0.7, v[1] + 0.3, v[2]]], quer: [0.35, 0, 1], L: l, r: [0.03, 0.1], fern: 1 }); },
+  // Der Gletscherkoloss: gezackte Klingenfächer auf den Schultern, Sensen an den Unterarmen, am Bauch ein Rammsporn
+  boss_frost_golemLord(T) {
+    for (const [v, l] of [[[0.35, 1, -0.25], 1.6], [[0.85, 0.85, -0.2], 1.55], [[1.1, 0.35, -0.15], 1.3]]) T.klinge(um([0.4, 1.28, -0.12], v), { paar: true, an: BRUST, d: [v, [v[0], v[1] + 0.25, v[2]]], quer: [0, 0, 1], L: l, r: [0.065, 0.2], ringe: 10, rillen: 0.14, tief: 4 });
+    T.klinge(um([1.12, 1.4, 0], [0, 0.2, -1]), { paar: true, d: [[0.1, 0.1, -1], [0.8, 0.1, -0.9], [1, 0, 0.3]], L: 1.15, r: [0.055, 0.2], ringe: 9, rillen: 0.12, tief: 1.5 });
+    T.klinge(um([0, 0.95, 0], [0, 0, 1]), { an: { kn: { spine: 1 } }, d: [[0, -0.15, 1], [0, 0.5, 1], [0, 1, 0.5]], L: 1.0, r: [0.07, 0.17], ringe: 6, tief: 1.5 });
+  },
+  // Der Frostjarl: ein Thron aus Klingen ragt hinter ihm auf, eine schwarze Krone am Helm, Klingen an Schulter und Unterarm
+  boss_frost_finalBoss(T, k) {
+    for (let i = -4; i <= 4; i++) { const u = Math.abs(i), l = [2.05, 1.76, 1.52, 1.2, 0.85][u]; T.klinge({ p: [i * 0.17, 1.25 - u * 0.05, -0.44 - (u % 2) * 0.07], an: BRUST }, { d: [[i * 0.1, 1, -0.16], [i * 0.13, 1, -0.05]], quer: [0, 0, 1], L: l, r: [0.06, 0.155], ringe: 9, rillen: 0.1, tief: 0, voll: 2.6 }); }
+    for (const [x, l] of [[0, 0.72], [0.14, 0.5], [-0.14, 0.5]]) T.klinge(um(k, [x * 3, 1, 0.55]), { an: KOPFAN, d: [[x * 2, 1, 0.45], [x, 1, -0.2]], quer: [1, 0, 0], L: l, r: [0.035, 0.085], tief: 1.5 });
+    for (const [x, v, l] of [[0.95, [0, 0.45, -1], 0.5], [1.15, [0.1, 0.4, -1], 0.62], [0.78, [-0.2, 0.5, -1], 0.42]]) T.klinge(um([x, 1.4, 0], v), { an: { kn: { lowerarml: 1 } }, d: [v, [-0.7, 0.4, -1]], L: l, r: [0.035, 0.1], ringe: 3, tief: 1.5 });
+    for (const [v, l] of [[[0.8, 1, 0.1], 0.85], [[1, 0.55, 0.15], 0.72]]) T.klinge(um([0.5, 1.38, 0], v), { an: BRUST, d: [v, [v[0] * 0.6, 1, 0]], quer: [0, 0, 1], L: l, r: [0.05, 0.13], ringe: 5, tief: 4 });
+  },
+};
+
 export const DAEMON = {
   hills: satz(TIERE.hills, HORDE.hills, BOSSE.hills, HUEGEL),
   autumn: satz(TIERE.autumn, HORDE.autumn, BOSSE.autumn, HERBST),
   moor: satz(TIERE.moor, HORDE.moor, BOSSE.moor, MOOR),
+  frost: satz(TIERE.frost, HORDE.frost, BOSSE.frost, FROST),
 };
