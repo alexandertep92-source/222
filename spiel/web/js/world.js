@@ -1110,7 +1110,11 @@ function decoMesh(geo, material, cap, shadow, reach, lod) {
     if (lod) lod = lod.map((l) => ({ geo: l.geo === f ? geo : paintGeo(Surf.tag(l.geo), 'asche'), dist: l.dist }));
   }
   Surf.tag(geo); if (lod) for (const l of lod) Surf.tag(l.geo);
-  if (material.userData.wiegt) for (const g of [geo].concat(lod ? lod.map((l) => l.geo) : [])) if (!g.attributes.aWind) g.setAttribute('aWind', new THREE.BufferAttribute(new Uint8Array(g.attributes.position.count * 4), 4, true));
+  for (const g of [geo].concat(lod ? lod.map((l) => l.geo) : [])) {
+    const n = g.attributes.position.count;
+    if (material.userData.wiegt && !g.attributes.aWind) g.setAttribute('aWind', new THREE.BufferAttribute(new Uint8Array(n * 4), 4, true));
+    if (!g.attributes.aKante) g.setAttribute('aKante', new THREE.BufferAttribute(new Uint8Array(n * 4).fill(255), 4, true)); // Niedrig: kein Blattschnitt (gfx.js)
+  }
   const t = { geo: eckenAO(geo), material, cap, shadow: shadow && GFX.shadows, items: [], count: 0, shadowMesh: null, mesh: null, far: reach || decoReach('weit'), lod: lod ? lod.map((l) => ({ geo: eckenAO(l.geo), dist: l.dist })) : null, lodMesh: null };
   Deco.types.push(t);
   return t;

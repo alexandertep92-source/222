@@ -1,14 +1,17 @@
 'use strict';
 // Arschhero – Pflanzen: Bäume, Büsche und Farne aus eigenen Formen (kein Paket nötig).
 //
-// Alles ist aus wenigen Bausteinen gewachsen: knorrige Rohre (Stamm, Äste, Wurzeln), Blätter (Rauten mit gerundeter
-// Normale, von beiden Seiten sichtbar), Wedel (Nadelzweige aus überlappenden Dächern) und Strähnen (Moos, Eiszapfen).
+// Alles ist aus wenigen Bausteinen gewachsen: knorrige Rohre (Stamm, Äste, Wurzeln), Zweigkarten (ein Viereck zeigt
+// einen ganzen Zweig voller Blätter), Wedel (Nadelzweige aus überlappenden Dächern), Strähnen (Moos, Eiszapfen).
 // Die gemalten Verläufe – innen und unten dunkel, außen und oben hell – stecken in den Eckenfarben, darum sehen die
 // Pflanzen auf jeder Stufe gleich aus. Jede Art gibt es in drei Feinheiten: 2 nah, 1 mittel, 0 fern.
 //
 // Zusätzliche Werte je Ecke:
 //   aWind   x: wie stark der Ast mitschwingt, y: Takt des Asts, z: wie stark das Blatt flattert, w: Takt des Blatts
 //   aKante  x: Lage im Blatt (0 Ansatz, 1 Spitze), y: Höhe in der Krone (0: kein Laub), z: quer im Blatt (Mitte ½)
+//           w: Zweigkarte (unter 1). Welche Punkte zu einem Blatt oder Nadeltrieb gehören, rechnet der Shader (LAUB_SCHNITT
+//           in surface.js) – so sind Kronen dicht und fein, ohne dass jedes Blatt eigene Dreiecke braucht. Codiert (0…255):
+//           bis 239 Laub: Blattpaare (3–6) minus 3, plus 4 × Würfelzahl; 240–245 Nadeln: Triebe je Seite (4–9); 255 kein Schnitt
 //
 // Pflanzen.geo(art, farben, fein, wuerfel) baut eine Form. Der Würfel (Zahl) gibt eine andere Gestalt derselben Art.
 
@@ -42,7 +45,7 @@ const Pflanzen = (() => {
     }
     w(a, b) { return a + (b - a) * this.z(); }
     v(a, b) { return a + (b - a) * this.y(); }
-    ecke(p, n, c, art, k, w) { this.P.push(p[0], p[1], p[2]); this.N.push(n[0], n[1], n[2]); this.C.push(c[0], c[1], c[2]); this.A.push(SURF_NR[art]); this.K.push(k[0], k[1], k[2]); this.W.push(w[0], w[1], w[2], w[3]); return this.P.length / 3 - 1; }
+    ecke(p, n, c, art, k, w) { this.P.push(p[0], p[1], p[2]); this.N.push(n[0], n[1], n[2]); this.C.push(c[0], c[1], c[2]); this.A.push(SURF_NR[art]); this.K.push(k[0], k[1], k[2], k[3] === undefined ? 1 : k[3]); this.W.push(w[0], w[1], w[2], w[3]); return this.P.length / 3 - 1; }
     dreieck(a, b, c) { this.I.push(a, b, c); }
     beide(a, b, c) { this.I.push(a, b, c, a, c, b); }
     hoch(y) { return zw((y - this.h0) / (this.h1 - this.h0), 0.02, 1); }
@@ -93,17 +96,24 @@ const Pflanzen = (() => {
       const m = o.bauch || 0.42, y = this.hoch(b[1] + a[1] * L * 0.5), flat = o.flattern === undefined ? 1 : o.flattern, sp = o.spitze || 1.14, an = o.ansatz || 0.55, sch = o.schwung || 0;
       const q = add(b, a, L * m), t = add(b, a, L); t[1] -= (o.haengt || 0) * L;
       const k = o.falte ? add(q, n, -o.falte * B) : q;
-      if (this.fein === 2 && o.rund) { // nah: geschwungener Rand statt Raute
-        const e = (u, br, z2, c, kr) => { const x = add(add(b, a, L * u), s, B * br); x[1] -= (o.haengt || 0) * L * u * u; return this.ecke(add(x, n, kr * B), nrm(add(n, s, br * 0.7)), mal(f, c), art, [u, y, z2], [w[0] + sch * u, w[1], u * flat, w[2]]); };
-        const q0 = e(0, 0, 0.5, an, 0), l1 = e(0.3, -0.46, 0, 0.88, -0.1), r1 = e(0.3, 0.46, 1, 0.94, -0.1), l2 = e(0.68, -0.34, 0.14, 0.98, -0.02), r2 = e(0.68, 0.34, 0.86, 1.04, -0.02), t2 = e(1, 0.04, 0.5, sp, -0.12);
-        this.beide(q0, r1, l1); this.beide(l1, r1, l2); this.beide(l2, r1, r2); this.beide(l2, r2, t2);
-        return;
-      }
       const e0 = this.ecke(b, n, mal(f, an), art, [0, y, 0.5], [w[0], w[1], 0, w[2]]);
       const e1 = this.ecke(add(k, s, -B / 2), nrm(add(n, s, -0.3)), mal(f, 0.94), art, [m, y, 0], [w[0] + sch * m, w[1], 0.4 * flat, w[2]]);
       const e2 = this.ecke(add(k, s, B / 2), nrm(add(n, s, 0.3)), mal(f, 1.0), art, [m, y, 1], [w[0] + sch * m, w[1], 0.4 * flat, w[2]]);
       const e3 = this.ecke(t, n, mal(f, sp), art, [1, y, 0.5], [w[0] + sch, w[1], flat, w[2]]);
       this.beide(e0, e2, e1); this.beide(e1, e2, e3);
+    }
+    // Zweigkarte: Ansatz b, Richtung a (Länge L), quer s (Breite B), Normale n. paare: Blattpaare. Nah zu einem Dach gefaltet
+    zweig(b, a, s, L, B, n, f, w, paare, o = {}) {
+      const y = this.hoch(b[1] + a[1] * L * 0.5), code = ((paare - 3) + 4 * Math.floor(this.y() * 60)) / 255, hg = o.haengt || 0, fl = this.y();
+      const e = (u, q, c) => { const p = add(add(add(b, a, L * u), s, B * 0.5 * q), n, -(o.falte || 0) * B * Math.abs(q)); p[1] -= hg * L * u * u; return this.ecke(p, nrm(add(n, s, q * 0.55)), mal(f, c), 'blaetter', [u, y, q * 0.5 + 0.5, code], [Math.min(1, w[0] * (0.75 + 0.35 * u)), w[1], 0.55 * u, fl]); };
+      const c0 = e(0, 0, 0.72), c1 = e(1, 0, 1.12);
+      if (this.fein === 2) {
+        const l0 = e(0.3, -1, 0.86), l1 = e(0.9, -0.86, 1.02), r0 = e(0.3, 1, 0.92), r1 = e(0.9, 0.86, 1.08);
+        this.beide(c0, l1, l0); this.beide(c0, c1, l1); this.beide(c0, r0, r1); this.beide(c0, r1, c1);
+      } else {
+        const l = e(0.56, -1.25, 0.95), r = e(0.56, 1.25, 1.02);
+        this.beide(c0, c1, l); this.beide(c0, r, c1);
+      }
     }
     fertig() {
       const g = new THREE.BufferGeometry(), n = this.P.length / 3;
@@ -113,7 +123,7 @@ const Pflanzen = (() => {
       g.setAttribute('color', new THREE.Float32BufferAttribute(this.C, 3));
       const u8 = (A, k) => { const a = new Uint8Array(A.length); for (let i = 0; i < A.length; i++) a[i] = Math.round(zw(A[i], 0, 1) * 255); return new THREE.BufferAttribute(a, k, true); };
       g.setAttribute('aWind', u8(this.W, 4));
-      if (Surf.on) { g.setAttribute('aArt', new THREE.Float32BufferAttribute(this.A, 1)); g.setAttribute('aKante', u8(this.K, 3)); }
+      g.setAttribute('aKante', u8(this.K, 4)); if (Surf.on) g.setAttribute('aArt', new THREE.Float32BufferAttribute(this.A, 1));
       g.setIndex(this.I);
       g.computeBoundingBox(); g.computeBoundingSphere();
       g.userData.ecken = true; // die Verdeckung steckt schon in den Farben (eckenAO in light.js lässt sie aus)
@@ -123,15 +133,16 @@ const Pflanzen = (() => {
     // ---------- Laub ----------
     // Farbe eines Blatts: t 0 (tief, innen) … 1 (Spitze der Krone im Licht)
     laubton(F, t) { return t < 0.5 ? mix(F.tief, F.mittel, t * 2) : mix(F.mittel, F.hell, t * 2 - 1); }
-    // Krone aus Büscheln K: [{ p, r, h, takt, w }]. o: { dichte, laenge, breite, haengt, wirr, luecken, akzent }
+    // Krone aus Büscheln K: [{ p, r, h, takt, w }] voller Zweigkarten. o: { dichte, laenge, breite, haengt, wirr, luecken, akzent, streu }
+    // Weiter weg weniger, dafür größere Karten
     krone(K, F, o) {
-      const f = this.fein, gr = [2.4, 1.6, 1][f], vi = [0.17, 0.4, 1][f];
+      const f = this.fein, gr = [3.1, 2.7, 1.9][f], vi = [0.17, 0.34, 0.7][f];
       let m = [0, 0, 0], g = 0;
       for (const q of K) { m = add(m, q.p, q.r); g += q.r; }
       m = mal(m, 1 / g);
       K.forEach((q, j) => {
         const w = [q.w === undefined ? 0.6 : q.w, q.takt === undefined ? (j * 0.37) % 1 : q.takt];
-        if (!o.ohneKern) this.kern([q.p[0], q.p[1] - q.h * 0.24, q.p[2]], q.r * 0.7, q.h * 0.5, F, w, f === 0);
+        this.kern([q.p[0], q.p[1] - q.h * 0.14, q.p[2]], q.r * 0.72, q.h * 0.62, F, w, f === 0);
         const n = Math.max(5, Math.round(q.r * (q.r + q.h) * 0.5 * 58 * (o.dichte || 1) * vi)), start = this.v(0, 6.28);
         for (let i = 0; i < n; i++) {
           // über die Kugel verteilt, oben dichter: Dorthin schaut die Kamera
@@ -147,9 +158,11 @@ const Pflanzen = (() => {
             if (e.p[1] > q.p[1] + 0.2) licht = Math.min(licht, 0.55 + 0.45 * smoothstep(0.5, 1.2, Math.hypot(v[0], v[2]) / e.r));
           }
           if (innen < 0.68) continue; // steckt ganz im Nachbarn
-          // Die meisten Blätter liegen wie Schindeln an (nach unten außen), einige stehen ab und zerfransen den Umriss
+          // Die meisten Zweige liegen wie Schindeln an, einige stehen ab und zerfransen den Umriss. Sie zeigen in alle
+          // Richtungen, nur im Mittel nach unten: Lägen alle gleich, sähe jedes Büschel aus wie eine Palme
           const wirr = o.wirr === undefined ? 0.5 : o.wirr, frei = this.y() < 0.3, dreh = this.v(0, 6.28);
           let tal = add([0, -1, 0], d, d[1]); tal = len(tal) < 0.35 ? [Math.cos(dreh), -0.1, Math.sin(dreh)] : nrm(tal);
+          { const quer = nrm(kreuz(tal, d)), w2 = this.v(-1, 1) * (o.streu === undefined ? 1.9 : o.streu); tal = add(mal(tal, Math.cos(w2)), quer, Math.sin(w2)); }
           const ri = nrm(add(add(add(mal(d, frei ? 0.9 : 0.42 - 0.3 * Math.max(0, d[1])), tal, frei ? 0.35 : 0.85), OBEN, -(o.haengt || 0) * 0.5), [this.v(-1, 1), this.v(-0.6, 0.6), this.v(-1, 1)], wirr * 0.6));
           let s = kreuz(ri, d); if (len(s) < 0.15) s = kreuz(ri, [d[2], 0.3, -d[0]]); s = nrm(s);
           const rolle = this.v(-0.5, 0.5), c = Math.cos(rolle), si = Math.sin(rolle), quer = kreuz(ri, s); s = nrm(add(mal(s, c), quer, si));
@@ -160,7 +173,7 @@ const Pflanzen = (() => {
           let fa = this.laubton(F, t);
           if (f && o.akzent && F.akzent && this.y() < o.akzent && t > 0.3) fa = mix(fa, F.akzent, 0.75);
           fa = mal(fa, (0.62 + 0.38 * licht) * this.v(0.9, 1.1));
-          this.blatt(p, ri, s, L, B, N, fa, 'blaetter', [w[0] * (0.7 + 0.3 * r), w[1], this.y()], { haengt: 0.12, falte: 0.12, rund: true });
+          this.zweig(add(p, ri, -L * 0.35), ri, s, L, B * 1.25, N, fa, w, f === 2 ? (this.y() < 0.5 ? 4 : 5) : 3, { haengt: 0.1 + (o.haengt || 0) * 0.3, falte: f === 2 ? 0.16 : 0 });
         }
       });
     }
@@ -175,7 +188,8 @@ const Pflanzen = (() => {
     wedel(b, az, L, B, fall, F, o) {
       const f = this.fein, a = [Math.cos(az), 0, Math.sin(az)], q = [-a[2], 0, a[0]], takt = this.y(), bl = this.y();
       const ort = (s) => [b[0] + a[0] * L * s, b[1] - L * (fall * s + 0.34 * s * s - 0.2 * s * s * s), b[2] + a[2] * L * s];
-      const teile = f === 2 ? [[0.0, 0.62, 0.9], [0.3, 0.86, 1.0], [0.6, 1.08, 0.72]] : f === 1 ? [[0.0, 0.7, 0.95], [0.4, 1.06, 1]] : [[0.0, 1.05, 1.15]];
+      const teile = f === 2 ? [[0.0, 0.62, 0.98], [0.3, 0.88, 1.1], [0.58, 1.12, 0.86]] : f === 1 ? [[0.0, 0.7, 1.05], [0.4, 1.1, 1.12]] : [[0.0, 1.08, 1.25]];
+      const code = (240 + [6, 5, 5][f] - 4) / 255; // Triebe je Seite
       const y = this.hoch(b[1]), wr = 0.25 + 0.75 * Math.min(1, L / 1.5);
       teile.forEach(([s0, s1, br], j) => {
         const p0 = ort(s0), p1 = ort(s1), m = ort(s0 + (s1 - s0) * 0.6), h = B * br * 0.5;
@@ -184,7 +198,7 @@ const Pflanzen = (() => {
         links[1] -= h * 0.42; rechts[1] -= h * 0.42;
         const nm = nrm([a[0] * 0.55, 0.85, a[2] * 0.55]), hell = 0.25 + 0.4 * y + 0.35 * s1 + this.v(-0.12, 0.12), licht = o.licht === undefined ? 1 : o.licht;
         const fk = mal(this.laubton(F, zw(hell, 0, 1)), licht), fd = mal(this.laubton(F, zw(hell * 0.45, 0, 1)), licht);
-        const e = (p, n, c, x, z2, st) => this.ecke(p, n, c, 'nadeln', [x, y, z2], [wr * st, takt, 0.35 * x, bl]);
+        const e = (p, n, c, x, z2, st) => this.ecke(p, n, c, 'nadeln', [x, y, z2, code], [wr * st, takt, 0.35 * x, bl]);
         const c0 = o.auf ? mix(fd, o.auf, 0.35) : mal(fd, 0.8), c1 = o.auf ? mix(fk, o.auf, j === teile.length - 1 ? 0.12 : 0.5) : mal(fk, 1.15);
         const e0 = e(p0, nm, c0, 0, 0.5, s0), e1 = e(p1, nm, c1, 1, 0.5, Math.min(1, s1));
         const el = e(links, nrm(add(nm, q, -0.75)), o.auf ? mix(fk, o.auf, 0.06) : mal(fk, 0.86), 0.6, 0, s0 + (s1 - s0) * 0.6), er = e(rechts, nrm(add(nm, q, 0.75)), o.auf ? mix(fk, o.auf, 0.06) : mal(fk, 0.86), 0.6, 1, s0 + (s1 - s0) * 0.6);
@@ -230,16 +244,16 @@ const Pflanzen = (() => {
         const r = B.w(1.15, 1.5) * (o.weit || 1), y = h + B.w(0.75, 1.3), e = [kopf[0] + Math.cos(a) * r, y, kopf[2] + Math.sin(a) * r], st = mix(T[3], T[4], B.w(0.1, 0.9)), takt = i / n + 0.1;
         const mi = add(mix(st, e, 0.5), [B.w(-0.15, 0.15), B.w(-0.1, 0.22), B.w(-0.15, 0.15)]);
         if (f) B.rohr([st, mi, e], [0.17, 0.12, 0.06], { ...S, kanten: f + 3, schwung: [0, 0.5], takt });
-        K.push({ p: [e[0] * 1.06, e[1] + 0.28, e[2] * 1.06], r: B.w(0.82, 1.08), h: B.w(0.6, 0.78), takt, w: 0.6 });
+        K.push({ p: [e[0] * 1.02, e[1] + 0.34, e[2] * 1.02], r: B.w(0.86, 1.1), h: B.w(0.78, 1.0), takt, w: 0.6 });
         const klein = B.z() < 0.55, aa = a + B.w(-0.7, 0.7), tief = B.w(0.1, 0.4), kr = B.w(0.42, 0.58);
         if (f && klein) K.push({ p: [e[0] + Math.cos(aa) * 0.75, e[1] - tief, e[2] + Math.sin(aa) * 0.75], r: kr, h: 0.4, takt: takt + 0.06, w: 0.9 });
       }
       const g = [kopf[0] + B.w(-0.3, 0.3), h + B.w(1.75, 2.05), kopf[2] + B.w(-0.3, 0.3)];
       if (f) B.rohr([kopf, mix(kopf, g, 0.55), g], [0.18, 0.12, 0.05], { ...S, kanten: f + 3, schwung: [0, 0.4], takt: 0.5 });
-      K.push({ p: g, r: B.w(1.05, 1.25), h: B.w(0.75, 0.92), takt: 0.5, w: 0.5 });
+      K.push({ p: [g[0], g[1] + 0.12, g[2]], r: B.w(1.1, 1.3), h: B.w(1.0, 1.2), takt: 0.5, w: 0.5 });
       // abgebrochener Aststumpf
       if (f === 2) { const a = B.v(0, 6), c = Math.cos(a), s = Math.sin(a), y = h * B.v(0.5, 0.7); B.rohr([[T[2][0] + c * 0.15, y, T[2][2] + s * 0.15], [c * 0.6, y + 0.28, s * 0.6]], [0.12, 0.075], { ...S, kanten: 5, bruch: F.bruch }); }
-      B.h0 = h + 0.2; B.h1 = g[1] + 0.9;
+      B.h0 = h + 0.2; B.h1 = g[1] + 1.2;
       B.krone(K, F, { dichte: o.dichte, laenge: o.laenge || 0.5, breite: o.breite || 0.3, haengt: o.haengt, wirr: o.wirr, luecken: o.luecken, akzent: o.akzent });
       // kahle Zweige ragen aus der Krone
       if (f === 2 && o.kahl) for (let i = 0; i < o.kahl; i++) { const q = K[i % K.length], a = B.v(0, 6.28), P = weg(B, q.p, [Math.cos(a), 0.5, Math.sin(a)], q.r * B.v(1.35, 1.7), 3, [0, 0.4, 0], 0.35, true); B.rohr(P, spitz(0.05, 3), { ...S, schatten: undefined, kanten: 3, schwung: [0.4, 0.9], takt: q.takt }); }
@@ -259,7 +273,7 @@ const Pflanzen = (() => {
         for (let i = 0; i < k; i++) B.dreieck(a + (i + 1) % k, a + i, sp); }
       const E = o.etagen || 7; let az = B.w(0, 6);
       for (let j = 0; j < E; j++) {
-        const t = j / (E - 1), y = ab0 + (H * (1 - kahl) - 0.35 - ab0) * Math.pow(t, 0.94), L0 = R * Math.pow(1 - t, 0.82) + 0.34 * Math.min(1, H / 4), n = Math.max(3, Math.round(6.4 - 2.6 * t));
+        const t = j / (E - 1), y = ab0 + (H * (1 - kahl) - 0.35 - ab0) * Math.pow(t, 0.82), L0 = R * Math.pow(1 - t, 0.78) + 0.42 * Math.min(1, H / 4), n = Math.max(3, Math.round(6.4 - 2.6 * t));
         az += B.w(0.4, 0.9);
         for (let i = 0; i < n; i++) {
           const weg = B.z() < (o.luecken || 0) && t < 0.85, a = az + (i + B.w(-0.18, 0.18)) / n * TAU2, L = L0 * B.w(0.74, 1.22) * (1 + 0.16 * Math.cos(a - 0.6)), b = mitte(y + B.w(-0.12, 0.12));
