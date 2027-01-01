@@ -64,7 +64,7 @@ const Spuren = {
   FUSS: { low: 0, mid: 26, high: 40 }, MENGE: { low: 26, mid: 64, high: 110 },
   uHell: { value: new THREE.Vector3(1, 1, 1) }, uSonne: { value: new THREE.Vector2(0.7, 0.7) }, uJetzt: { value: 0 },
   // Verbranntes Gras: die letzten Brandflecken gehen an den Gras-Shader (x, z, Radius, Stärke); Druck: Halme biegen sich weg
-  BRAND: 6, uBrand: { value: null }, uDruck: { value: new Float32Array(6) }, braende: [], iB: 0,
+  BRAND: 6, uBrand: { value: null }, braende: [], iB: 0,
   spurF: null, schrittX: 0, schrittZ: 0, seite: 1, zuletztKlecks: -9, arten: [], weg: [0, 0, -1],
   init() {
     if (!Bilder.spuren) return;
@@ -136,24 +136,22 @@ const Spuren = {
     W.renderer.initTexture(m.uniforms.uBild.value); // jetzt hochladen, nicht erst beim ersten Knall
     this.an = true;
   },
-  // Aus buildGrass: Gras in Brandflecken fehlt, am Rand ist es angesengt; frisch biegt es sich von der Explosion weg
+  // Aus buildGrass: Gras in Brandflecken fehlt, am Rand ist es angesengt (die Druckwelle macht Biege.stoss)
   gras(m) {
     this.uBrand.value = this.uBrand.value || Array.from({ length: this.BRAND }, () => new THREE.Vector4(0, 0, 1, 0));
-    m.uniforms.uBrand = this.uBrand; m.uniforms.uDruck = this.uDruck;
-    m.vertexShader = m.vertexShader.replace('void main(){', `uniform vec4 uBrand[${this.BRAND}]; uniform float uDruck[${this.BRAND}];
+    m.uniforms.uBrand = this.uBrand;
+    m.vertexShader = m.vertexShader.replace('void main(){', `uniform vec4 uBrand[${this.BRAND}];
       varying float vRuss;
       void main(){`)
-      .replace('float h = aScale * fade;', `float brand = 0.0; vec2 druck = vec2(0.0);
+      .replace('float h = aScale * fade;', `float brand = 0.0;
         for (int i = 0; i < ${this.BRAND}; i++) {
           if (uBrand[i].w <= 0.0) continue;
           vec2 bw = wp - uBrand[i].xy; float bd = length(bw) / uBrand[i].z;
           brand = max(brand, uBrand[i].w * (1.0 - smoothstep(0.35, 0.95, bd + 0.25 * (aTint - 0.5))));
-          druck += bw / max(length(bw), 0.1) * uDruck[i] * (1.0 - smoothstep(0.7, 2.3, bd));
         }
         vRuss = min(brand * 1.7, 1.0);
         fade *= 1.0 - brand * 0.88;
-        float h = aScale * fade;`)
-      .replace('p.z += wind * 0.08 * bend * h;', 'p.z += wind * 0.08 * bend * h;\n        p.xz += druck * bend * h; p.y *= 1.0 - min(length(druck) * 0.45, 0.6);');
+        float h = aScale * fade;`);
     m.fragmentShader = m.fragmentShader.replace('void main(){', 'varying float vRuss;\n      void main(){')
       .replace('* uLight * vShade;', '* uLight * vShade;\n        c = mix(c, vec3(0.012, 0.009, 0.007), vRuss * 0.85);');
   },
@@ -175,7 +173,7 @@ const Spuren = {
     this.lo = 0; this.hi = this.n - 1; // auch die Grafikkarte muss die alten Spuren vergessen
     this.mesh.geometry.instanceCount = 0; this.mesh.visible = false;
     for (const v of this.uBrand.value || []) v.w = 0;
-    this.uDruck.value.fill(0); this.braende.length = 0;
+    this.braende.length = 0;
   },
   // Eine Spur setzen. o: farbe, dauer, deck, glut, ton (Farbe der Glut), dreh, relief
   setzen(art, x, z, r, o = _leer) {
@@ -219,7 +217,7 @@ const Spuren = {
     const g = this.mesh.geometry;
     if (i >= g.instanceCount) g.instanceCount = i + 1;
   },
-  // Explosion: Brandfleck, verbranntes Gras, Halme biegen sich weg
+  // Explosion: Brandfleck, verbranntes Gras
   brand(x, z, r, o) {
     if (!this.an) return;
     this.setzen('brand', x, z, r, o);
@@ -258,9 +256,8 @@ const Spuren = {
     if (B) for (let i = 0; i < this.braende.length; i++) {
       const b = this.braende[i];
       b.t += dt;
-      // sofort weg, bleibt 9 s kahl und wächst in 7 s nach; der Druck federt in einer guten halben Sekunde aus
+      // sofort weg, bleibt 9 s kahl und wächst in 7 s nach
       B[i].set(b.x, b.z, b.r, clamp(b.t * 9, 0, 1) * (1 - clamp((b.t - 9) / 7, 0, 1)));
-      this.uDruck.value[i] = b.t < 0.75 ? 1.5 * Math.exp(-b.t * 6) * Math.cos(b.t * 11) : 0;
     }
   },
 };
@@ -431,6 +428,7 @@ const _null = [0, 0, 0];
 const staubFarbe = () => (W.look && W.look.dust) || _dustDef;
 // Explosion (explode, bomberBlast): Feuerball, Brandfleck, verbranntes Gras. true: Der Film läuft, dann genügt wenig alter Rauch
 function knallBild(x, y, z, r, klein, ton = 0) {
+  Biege.stoss(x, z, r * 2.2, klein ? 3.5 : 6.5); // Gras und Büsche biegen sich weg
   if (ton) Spuren.setzen('riss', x, z, r * 0.8, { glut: 1, ton, dauer: 9 });
   else if (klein) Spuren.setzen('brand', x, z, r * 0.72, { deck: 0.6, dauer: 7, glut: 0.7 });
   else Spuren.brand(x, z, r * 0.92);
@@ -438,6 +436,7 @@ function knallBild(x, y, z, r, klein, ton = 0) {
 }
 // Etwas Schweres kracht auf den Boden (Boss, Felsbrocken, Erdbeben): Risse und eine Staubwolke rundum
 function krachen(x, z, r, wolken, o, staub = 1) {
+  Biege.stoss(x, z, r * 1.9, 5.5);
   Spuren.setzen('riss', x, z, r, o);
   return Film.staub(x, z, r * 1.05 * staub, wolken, staubFarbe(), 0.95 * (0.5 + staub * 0.5));
 }

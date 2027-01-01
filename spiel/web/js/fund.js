@@ -158,7 +158,7 @@ const Fund = {
 // ---------- Formen ----------
 // Zwei Geometrien zu einer
 function fundPaar(a, b, h) {
-  const B = new SiteBatch();
+  const B = new SiteBatch(); B.asche = false;
   B.add(a, 0, 0, 0, 0, 1); B.add(b, h ? h.x : 0, h ? h.y : 0, h ? h.z : 0, 0, 1);
   return B.geometry();
 }
@@ -167,7 +167,7 @@ function fundPaar(a, b, h) {
 // zu: geschlossen; unten + deckel: offen, voller Gold; fern: geschlossen mit einem Fünftel der Dreiecke
 const TRUHE_ANGEL = [0, 0.6, -0.42]; // Scharnier (ANGEL in dinge.mjs)
 function truheGeknetet() {
-  const g = (id, stufe) => { const B = new SiteBatch(); B.add(Formen.geo('ding_' + id, stufe), 0, 0, 0, 0, 1); return B.geometry(); };
+  const g = (id, stufe) => { const B = new SiteBatch(); B.asche = false; B.add(Formen.geo('ding_' + id, stufe), 0, 0, 0, 0, 1); return B.geometry(); };
   const T = { zu: g('truhe', 0), fern: g('truhe', 1), unten: g('truheAuf', 0), deckel: g('truheDeckel', 0) }, gratis = {};
   const violett = (h) => {
     if (h.h > 0.085 && h.h < 0.17 && h.s > 0.4) { h.h = 0.77; h.s = Math.min(1, h.s * 0.95); h.l = Math.min(0.75, h.l * 1.12); return true; }
@@ -180,7 +180,7 @@ function truheGeknetet() {
 }
 // Schrein: Sockel mit Säulenstumpf, Kerzen und vier Eckpfosten (Abstand 3,4 – passend zu den Hindernissen aus game.js)
 function schreinKK() {
-  const B = new SiteBatch();
+  const B = new SiteBatch(); B.asche = false;
   B.add(mergeParts([
     { geo: GEO.cyl12, color: 0x8b959c, pos: [0, 0.12, 0], scale: [2.9, 0.34, 2.9] },
     { geo: GEO.cyl12, color: 0xa8b2b8, pos: [0, 0.36, 0], scale: [2.1, 0.2, 2.1] },
