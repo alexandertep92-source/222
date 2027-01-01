@@ -1705,7 +1705,7 @@ Warmup.add(() => { // Silhouette und Nachbilder des Helden (siehe heroGhost, Nac
   if (k) { heroGhost(k).visible = true; const n = new THREE.SkinnedMesh(k.mesh.geometry, Nachbild.material(0)); n.bind(k.mesh.skeleton, k.mesh.bindMatrix); h.add(n); }
   return h;
 });
-Warmup.add(() => new THREE.Mesh(new THREE.CircleGeometry(1, 3), Portal.material()));
+Warmup.add(() => Portal.bauen());
 Warmup.add(() => bossProbe()); // Bosse laden erst in der Runde nach; ihre Shader stehen damit schon bereit
 Warmup.add(() => { for (const k of ['ring', 'disc', 'warn', 'slash']) Effects.get(k).visible = false; return null; });
 // (Die Helden mit Skelett stehen beim Übersetzen schon in der Menüszene, siehe boot().)
