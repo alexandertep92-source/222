@@ -5,11 +5,12 @@
 // fern, Helden und Bosse (bosse.mjs, im Spiel „boss_<karte>_…“) eine. formen_<karte>_daemon.js: was sie in der zweiten Ebene zusätzlich
 // tragen (daemon.mjs, im Spiel „dae_<Name der Figur>“; die Teile der Gegner, die auf jeder Karte vorkommen, stehen in formen.js).
 // formen_kopf.js: die Kopfbedeckungen aus den Erfolgen (kopf.mjs, im Spiel „kopf_<Kennung>“ und, was daran leuchtet, „kopf_<Kennung>Glut“).
+// formen_waffen.js: die höheren Stufen der Heldenwaffen (waffen.mjs, im Spiel „waffe_<Held>_<2…5>“ und, was daran leuchtet, „waffe_<Held>_<2…5>Glut“).
 import fs from 'fs'; import path from 'path'; import { fileURLToPath } from 'url';
 import { Worker, isMainThread, parentPort, workerData } from 'worker_threads';
 import { MeshoptEncoder } from 'meshoptimizer';
 import { bereit } from './knete.mjs';
-import { KNOCHEN, fuersSpiel } from './koerper.mjs'; import { HELDEN, WAFFEN } from './helden.mjs'; import { TIERE } from './tiere.mjs'; import { HORDE } from './horde.mjs'; import { BOSSE } from './bosse.mjs'; import { DINGE } from './dinge.mjs'; import { DAEMON } from './daemon.mjs'; import { KOPF } from './kopf.mjs';
+import { KNOCHEN, fuersSpiel } from './koerper.mjs'; import { HELDEN, WAFFEN } from './helden.mjs'; import { TIERE } from './tiere.mjs'; import { HORDE } from './horde.mjs'; import { BOSSE } from './bosse.mjs'; import { DINGE } from './dinge.mjs'; import { DAEMON } from './daemon.mjs'; import { KOPF } from './kopf.mjs'; import { STUFEN } from './waffen.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url)), ziel = (paket) => path.resolve(here, '../../web/assets/formen' + (paket && '_' + paket) + '.js');
 const NAMEN = KNOCHEN.map((k) => k[0]).concat('bow', 'bowstring', 'bowarrow');
@@ -24,6 +25,7 @@ for (const [vor, D, nah, fern] of [['', TIERE, 3000, 520], ['skel_', HORDE, 3300
 for (const karte in BOSSE) SATZ.push(['boss_' + karte + '_', BOSSE[karte], [{ dreiecke: 11500, augen: [4, 18] }], karte + '_bosse']);
 for (const karte in DAEMON) SATZ.push(['dae_', DAEMON[karte], [{ dreiecke: 450 }, { dreiecke: 80, klein: 0.65 }], karte === 'alle' ? '' : karte + '_daemon']);
 SATZ.push(['kopf_', KOPF, [{ dreiecke: 900 }, { dreiecke: 250, klein: 0.9 }], 'kopf']); // die Glut nennt ihre Stufen selbst
+SATZ.push(['waffe_', STUFEN, [{ dreiecke: 1000 }], 'waffen']);
 // Reihenfolge der Teile: vorn, was nur unter einem Hut aus dem Laden zu sehen ist, hinten die eigene Kopfbedeckung. So ist
 // beides je ein Bereich der Dreiecke am Stück (setDrawRange)
 const rang = (t) => (t === 'NurHut' ? 0 : t === '' ? 1 : /^Helm/.test(t) ? 3 : 2);

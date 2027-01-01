@@ -13,7 +13,8 @@ const AN = { g: null, w: 0 }, G = Math.PI / 180;
 const grau = (c, f) => c.map((v) => v * f);
 
 // ---------- Netze ----------
-// Sammelt ebene Flächen. Am Ende werden flache Kanten (unter glatt Grad) weich gerechnet, steile bleiben hart; gleiche Ecken fallen zusammen
+// Sammelt ebene Flächen. Am Ende werden flache Kanten (unter glatt Grad) weich gerechnet, steile bleiben hart; gleiche Ecken fallen zusammen.
+// Flächen mit verschiedenem s (die zwei Seiten einer Platte) rechnen ihre Normalen getrennt
 class Netz {
   constructor() { this.F = []; }
   // L: Ecken reihum, C: eine Farbe oder je Ecke eine, aus: wohin die Fläche zeigt (ohne: so, wie die Ecken laufen)
@@ -47,9 +48,9 @@ class Netz {
   }
   fertig(glatt = 42) {
     const c = Math.cos(glatt * G), O = new Map(), key = (p) => p.map((v) => Math.round(v * 2e4)).join(), P = [], N = [], C = [], I = [], E = new Map();
-    for (const f of this.F) f.p.forEach((p, k) => { const a = norm(plus(f.p[(k + 1) % 3], p, -1)), b = norm(plus(f.p[(k + 2) % 3], p, -1)), s = key(p); if (!O.has(s)) O.set(s, []); O.get(s).push([f.n, Math.acos(Math.max(-1, Math.min(1, punkt(a, b))))]); });
+    for (const f of this.F) f.p.forEach((p, k) => { const a = norm(plus(f.p[(k + 1) % 3], p, -1)), b = norm(plus(f.p[(k + 2) % 3], p, -1)), s = key(p) + (f.s || ''); if (!O.has(s)) O.set(s, []); O.get(s).push([f.n, Math.acos(Math.max(-1, Math.min(1, punkt(a, b))))]); });
     for (const f of this.F) f.p.forEach((p, k) => {
-      let n = [0, 0, 0]; for (const [m, w] of O.get(key(p))) if (punkt(m, f.n) >= c) n = plus(n, m, w); n = norm(n);
+      let n = [0, 0, 0]; for (const [m, w] of O.get(key(p) + (f.s || ''))) if (punkt(m, f.n) >= c) n = plus(n, m, w); n = norm(n);
       const s = key(p) + '|' + n.map((v) => Math.round(v * 50)).join() + '|' + f.c[k].map((v) => Math.round(v * 400)).join(); let i = E.get(s);
       if (i === undefined) { i = P.length / 3; E.set(s, i); P.push(...p); N.push(...n); C.push(...f.c[k]); } I.push(i);
     });
@@ -173,6 +174,8 @@ class Glut extends Traeger {
 const EISEN = { tief: lin(0x0e0e12), grund: lin(0x1b1b21), hell: lin(0x33333b), kante: lin(0x67666e), rost: lin(0x3c2115) };
 // Haar über den Brauen: wie weit es auf der Höhe y gegenüber dem Reif bei 0,05 zurückweicht
 const haar = (y) => -0.22 * (1 - tafel([[0.05, 1], [0.1, 0.94], [0.15, 0.84], [0.2, 0.67], [0.23, 0.45], [0.25, 0.1]], y));
+
+export { Netz, splitter, streifen, bahn, stufen, tafel, ast, kuppel, brocken, naehen, glaetten, verdecken, grau }; // auch für die Waffen (waffen.mjs)
 
 // ---------- Eiserne Krone ----------
 // Ein schwerer Reif, aus dem sieben ungleiche Klingen wachsen; in den Kerben dazwischen glüht das Eisen noch. Hinten in der Mitte ist eine

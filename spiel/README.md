@@ -441,7 +441,7 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/ansturm.js` | Ansturm alle drei Minuten: Warnung, Ring, Wellen, Anführer, Belohnung |
 | `web/js/ebene.js` | Zweite, dämonische Ebene: Portal, Übergang, Aussehen der Karte und der Figuren, Lava, Diamanten |
 | `web/js/gegner.js` | Aussehen und Bewegung der Gegner je Karte |
-| `web/js/formen.js`, `web/assets/formen_*.js` | Selbst modellierte Figuren (Helden, Gegner, Bosse, Truhen, Portal), gepackt; `…_daemon.js` enthält die Hörner und Stacheln der Dämonenwelt, `formen_kopf.js` die Kopfbedeckungen aus den Erfolgen; gebaut mit `tools/formen/` |
+| `web/js/formen.js`, `web/assets/formen_*.js` | Selbst modellierte Figuren (Helden, Gegner, Bosse, Truhen, Portal), gepackt; `…_daemon.js` enthält die Hörner und Stacheln der Dämonenwelt, `formen_kopf.js` die Kopfbedeckungen aus den Erfolgen, `formen_waffen.js` die höheren Stufen der Heldenwaffen; gebaut mit `tools/formen/` |
 | `web/js/strom.js` | Nachladen im Hintergrund (Asset Streaming): Bosse und Dämonenteile einer Karte, in kleinen Häppchen je Bild |
 | `web/js/game.js` | Rundenablauf, Eingabe, Kamera, Gegnerwellen, Kartenwahl, Hauptschleife |
 | `web/js/icons.js` | Eigene Symbole (SVG) für Waffen, Bücher und Knöpfe |
