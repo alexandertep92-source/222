@@ -190,7 +190,7 @@ function addRim(m, strength, rand) {
 const SEE_FRAG = `
       {
         float camD = distance(vWPos, cameraPosition);
-        float keep = smoothstep(3.0, 7.5, camD);
+        float keep = smoothstep(2.1, 5.2, camD);
         // Sichtlinie: nur zwischen Kamera und Figur (t < 1), zur Figur hin auslaufend
         vec3 cf = uFocus - cameraPosition;
         float t = dot(vWPos - cameraPosition, cf) / max(dot(cf, cf), 0.0001);

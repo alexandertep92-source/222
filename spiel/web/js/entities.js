@@ -1327,7 +1327,7 @@ const Enemies = {
     V.fru.setFromProjectionMatrix(V.pv);
     const margin = q === 'high' ? 3 : 1.2;
     // Detailstufe nach Abstand zur Kamera (siehe ENEMY_LOD)
-    const nearD = (G.camDist || 11) * this.lodK * (ENEMY_LOD[q] || 1.4), band = ENEMY_LOD.band;
+    const nearD = Math.max(G.camDist || 11, 9) * this.lodK * (ENEMY_LOD[q] || 1.4), band = ENEMY_LOD.band;
     const in2 = (nearD - band) * (nearD - band), out2 = (nearD + band) * (nearD + band);
     const ol = GFX.outline, olEnd = nearD - band, fade = ENEMY_LOD.fade;
     const shadowX = q === 'high' && GFX.shadows ? 1 : 0, Bz = this.blitz, viele = BlitzMenge.jeBild();

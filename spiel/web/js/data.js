@@ -3,6 +3,7 @@
 // Alle Zahlen hier sind Balancing-Werte; die Logik steckt in den anderen Dateien.
 
 const CONFIG = {
+  KAMERA: { quer: 7.2, hoch: 9.4, boss: 2.4 }, // Abstand der Kamera: Querformat, Hochformat, Zuschlag bei einem Boss in der Nähe
   ROUND_SECONDS: 20 * 60, // 20 Minuten pro Runde, dann kommt der Endboss
   MAP_HALF: 104,          // begehbarer Bereich: -MAP_HALF … +MAP_HALF
   WATER_LEVEL: -3.3,      // Teiche in den Senken
@@ -101,7 +102,7 @@ const WEAPONS = {
   shieldThrow: {
     name: 'Schildwurf', icon: '🛡️', type: 'boomerang',
     desc: 'Wirft einen Schild, der alles auf dem Hin- und Rückweg trifft.',
-    damage: 20, cooldown: 2.0, area: 1.1, range: 12, speed: 17, amount: 1, knockback: 5,
+    damage: 22, cooldown: 2.0, area: 1.1, range: 9.5, speed: 17, amount: 1, knockback: 5,
     upgrades: ['damage', 'damage', 'cooldown', 'amount', 'area', 'speed'], maxAmount: 4,
   },
   lance: {
@@ -113,72 +114,72 @@ const WEAPONS = {
   hammers: {
     name: 'Himmelshämmer', type: 'spiral',
     desc: 'Goldene Hämmer drehen sich in einer Spirale nach außen und treffen alles auf ihrem Weg.',
-    damage: 16, cooldown: 3.2, area: 1.0, amount: 3, duration: 1, speed: 4.2, range: 11, knockback: 5,
+    damage: 17, cooldown: 3.2, area: 1.0, amount: 3, duration: 1, speed: 4.2, range: 9, knockback: 5,
     upgrades: ['damage', 'damage', 'cooldown', 'amount', 'area', 'duration'], maxAmount: 7,
   },
   // Jägerin
   longbow: {
     name: 'Langbogen', icon: '🏹', type: 'projectile', visual: 'arrow',
     desc: 'Schießt durchschlagende Pfeile auf den nächsten Gegner.',
-    damage: 14, cooldown: 0.85, speed: 32, pierce: 2, amount: 1, range: 28, spread: 0.1,
+    damage: 15, cooldown: 0.85, speed: 32, pierce: 2, amount: 1, range: 14, spread: 0.1,
     target: 'nearest', knockback: 2,
     upgrades: ['damage', 'damage', 'cooldown', 'amount', 'pierce', 'speed'], maxAmount: 6,
   },
   arrowRain: {
     name: 'Pfeilregen', icon: '🌧️', type: 'rain',
     desc: 'Lässt Pfeile auf die größte Gegnergruppe in der Nähe regnen.',
-    damage: 10, cooldown: 3.0, area: 3.8, duration: 1, amount: 1, range: 20,
+    damage: 11, cooldown: 3.0, area: 3.8, duration: 1, amount: 1, range: 12,
     upgrades: ['damage', 'damage', 'cooldown', 'area', 'amount', 'duration'], maxAmount: 4,
   },
   knives: {
     name: 'Wurfmesser', icon: '🔪', type: 'projectile', visual: 'knife',
     desc: 'Wirft schnell Messer in Laufrichtung.',
-    damage: 8, cooldown: 0.5, speed: 28, pierce: 1, amount: 2, range: 17, spread: 0.2,
+    damage: 9, cooldown: 0.5, speed: 28, pierce: 1, amount: 2, range: 10.5, spread: 0.2,
     target: 'facing', knockback: 1.5,
     upgrades: ['damage', 'damage', 'cooldown', 'amount', 'pierce', 'speed'], maxAmount: 7,
   },
   falcon: {
     name: 'Falke', type: 'pet',
     desc: 'Ein treuer Falke stößt auf Gegner herab und kehrt danach zu dir zurück.',
-    damage: 17, cooldown: 0.8, amount: 1, speed: 21, range: 22, area: 1.0, knockback: 3,
+    damage: 19, cooldown: 0.8, amount: 1, speed: 21, range: 13, area: 1.0, knockback: 3,
     upgrades: ['damage', 'damage', 'cooldown', 'amount', 'speed', 'area'], maxAmount: 4,
   },
   vines: {
     name: 'Dornenranken', type: 'root',
     desc: 'Dornen schießen aus dem Boden, halten Gegner fest und stechen zu.',
-    damage: 8, cooldown: 4.2, area: 3.4, duration: 1, amount: 1, range: 17,
+    damage: 9, cooldown: 4.2, area: 3.4, duration: 1, amount: 1, range: 11,
     upgrades: ['damage', 'damage', 'cooldown', 'area', 'amount', 'duration'], maxAmount: 4,
   },
   // Magier
   lightning: {
     name: 'Blitzstab', icon: '⚡', type: 'chain',
     desc: 'Ein Blitz springt von Gegner zu Gegner.',
-    damage: 14, cooldown: 1.25, bounces: 3, range: 15, amount: 1,
+    damage: 15, cooldown: 1.25, bounces: 3, range: 10, amount: 1,
     upgrades: ['damage', 'damage', 'cooldown', 'bounces', 'amount'], maxAmount: 4,
   },
   fireball: {
     name: 'Feuerball', icon: '🔥', type: 'projectile', visual: 'fireball',
     desc: 'Ein Feuerball, der beim Aufprall explodiert.',
-    damage: 18, cooldown: 1.6, speed: 16, pierce: 0, explode: 2.7, amount: 1, range: 24,
+    damage: 20, cooldown: 1.6, speed: 16, pierce: 0, explode: 2.7, amount: 1, range: 12,
     target: 'nearest', knockback: 4,
     upgrades: ['damage', 'damage', 'cooldown', 'amount', 'area', 'speed'], maxAmount: 5,
   },
   meteor: {
     name: 'Meteor', icon: '☄️', type: 'strike',
     desc: 'Ruft Meteore vom Himmel auf zufällige Gegner herab.',
-    damage: 42, cooldown: 3.6, area: 3.3, amount: 1, range: 22, knockback: 8,
+    damage: 46, cooldown: 3.6, area: 3.3, amount: 1, range: 12, knockback: 8,
     upgrades: ['damage', 'damage', 'cooldown', 'amount', 'area'], maxAmount: 5,
   },
   vortex: {
     name: 'Schwarzes Loch', type: 'vortex',
     desc: 'Ein Strudel aus dunkler Magie saugt Gegner an und zermalmt sie.',
-    damage: 9, cooldown: 5.5, area: 4.2, duration: 1, amount: 1, range: 16,
+    damage: 10, cooldown: 5.5, area: 4.2, duration: 1, amount: 1, range: 11,
     upgrades: ['damage', 'damage', 'cooldown', 'area', 'duration', 'amount'], maxAmount: 3,
   },
   arcaneBeam: {
     name: 'Arkanstrahl', type: 'beam',
     desc: 'Ein Lichtstrahl dreht sich einmal um dich und brennt sich durch alle Gegner.',
-    damage: 24, cooldown: 3.6, area: 1.0, range: 11, duration: 1, amount: 1,
+    damage: 24, cooldown: 3.6, area: 1.0, range: 9, duration: 1, amount: 1,
     upgrades: ['damage', 'damage', 'cooldown', 'duration', 'amount', 'area'], maxAmount: 3,
   },
   // Ninja
@@ -191,14 +192,14 @@ const WEAPONS = {
   kunai: {
     name: 'Kunai', icon: '🗡️', type: 'projectile', visual: 'kunai',
     desc: 'Blitzschnelle Kunai auf den nächsten Gegner.',
-    damage: 9, cooldown: 0.38, speed: 36, pierce: 0, amount: 1, range: 20, spread: 0.08,
+    damage: 10, cooldown: 0.38, speed: 36, pierce: 0, amount: 1, range: 11, spread: 0.08,
     target: 'nearest', knockback: 1,
     upgrades: ['damage', 'damage', 'cooldown', 'amount', 'pierce', 'speed'], maxAmount: 6,
   },
   dragonBlade: {
     name: 'Drachenklinge', icon: '🐉', type: 'boomerang',
     desc: 'Zwei Klingen fliegen hinaus und kehren zurück.',
-    damage: 15, cooldown: 1.8, area: 1.3, range: 13, speed: 20, amount: 2, knockback: 3,
+    damage: 16, cooldown: 1.8, area: 1.3, range: 10, speed: 20, amount: 2, knockback: 3,
     upgrades: ['damage', 'damage', 'cooldown', 'amount', 'area', 'speed'], maxAmount: 6,
   },
   smokeBomb: {
@@ -217,7 +218,7 @@ const WEAPONS = {
   bombs: {
     name: 'Bomben', icon: '💣', type: 'lob',
     desc: 'Wirft Bomben, die in einem großen Radius explodieren.',
-    damage: 24, cooldown: 1.55, area: 3.1, amount: 1, range: 14, knockback: 7,
+    damage: 26, cooldown: 1.55, area: 3.1, amount: 1, range: 10.5, knockback: 7,
     upgrades: ['damage', 'damage', 'cooldown', 'amount', 'area'], maxAmount: 5,
   },
   quake: {
@@ -235,13 +236,13 @@ const WEAPONS = {
   turret: {
     name: 'Kanonenturm', type: 'turret',
     desc: 'Baut einen Kanonenturm, der eine Weile selbstständig auf Gegner feuert.',
-    damage: 13, cooldown: 9, duration: 1, amount: 1, range: 18, speed: 22, area: 1.0, knockback: 3,
+    damage: 14, cooldown: 9, duration: 1, amount: 1, range: 12, speed: 22, area: 1.0, knockback: 3,
     upgrades: ['damage', 'damage', 'cooldown', 'duration', 'amount', 'area'], maxAmount: 3,
   },
   pickaxe: {
     name: 'Spitzhacken', type: 'toss',
     desc: 'Wirft Spitzhacken hoch in die Luft, die beim Herunterfallen alles durchschlagen.',
-    damage: 22, cooldown: 1.4, amount: 1, area: 1.0, pierce: 3, range: 11, knockback: 5,
+    damage: 23, cooldown: 1.4, amount: 1, area: 1.0, pierce: 3, range: 9.5, knockback: 5,
     upgrades: ['damage', 'damage', 'cooldown', 'amount', 'pierce', 'area'], maxAmount: 6,
   },
 };
@@ -320,7 +321,7 @@ const CHARACTERS = [
   },
   {
     id: 'archer', name: 'Lyra', title: 'Jägerin', icon: '🏹', color: '#3fae5a',
-    desc: 'Trifft aus großer Entfernung und lässt es Pfeile regnen.',
+    desc: 'Trifft aus der Entfernung und lässt es Pfeile regnen.',
     weapons: ['longbow', 'arrowRain', 'knives', 'falcon', 'vines'],
     stats: { maxHp: 100, speed: 7.2, crit: 0.15, projSpeed: 0.15 },
     passive: '+10 % Krit-Chance, +15 % Projektiltempo', difficulty: 'Für Geübte',
@@ -366,7 +367,7 @@ const ENEMIES = {
   },
   spitter: {
     name: 'Schnappmaul', info: 'Eine Pflanze mit Hunger. Hält Abstand und spuckt Säure, lauf quer zur Flugbahn.', hp: 24, speed: 2.5, dmg: 7, xp: 3, r: 0.65, h: 1.7, mass: 1.2,
-    ranged: { range: 13, keep: 8, cd: 3.4, speed: 10, dmg: 9, color: 0xc8e632 },
+    ranged: { range: 9.5, keep: 6, cd: 3.4, speed: 10, dmg: 9, color: 0xc8e632 },
   },
   bigSlime: { name: 'Fressschleim', info: 'Hat schon Ritter verschluckt. Zerplatzt in drei Ätzschleime.', hint: 'Zerplatzt in drei Ätzschleime.', hp: 50, speed: 2.2, dmg: 12, xp: 4, r: 1.15, h: 2.0, mass: 2.4, split: { into: 'slime', n: 3 } },
   kobold: {
@@ -384,7 +385,7 @@ const ENEMIES = {
   },
   troll: {
     name: 'Felsentroll', info: 'Wirft Felsbrocken. Der rote Kreis zeigt, wo sie landen.', hint: 'Wirft Felsbrocken – raus aus dem roten Kreis!',
-    hp: 160, speed: 2.0, dmg: 20, xp: 12, r: 1.1, h: 2.8, mass: 4.5, lob: { range: 18, min: 5, cd: 4.5, dmg: 16 },
+    hp: 160, speed: 2.0, dmg: 20, xp: 12, r: 1.1, h: 2.8, mass: 4.5, lob: { range: 12.5, min: 4, cd: 4.5, dmg: 16 },
   },
   orcShield: { name: 'Ork-Schildwache', info: 'Sein Schild hält Treffer von vorn ab. Flächenschaden trifft voll.', hint: 'Blockt Treffer von vorn. Flächenschaden von oben trifft voll.', hp: 100, speed: 2.5, dmg: 18, xp: 9, r: 0.85, h: 2.3, mass: 3.5, shield: 0.65 },
   orc: { name: 'Ork-Schlächter', info: 'Zäh, brutal und unter halber Kraft nicht mehr zu bremsen.', hint: 'Unter halber Kraft rastet er aus.', hp: 150, speed: 3.0, dmg: 22, xp: 12, r: 0.85, h: 2.4, mass: 3, wut: 1.4 },
@@ -407,16 +408,16 @@ const ENEMIES = {
   },
   hedgehog: {
     name: 'Stachelbiest', info: 'Schießt Stacheln in alle Richtungen. Spring drüber.', hint: 'Schießt Stacheln in alle Richtungen – drüberspringen!',
-    hp: 40, speed: 2.4, dmg: 10, xp: 4, r: 0.75, h: 1.1, mass: 1.6, spikes: { cd: 3.8, n: 10, speed: 9, dmg: 8, range: 11, color: 0xe8b26a },
+    hp: 40, speed: 2.4, dmg: 10, xp: 4, r: 0.75, h: 1.1, mass: 1.6, spikes: { cd: 3.8, n: 10, speed: 9, dmg: 8, range: 8, color: 0xe8b26a },
   },
   pumpkin: {
     name: 'Kürbisspuk', info: 'Schwebt auf Abstand und spuckt Feuerbälle.', hint: 'Spuckt Feuerbälle – lauf quer zur Flugbahn.', hp: 30, speed: 2.7, dmg: 8, xp: 4, r: 0.65, h: 1.8, fly: 0.3, mass: 1.1,
-    ranged: { range: 14, keep: 8.5, cd: 3.3, speed: 10.5, dmg: 10, color: 0xff7a1e },
+    ranged: { range: 10, keep: 6, cd: 3.3, speed: 10.5, dmg: 10, color: 0xff7a1e },
   },
   beetle: { name: 'Panzerkäfer', info: 'Von vorn prallt fast alles ab. Pack ihn von der Seite.', hint: 'Sein Panzer blockt Treffer von vorn.', hp: 85, speed: 2.6, dmg: 16, xp: 8, r: 0.95, h: 1.1, mass: 3.5, shield: 0.65 },
   scarecrow: {
     name: 'Vogelscheuche', info: 'Schleudert brennende Kürbisse. Raus aus dem roten Kreis!', hint: 'Wirft brennende Kürbisse – raus aus dem roten Kreis!',
-    hp: 75, speed: 2.4, dmg: 14, xp: 8, r: 0.6, h: 2.2, mass: 1.6, lob: { range: 17, min: 5, cd: 4.6, dmg: 15, art: 'kuerbis' },
+    hp: 75, speed: 2.4, dmg: 14, xp: 8, r: 0.6, h: 2.2, mass: 1.6, lob: { range: 12, min: 4, cd: 4.6, dmg: 15, art: 'kuerbis' },
   },
   druid: {
     name: 'Faulholz-Druide', info: 'Lässt verfluchtes Holz wieder zusammenwachsen. Den zuerst!', hint: 'Heilt alle Gegner um sich herum – zuerst ausschalten!', hp: 60, speed: 2.6, dmg: 9, xp: 6, r: 0.6, h: 2.4, mass: 1.3, keep: 10, noHorde: true,
@@ -435,7 +436,7 @@ const ENEMIES = {
   bat: { name: 'Blutfledermaus', info: 'Riecht dich, lange bevor du sie hörst.', hp: 8, speed: 5.0, dmg: 5, xp: 1, r: 0.5, h: 0.8, fly: 1.2, mass: 0.6 },
   toad: {
     name: 'Giftkröte', info: 'Hält Abstand und spuckt Giftklumpen.', hint: 'Spuckt Gift – lauf quer zur Flugbahn.', hp: 28, speed: 2.4, dmg: 8, xp: 3, r: 0.75, h: 1.2, mass: 1.4,
-    ranged: { range: 13, keep: 8, cd: 3.4, speed: 10, dmg: 10, color: 0x8dff3a },
+    ranged: { range: 9.5, keep: 6, cd: 3.4, speed: 10, dmg: 10, color: 0x8dff3a },
   },
   shade: {
     name: 'Schemen', info: 'Löst sich im Nebel auf und greift aus dem Nichts an.', hint: 'Taucht plötzlich direkt neben dir auf.', hp: 24, speed: 3.7, dmg: 10, xp: 3, r: 0.5, h: 1.8, fly: 0.15, mass: 0.7, blink: { cd: 4.3, min: 7.5 },
@@ -463,7 +464,7 @@ const ENEMIES = {
   drake: { name: 'Eisdrache', info: 'Noch jung, aber schon bissig.', hp: 12, speed: 4.8, dmg: 7, xp: 2, r: 0.6, h: 1.0, fly: 1.1, mass: 0.8 },
   frost: {
     name: 'Frostmagier', info: 'Seine Eiskugeln bremsen dich für zwei Sekunden.', hint: 'Seine Eiskugeln verlangsamen dich.', hp: 30, speed: 2.6, dmg: 7, xp: 4, r: 0.6, h: 2.0, mass: 1.1,
-    ranged: { range: 15, keep: 9, cd: 3.4, speed: 12, dmg: 6, color: 0x8fe3ff, slow: 0.35, slowT: 2 },
+    ranged: { range: 11, keep: 6.5, cd: 3.4, speed: 12, dmg: 6, color: 0x8fe3ff, slow: 0.35, slowT: 2 },
   },
   icicle: {
     name: 'Eiszünder', info: 'Zerspringt in deiner Nähe und friert dir die Beine ein.', hint: 'Leuchtet er auf, lauf weg! Die Explosion bremst dich.', hp: 15, speed: 3.8, dmg: 6, xp: 2, r: 0.5, h: 1.4, mass: 0.9, noElite: true,
@@ -485,7 +486,7 @@ const ENEMIES = {
   iceGolem: { name: 'Gletschergolem', info: 'Ein Stück Gletscher, das zuschlägt.', hp: 120, speed: 2.1, dmg: 18, xp: 9, r: 1.15, h: 2.7, mass: 4.2 },
   yeti: {
     name: 'Yeti', info: 'Reißt Eisbrocken aus dem Boden und wirft sie nach dir.', hint: 'Wirft Eisbrocken – raus aus dem roten Kreis!',
-    hp: 165, speed: 2.3, dmg: 20, xp: 12, r: 1.1, h: 3.1, mass: 4.5, lob: { range: 18, min: 5, cd: 4.4, dmg: 16, art: 'eis' },
+    hp: 165, speed: 2.3, dmg: 20, xp: 12, r: 1.1, h: 3.1, mass: 4.5, lob: { range: 12.5, min: 4, cd: 4.4, dmg: 16, art: 'eis' },
   },
   draugr: { name: 'Draugr', info: 'Ein erfrorener Krieger, der seinen Schild nie losgelassen hat.', hint: 'Blockt Treffer von vorn. Flächenschaden von oben trifft voll.', hp: 105, speed: 2.5, dmg: 18, xp: 9, r: 0.85, h: 2.2, mass: 3.5, shield: 0.65 },
   frostKnight: { name: 'Eisjarl', info: 'Anführer des Clans. Unter halber Kraft wird er erst richtig wütend.', hint: 'Unter halber Kraft rastet er aus.', hp: 160, speed: 3.1, dmg: 23, xp: 13, r: 0.85, h: 2.5, mass: 3.2, wut: 1.35 },

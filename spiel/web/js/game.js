@@ -192,7 +192,7 @@ function newRunState(charDef, daily, saved) {
     ebene: 1, t0: 0, gewonnen: 0, siegT: 0, sieg2: 0, ruhe: false, portal: null, tief: [], diamanten: 0, gefallen: false, // zwei Ebenen (ebene.js)
     daily: daily || null, mut, rank: heroRank(charDef.id), rankBonus: rankBonus(charDef.id), extraRewards: [], dailyStars: 0,
     reife: 0, spawnAcc: 0, nextHorde: mut.hordes ? 60 : CONFIG.HORDE_FIRST, miniIdx: 0, ansturm: null, anstuerme: 0, finalSpawned: false, relocateT: 0, alive: 0, nextElite: CONFIG.ELITE_FROM, nextLoot: CONFIG.LOOT_FIRST + rand(-15, 15), loot: null, nextFood: 0, shotTok: 0,
-    camYaw: 0, camYawT: 0, camPitch: 0.5, camPitchT: 0.5, camT: new THREE.Vector3(), camTouched: 0, camKick: 0, camFov: 60,
+    camYaw: 0, camYawT: 0, camPitch: 0.54, camPitchT: 0.54, camT: new THREE.Vector3(), camTouched: 0, camKick: 0, camFov: 60,
     look: new THREE.Vector2(),
     bossBar: null, choice: null, endT: 0, victory: false, god: false,
   };
@@ -811,20 +811,20 @@ function updateCamera(dt, a) {
   G.camPitch += (G.camPitchT - G.camPitch) * ky;
   // Vorausblick in Laufrichtung, weich (etwas größer, weil die Feder unten etwas mehr nachzieht)
   const lk = 1 - Math.exp(-dt * 3);
-  G.look.x += (p.vx * 0.28 - G.look.x) * lk;
-  G.look.y += (p.vz * 0.28 - G.look.y) * lk;
+  G.look.x += (p.vx * 0.2 - G.look.x) * lk;
+  G.look.y += (p.vz * 0.2 - G.look.y) * lk;
   // Zielpunkt als kritisch gedämpfte Feder: keine Geschwindigkeitssprünge beim Losrennen, Anhalten
   // oder Landen und kein Überschwingen. Exakt gelöst für ein gleichmäßig wanderndes Ziel, darum
   // zittert die Figur auch bei ungleichmäßigen Bildzeiten nicht im Bild.
   const T = G.camT;
   if (!G.camV) { G.camV = new THREE.Vector3(); G.camGoal = T.clone(); G.camDist = 0; }
   const V = G.camV, goal = G.camGoal;
-  camSpring(T, V, goal, 'x', px + G.look.x, 13, dt);
-  camSpring(T, V, goal, 'z', pz + G.look.y, 13, dt);
-  camSpring(T, V, goal, 'y', py + 1.4, 8, dt);
+  camSpring(T, V, goal, 'x', px + G.look.x, 16, dt);
+  camSpring(T, V, goal, 'z', pz + G.look.y, 16, dt);
+  camSpring(T, V, goal, 'y', py + 1.4, 11, dt);
   // Abstand weich ändern (Boss in der Nähe, Drehen des Handys) statt zu springen
   const bossNear = G.bosses.some((b) => b.alive && (b.x - p.x) ** 2 + (b.z - p.z) ** 2 < 900);
-  const distT = (portrait ? 13.5 : 10.5) + (bossNear ? 2.5 : 0);
+  const K = CONFIG.KAMERA, distT = (portrait ? K.hoch : K.quer) + (bossNear ? K.boss : 0);
   G.camDist = G.camDist > 0 ? G.camDist + (distT - G.camDist) * (1 - Math.exp(-dt * 2.2)) : distT;
   const dist = G.camDist;
   const pitch = G.camPitch;
