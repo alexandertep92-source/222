@@ -188,7 +188,8 @@ const Crowd = {
   // Spielt die Bewegungen einmal ab und schreibt je Bild und Knochen zwei Texel: Drehung (gegen die Ruhepose) und Lage des
   // Gelenks. namen: welche. clips: Name -> { erste Zeile, Bilder, Dauer, Schrittlänge }.
   backen(bau, namen) {
-    const bewegungen = Formen.bewegungen('anim_skel', bau, namen.flatMap((n) => { const S = CROWD_LAYERED[n]; return S ? [S.base, S.layer] : [n]; })), spieler = (clip) => {
+    // Name@Haltung: die Beine aus dem Clip, der Oberkörper aus laufstil.js
+    const bewegungen = Formen.bewegungen('anim_skel', bau, namen.map((n) => n.split('@')[0])), spieler = (clip) => {
       const f = Formen.skelett(bau), mixer = new THREE.AnimationMixer(f.root), a = mixer.clipAction(clip);
       a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; a.play();
       f.bei = (u) => mixer.setTime(u * clip.duration * 0.99999);
@@ -198,20 +199,19 @@ const Crowd = {
     if (J !== CROWD_KNOCHEN) throw new Error('Skelett passt nicht');
     let zeilen = 0;
     for (const name of namen) {
-      const S = CROWD_LAYERED[name], c = bewegungen[S ? S.base : name], d = S ? bewegungen[S.layer] : null;
-      if (!c || (S && !d)) continue;
-      const n = Math.max(2, Math.round(c.duration * CROWD_FPS) + 1);
-      plan.push({ name, c, d, von: S && S.from, n, row: zeilen }); zeilen += n;
+      const [clip, stil] = name.split('@'), roh = bewegungen[clip];
+      if (!roh) continue;
+      const c = stil ? Laufstil.gegner(stil, roh, bau) : roh, n = Math.max(2, Math.round(c.duration * CROWD_FPS) + 1);
+      plan.push({ name, c, n, row: zeilen }); zeilen += n;
     }
     const ruheInv = R.liste.map((b) => b.matrixWorld.clone().invert()), ruhe = R.liste.map((b) => new THREE.Vector3().setFromMatrixPosition(b.matrixWorld));
     const Wd = J * 2, data = new Float32Array(Wd * zeilen * 4), handD = new Float32Array(zeilen * 12), clips = {};
     const m = new THREE.Matrix4(), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
     for (const L of plan) {
-      const F = spieler(L.c), O = L.d ? spieler(L.d) : null, oben = O && F.liste.map((b) => { for (let o = b; o; o = o.parent) if (o.name === L.von) return true; return false; });
+      const F = spieler(L.c);
       let zMin = 1e9, zMax = -1e9;
       for (let f = 0; f < L.n; f++) {
         F.bei(f / (L.n - 1));
-        if (O) { O.bei(f / (L.n - 1)); F.liste.forEach((b, j) => { if (oben[j]) { b.position.copy(O.liste[j].position); b.quaternion.copy(O.liste[j].quaternion); } }); }
         F.root.updateMatrixWorld(true);
         const row = L.row + f;
         for (let j = 0; j < J; j++) {
@@ -383,8 +383,6 @@ const Crowd = {
     return (this._rigDepth = m);
   },
 };
-// Beim Backen zusammengesetzt: Schildträger rennen mit erhobenem Schild (Beine rennen, Arme blocken)
-const CROWD_LAYERED = { Run_Block: { base: 'Running_C', layer: 'Blocking', from: 'chest' } };
 
 // ---------- Ferne Skelette ----------
 Crowd.vatTex = function (data, w, h) {
