@@ -289,7 +289,7 @@ const Film = {
       uniforms: Object.assign({}, THREE.UniformsLib.fog, groundUniforms(), { uBogen: { value: Bilder.textur(Bilder.bogen) }, uHell: Spuren.uHell, uFocus: GFX.focusUniform }),
       vertexShader: `attribute vec4 aOrt; attribute vec4 aBild; attribute vec4 aFeuer; attribute vec4 aRauch;
         uniform vec3 uFocus;
-        varying vec4 vUv; varying float vMix; varying vec4 vFeuer; varying vec4 vRauch; varying vec4 vBoden; varying vec2 vQ; varying vec4 vFrei;
+        varying vec4 vUv; varying vec2 vMix; varying vec4 vFeuer; varying vec4 vRauch; varying vec4 vBoden; varying vec2 vQ; varying vec4 vFrei;
         #include <fog_pars_vertex>
         ${GLSL_GROUND}
         vec2 feld(float i, vec2 q) { return (vec2(mod(i, 8.0), floor(i / 8.0)) + q) / 8.0; }
@@ -306,7 +306,7 @@ const Film = {
           #include <fog_vertex>
           vec2 b = vec2(c * q.x - s * q.y, s * q.x + c * q.y) * vec2(sp, -1.0) * 0.5 + 0.5;
           b = clamp(b, 0.012, 0.988);
-          vUv = vec4(feld(aBild.x, b), feld(aBild.y, b)); vMix = aBild.z;
+          vUv = vec4(feld(aBild.x, b), feld(aBild.y, b)); vMix = vec2(aBild.z, aBild.w == 0.0 ? 0.0 : 1.0);
           vFeuer = vec4(aFeuer.rgb, abs(aFeuer.w)); vRauch = aRauch;
           // Abstand zur Linie Kamera–Held: Davor wird Rauch durchsichtig, damit man sich nie aus den Augen verliert
           vec3 zu = uFocus - cameraPosition, v = p - cameraPosition; float l = length(zu); zu /= max(l, 0.01);
@@ -317,10 +317,12 @@ const Film = {
           vBoden = vec4(aOrt.y - h, h - groundH(aOrt.xz + X.xz * r), Y.y * r + h - groundH(aOrt.xz + Y.xz * r), 1.0 / max(r * 0.3, 0.12));
         }`,
       fragmentShader: `uniform sampler2D uBogen; uniform vec3 uHell;
-        varying vec4 vUv; varying float vMix; varying vec4 vFeuer; varying vec4 vRauch; varying vec4 vBoden; varying vec2 vQ; varying vec4 vFrei;
+        varying vec4 vUv; varying vec2 vMix; varying vec4 vFeuer; varying vec4 vRauch; varying vec4 vBoden; varying vec2 vQ; varying vec4 vFrei;
         #include <fog_pars_fragment>
         void main(){
-          vec3 t = mix(texture2D(uBogen, vUv.xy).rgb, texture2D(uBogen, vUv.zw).rgb, vMix);
+          vec3 t = mix(texture2D(uBogen, vUv.xy).rgb, texture2D(uBogen, vUv.zw).rgb, vMix.x);
+          // Zum Bildrand hin läuft alles aus, sonst endete eine große Wolke an einer geraden Kante (Flammen stehen auf dem Boden)
+          t.rg *= vMix.y > 0.5 ? smoothstep(1.0, 0.72, length(vQ)) : smoothstep(1.0, 0.78, abs(vQ.x)) * smoothstep(1.0, 0.8, vQ.y);
           float boden = smoothstep(0.0, 1.0, (vBoden.x + vBoden.y * vQ.x + vBoden.z * vQ.y) * vBoden.w);
           float frei = vFrei.w * (1.0 - smoothstep(0.6, 2.3, length(vFrei.xyz)));
           // Glut: Der stärkste Farbanteil kommt zuerst, die übrigen erst, wenn es heiß wird (rot → gelb → weiß, blau → weiß)

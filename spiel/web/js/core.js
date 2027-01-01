@@ -162,15 +162,29 @@ function roundedBox(w, h, d, r, seg) {
 }
 
 // ---------- Speicher ----------
+// In der App liegt alles doppelt: im Speicher der Seite (localStorage) und über die Brücke `ArschheroSpeicher`
+// (MainActivity.java) in den App-Daten von Android. Der Seitenspeicher kommt erst mit Verzug auf die Platte; beendet
+// Android die App vorher, fehlten sonst der letzte Spielstand, Sterne und Diamanten. Im Browser gibt es keine Brücke.
 const Store = {
+  app: window.ArschheroSpeicher || null,
+  roh(key) {
+    if (this.app) try { const v = this.app.lies(key); if (v) return v; } catch (_) { /* dann aus dem Seitenspeicher */ }
+    return localStorage.getItem(key);
+  },
   get(key, fallback) {
     try {
-      const v = localStorage.getItem(key);
+      const v = this.roh(key);
       return v ? Object.assign(Array.isArray(fallback) ? [] : {}, fallback, JSON.parse(v)) : fallback;
     } catch (_) { return fallback; }
   },
   set(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* privat / blockiert */ }
+    let v;
+    try { v = JSON.stringify(value); localStorage.setItem(key, v); } catch (_) { /* privat / blockiert */ }
+    if (this.app && v) try { this.app.sichere(key, v); } catch (_) { /* bleibt im Seitenspeicher */ }
+  },
+  weg(key) {
+    try { localStorage.removeItem(key); } catch (_) { /* privat / blockiert */ }
+    if (this.app) try { this.app.loesche(key); } catch (_) { /* nichts zu tun */ }
   },
 };
 const SETTINGS_KEY = 'rumms.settings.v1';

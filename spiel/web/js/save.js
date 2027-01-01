@@ -35,7 +35,7 @@ const RunSave = {
     Store.set(RUN_KEY, s);
     this.t = 0;
   },
-  clear() { try { localStorage.removeItem(RUN_KEY); } catch (_) { /* privat / blockiert */ } },
+  clear() { Store.weg(RUN_KEY); },
   // Gültiger Spielstand oder null
   load() {
     const s = Store.get(RUN_KEY, {});
