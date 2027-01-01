@@ -14,7 +14,7 @@ const RunSave = {
     'nextElite', 'nextLoot', 'nextFood', 'tomes', 'mods', 'ebene', 't0', 'gewonnen', 'siegT', 'ruhe', 'portal', 'tief', 'diamanten'],
   save() {
     if (!G || (G.state !== 'playing' && G.state !== 'choice') || G.god) return;
-    const p = G.player, s = { v: 1, at: Date.now(), char: G.char.id, map: G.map, lvl: G.lvlId, daily: G.daily, g: {} };
+    const p = G.player, s = { v: 1, rd: this.laengen(), at: Date.now(), char: G.char.id, map: G.map, lvl: G.lvlId, daily: G.daily, g: {} };
     for (const k of this.FIELDS) if (G[k] !== undefined) s.g[k] = G[k];
     s.p = { x: p.x, z: p.z, hp: p.hp };
     s.weapons = G.weapons.map((w) => ({ id: w.id, level: w.level, mods: w.mods, dmg: w.dmg, kills: w.kills, evo: !!w.evo }));
@@ -41,7 +41,21 @@ const RunSave = {
     const s = Store.get(RUN_KEY, {});
     const ok = s.v === 1 && s.g && s.p && (s.g.time > 20 || s.neustart) && CHARACTERS.some((c) => c.id === s.char) && MAPS[s.map] && DIFFICULTY[s.lvl]
       && Array.isArray(s.weapons) && s.weapons.length > 0 && s.weapons.every((w) => WEAPONS[w.id]) && s.p.hp > 0;
-    return ok ? s : null;
+    return ok ? this.umrechnen(s) : null;
+  },
+  laengen() { return [CONFIG.ROUND_SECONDS, CONFIG.EBENE2.dauer]; }, // so lang sind die beiden Ebenen
+  // Stammt der Stand aus einer Fassung mit längeren oder kürzeren Runden, rückt die Uhr an die gleiche Stelle der Runde
+  // (bis Build 43: 20 und 12 Minuten, da stand die Länge noch nicht dabei)
+  umrechnen(s) {
+    const g = s.g, e = g.ebene === 2 ? 1 : 0, alt = (s.rd || [1200, 720])[e], neu = this.laengen()[e];
+    s.rd = this.laengen();
+    if (alt === neu) return s;
+    const t = g.time - (g.t0 || 0), d = Math.min(t, alt) * (neu / alt - 1);
+    for (const k of ['time', 'nextHorde', 'nextElite', 'nextLoot', 'nextFood']) if (g[k] !== undefined) g[k] += d;
+    if (!e && g.siegT) g.siegT += d;
+    if (g.ansturm) g.ansturm.t0 += d;
+    if (g.portal) g.portal.auf += d;
+    return s;
   },
   // Läuft jedes Bild, solange gespielt wird
   tick(dt) {

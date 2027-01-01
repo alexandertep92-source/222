@@ -2,8 +2,8 @@
 
 Ein 3D-Survival-Spiel im Stil von Megabonk fürs Handy. Du läufst mit einem von
 fünf Helden über eine Hügellandschaft, deine Waffen feuern von selbst, und die
-Gegnerhorden werden jede Minute größer. Eine Runde dauert **20 Minuten**, alle
-sechs Minuten rollt ein **Ansturm** mit einem Zwischenboss an. Danach erscheint
+Gegnerhorden werden jede Minute größer. Eine Runde dauert **10 Minuten**, alle
+drei Minuten rollt ein **Ansturm** mit einem Zwischenboss an. Danach erscheint
 der Endboss der Karte. Wer ihn besiegt, gewinnt die Runde – und kann durch ein
 Portal in die **Dämonenwelt** der Karte weitergehen.
 
@@ -135,19 +135,19 @@ mit Bild kurz vor. Jede Art, der du begegnet bist, steht danach im **Gegnerbuch*
 | Gegner | ab | Eigenart |
 |---|---|---|
 | Ätzschleim | 0:00 | Verdaut alles, was liegen bleibt. Der Anfang jeder Runde. |
-| Goblin | 0:15 | Allein ein Feigling, im Dutzend ein Albtraum. |
-| Riesenhornisse | 1:20 | Schnell, wütend und kaum aufzuhalten. |
-| Sprengkobold | 2:25 | Zündet die Bombe in deiner Nähe. Erwisch ihn vorher, dann sprengt er seine Freunde. |
-| Mimik | 3:05 | Sieht aus wie eine Truhe und beißt. Dafür steckt viel Gold drin. |
-| Schnappmaul | 3:30 | Eine Pflanze mit Hunger. Hält Abstand und spuckt Säure, lauf quer zur Flugbahn. |
-| Fressschleim | 4:35 | Hat schon Ritter verschluckt. Zerplatzt in drei Ätzschleime. |
-| Meuchelkobold | 5:45 | Verschwindet in einer Rauchwolke und steht mit zwei Dolchen neben dir. |
-| Kampfstier | 6:55 | Scharrt mit den Hufen, dann stürmt er geradeaus. Weich zur Seite aus. |
-| Runengolem | 8:20 | Langsam, aber ein echter Brocken. Lass dich nicht einklemmen. |
-| Goblin-Schamane | 9:40 | Heilt die ganze Horde um sich herum. Den zuerst! |
-| Felsentroll | 11:10 | Wirft Felsbrocken. Der rote Kreis zeigt, wo sie landen. |
-| Ork-Schildwache | 12:45 | Sein Schild hält Treffer von vorn ab. Flächenschaden trifft voll. |
-| Ork-Schlächter | 14:20 | Zäh, brutal und unter halber Kraft nicht mehr zu bremsen. |
+| Goblin | 0:10 | Allein ein Feigling, im Dutzend ein Albtraum. |
+| Riesenhornisse | 0:50 | Schnell, wütend und kaum aufzuhalten. |
+| Sprengkobold | 1:25 | Zündet die Bombe in deiner Nähe. Erwisch ihn vorher, dann sprengt er seine Freunde. |
+| Mimik | 1:50 | Sieht aus wie eine Truhe und beißt. Dafür steckt viel Gold drin. |
+| Schnappmaul | 2:05 | Eine Pflanze mit Hunger. Hält Abstand und spuckt Säure, lauf quer zur Flugbahn. |
+| Fressschleim | 2:40 | Hat schon Ritter verschluckt. Zerplatzt in drei Ätzschleime. |
+| Meuchelkobold | 3:20 | Verschwindet in einer Rauchwolke und steht mit zwei Dolchen neben dir. |
+| Kampfstier | 3:55 | Scharrt mit den Hufen, dann stürmt er geradeaus. Weich zur Seite aus. |
+| Runengolem | 4:40 | Langsam, aber ein echter Brocken. Lass dich nicht einklemmen. |
+| Goblin-Schamane | 5:20 | Heilt die ganze Horde um sich herum. Den zuerst! |
+| Felsentroll | 6:05 | Wirft Felsbrocken. Der rote Kreis zeigt, wo sie landen. |
+| Ork-Schildwache | 6:50 | Sein Schild hält Treffer von vorn ab. Flächenschaden trifft voll. |
+| Ork-Schlächter | 7:30 | Zäh, brutal und unter halber Kraft nicht mehr zu bremsen. |
 
 Bosse: Schleimkönig · Golemfürst · Schamane Urgoth · Kriegsherr Brakka
 
@@ -156,19 +156,19 @@ Bosse: Schleimkönig · Golemfürst · Schamane Urgoth · Kriegsherr Brakka
 | Gegner | ab | Eigenart |
 |---|---|---|
 | Wurzling | 0:00 | Totes Holz auf zwei Beinen. Wo einer steht, stehen zwanzig. |
-| Schattenwolf | 0:15 | Jagt im Rudel und kreist seine Beute ein. |
-| Galgenkrähe | 1:20 | Stürzt sich auf alles, was noch zuckt. |
-| Lauerspinne | 2:20 | Springt dich aus der Entfernung an. Im letzten Moment ausweichen! |
-| Mimik | 3:05 | Sieht aus wie eine Truhe und beißt. Dafür steckt viel Gold drin. |
-| Knallpilz | 3:25 | Bläht sich auf und platzt in deiner Nähe. Wer ihn vorher erwischt, sprengt seine Freunde mit. |
-| Narbenkeiler | 4:35 | Hat schon Pfeile im Rücken und immer noch schlechte Laune. Weich zur Seite aus. |
-| Kürbisspuk | 5:40 | Schwebt auf Abstand und spuckt Feuerbälle. |
-| Stachelbiest | 6:55 | Schießt Stacheln in alle Richtungen. Spring drüber. |
-| Panzerkäfer | 8:20 | Von vorn prallt fast alles ab. Pack ihn von der Seite. |
-| Faulholz-Druide | 9:40 | Lässt verfluchtes Holz wieder zusammenwachsen. Den zuerst! |
-| Vogelscheuche | 11:10 | Schleudert brennende Kürbisse. Raus aus dem roten Kreis! |
-| Baumschrat | 12:45 | Ein hohler Baum voller Hass. Langsam, aber kaum umzuhauen. |
-| Grimmbär | 14:20 | Halb Bär, halb Wald. Stürmt los, sobald er dich riecht. |
+| Schattenwolf | 0:10 | Jagt im Rudel und kreist seine Beute ein. |
+| Galgenkrähe | 0:50 | Stürzt sich auf alles, was noch zuckt. |
+| Lauerspinne | 1:25 | Springt dich aus der Entfernung an. Im letzten Moment ausweichen! |
+| Mimik | 1:50 | Sieht aus wie eine Truhe und beißt. Dafür steckt viel Gold drin. |
+| Knallpilz | 2:00 | Bläht sich auf und platzt in deiner Nähe. Wer ihn vorher erwischt, sprengt seine Freunde mit. |
+| Narbenkeiler | 2:40 | Hat schon Pfeile im Rücken und immer noch schlechte Laune. Weich zur Seite aus. |
+| Kürbisspuk | 3:15 | Schwebt auf Abstand und spuckt Feuerbälle. |
+| Stachelbiest | 3:55 | Schießt Stacheln in alle Richtungen. Spring drüber. |
+| Panzerkäfer | 4:40 | Von vorn prallt fast alles ab. Pack ihn von der Seite. |
+| Faulholz-Druide | 5:20 | Lässt verfluchtes Holz wieder zusammenwachsen. Den zuerst! |
+| Vogelscheuche | 6:05 | Schleudert brennende Kürbisse. Raus aus dem roten Kreis! |
+| Baumschrat | 6:50 | Ein hohler Baum voller Hass. Langsam, aber kaum umzuhauen. |
+| Grimmbär | 7:30 | Halb Bär, halb Wald. Stürmt los, sobald er dich riecht. |
 
 Bosse: Faulschlund · Wurzelvater · Hexe Morla · Der Erntefürst
 
@@ -177,19 +177,19 @@ Bosse: Faulschlund · Wurzelvater · Hexe Morla · Der Erntefürst
 | Gegner | ab | Eigenart |
 |---|---|---|
 | Kriechschädel | 0:00 | Ein Kopf, zu viele Finger. Krabbelt aus jedem Loch. |
-| Knochenkrieger | 0:15 | Schon tot, trotzdem bewaffnet. |
-| Flammenschädel | 1:10 | Kommt im Schwarm und fliegt Schlangenlinien. Ein Treffer genügt. |
-| Blutfledermaus | 2:05 | Riecht dich, lange bevor du sie hörst. |
-| Mimik | 3:05 | Sieht aus wie eine Truhe und beißt. Dafür steckt viel Gold drin. |
-| Giftkröte | 3:20 | Hält Abstand und spuckt Giftklumpen. |
-| Schemen | 4:30 | Löst sich im Nebel auf und greift aus dem Nichts an. |
-| Moorleiche | 5:35 | Zäh wie Torf. Fällt sie, bleibt eine Giftlache. |
-| Seuchenschleim | 6:50 | Zieht eine Giftspur hinter sich her. |
-| Nachtmahr | 8:10 | Ein totes Pferd mit brennenden Hufen. Weich zur Seite aus. |
-| Klagegeist | 9:35 | Schwebt durch Bäume und Felsen, als wären sie nicht da. |
-| Totenbeschwörer | 11:05 | Holt gefallene Krieger aus dem Boden zurück. Den zuerst! |
-| Gruftwächter | 12:40 | Sein Schild hält Treffer von vorn ab. Flächenschaden trifft voll. |
-| Schattenritter | 14:20 | Schnell, zäh und schlägt hart zu. Der Stolz der Untoten. |
+| Knochenkrieger | 0:10 | Schon tot, trotzdem bewaffnet. |
+| Flammenschädel | 0:45 | Kommt im Schwarm und fliegt Schlangenlinien. Ein Treffer genügt. |
+| Blutfledermaus | 1:15 | Riecht dich, lange bevor du sie hörst. |
+| Mimik | 1:50 | Sieht aus wie eine Truhe und beißt. Dafür steckt viel Gold drin. |
+| Giftkröte | 2:00 | Hält Abstand und spuckt Giftklumpen. |
+| Schemen | 2:40 | Löst sich im Nebel auf und greift aus dem Nichts an. |
+| Moorleiche | 3:15 | Zäh wie Torf. Fällt sie, bleibt eine Giftlache. |
+| Seuchenschleim | 3:55 | Zieht eine Giftspur hinter sich her. |
+| Nachtmahr | 4:35 | Ein totes Pferd mit brennenden Hufen. Weich zur Seite aus. |
+| Klagegeist | 5:15 | Schwebt durch Bäume und Felsen, als wären sie nicht da. |
+| Totenbeschwörer | 6:00 | Holt gefallene Krieger aus dem Boden zurück. Den zuerst! |
+| Gruftwächter | 6:45 | Sein Schild hält Treffer von vorn ab. Flächenschaden trifft voll. |
+| Schattenritter | 7:30 | Schnell, zäh und schlägt hart zu. Der Stolz der Untoten. |
 
 Bosse: Seelenpfuhl · Knochenkoloss · Banshee · Der Moorkönig
 
@@ -198,19 +198,19 @@ Bosse: Seelenpfuhl · Knochenkoloss · Banshee · Der Moorkönig
 | Gegner | ab | Eigenart |
 |---|---|---|
 | Eisling | 0:00 | Klein, spitz und in Lawinen unterwegs. |
-| Frostwolf | 0:15 | Jagt im Rudel. Sein Atem gefriert zuerst. |
-| Eisdrache | 1:20 | Noch jung, aber schon bissig. |
-| Frostmagier | 2:20 | Seine Eiskugeln bremsen dich für zwei Sekunden. |
-| Mimik | 3:05 | Sieht aus wie eine Truhe und beißt. Dafür steckt viel Gold drin. |
-| Eiszünder | 3:25 | Zerspringt in deiner Nähe und friert dir die Beine ein. |
-| Eisspinne | 4:35 | Springt dich aus der Entfernung an. Im letzten Moment ausweichen! |
-| Sturmbock | 5:40 | Senkt die Hörner und kommt den ganzen Hang herunter. |
-| Frostgeist | 6:55 | Erfroren, aber nicht fertig. Schwebt durch Fels und Eis. |
-| Gletschergolem | 8:20 | Ein Stück Gletscher, das zuschlägt. |
-| Runenseherin | 9:40 | Ihre Runen schließen jede Wunde des Clans. Die zuerst! |
-| Yeti | 11:10 | Reißt Eisbrocken aus dem Boden und wirft sie nach dir. |
-| Draugr | 12:45 | Ein erfrorener Krieger, der seinen Schild nie losgelassen hat. |
-| Eisjarl | 14:20 | Anführer des Clans. Unter halber Kraft wird er erst richtig wütend. |
+| Frostwolf | 0:10 | Jagt im Rudel. Sein Atem gefriert zuerst. |
+| Eisdrache | 0:50 | Noch jung, aber schon bissig. |
+| Frostmagier | 1:25 | Seine Eiskugeln bremsen dich für zwei Sekunden. |
+| Mimik | 1:50 | Sieht aus wie eine Truhe und beißt. Dafür steckt viel Gold drin. |
+| Eiszünder | 2:00 | Zerspringt in deiner Nähe und friert dir die Beine ein. |
+| Eisspinne | 2:40 | Springt dich aus der Entfernung an. Im letzten Moment ausweichen! |
+| Sturmbock | 3:15 | Senkt die Hörner und kommt den ganzen Hang herunter. |
+| Frostgeist | 3:55 | Erfroren, aber nicht fertig. Schwebt durch Fels und Eis. |
+| Gletschergolem | 4:40 | Ein Stück Gletscher, das zuschlägt. |
+| Runenseherin | 5:20 | Ihre Runen schließen jede Wunde des Clans. Die zuerst! |
+| Yeti | 6:05 | Reißt Eisbrocken aus dem Boden und wirft sie nach dir. |
+| Draugr | 6:50 | Ein erfrorener Krieger, der seinen Schild nie losgelassen hat. |
+| Eisjarl | 7:30 | Anführer des Clans. Unter halber Kraft wird er erst richtig wütend. |
 
 Bosse: Frostschlund · Gletscherfürst · Winterhexe Skadra · Frostriese Hrungnir
 
@@ -234,9 +234,9 @@ Unter *Kampf* stehen drei Stufen, die Wahl bleibt gespeichert:
 
 | Stufe | Gegner | Bosse | Seelen |
 |---|---|---|---|
-| **Leicht** | 25 % weniger LP, 35 % weniger Schaden, etwas kleinere Horden | 30 % weniger LP, 35 % weniger Schaden | × 0,7 |
+| **Leicht** | halbe LP, halber Schaden, etwas kleinere Horden | halbe LP, halber Schaden | × 0,7 |
 | **Normal** | so ist das Spiel gedacht | | × 1 |
-| **Albtraum** (nach dem ersten Sieg) | doppelte LP, die jede Minute weiter wachsen, 75 % mehr Schaden, 10 % schneller, dichtere Horden, mehr Elite-Gegner | doppelte LP, 35 % mehr Schaden | × 2 |
+| **Albtraum** (nach dem ersten Sieg) | zweieinhalbfache LP, die jede Minute weiter wachsen, doppelter Schaden, 10 % schneller, dichtere Horden, mehr Elite-Gegner | doppelte LP, 35 % mehr Schaden | × 2 |
 
 Die Tagesherausforderung läuft immer auf *Normal*.
 
@@ -258,13 +258,13 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
   mindestens 1 Gold, zähe Gegner mehr, Bosse und Mimiks besonders viel. Gold
   öffnet Truhen (jede weitere wird teurer, geöffnete Truhen tauchen an anderer
   Stelle neu auf). Lila Truhen von Elite-Gegnern und Bossen sind gratis.
-- **Elite-Gegner** kommen ab Minute 2 einzeln in festen Abständen: größer, zäher
+- **Elite-Gegner** kommen nach gut einer Minute einzeln in festen Abständen: größer, zäher
   und mit einer Gratistruhe als Belohnung.
 - **Essen** lassen Gegner selten fallen – öfter, wenn es dir schlecht geht.
 - **Truhen** zeigen beim Öffnen Lichtstrahlen in der Farbe der seltensten Karte.
 - **Physik:** Besiegte Gegner fliegen im hohen Bogen davon und kegeln andere um,
   eingequetschte Gegner klettern übereinander.
-- **Schatzräuber:** Etwa alle zwei Minuten taucht er mit einem Sack voll Gold auf und
+- **Schatzräuber:** Etwa alle anderthalb Minuten taucht er mit einem Sack voll Gold auf und
   rennt vor dir weg. Hat er Vorsprung, bleibt er stehen und lacht dich aus – dann holst
   du ihn ein. Jeder kräftige Treffer schüttelt Münzen heraus, gefangen regnet es Gold im
   Wert von anderthalb Truhen. Nach 22 Sekunden verschwindet er durch ein Portal; der
@@ -278,7 +278,7 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
   ×1000 gibt es Jubel.
 - In großen Schlachten (über 220 Gegner) erscheinen nur noch Krit- und
   Bosstreffer als Zahlen, damit der Held sichtbar bleibt.
-- **Ansturm:** Nach 6, 12 und 18 Minuten rollt eine riesige Horde an, geführt von
+- **Ansturm:** Nach 3, 6 und 9 Minuten rollt eine riesige Horde an, geführt von
   einem Zwischenboss. Zehn Sekunden vorher warnen eine Meldung, ein Horn, dein
   Herzschlag und der bebende Boden. Dann schließt sich ein Ring aus Gegnern, und
   40 Sekunden lang kommt alle fünf Sekunden eine Welle, jede von einer anderen
@@ -286,8 +286,8 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
   Elite-Gegner als Anführer dazu. Wer durchhält, bekommt Gold, Essen und alle
   Kristalle, die noch liegen. Fällt der Boss noch während des Ansturms, liegt neben
   seiner epischen Truhe eine zweite. Danach bleibt er, bis er besiegt ist.
-- Dazwischen kreist dich alle 100 Sekunden eine kleinere **Horde** ein.
-- Nach **20:00** erscheint der **Endboss** der Karte: Kriegsherr Brakka, der
+- Dazwischen kreist dich jede Minute eine kleinere **Horde** ein.
+- Nach **10:00** erscheint der **Endboss** der Karte: Kriegsherr Brakka, der
   Erntefürst, der Moorkönig oder Frostriese Hrungnir. Solange er lebt, werden die
   Horden immer dichter.
 - **Portal und Dämonenwelt:** Fällt der Endboss, reißt seine Schockwelle die Horde um,
@@ -295,7 +295,7 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
   gewonnen: *Runde beenden* holt den Sieg ab. Oder du bleibst im Portal stehen und gehst
   hinüber – in dieselbe Landschaft, aber verkohlt, mit Lava statt Wasser und
   gehörnten, glühenden Gegnern. Sie halten ein Viertel mehr aus und schlagen ein Fünftel
-  härter zu. Dort gilt es **12 Minuten** zu überleben: Nach sechs kommt ein Ansturm mit
+  härter zu. Dort gilt es noch einmal **10 Minuten** zu überleben: Nach fünf kommt ein Ansturm mit
   Zwischenboss, am Ende der Endboss in seiner dämonischen Gestalt. Wer drüben fällt,
   behält den Sieg der ersten Ebene.
 - **Diamanten** gibt es für jede geschaffte Ebene: 20 für die erste, 40 für die
@@ -355,7 +355,7 @@ Krit-Chance, Krit-Schaden, Fläche), **Leben** (Max-LP, Rüstung, Regeneration, 
 Heilung) und **Beute** (Lauftempo, Gold, Erfahrung, Glück, Truhenpreis). Jeder hat 15
 Stufen; jede Stufe bringt etwas mehr als die davor und kostet mehr. Die nächste Fähigkeit
 eines Astes öffnet sich, sobald die davor Stufe 3 hat. Alles zusammen kostet rund 14.000
-Seelen, eine Runde bringt etwa 30 bis 140.
+Seelen, eine Runde bringt etwa 20 bis 70, auf *Albtraum* doppelt so viele.
 
 ### Aufgaben
 
@@ -365,16 +365,16 @@ Seelen, eine Runde bringt etwa 30 bis 140.
   Wer einen Tag auslässt, macht dort weiter, wo er war.
 - **Tagesherausforderung** (unter *Kampf*): jeden Tag ein fester Held und zwei
   Regeländerungen – für alle Spieler gleich, neu um Mitternacht. Mögliche
-  Regeln: *Riesenhorden* (jede Minute eine Horde, 50 % größer), *Glaskanone*
+  Regeln: *Riesenhorden* (alle 40 Sekunden eine Horde, 50 % größer), *Glaskanone*
   (+50 % Schaden, −40 % Max-LP), *Goldrausch* (doppeltes Gold, Truhen 50 %
   teurer), *Eliteparade* (2,5-mal so viele Elite-Gegner), *Rückenwind* (+25 %
   Tempo, ein Luftsprung mehr), *Bücherwurm* (zwei Bücher zum Start),
   *Schatzkarte* (doppelt so viele Truhen) und *Dauerfeuer* (+30 %
-  Angriffstempo, Gegner mit 30 % mehr LP). Wer mindestens 5 Minuten
+  Angriffstempo, Gegner mit 30 % mehr LP). Wer mindestens 3 Minuten
   durchhält, hat sie geschafft: einmal am Tag +20 Seelen, +40 Seelen und 20 Diamanten
   für den Sieg und ein Serienbonus von +5 Seelen pro Tag in Folge (höchstens +25).
 - **Erfolge:** 17 Aufgaben, z. B. jeden Boss besiegen, 1000 Gegner in einer Runde, Stufe
-  60 oder mit allen Helden gewinnen. Jeder Erfolg bringt Seelen, die meisten auch eine
+  50 oder mit allen Helden gewinnen. Jeder Erfolg bringt Seelen, die meisten auch eine
   **Kopfbedeckung** (Eiserne Krone, Schleimschlund, Kolosshaupt, Fluchhut,
   Schlächterhelm, Leitwolf, Opfergeweih, Rußschnabel, Schein der Fünf,
   Albtraumhörner), die du unter *Held → Aussehen* aufsetzt. Drei Erfolge schalten Karten
@@ -438,7 +438,7 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/weapons.js` | Verhalten der 25 Waffen |
 | `web/js/bosses.js` | Zwischenbosse und Endboss: Angriffe, Tod, Bewegung |
 | `web/js/bosskoerper.js` | Körper der Bosse je Karte: laden, zusammensetzen, animieren |
-| `web/js/ansturm.js` | Ansturm alle sechs Minuten: Warnung, Ring, Wellen, Anführer, Belohnung |
+| `web/js/ansturm.js` | Ansturm alle drei Minuten: Warnung, Ring, Wellen, Anführer, Belohnung |
 | `web/js/ebene.js` | Zweite, dämonische Ebene: Portal, Übergang, Aussehen der Karte und der Figuren, Lava, Diamanten |
 | `web/js/gegner.js` | Aussehen und Bewegung der Gegner je Karte |
 | `web/js/formen.js`, `web/assets/formen_*.js` | Selbst modellierte Figuren (Helden, Gegner, Bosse, Truhen, Portal), gepackt; `…_daemon.js` enthält die Hörner und Stacheln der Dämonenwelt, `formen_kopf.js` die Kopfbedeckungen aus den Erfolgen; gebaut mit `tools/formen/` |

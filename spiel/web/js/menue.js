@@ -236,7 +236,7 @@ Object.assign(UI, {
   },
   zeigeWerte() {
     const c = this.held(), rec = Store.get(RECORDS_KEY, {})[c.id], d = $('#hero-detail'), rk = rankInfo(c.id);
-    const recText = rec ? (rec.wins ? `${rec.wins}× gewonnen · Bestzeit ${rec.bestWin >= CONFIG.ROUND_SECONDS ? fmtTime(rec.bestWin) : '–'} · Stufe ${rec.level}` : `Längste Runde ${fmtTime(rec.best)} · Stufe ${rec.level}`) : 'Noch nicht gespielt';
+    const recText = rec ? (rec.wins ? `${rec.wins}× gewonnen · Bestzeit ${rec.bestWin >= CONFIG.ROUND_SECONDS ? fmtTime(rec.bestWin) : '–'} · Stufe ${rec.level}` : `Längste Runde ${fmtTime(Math.min(rec.best, CONFIG.ROUND_SECONDS))} · Stufe ${rec.level}`) : 'Noch nicht gespielt';
     const weapons = c.weapons.map((wid, i) => `<li><span class="wicon">${Icons.weapon(wid)}</span><span><b>${trenn(WEAPONS[wid].name)}</b>${i === 0 ? ' <em>Start</em>' : ''}<small>${esc(WEAPONS[wid].desc)}</small></span></li>`).join('');
     // Die Balken gleiten vom vorigen Helden zum neuen, so sieht man den Unterschied
     const was = this.barHero || c.id, bars = HERO_BARS[c.id].map((x, i) => `<div class="bar" role="img" aria-label="${x.name}: ${Math.round(x.v * 100)} von 100">${Icons.misc(x.icon)}<span>${x.name}<i style="--v:${HERO_BARS[was][i].v.toFixed(3)}"></i></span></div>`).join('');
@@ -455,6 +455,6 @@ Object.assign(UI, {
       <ul class="daily-rules">${rules}</ul>
       <h3>Belohnung</h3>
       <div class="daily-rewards">${lohn(done, 'seele', DAILY.stars, 'geschafft')}${lohn(done, 'seele', next, `Serie${streak ? ` (${streak} ${streak === 1 ? 'Tag' : 'Tage'})` : ''}`)}${lohn(sieg, 'seele', DAILY.winStars, 'Sieg')}${lohn(sieg, 'diamant', DAILY.diamanten, 'Sieg')}</div>
-      ${done ? `<p class="daily-status done">${Icons.misc('check')}<span>Heute schon geschafft! Nochmal spielen geht trotzdem.</span></p>` : '<p class="daily-status">Halte mindestens 5 Minuten durch, dann ist die Herausforderung geschafft.</p>'}`;
+      ${done ? `<p class="daily-status done">${Icons.misc('check')}<span>Heute schon geschafft! Nochmal spielen geht trotzdem.</span></p>` : '<p class="daily-status">Halte mindestens 3 Minuten durch, dann ist die Herausforderung geschafft.</p>'}`;
   },
 });

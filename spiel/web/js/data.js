@@ -4,7 +4,7 @@
 
 const CONFIG = {
   KAMERA: { quer: 7.2, hoch: 9.4, boss: 2.4 }, // Abstand der Kamera: Querformat, Hochformat, Zuschlag bei einem Boss in der Nähe
-  ROUND_SECONDS: 20 * 60, // 20 Minuten pro Runde, dann kommt der Endboss
+  ROUND_SECONDS: 10 * 60, // 10 Minuten pro Runde, dann kommt der Endboss
   MAP_HALF: 104,          // begehbarer Bereich: -MAP_HALF … +MAP_HALF
   WATER_LEVEL: -3.3,      // Teiche in den Senken
   WORLD_HALF: 140,        // Gelände inkl. Randgebirge
@@ -13,33 +13,34 @@ const CONFIG = {
   MAX_WEAPONS: 4,
   WEAPON_MAX_LEVEL: 12,
   REROLLS: 3,
-  // Alle sechs Minuten ein Ansturm (ansturm.js): Dieser Zwischenboss führt ihn an
+  // Alle drei Minuten ein Ansturm (ansturm.js): Dieser Zwischenboss führt ihn an
   MINI_BOSSES: [
-    { t: 6 * 60, id: 'slimeKing' },
-    { t: 12 * 60, id: 'golemLord' },
-    { t: 18 * 60, id: 'witch' },
+    { t: 3 * 60, id: 'slimeKing' },
+    { t: 6 * 60, id: 'golemLord' },
+    { t: 9 * 60, id: 'witch' },
   ],
   // warnung: Sekunden vorher · dauer: so lange rollt er · welle: Sekunden zwischen zwei Wellen · menge: Gegner gemessen am normalen
   // Nachschub, je Ansturm · dazu: Anteil des normalen Nachschubs, der währenddessen weiterläuft · fuehrer: Elite-Gegner je Ansturm, wann
   ANSTURM: { warnung: 10, dauer: 40, welle: 5, menge: [1.1, 1.45, 1.6], dazu: 0.15, fuehrer: [1, 2, 3], fuehrerAb: 17 },
   // Zweite, dämonische Ebene hinter dem Portal (ebene.js). dauer: Sekunden bis zum Endboss · bosse: Zwischenbosse wie MINI_BOSSES, stufe:
   // welche Horde der Karte · reife: von … bis · hp, dmg: so viel stärker als oben · heilung: Anteil der LP beim Eintritt · lava: Anteil je Treffer
-  EBENE2: { dauer: 12 * 60, bosse: [{ t: 6 * 60, id: 'golemLord', stufe: 2 }], reife: [12, 18], hp: 1.25, dmg: 1.2, heilung: 0.5, lava: 0.05,
-    bossHp: { golemLord: 240000, finalBoss: 450000 } },
+  EBENE2: { dauer: 10 * 60, bosse: [{ t: 5 * 60, id: 'golemLord', stufe: 2 }], reife: [12, 18], hp: 1.25, dmg: 1.2, heilung: 0.5, lava: 0.05,
+    bossHp: { golemLord: 130000, finalBoss: 290000 } },
   // Diamanten je geschaffter Ebene, dazu beim ersten Mal auf dieser Karte, Faktor im Albtraum
   DIAMANTEN: { ebene: [20, 40], erst: [30, 60], albtraum: 1.5 },
   WIEDERBELEBUNG: 25, // Diamanten, um einmal je Runde wieder aufzustehen
-  HORDE_FIRST: 80,        // kleine Horden: die erste, Abstand, Abstand nach dem Beginn eines Ansturms
-  HORDE_EVERY: 100,
+  HORDE_FIRST: 70,        // kleine Horden: die erste, Abstand, Abstand nach dem Beginn eines Ansturms
+  HORDE_EVERY: 60,
+  HORDE_RIESEN: 40,       // mit der Regel „Riesenhorden“
   CHESTS: 16,
   SHRINES: 8,
   CHEST_BASE_PRICE: 15,
   CHEST_PRICE_STEP: 8,
   CHEST_PRICE_CURVE: 0.12, // jede gekaufte Truhe macht die nächste teurer (Anzahl hoch drei)
-  ELITE_FROM: 120,         // ab wann Elite-Gegner kommen
-  ELITE_GAP: [42, 22],     // Sekunden zwischen zwei Elite-Gegnern: zu Beginn, beim Endboss
-  LOOT_FIRST: 105,         // erster Schatzräuber nach so vielen Sekunden (± 15)
-  LOOT_GAP: [80, 125],     // Pause bis zum nächsten, ab dem Verschwinden des letzten
+  ELITE_FROM: 75,          // ab wann Elite-Gegner kommen
+  ELITE_GAP: [32, 17],     // Sekunden zwischen zwei Elite-Gegnern: zu Beginn, beim Endboss
+  LOOT_FIRST: 75,          // erster Schatzräuber nach so vielen Sekunden (± 15)
+  LOOT_GAP: [60, 95],      // Pause bis zum nächsten, ab dem Verschwinden des letzten
   REFILL: [1.5, 0.35],     // Nachschub-Faktor bei leerem und bei überfülltem Feld (siehe crowdTarget)
   SHOT_RATE: [0.5, 0.2],   // Geschosse aller Gegner pro Sekunde: zu Beginn, dazu je Reife
   HIT_PAUSE: 0.8,          // Sekunden Schonzeit nach einem Treffer
@@ -47,21 +48,22 @@ const CONFIG = {
 };
 
 // Reife der Runde (G.reife): 0 am Anfang, 15 beim Endboss, egal wie lange die Runde dauert. Alle Kurven rechnen damit, nicht mit
-// der Uhr. Zu Beginn läuft sie fast mit der Uhr – der Einstieg soll zügig sein –, zum Ende hin gut halb so schnell. Danach
+// der Uhr. Zu Beginn läuft sie mit REIFE_START je Minute, zum Ende hin immer schneller, damit der Einstieg sanft bleibt. Danach
 // wieder mit der Uhr: Wer den Endboss stehen lässt, geht unter.
-const REIFE = 15;
+const REIFE = 15, REIFE_START = 1.2;
 function reife(t) {
-  const R = CONFIG.ROUND_SECONDS / 60, x = t / 60, a = 0.9;
+  const R = CONFIG.ROUND_SECONDS / 60, x = t / 60, a = REIFE_START;
   return x < R ? a * x - (a * R - REIFE) * (x / R) ** 2 : REIFE + x - R;
 }
 // Gegner werden mit der Reife m stärker. Die Kurven sind mit simulierten Runden abgestimmt: sanfter Einstieg, ab der Mitte
 // wächst der Druck mit der Kraft des Helden, im letzten Drittel (spaet) noch einmal schneller.
 const spaet = (m) => Math.max(0, m - 7);
-function enemyHpScale(m) { return (1.1 + 0.25 * m + 0.05 * m * m + 0.0135 * m ** 3) * (1 + 0.04 * spaet(m)); }
-function enemyDmgScale(m) { return 0.78 + 0.085 * m + 0.0145 * m * m + 0.028 * spaet(m) ** 2; }
+function enemyHpScale(m) { return (1.1 + 0.1 * m + 0.02 * m * m + 0.0045 * m ** 3) * (1 + 0.04 * spaet(m)); }
+function enemyDmgScale(m) { return 0.56 + 0.0005 * m ** 3 + 0.01 * spaet(m) ** 2; }
 function spawnRate(m) { return (1.8 + 0.78 * m + 0.048 * m * m) * (1 + 0.015 * spaet(m)); } // Gegner pro Sekunde
 function crowdTarget(m) { return 24 + 15 * m; } // so viele Gegner sollen gleichzeitig da sein
-function xpForLevel(l) { return Math.floor(6 + 5 * l + 0.48 * l * l + 0.005 * l ** 3); }
+// Erfahrung bis zur nächsten Stufe. Ab Stufe 20 kostet sie spürbar mehr, sonst käme zum Ende hin alle paar Sekunden eine Kartenwahl
+function xpForLevel(l) { return Math.floor(6 + 5 * l + 0.48 * l * l + 0.005 * l ** 3 + 5 * Math.max(0, l - 20) ** 2); }
 
 const RARITIES = [
   { id: 'common', name: 'Gewöhnlich', color: '#d7d2e6', mult: 1.0, weight: 62 },
@@ -570,10 +572,10 @@ const ANSTURM_VOLK = {
 // Vier Rollen, auf jeder Karte dieselben: Stärke, Lohn und Art zu kämpfen. Wer sie spielt, steht in BOSS_VOLK. Erfolge,
 // Spielstände und Tests nennen die Rolle.
 const BOSSES = {
-  slimeKing: { hp: 6000, speed: 3.0, dmg: 18, r: 2.3, h: 3.6, xp: 160, gold: 100, model: 'slimeKing' },
-  golemLord: { hp: 90000, speed: 2.8, dmg: 34, r: 2.5, h: 5.2, xp: 400, gold: 200, model: 'golemLord' },
-  witch: { hp: 140000, speed: 4.4, dmg: 36, r: 1.5, h: 4.6, xp: 600, gold: 260, model: 'witch', hover: true, keep: 8 },
-  finalBoss: { hp: 340000, speed: 3.4, dmg: 42, r: 3.0, h: 7, xp: 0, gold: 0, model: 'finalBoss', final: true },
+  slimeKing: { hp: 3400, speed: 3.0, dmg: 18, r: 2.3, h: 3.6, xp: 160, gold: 100, model: 'slimeKing' },
+  golemLord: { hp: 32000, speed: 2.8, dmg: 34, r: 2.5, h: 5.2, xp: 400, gold: 200, model: 'golemLord' },
+  witch: { hp: 60000, speed: 4.4, dmg: 36, r: 1.5, h: 4.6, xp: 600, gold: 260, model: 'witch', hover: true, keep: 8 },
+  finalBoss: { hp: 200000, speed: 3.4, dmg: 42, r: 3.0, h: 7, xp: 0, gold: 0, model: 'finalBoss', final: true },
 };
 // Jede Karte hat vier eigene Bosse. Modell: assets/formen_<karte>_bosse.js, Name boss_<karte>_<rolle>; Bewegungen je stil in
 // bosskoerper.js. wen: Name im 4. Fall · gross: Maßstab der Figur · zauber: Farbe der Kugeln und Ringe · rauch: Wolke beim
@@ -654,7 +656,7 @@ const ACHIEVEMENTS = [
   { id: 'golemLord', name: 'Kolossbrecher', desc: 'Besiege den zweiten Zwischenboss.', stars: 10, hat: 'tophat', extra: 'Karte Geistermoor', check: (run) => run.bosses.includes('golemLord') },
   { id: 'witch', name: 'Hexenjäger', desc: 'Besiege den dritten Zwischenboss.', stars: 15, hat: 'witch', check: (run) => run.bosses.includes('witch') },
   { id: 'kills', name: 'Arschtritt-Maschine', desc: 'Besiege 1000 Gegner in einer Runde.', stars: 10, hat: 'party', check: (run) => run.kills >= 1000 },
-  { id: 'level', name: 'Überflieger', desc: 'Erreiche Stufe 60 in einer Runde.', stars: 15, hat: 'propeller', check: (run) => run.level >= 60 },
+  { id: 'level', name: 'Überflieger', desc: 'Erreiche Stufe 50 in einer Runde.', stars: 15, hat: 'propeller', check: (run) => run.level >= 50 },
   { id: 'shrines', name: 'Pilger', desc: 'Nutze 5 Schreine in einer Runde.', stars: 10, hat: 'flowers', check: (run) => run.shrines >= 5 },
   {
     id: 'bombers', name: 'Sprengmeister', desc: 'Besiege insgesamt 250 Gegner, die explodieren.', stars: 10, hat: 'mushroom',
@@ -689,16 +691,16 @@ const ACHIEVEMENTS = [
 // Schwierigkeit: Faktoren auf LP, Schaden, Nachschub, Elite-Takt und Bosse; stars = Seelen am Rundenende.
 // Albtraum gibt es erst nach dem ersten Sieg.
 const DIFFICULTY = {
-  easy: { name: 'Leicht', info: 'Schwächere Gegner, dafür weniger Seelen', hp: 0.75, grow: 0, dmg: 0.65, speed: 1, rate: 0.9, crowd: 1, elite: 1, bossHp: 0.7, bossDmg: 0.65, stars: 0.7 },
+  easy: { name: 'Leicht', info: 'Schwächere Gegner, dafür weniger Seelen', hp: 0.5, grow: 0, dmg: 0.5, speed: 1, rate: 0.9, crowd: 1, elite: 1, bossHp: 0.5, bossDmg: 0.5, stars: 0.7 },
   normal: { name: 'Normal', info: 'So ist das Spiel gedacht', hp: 1, grow: 0, dmg: 1, speed: 1, rate: 1, crowd: 1, elite: 1, bossHp: 1, bossDmg: 1, stars: 1 },
-  nightmare: { name: 'Albtraum', info: 'Viel stärkere Gegner, doppelt so viele Seelen', hp: 2.1, grow: 0.07, dmg: 1.75, speed: 1.1, rate: 1.25, crowd: 1.2, elite: 1.3, bossHp: 2, bossDmg: 1.35, stars: 2 },
+  nightmare: { name: 'Albtraum', info: 'Viel stärkere Gegner, doppelt so viele Seelen', hp: 2.5, grow: 0.09, dmg: 2, speed: 1.1, rate: 1.25, crowd: 1.2, elite: 1.3, bossHp: 2, bossDmg: 1.35, stars: 2 },
 };
 
 // ---------- Tagesherausforderung ----------
 // Jeden Tag ein fester Held und zwei Regeländerungen (Auswahl in meta.js, Wirkung in game.js).
 // icon: [Symbolgruppe, id] wie in baum.js; 'meta' = eigene Symbole aus meta.js.
 const MUTATORS = {
-  hordes: { name: 'Riesenhorden', desc: 'Jede Minute eine Horde, und sie ist 50 % größer.', icon: ['meta', 'hordes'] },
+  hordes: { name: 'Riesenhorden', desc: 'Alle 40 Sekunden eine Horde, und sie ist 50 % größer.', icon: ['meta', 'hordes'] },
   glass: { name: 'Glaskanone', desc: '+50 % Schaden, aber 40 % weniger Max-LP.', icon: ['tome', 'might'] },
   goldRush: { name: 'Goldrausch', desc: 'Doppelt so viel Gold, Truhen kosten 50 % mehr.', icon: ['tome', 'greed'] },
   elites: { name: 'Eliteparade', desc: '2,5-mal so viele Elite-Gegner – und ihre Gratistruhen.', icon: ['meta', 'elites'] },
@@ -707,7 +709,7 @@ const MUTATORS = {
   treasure: { name: 'Schatzkarte', desc: 'Doppelt so viele Truhen in der Welt.', icon: ['meta', 'treasure'] },
   rapid: { name: 'Dauerfeuer', desc: '+30 % Angriffstempo, aber die Gegner haben 30 % mehr LP.', icon: ['tome', 'haste'] },
 };
-const DAILY = { minTime: 5 * 60, stars: 20, winStars: 40, streakStars: 5, streakMax: 25, diamanten: 20 };
+const DAILY = { minTime: 3 * 60, stars: 20, winStars: 40, streakStars: 5, streakMax: 25, diamanten: 20 };
 
 // Heldenlevel: Ruhm = Seelen, die ein Held in seinen Runden verdient. Die Boni zählen zusammen (rankBonus in meta.js).
 const HERO_RANKS = [

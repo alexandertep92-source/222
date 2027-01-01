@@ -195,7 +195,7 @@ function newRunState(charDef, daily, saved) {
     ebene: 1, t0: 0, gewonnen: 0, siegT: 0, sieg2: 0, ruhe: false, portal: null, tief: [], diamanten: 0, gefallen: false, // zwei Ebenen (ebene.js)
     kraft, kraftN: Object.keys(kraft).length, kr: Kraft.uhren(), ruest: Kraft.quelle(), funke: false, auferstanden: false, fallT: 0, beute: [], funde: [], // Ausrüstung und Wiederbelebung
     daily: daily || null, mut, rank: heroRank(charDef.id), rankBonus: rankBonus(charDef.id), extraRewards: [], dailyStars: 0,
-    reife: 0, spawnAcc: 0, nextHorde: mut.hordes ? 60 : CONFIG.HORDE_FIRST, miniIdx: 0, ansturm: null, anstuerme: 0, finalSpawned: false, relocateT: 0, alive: 0, nextElite: CONFIG.ELITE_FROM, nextLoot: CONFIG.LOOT_FIRST + rand(-15, 15), loot: null, nextFood: 0, shotTok: 0,
+    reife: 0, spawnAcc: 0, nextHorde: mut.hordes ? CONFIG.HORDE_RIESEN : CONFIG.HORDE_FIRST, miniIdx: 0, ansturm: null, anstuerme: 0, finalSpawned: false, relocateT: 0, alive: 0, nextElite: CONFIG.ELITE_FROM, nextLoot: CONFIG.LOOT_FIRST + rand(-15, 15), loot: null, nextFood: 0, shotTok: 0,
     camYaw: 0, camYawT: 0, camPitch: 0.54, camPitchT: 0.54, camT: new THREE.Vector3(), camTouched: 0, camKick: 0, camFov: 60,
     look: new THREE.Vector2(),
     bossBar: null, choice: null, endT: 0, victory: false, god: false,
@@ -458,7 +458,7 @@ function updateSpawner(dt) {
   for (const e of G.enemies) if (e.alive) { alive++; if (e.elite) elites++; }
   G.alive = alive; G.elites = elites;
   if (G.ruhe) { Music.intensity = 0; return; } // der Boss ist gefallen, das Portal offen: nichts kommt nach
-  Ansturm.schritt(dt, alive); // Zwischenboss mit Horde, alle sechs Minuten
+  Ansturm.schritt(dt, alive); // Zwischenboss mit Horde, alle drei Minuten
   let rate = spawnRate(Math.min(m, REIFE));
   const lz = Ebene.zeit(), ld = Ebene.dauer(); // Zeit in dieser Ebene, ihre Länge
   if (lz > ld) rate *= 1.35 + (lz - ld) / 90;
@@ -508,7 +508,7 @@ function updateSpawner(dt) {
   }
   // Kleine Horden zwischen den Anstürmen
   if (t >= G.nextHorde && lz < ld && !G.ansturm) {
-    G.nextHorde += mu.hordes ? 60 : CONFIG.HORDE_EVERY; // Riesenhorden: jede Minute, 50 % größer
+    G.nextHorde += mu.hordes ? CONFIG.HORDE_RIESEN : CONFIG.HORDE_EVERY; // Riesenhorden: öfter und 50 % größer
     let type = pickSpawnType();
     for (let i = 0; i < 6 && ENEMIES[type].noHorde; i++) type = pickSpawnType();
     if (ENEMIES[type].noHorde) type = Object.keys(G.mapDef.horde)[0];
@@ -767,11 +767,12 @@ function endRun(victory) {
   const r = rec[G.char.id] || { best: 0, level: 0, kills: 0, wins: 0 };
   const survived = Math.min(G.time, T1), siegT = G.siegT || G.time;
   victory = G.victory;
+  r.best = Math.min(r.best, T1); // Rekorde aus den früheren, längeren Runden
   G.newBest = survived > r.best + 0.5 || (victory && !r.wins);
   r.best = Math.max(r.best, survived);
   r.level = Math.max(r.level, G.level);
   r.kills = Math.max(r.kills, G.kills);
-  if (victory) { r.wins++; r.bestWin = r.bestWin >= T1 ? Math.min(r.bestWin, siegT) : siegT; } // ältere Zeiten stammen aus kürzeren Runden
+  if (victory) { r.wins++; r.bestWin = r.bestWin >= T1 ? Math.min(r.bestWin, siegT) : siegT; } // ältere Zeiten können aus Runden anderer Länge stammen
   if (G.sieg2) { r.wins2 = (r.wins2 || 0) + 1; r.bestWin2 = Math.min(r.bestWin2 || Infinity, G.sieg2); }
   rec[G.char.id] = r;
   Store.set(RECORDS_KEY, rec);

@@ -1,5 +1,5 @@
 'use strict';
-// Arschhero – Ansturm: alle sechs Minuten eine Horde, die ein Zwischenboss anführt. Zeiten: CONFIG.MINI_BOSSES, Werte:
+// Arschhero – Ansturm: alle drei Minuten eine Horde, die ein Zwischenboss anführt. Zeiten: CONFIG.MINI_BOSSES, Werte:
 // CONFIG.ANSTURM, welche Gegner: ANSTURM_VOLK (alles in data.js).
 //  - Zehn Sekunden vorher die Warnung: Meldung, Horn, Herzschlag, roter Rand, der Boden bebt immer stärker.
 //  - Dann rollt er 40 Sekunden: Der Boss erscheint, ein Ring aus Gegnern schließt sich, danach kommt alle paar Sekunden eine
@@ -67,7 +67,7 @@ const Ansturm = {
   los(mb, nr) {
     const A = CONFIG.ANSTURM;
     G.ansturm = { nr, id: mb.id, t0: G.time, welle: 0, seite: Math.random() * TAU, fuehrer: false, schnell: false };
-    G.nextHorde = G.time + (G.mut.hordes ? 60 : CONFIG.HORDE_FIRST);
+    G.nextHorde = G.time + (G.mut.hordes ? CONFIG.HORDE_RIESEN : CONFIG.HORDE_FIRST);
     this.winkelT = -9;
     spawnBoss(mb.id, `Halte dem Ansturm ${A.dauer} Sekunden stand!`);
     Foes.meetBoss(mb.id);

@@ -45,7 +45,7 @@ function dailyStreak() {
 }
 
 // Belohnungen am Rundenende (aus grantRewards, vor den Erfolgen). Gibt { stars, done } zurück.
-// Geschafft ist die Tagesherausforderung nach 5 Minuten Überleben; Seelen gibt es dafür einmal pro Tag, Diamanten für den Sieg.
+// Geschafft ist die Tagesherausforderung nach 3 Minuten Überleben; Seelen gibt es dafür einmal pro Tag, Diamanten für den Sieg.
 function dailyRewards() {
   const out = { stars: 0, done: false }, d = G.daily;
   if (!d) return out;
@@ -64,7 +64,7 @@ function dailyRewards() {
     R.push({ icon: 'calendar', title: 'Tagesherausforderung gewonnen!', text: `+${DAILY.winStars} Seelen · +${DAILY.diamanten} Diamanten` });
   }
   if (!out.stars) {
-    R.push({ icon: 'calendar', title: 'Tagesherausforderung', text: already ? 'Heute schon geschafft – morgen wartet eine neue.' : 'Halte mindestens 5 Minuten durch, dann ist sie geschafft.' });
+    R.push({ icon: 'calendar', title: 'Tagesherausforderung', text: already ? 'Heute schon geschafft – morgen wartet eine neue.' : 'Halte mindestens 3 Minuten durch, dann ist sie geschafft.' });
   }
   return out;
 }
