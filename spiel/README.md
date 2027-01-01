@@ -294,8 +294,8 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
   alles Liegende fliegt zu dir, und ein Portal bricht aus dem Boden. Die Runde ist damit
   gewonnen: *Runde beenden* holt den Sieg ab. Oder du bleibst im Portal stehen und gehst
   hinüber – in dieselbe Landschaft, aber verkohlt, mit Lava statt Wasser und
-  gehörnten, glühenden Gegnern. Sie halten ein Viertel mehr aus und schlagen ein Fünftel
-  härter zu. Dort gilt es noch einmal **10 Minuten** zu überleben: Nach fünf kommt ein Ansturm mit
+  gehörnten, glühenden Gegnern. Sie halten anderthalbmal so viel aus und schlagen gut ein
+  Drittel härter zu. Dort gilt es noch einmal **10 Minuten** zu überleben: Nach fünf kommt ein Ansturm mit
   Zwischenboss, am Ende der Endboss in seiner dämonischen Gestalt. Wer drüben fällt,
   behält den Sieg der ersten Ebene.
 - **Diamanten** gibt es für jede geschaffte Ebene: 20 für die erste, 40 für die

@@ -24,8 +24,8 @@ const CONFIG = {
   ANSTURM: { warnung: 10, dauer: 40, welle: 5, menge: [1.1, 1.45, 1.6], dazu: 0.15, fuehrer: [1, 2, 3], fuehrerAb: 17 },
   // Zweite, dämonische Ebene hinter dem Portal (ebene.js). dauer: Sekunden bis zum Endboss · bosse: Zwischenbosse wie MINI_BOSSES, stufe:
   // welche Horde der Karte · reife: von … bis · hp, dmg: so viel stärker als oben · heilung: Anteil der LP beim Eintritt · lava: Anteil je Treffer
-  EBENE2: { dauer: 10 * 60, bosse: [{ t: 5 * 60, id: 'golemLord', stufe: 2 }], reife: [12, 18], hp: 1.25, dmg: 1.2, heilung: 0.5, lava: 0.05,
-    bossHp: { golemLord: 130000, finalBoss: 290000 } },
+  EBENE2: { dauer: 10 * 60, bosse: [{ t: 5 * 60, id: 'golemLord', stufe: 2 }], reife: [14, 21], hp: 1.5, dmg: 1.4, heilung: 0.5, lava: 0.05,
+    bossHp: { golemLord: 170000, finalBoss: 380000 } },
   // Diamanten je geschaffter Ebene, dazu beim ersten Mal auf dieser Karte, Faktor im Albtraum
   DIAMANTEN: { ebene: [20, 40], erst: [30, 60], albtraum: 1.5 },
   WIEDERBELEBUNG: 25, // Diamanten, um einmal je Runde wieder aufzustehen
