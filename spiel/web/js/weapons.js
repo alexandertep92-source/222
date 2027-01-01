@@ -99,8 +99,8 @@ function initWeaponVisuals() {
     // Magier: Schwarzes Loch und Arkanstrahl
     vortex: I([
       { geo: GEO.ball2, color: 0x12051f, scale: [1, 0.55, 1] },
-      { geo: GEO.torus, color: 0xb07aff, scale: [2.0, 2.0, 1.2], rot: [R, 0, 0] },
-      { geo: GEO.torus, color: 0xe8c8ff, scale: [1.3, 1.3, 0.8], rot: [R, 0, 0.3] },
+      { geo: GEO.reif, color: 0x7a4ad0, scale: [2.3, 2.3, 1.5], rot: [R, 0, 0] },
+      { geo: GEO.reif, color: 0xb58af0, scale: [1.5, 1.5, 1.2], rot: [R, 0, 0.3] },
     ], glow, 6),
     beam: new Instancer(GEO.box, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), 24, true),
     // Ninja: Kettensichel
@@ -248,8 +248,8 @@ const WeaponTypes = {
   aura(w, st, dt) {
     const p = G.player;
     if (!w.state.mesh) {
-      const disc = new THREE.Mesh(Effects.geos.disc, Effects.flaeche({ color: 0xffd23a, opacity: 0.15 }));
-      const ring = new THREE.Mesh(Effects.geos.ring, Effects.flaeche({ color: 0xffd84f, opacity: 0.75 }));
+      const [af, ar] = Klar.w.aura, disc = new THREE.Mesh(Effects.geos.disc, Effects.flaeche({ color: 0xffd23a, opacity: af }));
+      const ring = new THREE.Mesh(Klar.w.reif ? Effects.geos.reif : Effects.geos.ring, Effects.flaeche({ color: 0xffd84f, opacity: ar }));
       disc.renderOrder = ring.renderOrder = 1;
       W.scene.add(disc, ring);
       w.state.mesh = disc; w.state.ring = ring;
@@ -823,7 +823,7 @@ function updateEvo(dt) {
 // Brennende und vereiste Gegner leuchten (beim Zeichnen, mit Zwischenwerten)
 function renderEvo(a) {
   if (Evo.run !== G) return; // Einträge der vorigen Runde
-  const glow = FX.glow, max = QUALITY[Settings.quality].glow / 10; // höchstens 10 % der Leuchtpunkte je Effekt
+  const glow = EigenSchein, max = QUALITY[Settings.quality].glow / 10; // höchstens 10 % der Leuchtpunkte je Effekt
   // Bosse haben kein py
   const gx = (e) => ilerp(e.px, e.x, a), gy = (e) => (e.boss ? e.y : ilerp(e.py, e.y, a)) + e.h * 0.55, gz = (e) => ilerp(e.pz, e.z, a);
   let n = 0;
@@ -833,7 +833,7 @@ function renderEvo(a) {
     if (++n > max) break;
     const fl = 0.8 + Math.random() * 0.4;
     glow.add(gx(e), gy(e), gz(e), e.r * 3 * fl, 1, 0.45, 0.12, 0.5);
-    if (n < 10) Film.flamme(gx(e), gy(e) + e.h * 0.25, gz(e), e.h * 1.1 + 0.5, e.phase, Math.min(1, b.t * 2));
+    if (n <= Klar.w.flammen) Film.flamme(gx(e), gy(e) + e.h * 0.25, gz(e), e.h * 1.1 + 0.5, e.phase, Math.min(1, b.t * 2));
   }
   n = 0;
   for (const c of Evo.chills) {
@@ -1160,7 +1160,7 @@ function updatePet(pr, dt) {
 }
 
 function renderProjectiles(a) {
-  const inst = Projectiles.inst, glow = FX.glow;
+  const inst = Projectiles.inst, glow = EigenSchein;
   for (const k in inst) inst[k].begin();
   const p = G.player, ppx = ilerp(p.px, p.x, a), ppy = ilerp(p.py, p.y, a), ppz = ilerp(p.pz, p.z, a);
   for (const pr of Projectiles.list) {
@@ -1255,7 +1255,7 @@ function renderProjectiles(a) {
       }
     } else if (zn.kind === 'vortex') {
       const k = zn.age / zn.life, grow = Math.min(1, zn.age * 5) * (1 - smoothstep(0.85, 1, k) * 0.6);
-      const gy = groundHeight(zn.x, zn.z), s = zn.r * 0.42 * grow;
+      const gy = groundHeight(zn.x, zn.z), s = zn.r * (Klar.w.reif ? 0.32 : 0.42) * grow;
       inst.vortex.add(zn.x, gy + 0.7, zn.z, 0, zn.age * 7, 0, s, s, s);
       glow.add(zn.x, gy + 0.7, zn.z, zn.r * 1.6 * grow, 0.55, 0.25, 0.9, 0.5);
       for (let i = 0; i < 10; i++) {
@@ -1269,7 +1269,7 @@ function renderProjectiles(a) {
         const h = (zn.seed + i * 0.6180339) % 1, an = zn.seed + i * 2.4 + zn.age * (0.25 + h * 0.3) * (i % 2 ? 1 : -1);
         const rr = zn.r * (0.15 + 0.75 * h);
         const sz = zn.r * (0.85 + 0.3 * Math.sin(zn.age * 1.5 + i)) * fade;
-        FX.soft.add(zn.x + Math.sin(an) * rr, gy + 0.5 + h * 0.9, zn.z + Math.cos(an) * rr, sz, 0.56, 0.54, 0.66, 0.55 * fade);
+        FX.soft.add(zn.x + Math.sin(an) * rr, gy + 0.5 + h * 0.9, zn.z + Math.cos(an) * rr, sz, 0.56, 0.54, 0.66, Klar.w.qualm * fade);
       }
     }
   }
@@ -1304,7 +1304,7 @@ function renderProjectiles(a) {
       }
     } else if (w.def.type === 'aura' && w.state.mesh && w.st) {
       // Sonnenkranz (Meisterwaffe): kräftiger, orangegolden
-      if (w.evo && !w.state.gold) { w.state.gold = true; w.state.mesh.material.color.set(0xff9a2a); w.state.mesh.material.opacity = 0.22; w.state.ring.material.color.set(0xffd23f); }
+      if (w.evo && !w.state.gold) { w.state.gold = true; w.state.mesh.material.color.set(0xff9a2a); w.state.mesh.material.opacity *= 1.45; w.state.ring.material.color.set(0xffd23f); }
       const gh = bodenHoehe(ppx, ppz), pulse = 1 + Math.sin(G.time * 4) * 0.03, r = w.st.area * pulse;
       w.state.mesh.position.set(ppx, gh + 0.08, ppz);
       w.state.ring.position.set(ppx, gh + 0.1, ppz);

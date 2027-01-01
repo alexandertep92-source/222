@@ -50,7 +50,7 @@
       <div id="toast" class="toast" role="status" aria-live="polite"></div>
     </div>
     <button id="btn-schluss" class="btn small" hidden>Runde beenden</button>
-    <div id="combo" class="combo" hidden><b id="combo-num">×10</b><span>Arschtritt-Serie</span><i><i id="combo-bar"></i></i></div>
+    <div id="combo" class="combo" hidden><b id="combo-num">×10</b><span id="combo-text">Arschtritt-Serie</span><i><i id="combo-bar"></i></i></div>
     <button id="btn-pause" class="hud-btn" aria-label="Pause"><span></span><span></span></button>
     <button id="btn-dash" class="act dash" aria-label="Sprint">Sprint</button>
     <button id="btn-jump" class="act jump" aria-label="Springen">Sprung</button>
@@ -224,6 +224,12 @@
         <p id="q-restart-text"></p>
         <button id="btn-restart" class="btn small">Jetzt neu starten</button>
       </div>
+      <div class="setting">
+        <span>Effekte <small class="muted small">· weniger = übersichtlicher</small></span>
+        <div id="set-fx" class="seg">
+          <button data-fx="wenig">Wenig</button><button data-fx="normal">Normal</button><button data-fx="viel">Viel</button>
+        </div>
+      </div>
       <label class="setting"><span>Retro-Pixel-Look</span><input id="set-retro" type="checkbox" class="toggle"></label>
       <div class="setting vol"><label for="set-music">Musik</label><input id="vol-music" type="range" min="0" max="100" step="5" aria-label="Lautstärke der Musik"><b id="vol-music-val">80&nbsp;%</b><input id="set-music" type="checkbox" class="toggle"></div>
       <div class="setting vol"><label for="set-sfx">Geräusche</label><input id="vol-sfx" type="range" min="0" max="100" step="5" aria-label="Lautstärke der Geräusche"><b id="vol-sfx-val">80&nbsp;%</b><input id="set-sfx" type="checkbox" class="toggle"></div>
@@ -360,6 +366,7 @@
 <script src="js/maps.js"></script>
 <script src="js/world.js"></script>
 <script src="js/fund.js"></script>
+<script src="js/klarheit.js"></script>
 <script src="js/effekte.js"></script>
 <script src="js/schwung.js"></script>
 <script src="js/blende.js"></script>

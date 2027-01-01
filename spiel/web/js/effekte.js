@@ -180,10 +180,11 @@ const Spuren = {
     if (!this.an || !(r > 0.05)) return;
     const A = SPUR_ARTEN[art], T = this.at, laufend = art === 'fuss';
     if (laufend && !this.fuss) return;
+    if (Klar.w.reif && (art === 'brand' || art === 'riss' || art === 'klecks')) r *= 0.72;
     if (groundHeight(x, z) < CONFIG.WATER_LEVEL + 0.04 || Math.max(Math.abs(x), Math.abs(z)) > CONFIG.MAP_HALF + 4) return;
     const ort = T[0].array, zeit = T[2].array, bild = T[1].array;
     const c = A.z.length > 1 ? A.z[(fxZufall() * A.z.length) | 0] : A.z[0];
-    const dauer = (o.dauer || A.dauer) * (Settings.quality === 'low' ? 0.6 : 1), glut = o.glut === undefined ? A.glut : o.glut;
+    const gross = art === 'brand' || art === 'riss' || art === 'klecks', KS = Klar.w.spur, dauer = (o.dauer || A.dauer) * (Settings.quality === 'low' ? 0.6 : 1) * (gross ? KS[1] : 1), glut = (o.glut === undefined ? A.glut : o.glut) * (gross ? KS[2] : 1);
     let i;
     if (laufend) { i = this.iF; this.iF = (this.iF + 1) % this.fuss; } else {
       // Liegt dicht daneben schon eine junge Spur derselben Art? Dann die auffrischen
@@ -206,7 +207,7 @@ const Spuren = {
     bild[q] = c[0]; bild[q + 1] = c[1]; bild[q + 2] = c[2]; bild[q + 3] = o.ton || 0;
     if (o.spiegeln) { bild[q] += c[2]; bild[q + 2] = -c[2]; }
     this.arten[i] = art;
-    zeit[q] = this.uhr; zeit[q + 1] = dauer; zeit[q + 2] = o.deck === undefined ? A.deck : o.deck; zeit[q + 3] = glut;
+    zeit[q] = this.uhr; zeit[q + 1] = dauer; zeit[q + 2] = (o.deck === undefined ? A.deck : o.deck) * (gross ? KS[0] : 1); zeit[q + 3] = glut;
     f[q] = F[0]; f[q + 1] = F[1]; f[q + 2] = F[2]; f[q + 3] = o.relief || A.relief;
     this.melden(i, dauer);
   },
@@ -252,12 +253,12 @@ const Spuren = {
       for (const a of this.at) { a.updateRange.offset = this.lo * 4; a.updateRange.count = (this.hi - this.lo + 1) * 4; a.needsUpdate = true; }
       this.lo = 1e9; this.hi = -1;
     }
-    const B = this.uBrand.value;
+    const B = this.uBrand.value, [kd, kt] = Klar.w.spur, stark = Math.min(1, kd * 1.5);
     if (B) for (let i = 0; i < this.braende.length; i++) {
       const b = this.braende[i];
       b.t += dt;
       // sofort weg, bleibt 9 s kahl und wächst in 7 s nach
-      B[i].set(b.x, b.z, b.r, clamp(b.t * 9, 0, 1) * (1 - clamp((b.t - 9) / 7, 0, 1)));
+      B[i].set(b.x, b.z, b.r, stark * clamp(b.t * 9, 0, 1) * (1 - clamp((b.t - 9 * kt) / 7, 0, 1)));
     }
   },
 };
@@ -360,12 +361,18 @@ const Film = {
   knall(x, y, z, r, klein, ton = 0) {
     if (!this.an) return false;
     for (const f of this.list) if (f.a === FILM_ARTEN.knall && f.t < 0.1 && (f.x - x) ** 2 + (f.z - z) ** 2 < r * r * 0.25) return true;
-    Netz.blitz(x, y + 0.8, z, 2.5 + r * 2.1, GLUT_FARBEN[ton], klein ? 3 : 6, klein ? 0.24 : 0.42); // beleuchtet kurz die Umgebung (lichtnetz.js)
+    const K = Klar.w, [kg, kt, kd, kmax] = K.knall;
+    let n = 0; for (const f of this.list) if (f.a === FILM_ARTEN.knall) n++;
+    if (n >= K.filme) return true; // genug auf einmal: Ring und Funken zeigen den Rest
+    Netz.blitz(x, y + 0.8, z, 2.5 + r * 2.1, GLUT_FARBEN[ton], (klein ? 3 : 6) * K.licht, klein ? 0.24 : 0.42); // beleuchtet kurz die Umgebung (lichtnetz.js)
     // Im Gedränge (viele Bomben auf einmal) kleiner, kürzer und dünner: Der Held bleibt zu sehen. Dunkle Karten bringen
     // eigene Werte für den Rauch mit (maps.js, rauch: Dauer, Deckung, Helligkeit), sonst stünde er dort als schwarzer Fleck
     const voll = clamp((this.list.length - 6) / 14, 0, 1), [dauer, deck, hell] = (W.look && W.look.rauch) || RAUCH_NORMAL, f = RAUCH_FARBEN[ton];
     for (let i = 0; i < 3; i++) _rauchF[i] = f[i] * hell;
-    return this.zeigen('knall', x, y + r * 0.42, z, r * (klein ? 2.3 : 2.7) * (1 - 0.35 * voll), ((klein ? 0.62 : 0.86) + r * 0.07) * dauer * (1 - 0.4 * voll), GLUT_FARBEN[ton], _rauchF, 0.96 * deck * (1 - 0.45 * voll));
+    const gr = Math.min(kmax, r * (klein ? 2.3 : 2.7) * kg) * (1 - 0.35 * voll), c = W.camera.position;
+    // Direkt vor der Kamera füllt sie sonst den ganzen Schirm: dort dünner
+    const nah = K.reif ? clamp((Math.hypot(x - c.x, y - c.y, z - c.z) - gr * 0.5) / (gr * 1.1), 0.2, 1) : 1;
+    return this.zeigen('knall', x, y + Math.min(r, gr * 0.5) * 0.42, z, gr, ((klein ? 0.62 : 0.86) + r * 0.07) * kt * dauer * (1 - 0.4 * voll), GLUT_FARBEN[ton], _rauchF, 0.96 * kd * nah * deck * (1 - 0.45 * voll));
   },
   // Staub rundum am Boden: n Wolken, die nach außen ziehen (Landungen, Stampfer, einstürzende Brocken)
   staub(x, z, r, n, farbe, dauer = 0.9, groesse = 1.4, deck = 0.85) {

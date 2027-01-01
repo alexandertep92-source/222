@@ -177,7 +177,7 @@ const Wucht = {
   },
   // Kamera steht und blickt schon zum Helden; yaw: ihre Richtung. Ein Stoß von der Seite kippt das Bild ein wenig mit.
   anwenden(cam, yaw) {
-    const m = this.mass();
+    const m = this.mass() * Klar.w.wackeln;
     if (!(m > 0)) return;
     cam.position.x += this.x * m; cam.position.y += this.y * m; cam.position.z += this.z * m;
     const s = this.x * Math.cos(yaw) - this.z * Math.sin(yaw), v = this.x * Math.sin(yaw) + this.z * Math.cos(yaw);

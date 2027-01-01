@@ -173,13 +173,14 @@ function buildHero(id) {
   return buildToyHero(id);
 }
 
-// Geometrien je Held, einmal gebaut und von allen seinen Figuren benutzt (Spiel, Menü, Porträt, Silhouette, Nachbilder):
-// mit = eigene Kopfbedeckung, ohne = darunter die Haare, für eine freigeschaltete Kopfbedeckung; je [Figur, Umriss]. Beide zeigen nur
-// verschiedene Bereiche derselben Dreiecke.
+// Geometrien je Held und Waffenstufe, einmal gebaut und von allen seinen Figuren benutzt (Spiel, Menü, Porträt, Silhouette, Nachbilder):
+// mit = eigene Kopfbedeckung, ohne = darunter die Haare, für einen Hut; je [Figur, Umriss]. Beide zeigen nur verschiedene Bereiche
+// derselben Dreiecke. glut: was an der Waffe leuchtet (Stufe 1 hat keine)
 const HELD_DATEN = {};
-function heldDaten(id, f) {
-  if (HELD_DATEN[id]) return HELD_DATEN[id];
-  const { geo: g, kopf: K } = Formen.verbinden('hero_' + id, 'waffe_' + id + '0'), A = g.attributes;
+function heldDaten(id, f, stufe = 1) {
+  const key = stufe > 1 ? id + stufe : id, waffe = stufe > 1 ? `waffe_${id}_${stufe}` : `waffe_${id}0`;
+  if (HELD_DATEN[key]) return HELD_DATEN[key];
+  const { geo: g, kopf: K } = Formen.verbinden('hero_' + id, waffe), A = g.attributes;
   Schwung.verteilen(f, K.t, A);
   // Umriss: ohne Sehne und Pfeil (zu dünn, die Hülle wäre dicker als sie selbst) und ohne Augen (zöge Kreise aufs Gesicht)
   const I = g.index.array, um = [], auge = (v) => K.e.some(([a, m]) => v >= a && v < a + m);
@@ -192,7 +193,15 @@ function heldDaten(id, f) {
   if (helm === I.length) umHelm = um.length;
   const ui = new THREE.BufferAttribute(new Uint16Array(um), 1);
   const teil = (index, von, bis) => { const q = new THREE.BufferGeometry(); for (const k in A) q.setAttribute(k, A[k]); q.setIndex(index); q.setDrawRange(von, bis - von); q.boundingSphere = g.boundingSphere; return q; };
-  return (HELD_DATEN[id] = { iris: K.iris, mit: [teil(g.index, vorn, I.length), teil(ui, umVorn, um.length)], ohne: [teil(g.index, 0, helm), teil(ui, 0, umHelm)] });
+  // Die Glut hängt an denselben Knochen wie die Waffe. Eigene Gewichte: Formen.geo bleibt, wie sie ist (sie kann anderswo schon gezeichnet worden sein)
+  let glut = null;
+  if (stufe > 1 && Formen.da(waffe + 'Glut')) {
+    const q = Formen.geo(waffe + 'Glut'); glut = new THREE.BufferGeometry();
+    for (const k in q.attributes) glut.setAttribute(k, /^skin/.test(k) ? q.attributes[k].clone() : q.attributes[k]);
+    glut.setIndex(q.index); glut.boundingSphere = g.boundingSphere;
+    Schwung.verteilen(f, Formen.kopf(waffe + 'Glut').t, glut.attributes);
+  }
+  return (HELD_DATEN[key] = { iris: K.iris, glut, mit: [teil(g.index, vorn, I.length), teil(ui, umVorn, um.length)], ohne: [teil(g.index, 0, helm), teil(ui, 0, umHelm)] });
 }
 
 // ---------- Lyras Bogen ----------
@@ -401,13 +410,35 @@ function buildKayHero(id) {
   root.add(tilt); tilt.add(flip); flip.add(fig);
   const kay = {
     id, cfg, mesh, outline, tilt, flip, fig, scale: cfg.scale,
+    daten: data, hut: false, stufe: 1, glut: null, // Waffenstufe und was an ihr leuchtet: setWaffe
     schwung: f.schwung, head: f.bones.head, anim: new HeroAnim(f, 'anim_held/' + id, cfg.scale * Formen.bein(bau), cfg.shoot && cfg.shoot(bau)),
     // eigene Kopfbedeckung ein-/ausblenden (Hut sitzt)
-    headgear(on) { const D = on ? data.mit : data.ohne; mesh.geometry = D[0]; if (outline) outline.geometry = D[1]; },
+    headgear(on) { this.hut = !on; const D = on ? this.daten.mit : this.daten.ohne; mesh.geometry = D[0]; if (outline) outline.geometry = D[1]; },
   };
   kay.anim.lid = material.userData.lid;
   root.userData = { kay, head: f.bones.head, mats: [material], hat: null };
   return root;
+}
+
+// Gibt einem Heldenmodell die Waffe der Stufe 1…5 in die Hand (1: die, mit der er beginnt). Fehlt das Paket noch, bleibt es bei Stufe 1.
+// Gibt die Stufe zurück, die jetzt zu sehen ist. Wie attachHat vor heroGhost und Nachbild.bauen aufrufen: Die übernehmen die Geometrie
+const WAFFEN_GLUT = { stoff: null };
+function setWaffe(model, charId, stufe) {
+  const k = model.userData.kay;
+  if (!k) return 1;
+  const n = stufe > 1 && Formen.da(`waffe_${charId}_${stufe}`) ? stufe : 1;
+  if (k.stufe === n) return n;
+  k.stufe = n;
+  k.daten = heldDaten(charId, { liste: k.mesh.skeleton.bones, schwung: k.schwung }, n);
+  k.headgear(!k.hut);
+  if (k.glut) { k.glut.removeFromParent(); k.glut = null; }
+  if (!k.daten.glut) return n;
+  if (!WAFFEN_GLUT.stoff) WAFFEN_GLUT.stoff = Surf.on ? mat({ vertexColors: true, rough: 0.9 }) : new THREE.MeshBasicMaterial({ vertexColors: true }); // ohne Oberflächen leuchtet nichts von selbst
+  const g = new THREE.SkinnedMesh(k.daten.glut, WAFFEN_GLUT.stoff);
+  g.name = 'glut'; g.userData.hasOutline = true; g.frustumCulled = false; g.renderOrder = k.mesh.renderOrder;
+  k.mesh.parent.add(g); g.bind(k.mesh.skeleton, k.mesh.bindMatrix);
+  k.glut = g;
+  return n;
 }
 // Gibt frei, was einer nicht mehr gebrauchten Figur allein gehört (die Geometrien teilen sich alle, siehe heldDaten)
 function disposeHero(model) {

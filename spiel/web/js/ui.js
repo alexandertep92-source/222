@@ -247,6 +247,7 @@ const UI = {
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => {
       Settings.landscape = b.dataset.l; saveSettings(); applyResolution(); this.syncSettings(); this.updateRotateHint();
     }));
+    $('#set-fx').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => { Settings.fx = b.dataset.fx; saveSettings(); Klar.neu(); this.syncSettings(); }));
     for (const key of ['vibrate', 'numbers', 'autoCam']) {
       const el = $(`#set-${key}`);
       el.addEventListener('change', () => { Settings[key] = el.checked; saveSettings(); });
@@ -322,6 +323,7 @@ const UI = {
     $('#q-auto').hidden = !!Settings.qualityPicked;
     this.syncRestart();
     $('#set-landscape').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.l === (Settings.landscape || 'auto')));
+    $('#set-fx').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.fx === (KLARHEIT[Settings.fx] ? Settings.fx : 'normal')));
     for (const key of ['vibrate', 'numbers', 'autoCam']) $(`#set-${key}`).checked = !!Settings[key];
     this.syncVolume('music'); this.syncVolume('sfx'); this.syncVolume('shake');
     $('#set-retro').checked = Settings.pixel === true;
@@ -444,7 +446,7 @@ const UI = {
   // Arschtritt-Serie: Besiegte, die weniger als 2 s Spielzeit auseinanderliegen, zählen zusammen
   updateCombo(now) {
     const h = this.hud;
-    if (!h.combo) { h.combo = $('#combo'); h.comboNum = $('#combo-num'); h.comboBar = $('#combo-bar'); }
+    if (!h.combo) { h.combo = $('#combo'); h.comboNum = $('#combo-num'); h.comboText = $('#combo-text'); h.comboBar = $('#combo-bar'); }
     G.combo ??= 0; G.comboT ??= -9; G.comboKills ??= G.kills; G.bestCombo ??= 0;
     const n = G.kills - G.comboKills;
     if (n > 0) {
@@ -454,8 +456,7 @@ const UI = {
       if (G.combo > G.bestCombo) G.bestCombo = G.combo;
       COMBO_STEPS.forEach((m, i) => {
         if (prev >= m || G.combo < m) return;
-        // wichtigere Meldungen (Boss, Horde) nicht überdecken
-        if (this.bannerT <= 1 || /^ARSCHTRITT/.test($('#banner strong')?.textContent || '')) this.banner(`ARSCHTRITT-SERIE ×${m}!`, COMBO_TEXT[i], 1.8);
+        this.comboText = COMBO_TEXT[i]; this.comboTextT = now + 1900; // der Jubel steht an der Serienanzeige, nicht mitten im Bild
         Sound.reveal(Math.min(4, i + 1)); vibrate(25);
       });
       if (G.combo >= 10 && now - this.comboBumpAt > 150) {
@@ -474,6 +475,8 @@ const UI = {
         h.combo.dataset.tier = tier;
       }
     }
+    const jubel = now < this.comboTextT ? this.comboText : 'Arschtritt-Serie';
+    if (c.comboText !== jubel) { c.comboText = jubel; h.comboText.textContent = jubel; h.combo.classList.toggle('jubel', jubel !== 'Arschtritt-Serie'); }
     if (show) {
       const v = Math.round(clamp(1 - (G.time - G.comboT) / COMBO_GAP, 0, 1) * 24);
       if (c.comboT !== v) { c.comboT = v; h.comboBar.style.transform = `scaleX(${v / 24})`; }

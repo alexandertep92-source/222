@@ -275,9 +275,11 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
   nächsten Schrein (lila) und zum Boss (rot). Abschaltbar unter *Einstellungen*.
 - **Arschtritt-Serie:** Besiegst du Gegner im Abstand von weniger als zwei Sekunden,
   wächst die Serie (ab ×10 unter der Minikarte). Bei ×50, ×100, ×250, ×500 und
-  ×1000 gibt es Jubel.
-- In großen Schlachten (über 220 Gegner) erscheinen nur noch Krit- und
-  Bosstreffer als Zahlen, damit der Held sichtbar bleibt.
+  ×1000 gibt es dort Jubel.
+- In großen Schlachten (über 80 Gegner; mit „Effekte: Wenig“ ab 40, mit „Viel“
+  ab 220) erscheinen nur noch Krit- und Bosstreffer als Zahlen, damit der Held
+  sichtbar bleibt. Eigene Explosionen, Ringe und Funken sind durchscheinend, rote
+  Warnkreise und gegnerische Geschosse immer deutlich.
 - **Ansturm:** Nach 3, 6 und 9 Minuten rollt eine riesige Horde an, geführt von
   einem Zwischenboss. Zehn Sekunden vorher warnen eine Meldung, ein Horn, dein
   Herzschlag und der bebende Boden. Dann schließt sich ein Ring aus Gegnern, und
@@ -417,6 +419,7 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/surface.js` | Oberflächen: Rauschmuster, Relief, Rauheit, durchscheinendes Laub, Randlicht |
 | `web/js/light.js` | Licht: weiche Schatten, Verdeckung, Spiegelung und Lichtnetz der Seen, Sparen bei Last |
 | `web/js/atmos.js` | Luft und Bild: Bodennebel, Lichtstrahlen, Leuchten, Farbstimmung |
+| `web/js/klarheit.js` | Übersicht im Kampf: wie viel Funken, Rauch, Ringe, Explosionen, Zahlen und Wackeln ins Bild dürfen (Einstellung „Effekte“: Wenig, Normal, Viel) |
 | `web/js/effekte.js` | Spuren am Boden (Brandflecken, Risse, Kleckse, Fußspuren) und Bildfolgen für Explosion, Staub und Feuer |
 | `web/js/schaerfe.js`, `web/assets/schaerfe.js` | Hochrechnung (Super Resolution): kleiner zeichnen, mit gelernter Kantentabelle scharf vergrößern |
 | `web/js/aufloesen.js` | Auflösen (Dissolve): besiegte Bosse, Elite-Gegner, Trolle, Mimiks und der Schatzräuber zerfallen mit glühendem Rand |

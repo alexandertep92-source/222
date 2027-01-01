@@ -243,7 +243,7 @@ const Nachbild = {
   bauen(k) {
     this.weg();
     if (!k) return;
-    for (let i = 0, n = Settings.quality === 'low' ? 2 : 4; i < n; i++) {
+    for (let i = 0, n = Math.min(Settings.quality === 'low' ? 2 : 4, Klar.w.nachbild[0]); i < n; i++) {
       const sk = new THREE.Skeleton(k.mesh.skeleton.bones, k.mesh.skeleton.boneInverses);
       sk.computeBoneTexture();
       sk.update = () => {}; // läuft nicht mit
@@ -275,7 +275,7 @@ const Nachbild = {
       b.life -= dt;
       if (b.life <= 0) { b.m.visible = false; continue; }
       const k = b.life / this.ZEIT;
-      b.m.material.opacity = 0.5 * k * (2 - k);
+      b.m.material.opacity = Klar.w.nachbild[1] * k * (2 - k);
     }
   },
   weg() {
@@ -1320,7 +1320,7 @@ const Enemies = {
     const t = G.time, da = a * SIM_DT;
     for (const k in this.inst) this.inst[k].begin();
     for (const k in this.far) { const f = this.far[k]; if (f) f.begin(); }
-    for (const k in Aufloesen.weg) Aufloesen.weg[k].begin();
+    for (const k in Aufloesen.weg) { const w = Aufloesen.weg[k], c = AUF_FARBEN.elite, g = Klar.w.rand; w.begin(); w.mesh.material.userData.aufU.uAufFarbe.value.set(c[0] * g, c[1] * g, c[2] * g); }
     for (const m of this.muster) if (m.mesh.count) { m.begin(); m.end(); } // nur im allerersten Bild, siehe CrowdMesh.prime
     const q = Settings.quality, niedrig = q === 'low', sh = this.shadows, blob = !GFX.bloom; // auf Hoch werfen Gegner echte Schatten
     sh.begin();
@@ -1557,7 +1557,7 @@ const BLITZ_HELL = 0.034, BLITZ_WEG = 0.04, BLITZ_ROT = 0.13, BLITZ_PAUSE = 0.15
 const BlitzMenge = {
   n: 0, t: 0,
   neu(e) { this.n++; e.blitzT = GFX.time; },
-  jeBild() { const d = clamp(GFX.time - this.t, 0, 1); this.t = GFX.time; this.n *= Math.exp(-d / 0.16); return Math.max(0.16, 1 / (1 + Math.max(0, this.n - 14) / 16)); },
+  jeBild() { const d = clamp(GFX.time - this.t, 0, 1); this.t = GFX.time; this.n *= Math.exp(-d / 0.16); const [b, ab] = Klar.w.blitz; return b * Math.max(0.16, 1 / (1 + Math.max(0, this.n - ab) / (ab + 2))); },
 };
 function festhalten(e, s) {
   if (G.time < e.haltT + e.haltD + HALT_PAUSE) return;
@@ -2044,6 +2044,7 @@ const GEM_TIERS = [
   { max: 40, color: new THREE.Color(0xff4d6d), size: 0.7 },
   { max: Infinity, color: new THREE.Color(0xc58bff), size: 0.9 },
 ];
+const KRISTALL_AB = 24, KRISTALL_NAH = 2.2; // ab so vielen liegenden Kristallen, im Umkreis von so vielen Metern
 function dropXp(x, z, value) {
   const list = Pickups.gems;
   if (list.length >= 520) {
@@ -2052,12 +2053,20 @@ function dropXp(x, z, value) {
     return;
   }
   const gx = x + rand(-0.3, 0.3), gz = z + rand(-0.3, 0.3);
+  // Liegt schon viel herum, wächst ein Kristall in der Nähe mit, statt dass noch einer dazukommt: weniger Gewusel am Boden
+  if (list.length >= KRISTALL_AB) {
+    let b = null, bd = KRISTALL_NAH * KRISTALL_NAH;
+    for (const g of list) { if (g.att) continue; const d = (g.x - gx) ** 2 + (g.z - gz) ** 2; if (d < bd) { bd = d; b = g; } }
+    if (b) { b.v += value; b.pop = 0.35; return; }
+  }
   list.push({ x: gx, z: gz, px: gx, pz: gz, v: value, att: false, sp: 0, d0: 0, seite: 0, t: Math.random() * 10, pop: 0.35 });
 }
+const MUENZEN_AB = 20;
 // Münzen spritzen als kleine Fontäne aus dem Gegner und hüpfen einmal auf dem Boden
 function dropCoins(x, z, value) {
   value = value * G.stats.gold;
-  const n = Math.min(6, Math.max(2, Math.round(value / 3) + 1));
+  const viele = Pickups.coins.length > MUENZEN_AB; // liegt schon viel Gold herum: eine Münze mit dem ganzen Wert statt einer Fontäne
+  const n = viele ? 1 : Math.min(6, Math.max(2, Math.round(value / 3) + 1));
   for (let i = 0; i < n; i++) {
     if (Pickups.coins.length >= COIN_CAP) { G.gold += value / n; G.goldEarned += value / n; continue; }
     const a = Math.random() * TAU, s = rand(1.5, 4.2);
@@ -2190,21 +2199,21 @@ function pickupTrail(size, r, g, b) {
   if (s.dx * s.dx + s.dz * s.dz < 0.01) return;
   for (let k = 1; k <= 3; k++) {
     const f = k * 0.75;
-    FX.glow.add(s.x - s.dx * f, s.y - s.dy * f, s.z - s.dz * f, size * (2.3 - k * 0.5), r, g, b, 0.3 / k);
+    FX.glow.add(s.x - s.dx * f, s.y - s.dy * f, s.z - s.dz * f, size * (2.3 - k * 0.5), r, g, b, Klar.w.kristall[1] / k);
   }
 }
 function renderPickups(a) {
-  const gi = Pickups.gemInst, t = G.time;
+  const gi = Pickups.gemInst, t = G.time, [kg, ks] = Klar.w.kristall;
   gi.begin();
   for (const g of Pickups.gems) {
     const tier = gemTier(g.v), c = tier.color;
-    let x = ilerp(g.px, g.x, a), z = ilerp(g.pz, g.z, a), s = tier.size;
+    let x = ilerp(g.px, g.x, a), z = ilerp(g.pz, g.z, a), s = tier.size * kg;
     const pop = g.pop > 0 ? Math.sin((1 - g.pop / 0.35) * Math.PI) * 0.8 : 0;
     let y = groundHeight(x, z) + 0.5 + Math.sin(g.t * 3) * 0.12 + pop;
     // angesaugt: im Bogen zum Helden, mit leuchtender Schleppe
     if (g.att && g.d0 > 0) { sogKurve(g, x, y, z, a); x = _sog.x; y = _sog.y; z = _sog.z; s *= _sog.k; pickupTrail(s, c.r, c.g, c.b); }
     gi.add(x, y, z, 0, g.t * 2, 0, s, s * 1.35, s, c.r * 1.3, c.g * 1.3, c.b * 1.3);
-    FX.glow.add(x, y, z, s * 2.4, c.r, c.g, c.b, 0.32);
+    FX.glow.add(x, y, z, s * 2.4, c.r, c.g, c.b, ks);
   }
   gi.end();
   const ci = Pickups.coinInst;
@@ -2278,7 +2287,7 @@ function _retire(arr, i) {
 }
 function spawnParticle(x, y, z, vx, vy, vz, life, size, r, g, b, grav = 0) {
   const max = QUALITY[Settings.quality].particles;
-  if (Particles.list.length >= max) return;
+  if (Particles.list.length >= max || !Klar.platz(Particles.list.length, Klar.w.splitter)) return;
   const p = _setParticle(_particle(), x, y, z, vx, vy, vz, life, size, r, g, b, grav);
   p.rx = Math.random() * 6; p.ry = Math.random() * 6;
   Particles.list.push(p);
@@ -2293,7 +2302,7 @@ function spawnBurst(x, y, z, n, color, speed, size) {
   }
 }
 function spawnSpark(x, y, z, vx, vy, vz, life, size, color, grav = 6) {
-  if (Particles.sparks.length >= 600) return null;
+  if (!Klar.platz(Particles.sparks.length, Klar.w.funken)) return null;
   _pc.set(color);
   const p = _setParticle(_particle(), x, y, z, vx, vy, vz, life, size, _pc.r, _pc.g, _pc.b, grav);
   Particles.sparks.push(p);
@@ -2321,7 +2330,8 @@ function hitFx(x, y, z, dx, dz, color, n = 4) {
 function deathPuffFx(x, y, z, size, color = 0xf4efe6) {
   _pc.set(color);
   const n = 6;
-  for (let i = 0; i < n && Particles.smoke.length < 380; i++) {
+  for (let i = 0; i < n; i++) {
+    if (!Klar.platz(Particles.smoke.length, Klar.w.rauch)) continue;
     const a = (i / n) * TAU + Math.random() * 0.5, sp = rand(1.6, 2.4) * size;
     Particles.smoke.push(_setParticle(_particle(), x + Math.cos(a) * 0.2 * size, y, z + Math.sin(a) * 0.2 * size,
       Math.cos(a) * sp, rand(0.4, 1.4), Math.sin(a) * sp, rand(0.45, 0.7), size * rand(0.8, 1.1), _pc.r, _pc.g, _pc.b, 0));
@@ -2331,7 +2341,7 @@ function deathPuffFx(x, y, z, size, color = 0xf4efe6) {
 function smokeBurst(x, y, z, n, color, size, speed) {
   _pc.set(color);
   for (let i = 0; i < n; i++) {
-    if (Particles.smoke.length >= 380) return;
+    if (!Klar.platz(Particles.smoke.length, Klar.w.rauch)) continue;
     const a = Math.random() * TAU, u = Math.random(), life = rand(0.5, 0.85);
     Particles.smoke.push(_setParticle(_particle(), x, y, z, Math.cos(a) * speed * u, rand(0.3, 1.2), Math.sin(a) * speed * u,
       life, size * rand(0.7, 1.2), _pc.r, _pc.g, _pc.b, 0));
@@ -2366,7 +2376,7 @@ function playerDustFx(dt) {
   const side = Math.random() < 0.5 ? -0.18 : 0.18, dc = W.look ? W.look.dust : _dustDef;
   const p = _setParticle(_particle(), pl.x - ux * 0.35 + uz * side, gh + 0.12, pl.z - uz * 0.35 - ux * side,
     -ux * 0.8 + rand(-0.3, 0.3), rand(0.4, 0.9), -uz * 0.8 + rand(-0.3, 0.3), rand(0.35, 0.5), rand(0.35, 0.5) * (sp > 11 ? 1.4 : 1), dc[0], dc[1], dc[2], 0);
-  if (Particles.smoke.length < 380) Particles.smoke.push(p); else Particles.pool.push(p);
+  if (Klar.platz(Particles.smoke.length, Klar.w.rauch)) Particles.smoke.push(p); else Particles.pool.push(p);
 }
 function updateParticles(dt) {
   if (typeof G !== 'undefined' && G && G.player) playerDustFx(dt);
@@ -2385,7 +2395,7 @@ function updateParticles(dt) {
     inst.add(p.x, p.y, p.z, p.rx, p.ry, 0, s, s, s, p.r, p.g, p.b);
   }
   inst.end();
-  const sp = Particles.sparks, st = Particles.streaks;
+  const sp = Particles.sparks, st = Particles.streaks, K = Klar.w;
   st.begin();
   const sma = st.mesh.instanceMatrix.array, sca = st.mesh.instanceColor.array;
   for (let i = sp.length - 1; i >= 0; i--) {
@@ -2395,7 +2405,7 @@ function updateParticles(dt) {
     const k = p.life / p.max;
     if (p.flash) {
       // Aufblitzen: groß und hell, in wenigen Bildern weg
-      FX.glow.add(p.x, p.y, p.z, p.size * (0.6 + k * 0.6), p.r * 0.6 + 0.4, p.g * 0.6 + 0.4, p.b * 0.6 + 0.4, k);
+      FX.glow.add(p.x, p.y, p.z, Math.min(K.fleck, p.size * K.gr) * (0.6 + k * 0.6), p.r * 0.6 + 0.4, p.g * 0.6 + 0.4, p.b * 0.6 + 0.4, k * K.schein);
       continue;
     }
     p.vy -= p.grav * dt;
@@ -2416,7 +2426,7 @@ function updateParticles(dt) {
       sca[q] = p.r * 1.3 * k + 0.15; sca[q + 1] = p.g * 1.3 * k + 0.15; sca[q + 2] = p.b * 1.3 * k + 0.15;
       st.n++;
     }
-    FX.glow.add(p.x, p.y, p.z, p.size * (0.45 + k * 0.6), p.r, p.g, p.b, Math.min(1, k * 1.6));
+    FX.glow.add(p.x, p.y, p.z, Math.min(K.fleck, p.size * K.gr) * (0.45 + k * 0.6), p.r, p.g, p.b, Math.min(1, k * 1.6) * K.schein);
   }
   st.end();
   const sm = Particles.smoke;
@@ -2430,7 +2440,7 @@ function updateParticles(dt) {
     const k = p.life / p.max, age = 1 - k;
     // schnell aufquellen (ease-out), sanft ausblenden; erste Bilder kurz einblenden
     const grow = 1 - k * k;
-    FX.soft.add(p.x, p.y, p.z, p.size * (0.6 + grow * 1.05), p.r, p.g, p.b, Math.min(0.62, k * 1.1) * Math.min(1, age * 12));
+    FX.soft.add(p.x, p.y, p.z, p.size * (0.6 + grow * 1.05), p.r, p.g, p.b, Math.min(0.62, k * 1.1) * Math.min(1, age * 12) * K.dunst);
   }
 }
 
@@ -2455,6 +2465,7 @@ const Effects = {
   init() {
     this.geos = {
       ring: new THREE.RingGeometry(0.82, 1, 48, 2).rotateX(-Math.PI / 2),
+      reif: new THREE.RingGeometry(0.945, 1, 64, 1).rotateX(-Math.PI / 2), // schmaler Ring für große Kreise (klarheit.js)
       disc: new THREE.RingGeometry(0, 1, 48, 5).rotateX(-Math.PI / 2),
       // Bogen nach vorne (+z), 2,6 rad breit
       slash: arcGeometry(0.25, 1, Math.PI / 2 - 1.3, 2.6, 24),
@@ -2464,7 +2475,7 @@ const Effects = {
     for (let i = 0; i < wp.count; i++) { const k = clamp(0.5 - wp.getY(i) / 0.9, 0, 1); wc.push(1, 0.16 + 0.44 * k * k, 0.03 + 0.09 * k * k, 0.12 + 0.88 * k); }
     wall.setAttribute('color', new THREE.Float32BufferAttribute(wc, 4));
     // Sie folgen dem Gelände (amBoden): Am Hang reichen sie über ihre eigentliche Hülle hinaus
-    for (const g of [this.geos.ring, this.geos.disc, wall]) { g.computeBoundingSphere(); g.boundingSphere.radius *= 1.35; }
+    for (const g of [this.geos.ring, this.geos.reif, this.geos.disc, wall]) { g.computeBoundingSphere(); g.boundingSphere.radius *= 1.35; }
     this.beams = new Instancer(GEO.box, new THREE.MeshBasicMaterial({ color: 0xffffff }), 260, true);
     this.rockInst = new Instancer(GEO.dodeca, mat({ color: 0x8a8478, flat: true, art: 'fels' }), 64, true, true); // Farbe nur fürs gemeinsame Programm (Kristalle)
     // Feuerspur: Glut mit weichem Rand. Deckkraft = Helligkeit, damit sie auch auf Schnee leuchtet
@@ -2516,10 +2527,13 @@ const Effects = {
   // Zusätzliche Zier-Effekte: eigener Vorrat und eigener Zufall – der Spielzufall bleibt unberührt
   zier(kind, x, z, opts) { return ohneSpielzufall(() => this.add(kind, x, z, opts, 'zier-' + kind)); },
   add(kind, x, z, opts, vorrat) {
+    const K = Klar.w;
+    if (kind === 'ring' && K.reif && Math.max(opts.r0 || 1, opts.r1 || 1) > 1.8) { kind = 'reif'; if (vorrat) vorrat = 'zier-reif'; }
     const m = this.get(kind, vorrat);
     m.material.color.set(opts.color);
     if (kind === 'slash') m.material.color.multiplyScalar(1.4); // heller als Weiß: strahlt auf Hoch
     const fx = Object.assign({ mesh: m, x, z, t: 0, dur: 0.3, r0: 1, r1: 1, op: 0.7, rot: 0, y: 0.12, follow: null }, opts);
+    if (kind !== 'warn') fx.op *= K.flaeche; // Warnkreise und Giftpfützen bleiben, wie sie sind
     m.rotation.set(0, fx.rot, 0);
     this.list.push(fx);
     this.place(fx, 0);
@@ -2602,8 +2616,8 @@ function addNumber(x, y, z, val, crit, color, force) {
   // force: Schaden am Helden – immer zeigen, auch wenn Schadenszahlen aus sind
   if (!Settings.numbers && !force) return;
   // Große Schlachten: nur Krit- und Bosstreffer zeigen, sonst verschwindet der Held unter den Zahlen
-  if (!crit && !force && G && G.alive > 220 && !G.bosses.some((b) => b.alive && (b.x - x) ** 2 + (b.z - z) ** 2 < 1)) return;
-  const L = Popups.list, voll = !!G && G.alive > 110, r = voll ? 2 : 0.7, held = !!force;
+  if (!crit && !force && G && G.alive > Klar.w.menge && !G.bosses.some((b) => b.alive && (b.x - x) ** 2 + (b.z - z) ** 2 < 1)) return;
+  const L = Popups.list, K = Klar.w, voll = !!G && G.alive > 110, r = K.weit[voll ? 1 : 0], held = !!force;
   val = Math.max(1, val);
   for (let i = L.length - 1; i >= 0; i--) {
     const n = L[i];
@@ -2612,7 +2626,7 @@ function addNumber(x, y, z, val, crit, color, force) {
     if (crit && !n.crit) { n.crit = true; n.color = color || '#ffcf33'; }
     return;
   }
-  if (L.length >= QUALITY[Settings.quality].numbers * (voll ? 0.6 : 1)) L.shift();
+  if (L.length >= QUALITY[Settings.quality].numbers * K.zahlen * (voll ? 0.6 : 1)) L.shift();
   L.push({ x: x + fxRand(-0.3, 0.3), y, z, vx: fxRand(-0.8, 0.8), ox: x, oz: z, wert: val, mal: 1, held, text: '', crit: !!crit, color: color || (crit ? '#ffcf33' : '#ffffff'), life: 0.75, max: 0.75 });
 }
 function addText(x, y, z, text, color) {

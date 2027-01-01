@@ -136,6 +136,7 @@ const GEO = {
   cyl12: new THREE.CylinderGeometry(0.5, 0.5, 1, 12),
   cone12: new THREE.ConeGeometry(0.5, 1, 12),
   torus: new THREE.TorusGeometry(0.5, 0.15, 8, 20),
+  reif: new THREE.TorusGeometry(0.5, 0.05, 6, 28),
   sphere: new THREE.IcosahedronGeometry(0.5, 1),
   ball: new THREE.IcosahedronGeometry(0.5, 0),
   cone: new THREE.ConeGeometry(0.5, 1, 7),

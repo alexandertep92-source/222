@@ -1383,7 +1383,7 @@ const Overlay = {
       const gr = (n.mal > 9 ? 1.25 : n.mal > 3 ? 1.12 : 1) * clamp(nah / Math.hypot(n.x - cam.x, n.z - cam.z), 0.62, 1);
       if (!n.text) n.text = fmtNum(n.wert) + (n.crit ? '!' : '');
       // auf gerade Pixel: wenige verschiedene Schriftgrößen statt jedes Bild neue
-      const size = Math.round((n.crit ? 10.5 : 7.5) * pop * gr) * 2;
+      const size = Math.round((n.crit ? 10.5 : 7.5) * pop * gr * Klar.w.schrift) * 2;
       ctx.globalAlpha = Math.min(1, k * 3);
       this.label(ctx, n.text, s[0], s[1], size, n.color);
     }
