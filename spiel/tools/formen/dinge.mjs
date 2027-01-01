@@ -47,7 +47,7 @@ function schatz(F) {
 const HORNFARBE = [[0, 0x2a1f1a], [0.3, 0x15100e], [0.7, 0x4a3a2e], [1, 0xc8b492]];
 const TOR = { a: 1.68, b: 2.24, y: 2.45 }; // Öffnung: halbe Breite, halbe Höhe, Mitte
 // Zeichen aus Strichzügen, −0,5…0,5 breit, −0,7…0,7 hoch: Auge, Dreizack, Klauen, Sanduhr … frei erfunden, keine echten Runen
-const ZEICHEN = [
+export const ZEICHEN = [
   [[[-0.42, 0.5], [0.42, 0.5], [0, -0.65], [-0.42, 0.5]], [[0, 0.32], [0, -0.12]]],
   [[[-0.45, -0.1], [0, 0.25], [0.45, -0.1], [0, -0.45], [-0.45, -0.1]], [[0, 0.05], [0, -0.25]], [[0, 0.4], [0, 0.7]], [[-0.3, 0.28], [-0.45, 0.55]], [[0.3, 0.28], [0.45, 0.55]]],
   [[[-0.36, 0.68], [-0.26, 0], [-0.38, -0.6]], [[0, 0.7], [0.08, 0], [-0.02, -0.7]], [[0.36, 0.68], [0.42, 0], [0.32, -0.6]]],
