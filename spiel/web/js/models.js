@@ -96,7 +96,7 @@ function buildToyHero(id) {
     box(tool, M(0xf1e9d2), 0.02, 1.08, 0.02, 0, 0, 0);
   } else if (id === 'mage') {
     const hat = M(0x4b2a8f), star = M(0xffd166, { emissive: 0x6a4a00 }), beard = M(0xf4f1ea, { rough: 0.9 });
-    // eigener Hut in einer Gruppe, damit ein freigeschalteter Hut ihn ersetzen kann
+    // eigener Hut in einer Gruppe, damit eine freigeschaltete Kopfbedeckung ihn ersetzen kann
     const gear = new THREE.Group(); head.add(gear);
     part(gear, GEO.cyl12, hat, 1.18, 0.07, 1.18, 0, 0.27, 0);
     part(gear, GEO.cone12, hat, 0.7, 0.75, 0.7, 0, 0.66, -0.04, -0.12, 0, 0);
@@ -152,14 +152,14 @@ function buildToyHero(id) {
 // ---------- Helden mit Skelett ----------
 // Die Figuren sind geknetet (tools/formen/helden.mjs, js/formen.js) und hängen am Skelett der KayKit-Animationen (CC0, Kay
 // Lousberg). Körper, Waffen und Kopfbedeckung sind EIN SkinnedMesh: ein Material, ein Draw-Call, ein Schatten-Draw-Call.
-//   scale: Größe · mitte: Körpermitte (Drehpunkt beim Salto) · hat: [Scheitelhöhe, Kopfbreite, Versatz nach vorn] für Hüte,
-//   im Raum des Kopfknochens · rig: zusätzliche Knochen · shoot: eigene Schussgeste statt der Armbrust-Bewegung
+//   scale: Größe · mitte: Körpermitte (Drehpunkt beim Salto) · rig: zusätzliche Knochen · shoot: eigene Schussgeste statt
+//   der Armbrust-Bewegung
 const HERO_KAY = {
-  knight: { scale: 0.94, mitte: 1.05, hat: [0.53, 0.43, -0.02] },
-  archer: { scale: 0.92, mitte: 1.02, hat: [0.51, 0.41, -0.02], rig: bowRig, shoot: bowShoot },
-  mage: { scale: 0.94, mitte: 1.05, hat: [0.52, 0.41, -0.01] },
-  ninja: { scale: 0.92, mitte: 1.02, hat: [0.52, 0.42, -0.01] },
-  dwarf: { scale: 0.98, mitte: 0.78, hat: [0.55, 0.46, -0.01] },
+  knight: { scale: 0.94, mitte: 1.05 },
+  archer: { scale: 0.92, mitte: 1.02, rig: bowRig, shoot: bowShoot },
+  mage: { scale: 0.94, mitte: 1.05 },
+  ninja: { scale: 0.92, mitte: 1.02 },
+  dwarf: { scale: 0.98, mitte: 0.78 },
 };
 
 function heroKayReady(id) { return !!HERO_KAY[id] && Formen.da('hero_' + id) && typeof Assets !== 'undefined' && !!Assets.clips.anim_held; }
@@ -174,7 +174,7 @@ function buildHero(id) {
 }
 
 // Geometrien je Held, einmal gebaut und von allen seinen Figuren benutzt (Spiel, Menü, Porträt, Silhouette, Nachbilder):
-// mit = eigene Kopfbedeckung, ohne = darunter die Haare, für einen Hut aus dem Laden; je [Figur, Umriss]. Beide zeigen nur
+// mit = eigene Kopfbedeckung, ohne = darunter die Haare, für eine freigeschaltete Kopfbedeckung; je [Figur, Umriss]. Beide zeigen nur
 // verschiedene Bereiche derselben Dreiecke.
 const HELD_DATEN = {};
 function heldDaten(id, f) {
@@ -722,144 +722,63 @@ HeroAnim.prototype.update = function (dt, s) {
   this.spinYaw = this.dreh.nach(this.drehW, dt)[0];
 };
 
-// ---------- Hüte (über Erfolge freigeschaltet) ----------
-// Höhe der Hutkrempe über der Kopfmitte, passend zur Kopfbedeckung des Helden
-const HAT_Y = { knight: 0.47, archer: 0.5, mage: 0.36, ninja: 0.45, dwarf: 0.46 };
-// Sitz auf den großen KayKit-Köpfen: [so weit unter dem Scheitel, Breite, Höhe] – Krone und Kranz
-// umschließen den Kopf, Mützen decken ihn ab, der Heiligenschein schwebt knapp darüber
-const HAT_KAY = {
-  crown: [0.24, 1.44, 1.44], slime: [0.17, 1.6, 1.6], tophat: [0.18, 1.42, 1.3], witch: [0.2, 1.54, 1.4], party: [0.17, 1.45, 1.3],
-  propeller: [0.3, 1.5, 1.7], flowers: [0.3, 1.38, 1.3], mushroom: [0.28, 1.46, 1.46], halo: [0.13, 1.3, 1.3], devil: [0.12, 1.5, 1.5],
+// ---------- Kopfbedeckungen (über Erfolge freigeschaltet) ----------
+// Sitz der Kopfbedeckungen im Raum des Kopfknochens (u.head): [x, y, z, Größe, Neigung]. Die Neigung (Bogenmaß um x, negativ: nach hinten) gehört
+// auf eine innere Gruppe, damit das Nachschwingen sie nicht überschreibt
+const KOPF_SITZ = {
+  crown: { knight: [0, 0.283, -0.013, 0.87, 0], archer: [0, 0.287, -0.013, 0.905, 0], mage: [0, 0.289, -0.013, 0.89, 0], ninja: [0, 0.28, -0.013, 0.86, 0], dwarf: [0, 0.337, -0.015, 1.02, 0] },
+  devil: { knight: [0, 0.283, -0.013, 0.87, 0], archer: [0, 0.286, -0.01, 0.922, 0], mage: [0, 0.289, -0.013, 0.89, 0], ninja: [0, 0.28, -0.013, 0.86, 0], dwarf: [0, 0.325, -0.015, 1, 0] },
+  flowers: { knight: [0, 0.283, -0.013, 0.87, 0], archer: [0, 0.286, -0.01, 0.914, 0], mage: [0, 0.289, -0.013, 0.89, 0], ninja: [0, 0.28, -0.013, 0.86, 0], dwarf: [0, 0.325, -0.015, 1, 0] },
+  halo: { knight: [0, 0.283, -0.013, 0.87, 0], archer: [0, 0.283, -0.056, 0.87, 0], mage: [0, 0.289, -0.04, 0.89, 0], ninja: [0, 0.28, -0.013, 0.86, 0], dwarf: [0, 0.325, -0.045, 1, 0] },
+  tophat: { knight: [0, 0.283, -0.013, 0.87, 0], archer: [0, 0.283, -0.013, 0.896, 0], mage: [0, 0.289, -0.013, 0.89, 0], ninja: [0, 0.28, -0.052, 1.015, 0], dwarf: [0, 0.325, -0.015, 1, 0] },
+  witch: { knight: [0, 0.296, -0.013, 0.887, -0.09], archer: [0, 0.3, -0.013, 0.922, -0.09], mage: [0, 0.303, -0.013, 0.908, -0.09], ninja: [0, 0.288, -0.039, 0.98, -0.09], dwarf: [0, 0.34, -0.015, 1.02, -0.09] },
+  party: { knight: [0, 0.283, -0.013, 0.87, 0], archer: [0, 0.283, -0.013, 0.905, 0], mage: [0, 0.289, -0.013, 0.89, 0], ninja: [0, 0.28, -0.039, 0.989, 0], dwarf: [0, 0.325, -0.015, 1, 0] },
+  propeller: { knight: [0, 0.283, -0.013, 0.87, 0], archer: [0, 0.283, -0.01, 0.922, 0], mage: [0, 0.298, -0.004, 0.943, 0], ninja: [0, 0.284, -0.052, 0.998, 0], dwarf: [0, 0.325, -0.015, 1.03, 0] },
+  mushroom: { knight: [0, 0.283, -0.013, 0.87, 0], archer: [0, 0.283, -0.01, 0.922, 0], mage: [0, 0.289, -0.013, 0.89, 0], ninja: [0, 0.28, -0.039, 0.98, -0.04], dwarf: [0, 0.325, -0.015, 1, 0] },
+  slime: { knight: [0, 0.283, -0.013, 0.87, 0], archer: [0, 0.283, -0.013, 0.914, 0], mage: [0, 0.289, -0.013, 0.89, 0], ninja: [0, 0.28, -0.039, 0.972, 0], dwarf: [0, 0.325, -0.015, 1, 0] },
 };
-function buildHat(id) {
-  const g = new THREE.Group();
-  const M = (color, o = {}) => mat(Object.assign({ color, rim: true }, o));
-  const gold = M(0xffcf4a, { metal: 0.55, rough: 0.3, emissive: 0x3a2400 });
-  if (id === 'crown') {
-    part(g, GEO.cyl12, gold, 0.66, 0.2, 0.66, 0, 0.08, 0);
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * TAU;
-      part(g, GEO.cone12, gold, 0.15, 0.26, 0.15, Math.sin(a) * 0.27, 0.3, Math.cos(a) * 0.27);
-      part(g, GEO.ball1, M(i % 2 ? 0xff3b6b : 0x46c2ff, { rough: 0.1, emissive: i % 2 ? 0x500018 : 0x002850 }), 0.09, 0.09, 0.09, Math.sin(a + 0.63) * 0.33, 0.09, Math.cos(a + 0.63) * 0.33);
-    }
-  } else if (id === 'slime') {
-    part(g, GEO.ball2, M(0x5fd34c, { rough: 0.3 }), 0.66, 0.5, 0.62, 0, 0.16, 0);
-    part(g, GEO.ball1, M(0xb6ff9a, { rough: 0.2 }), 0.18, 0.1, 0.14, 0.12, 0.34, 0.1);
-    for (const sx of [-1, 1]) {
-      part(g, GEO.ball1, M(0xffffff, { rough: 0.3 }), 0.13, 0.15, 0.06, sx * 0.1, 0.2, 0.29);
-      part(g, GEO.ball1, M(0x15151f, { rough: 0.2 }), 0.07, 0.09, 0.05, sx * 0.1, 0.19, 0.31);
-    }
-  } else if (id === 'tophat') {
-    const black = M(0x22202a, { rough: 0.5 });
-    part(g, GEO.cyl12, black, 0.95, 0.05, 0.95, 0, 0.02, 0);
-    part(g, GEO.cyl12, black, 0.58, 0.62, 0.58, 0, 0.34, 0);
-    part(g, GEO.cyl12, M(0xd9363e), 0.6, 0.12, 0.6, 0, 0.1, 0);
-  } else if (id === 'witch') {
-    const dark = M(0x1e1530, { rough: 0.6 });
-    part(g, GEO.cyl12, dark, 1.0, 0.05, 1.0, 0, 0.02, 0);
-    // Kegelstumpf mit nach hinten geknickter Spitze
-    part(g, new THREE.CylinderGeometry(0.115, 0.29, 0.5, 12), dark, 1, 1, 1, 0, 0.27, -0.03, -0.12, 0, 0);
-    part(g, GEO.ball1, dark, 0.235, 0.235, 0.235, 0, 0.51, -0.06);
-    part(g, GEO.cone12, dark, 0.23, 0.44, 0.23, 0, 0.69, -0.17, -0.55, 0, 0);
-    part(g, GEO.cyl12, M(0xb04ad9), 0.56, 0.1, 0.56, 0, 0.08, 0);
-    box(g, gold, 0.14, 0.12, 0.04, 0, 0.08, 0.28);
-  } else if (id === 'party') {
-    part(g, GEO.cone12, M(0xff5fa2), 0.5, 0.75, 0.5, 0, 0.36, 0);
-    part(g, GEO.cyl12, M(0x46c2ff), 0.42, 0.07, 0.42, 0, 0.14, 0);
-    part(g, GEO.cyl12, M(0xffd84a), 0.24, 0.07, 0.24, 0, 0.42, 0);
-    part(g, GEO.ball1, M(0xfff6c8), 0.18, 0.18, 0.18, 0, 0.76, 0);
-  } else if (id === 'propeller') {
-    part(g, GEO.ball2, M(0xd9363e), 0.7, 0.42, 0.7, 0, 0.02, 0);
-    part(g, GEO.ball2, M(0xffd84a), 0.36, 0.2, 0.72, 0, 0.11, 0);
-    part(g, GEO.ball2, M(0x46c2ff), 0.72, 0.2, 0.36, 0, 0.11, 0);
-    part(g, GEO.cyl12, M(0x2b2b38), 0.05, 0.16, 0.05, 0, 0.26, 0);
-    const spin = new THREE.Group(); spin.position.y = 0.34; g.add(spin);
-    box(spin, M(0xffd84a), 0.7, 0.03, 0.12, 0, 0, 0, 0.25, 0, 0);
-    box(spin, M(0x46c2ff), 0.12, 0.03, 0.7, 0, 0, 0, 0, 0, 0.25);
-    part(spin, GEO.ball1, M(0xd9363e), 0.08, 0.08, 0.08, 0, 0.02, 0);
-    g.userData.spin = spin;
-  } else if (id === 'flowers') {
-    part(g, GEO.torus, M(0x3f9e55), 0.68, 0.68, 0.68, 0, 0.04, 0, Math.PI / 2, 0, 0);
-    const cols = [0xff7aa8, 0xffd84a, 0xffffff, 0xb08aff, 0xff9a4a, 0x7fd8ff];
-    // Blüten schräg außen auf dem Kranz (nach oben außen geneigt)
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 9) * TAU, sn = Math.sin(a), cs = Math.cos(a), col = cols[i % 6];
-      const f = part(g, GEO.ball1, M(col, { rough: 0.5 }), 0.21, 0.09, 0.21, sn * 0.41, 0.1, cs * 0.41);
-      f.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(sn, 0.9, cs).normalize());
-      part(g, GEO.ball1, M(col === 0xffd84a ? 0xff9a4a : 0xffe066), 0.085, 0.085, 0.085, sn * 0.44, 0.13, cs * 0.44);
-    }
-  } else if (id === 'mushroom') {
-    part(g, GEO.cyl12, M(0xf7dfb8), 0.6, 0.06, 0.6, 0, 0.02, 0);
-    part(g, GEO.ball2, M(0xe8423a, { rough: 0.5 }), 0.9, 0.5, 0.9, 0, 0.1, 0);
-    // Punkte liegen auf der Kappe (Ellipsoid 0,45 × 0,25), ausgerichtet an ihrer Oberfläche
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 5) * TAU + 0.3, r = i < 5 ? 0.33 : 0, d = i < 5 ? 0.17 : 0.2;
-      const x = Math.sin(a) * r, z = Math.cos(a) * r, y = 0.25 * Math.sqrt(1 - (r / 0.45) ** 2);
-      const f = part(g, GEO.ball1, M(0xfff4e0), d, 0.07, d, x, 0.1 + y, z);
-      f.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(x / 0.2025, y / 0.0625, z / 0.2025).normalize());
-    }
-  } else if (id === 'halo') {
-    const glow = new THREE.MeshStandardMaterial({ color: 0xfff2b0, emissive: 0xffd84a, emissiveIntensity: 1.6 });
-    part(g, GEO.torus, glow, 0.6, 0.6, 0.45, 0, 0.32, 0, Math.PI / 2, 0, 0).castShadow = false;
-  } else if (id === 'devil') {
-    const red = M(0xd9282f, { rough: 0.4 });
-    for (const sx of [-1, 1]) {
-      part(g, GEO.cone12, red, 0.13, 0.3, 0.13, sx * 0.22, 0.08, 0.06, 0, 0, -sx * 0.45);
-      part(g, GEO.cone12, red, 0.08, 0.18, 0.08, sx * 0.3, 0.26, 0.06, 0, 0, -sx * 0.9);
-    }
-  }
-  return g;
-}
-// Verschmilzt die Teile eines Huts zu einem Gitter mit Eckenfarben (ein Draw-Call statt bis zu 13);
-// der Propeller bleibt als drehbares Teil einzeln. Jeder Hut wird nur einmal gebaut und danach geteilt.
-const HAT_CACHE = {};
+// Nachschwingen (schwung.js): nur was locker sitzt. Alles andere liegt eng am Kopf und bleibt fest
+const KOPF_FEDER = {
+  witch: { k: 230, luft: 0.9, reib: 8, fall: 0, max: [0.1], heben: 0 },
+  halo: { k: 230, luft: 0.9, reib: 8, fall: 0, max: [0.16], heben: 0.05 },
+};
+// Ausschnitt im Porträt: um so viel höher und weiter weg
+const KOPF_BILD = {
+  crown: [0.08, 0.2], slime: [0.08, 0.2], tophat: [0.11, 0.35], witch: [0.12, 0.4], party: [0.1, 0.3],
+  propeller: [0.03, 0.1], flowers: [0.22, 0.75], mushroom: [0.03, 0.15], halo: [0.15, 0.5], devil: [0.2, 0.7],
+};
+const KOPF_STOFF = {};
+// Kopfbedeckung (assets/formen_kopf.js, gebaut in tools/formen/kopf.mjs): außen Lage, Größe und Nachschwingen, innen die Neigung
 function hatModel(id) {
-  let c = HAT_CACHE[id];
-  if (!c) {
-    const src = buildHat(id), spin = src.userData.spin;
-    src.updateMatrixWorld(true);
-    const bake = (group, skip) => {
-      const inv = group.matrixWorld.clone().invert(), list = [];
-      group.traverse((o) => { if (o.isMesh && !(skip && skip.getObjectById(o.id))) list.push(o); });
-      if (list.length === 1) return [list[0].geometry.clone().applyMatrix4(inv.clone().multiply(list[0].matrixWorld)), list[0].material];
-      const p = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), e = new THREE.Euler(), m = new THREE.Matrix4();
-      const geo = mergeParts(list.map((o) => {
-        m.multiplyMatrices(inv, o.matrixWorld).decompose(p, q, sc);
-        const col = o.material.color.clone();
-        if (o.material.emissive) col.add(o.material.emissive.clone().multiplyScalar(0.7));
-        return { geo: o.geometry, color: col, pos: p.toArray(), rot: e.setFromQuaternion(q).toArray().slice(0, 3), scale: sc.toArray() };
-      }));
-      return [Surf.tag(geo, id), mat({ vertexColors: true, rim: true, rough: 0.5 })];
-    };
-    c = HAT_CACHE[id] = { main: bake(src, spin), spin: spin ? bake(spin) : null, spinPos: spin ? spin.position : null };
+  const aussen = new THREE.Group(), innen = new THREE.Group(), S = KOPF_STOFF;
+  if (!S.koerper) {
+    S.koerper = mat({ vertexColors: true, rough: 0.8, rim: 0.06, rand: 0.2 }); // rim zählt nur in Niedrig, rand in Mittel und Hoch
+    S.glut = Surf.on ? mat({ vertexColors: true, rough: 0.9 }) : new THREE.MeshBasicMaterial({ vertexColors: true }); // ohne Oberflächen leuchtet nichts von selbst
   }
-  const g = new THREE.Group(), add = (to, [geo, material]) => {
-    const m = new THREE.Mesh(geo, material);
-    m.castShadow = GFX.shadows && id !== 'halo';
-    to.add(m);
-  };
-  add(g, c.main);
-  if (c.spin) {
-    const sp = new THREE.Group();
-    sp.position.copy(c.spinPos); add(sp, c.spin); g.add(sp);
-    g.userData.spin = sp;
+  aussen.add(innen);
+  aussen.userData.innen = innen;
+  for (const teil of ['', 'Glut']) {
+    const geo = Formen.geo('kopf_' + id + teil, 0);
+    if (!geo) continue;
+    const m = new THREE.Mesh(Surf.kanten(geo), teil ? S.glut : S.koerper);
+    if (teil) m.userData.hasOutline = true; else m.castShadow = GFX.shadows; // Glut ohne Umriss
+    innen.add(m);
   }
-  return g;
+  return aussen;
 }
-// Setzt (oder entfernt) den Hut eines Heldenmodells. Figuren mit Skelett: Hut am Kopfknochen
-// (nickt und wippt mit), eingebaute Kopfbedeckung (Helm, Zauberhut, Bärenfell) wird ausgeblendet.
+// Setzt (oder entfernt) die Kopfbedeckung eines Heldenmodells. Sie hängt am Kopfknochen, die eingebaute wird ausgeblendet
 function attachHat(model, charId, hatId) {
   const u = model.userData;
   if (u.hat) { if (u.hat.parent) u.hat.parent.remove(u.hat); u.hat = null; }
-  const on = !!hatId && hatId !== 'none' && !!HATS[hatId];
+  // Fehlt das Paket oder das Skelett, behält der Held seine eigene Kopfbedeckung
+  const on = !!hatId && hatId !== 'none' && !!HATS[hatId] && !!u.kay && Formen.da('kopf_' + hatId);
   if (u.gear) u.gear.visible = !on;
   if (u.kay) u.kay.headgear(!on);
   if (!on) return;
-  const h = hatModel(hatId);
-  if (u.kay) {
-    const [top, w, z] = u.kay.cfg.hat, [drop, sx, sy] = HAT_KAY[hatId] || [0.2, 1.4, 1.4];
-    h.position.set(0, top - drop * w, z); h.scale.set(sx * w, sy * w, sx * w);
-  } else h.position.y = HAT_Y[charId] || 0.45;
+  const h = hatModel(hatId), [x, y, z, groesse, neigung] = KOPF_SITZ[hatId][charId];
+  h.position.set(x, y, z); h.scale.setScalar(groesse);
+  h.userData.innen.rotation.x = neigung;
+  h.userData.feder = KOPF_FEDER[hatId];
   u.head.add(h);
   u.hat = h;
   model.updateMatrixWorld(true);
@@ -1062,7 +981,7 @@ function buildBossModel(model) {
 }
 
 // ---------- Porträts für Menüs und HUD ----------
-// Ohne Hut liegen sie als fertige Bilder bei (tools/render-helden.mjs): Der Start muss darauf nicht warten. Mit Hut
+// Ohne Schmuck liegen sie als fertige Bilder bei (tools/render-helden.mjs): Der Start muss darauf nicht warten. Mit Kopfbedeckung
 // zeichnet sie der Renderer des Spiels in einen Zwischenpuffer. Ein eigener WebGL-Kontext müsste bei jedem
 // Hutwechsel alle Shader neu übersetzen und hinge über geteilte Materialien im Speicher fest.
 const portraetBild = (id) => `assets/hero_${id}.webp`, hatAuf = (id) => !!(Profile.hats[id] && Profile.hats[id] !== 'none');
@@ -1105,20 +1024,20 @@ const Portraet = {
     attachHat(h, id, hut);
     h.rotation.y = -0.35;
     K.scene.add(h);
-    const k = h.userData.kay, hat = h.userData.hat ? 1 : 0, cam = K.cam;
+    const k = h.userData.kay, [hh, hw] = (h.userData.hat && KOPF_BILD[hut]) || [0, 0], cam = K.cam;
     if (k) {
       // Ruhepose (erstes Bild der Idle-Animation), Ausschnitt um die Kopfmitte, damit das Gesicht im runden Rahmen
-      // sitzt; Hüte aus dem Laden dürfen angeschnitten sein
+      // sitzt; hohe Kopfbedeckungen dürfen angeschnitten sein
       k.anim.t.idle = 0;
       k.anim.update(0, { speed: 0, grounded: true, vy: 0, dashing: false, dead: false, victory: false });
       h.updateMatrixWorld(true);
       const hy = k.head.getWorldPosition(new THREE.Vector3()).y + 0.17 * k.scale, [hoch, weit] = PORTRAET_SITZ[id] || [0, 1];
-      cam.position.set(0.36 * weit, hy - 0.02 + hoch + hat * 0.1, 2.2 * weit + hat * 0.35);
-      cam.lookAt(0, hy - 0.1 + hoch + hat * 0.12, 0);
+      cam.position.set(0.36 * weit, hy - 0.02 + hoch + hh, 2.2 * weit + hw);
+      cam.lookAt(0, hy - 0.1 + hoch + hh * 1.2, 0);
     } else {
       const hy = h.userData.head.position.y;
-      cam.position.set(0.55, hy + 0.15 + hat * 0.1, 3.0 + hat * 0.35);
-      cam.lookAt(0, hy - 0.12 + hat * 0.12, 0);
+      cam.position.set(0.55, hy + 0.15, 3.0);
+      cam.lookAt(0, hy - 0.12, 0);
     }
     return h;
   },

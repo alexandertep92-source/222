@@ -145,6 +145,7 @@ function randomEnemy(x, z, maxR, preferStrong) {
 
 // ---------- Spielfigur ----------
 const DASH_TIME = 0.26, DASH_CD = 1.6;
+const dashPause = () => DASH_CD * (1 - Math.min(0.6, G.meta.sprint)); // Federstiefel und Schattenschuhe
 function createPlayer(charDef) {
   // GPU-Puffer der Figur aus der letzten Runde freigeben (sie ist längst aus der Szene entfernt)
   if (createPlayer.last) { disposeHero(createPlayer.last); createPlayer.last = null; }
@@ -319,7 +320,7 @@ function updatePlayer(dt) {
   const gh0 = groundHeight(p.x, p.z);
   p.wet = gh0 < CONFIG.WATER_LEVEL - 0.1 && p.y < CONFIG.WATER_LEVEL + 0.2;
   if (p.slowT > 0) p.slowT -= dt;
-  const speed = s.speed * (p.wet ? 0.8 : 1) * (p.slowT > 0 ? 1 - p.slowAmt : 1);
+  const speed = s.speed * (p.wet ? 0.8 : 1) * (p.slowT > 0 ? 1 - p.slowAmt : 1) * Kraft.tempo();
   const tx = mx * speed, tz = mz * speed;
   // Beschleunigen und Bremsen als Vektor: weiche Kurven, schnelles Umdrehen
   let accel;
@@ -341,7 +342,7 @@ function updatePlayer(dt) {
   if (inp.dashPressed) {
     inp.dashPressed = false;
     if (p.dashCd <= 0) {
-      p.dashT = DASH_TIME; p.dashCd = DASH_CD;
+      p.dashT = DASH_TIME; p.dashCd = dashPause();
       let dx = p.moving ? mx : Math.sin(p.facing), dz = p.moving ? mz : Math.cos(p.facing);
       const l = Math.hypot(dx, dz) || 1;
       p.dashX = dx / l; p.dashZ = dz / l;
@@ -357,7 +358,7 @@ function updatePlayer(dt) {
     const mult = lerp(3.7, 1.3, 1 - (1 - k) * (1 - k));
     vx = p.dashX * speed * mult; vz = p.dashZ * speed * mult;
     p.dashT -= dt;
-    if (p.dashT <= 0) { p.vx = p.dashX * speed * 1.15; p.vz = p.dashZ * speed * 1.15; }
+    if (p.dashT <= 0) { p.vx = p.dashX * speed * 1.15; p.vz = p.dashZ * speed * 1.15; if (G.kraft.schattenschritt) p.iframes = Math.max(p.iframes, 0.8); }
     if (Math.random() < 0.7) { // Luftschlieren längs der Laufrichtung
       const q = (fxZufall() - 0.5) * 1.5;
       spawnSpark(p.x - p.dashX * 0.8 + p.dashZ * q, p.y + rand(0.3, 1.3), p.z - p.dashZ * 0.8 - p.dashX * q, -p.dashX * 13, 0, -p.dashZ * 13, 0.2, 0.3, 0xbfe9ff, 0);
@@ -409,7 +410,8 @@ function updatePlayer(dt) {
     if (p.splashT <= 0) { p.splashT = 0.12; splash(p.x, p.z, 2); }
   }
 
-  if (s.regen > 0 && p.hp < s.maxHp) p.hp = Math.min(s.maxHp, p.hp + s.regen * dt);
+  if (s.regen > 0 && p.hp < s.maxHp) p.hp = Math.min(s.maxHp, p.hp + s.regen * Kraft.heilung() * dt);
+  Kraft.schritt(dt); // Kräfte legendärer Ausrüstung
   p.iframes -= dt;
   p.flash -= dt;
   p.swingT -= dt;
@@ -421,7 +423,7 @@ function renderPlayer(a, dt) {
   const x = ilerp(p.px, p.x, a), y = ilerp(p.py, p.y, a), z = ilerp(p.pz, p.z, a);
   m.position.set(x, y, z);
   const dashing = p.dashT > 0;
-  const ending = G.state === 'ending' || G.state === 'over';
+  const ending = G.state === 'ending' || G.state === 'over' || G.state === 'gefallen';
   // echte Zeit: Tod und Jubel am Rundenende laufen flüssig weiter, auch wenn die Welt in Zeitlupe steht
   const now = performance.now(), rdt = p.realT ? clamp((now - p.realT) / 1000, 0, 0.1) : 0;
   p.realT = now;
@@ -450,7 +452,6 @@ function renderPlayer(a, dt) {
   const t = G.time;
   if (u.kay) renderKayHero(p, u.kay, dt, ending, rdt, dashing);
   else renderToyHero(p, u, dt, hs, dashing);
-  if (u.hat && u.hat.userData.spin) u.hat.userData.spin.rotation.y += dt * (6 + hs * 2);
   // Treffer: kurz rot aufleuchten und ausklingen; solange der Held danach unverwundbar ist, pulsiert
   // er sanft hell. (Früher wurde er im Takt ganz ausgeblendet – das sah aus wie Ruckeln.)
   if (ending) p.flash -= rdt; // am Rundenende rechnet updatePlayer nicht mehr
@@ -618,16 +619,17 @@ function heroAttack(w, aim) {
   if (yaw !== null && isFinite(yaw)) { p.aimYaw = yaw; p.aimT = 0.5; }
 }
 
-// qx/qz: Ort, von dem der Treffer kommt (fehlt bei Feuer und Gift unter den Füßen)
-function hurtPlayer(amount, src, qx, qz) {
+// qx/qz: Ort, von dem der Treffer kommt (fehlt bei Feuer und Gift unter den Füßen); boden: Feuer, Gift, Lava
+function hurtPlayer(amount, src, qx, qz, boden) {
   const p = G.player;
   if (p.iframes > 0 || p.dashT > 0 || G.god || G.state !== 'playing') return;
-  if (Math.random() < G.stats.evasion) {
-    p.iframes = 0.3;
+  if (Math.random() < Kraft.ausweichen()) {
+    p.iframes = 0.3; Kraft.ausgewichen();
     addText(p.x, p.y + 2.3, p.z, 'Ausgewichen!', '#9fe8ff');
     return;
   }
-  const dmg = amount * (1 - G.stats.armor);
+  if (Kraft.faengtAb()) return;
+  const dmg = Kraft.abzug(amount * (1 - G.stats.armor), boden);
   p.hp -= dmg; p.iframes = CONFIG.HIT_PAUSE; p.flash = 0.15; p.hitN++;
   G.damageTaken += dmg;
   if (src) G.hurtBy[src] = (G.hurtBy[src] || 0) + dmg;
@@ -638,9 +640,11 @@ function hurtPlayer(amount, src, qx, qz) {
   addNumber(p.x, p.y + 2.3, p.z, dmg, false, '#ff5a6a', true);
   sparkBurst(p.x, p.y + 1, p.z, 8, 0xff5a6a, 4, 0.35);
   if (p.hp <= 0) {
-    if (G.revives > 0) { G.revives--; revivePlayer(); return; }
-    p.hp = 0; endRun(false);
+    if (Kraft.rettung()) return;
+    p.hp = 0; heldFaellt();
+    return;
   }
+  Kraft.getroffen(qx !== undefined);
 }
 
 // Treffer spüren: Der Held wird gestaucht und weicht zurück, die Kamera bekommt einen Stoß, ein Bogen zeigt, woher es
@@ -659,10 +663,10 @@ function heldGetroffen(p, anteil, qx, qz) {
   if (anteil < 0.1 || !Wucht.schlag(0.04 + Math.min(0.035, anteil * 0.1), 1.2, dx, dz, 0.8)) Wucht.stoss(dx, dz, 0.35);
 }
 
-// Zweites Leben aus der Werkstatt: aufstehen, Gegner wegstoßen, kurz unverwundbar
+// Wiederbelebung (aufstehen in game.js): Gegner wegstoßen, kurz unverwundbar
 function revivePlayer() {
   const p = G.player;
-  p.hp = G.stats.maxHp * 0.5; p.iframes = 2.5;
+  p.hp = G.stats.maxHp; p.iframes = 3;
   Grid.query(p.x, p.z, 9, (e) => {
     if (e.boss) return;
     const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz) || 1;
@@ -674,7 +678,7 @@ function revivePlayer() {
   ringFx(p.x, p.z, 9, 0xffd84a, 0.6, 0.1);
   Effects.add('disc', p.x, p.z, { color: 0xfff2b0, dur: 0.5, r0: 1, r1: 9, op: 0.5, ease: true });
   sparkBurst(p.x, p.y + 1, p.z, 30, 0xffd84a, 6, 0.5);
-  UI.banner('Zweites Leben!', 'Du stehst wieder auf.', 2);
+  UI.banner('Auferstanden!', 'Du stehst wieder auf. Zeig es ihnen!', 2);
   Sound.levelUp(); vibrate(150);
   Wucht.stampf(p.x, p.z, 0.85);
 }
@@ -1244,7 +1248,7 @@ const Enemies = {
   // Nur Darstellung: Blickrichtung (Feder), Schrittphase und Animationen. Ändert keine Spielwerte.
   animate(dt) {
     const list = G.enemies, t = G.time, p = G.player;
-    const cheer = G.state === 'ending' && G.gefallen;   // Held gefallen: die Skelette jubeln
+    const cheer = G.gefallen && (G.state === 'ending' || G.state === 'gefallen');   // Held gefallen: die Skelette jubeln
     for (let i = 0; i < list.length; i++) {
       const e = list[i], L = e.look;
       // Blickrichtung folgt e.rot über eine kritisch gedämpfte Feder: kein Ruck bei Richtungswechseln
@@ -1564,8 +1568,9 @@ function damageEnemy(e, amount, w, dirX, dirZ, knock) {
   // nach dem Tod (Rundenende) fliegen Geschosse nur noch zur Zierde: kein Schaden, kein Boss-Sieg
   if (!e.alive || G.state !== 'playing') return;
   let dmg = amount * rand(0.9, 1.1);
-  const crit = Math.random() < G.stats.crit;
+  const crit = Math.random() < G.stats.crit || (G.kraft.erstschlag && e.hp >= e.maxHp && !!w);
   if (crit) dmg *= G.stats.critDmg;
+  dmg *= Kraft.schaden(e, crit); // Ausrüstung: gegen Bosse, in Rage, nach dem Ausweichen …
   // Schildträger blocken alles, was von vorn kommt (Flächenschaden von oben trifft voll)
   let blocked = false;
   if (e.def.shield && !e.boss && e.ay <= 0 && e.confT <= 0 && (dirX || dirZ)) {
@@ -1610,7 +1615,9 @@ function damageEnemy(e, amount, w, dirX, dirZ, knock) {
 function killEnemy(e, w, dx, dz) {
   e.alive = false;
   if (w) w.kills++;
+  Kraft.besiegt(e);
   if (e.boss) { onBossKilled(e); return; }
+  if (e.elite) G.eliteKills++;
   // Meisterwaffen: Knall
   if (w && w.evo) evoOnKill(e, w);
   G.kills++;
@@ -1656,8 +1663,8 @@ function killEnemy(e, w, dx, dz) {
     G.nextFood = G.time + F.pause + F.pausePerMin * m;
   }
   else if (Math.random() < 0.0035) dropItem(e.x, e.z, 'magnet');
-  if (e.elite) spawnChest(e.x, e.z, true);
-  if (e.def.loot) Treasure.caught(e);
+  if (e.elite) { spawnChest(e.x, e.z, true); Beute.faellt('elite', e.x, e.z); }
+  if (e.def.loot) { Treasure.caught(e); Beute.faellt('raeuber', e.x, e.z); }
 }
 
 // ---------- Schatzräuber ----------
@@ -1897,7 +1904,7 @@ function updateEnemyShots(dt) {
     const f = EnemyShots.fires[i];
     f.t += dt; f.tick -= dt;
     if (f.t >= f.life) { EnemyShots.fires.splice(i, 1); continue; }
-    if (f.tick <= 0 && feet < 0.5 && (p.x - f.x) ** 2 + (p.z - f.z) ** 2 < f.r * f.r) { f.tick = 0.5; hurtPlayer(f.dmg, f.src); }
+    if (f.tick <= 0 && feet < 0.5 && (p.x - f.x) ** 2 + (p.z - f.z) ** 2 < f.r * f.r) { f.tick = 0.5; hurtPlayer(f.dmg, f.src, undefined, undefined, true); }
     if (Math.random() < 0.12) spawnSpark(f.x + rand(-0.6, 0.6) * f.r, groundHeight(f.x, f.z) + 0.1, f.z + rand(-0.6, 0.6) * f.r, 0, rand(1, 2.2), 0, 0.45, 0.3, f.gift ? 0x9dff5a : 0xffa040, 0);
   }
   // Giftpfützen der Hexe und der Moorleichen: erst Warnkreis, dann brodelt es
@@ -1918,7 +1925,7 @@ function updateEnemyShots(dt) {
       pl.tick -= dt;
       if (pl.tick <= 0 && pl.t < pl.life - 0.3 && (p.x - pl.x) ** 2 + (p.z - pl.z) ** 2 < pl.r * pl.r && p.y - groundHeight(p.x, p.z) < 0.6) {
         pl.tick = 0.5;
-        hurtPlayer(pl.dmg, pl.src);
+        hurtPlayer(pl.dmg, pl.src, undefined, undefined, true);
       }
     }
     if (pl.t >= pl.life) EnemyShots.pools.splice(i, 1);
@@ -2057,7 +2064,13 @@ function dropCoins(x, z, value) {
     Pickups.coins.push({ x, z, px: x, pz: z, vx: Math.sin(a) * s, vz: Math.cos(a) * s, v: value / n, att: false, sp: 0, d0: 0, seite: 0, t: Math.random() * 10, vy: rand(6, 9.5), y: 0.9, py: 0.9, bounce: 1 });
   }
 }
-function dropItem(x, z, kind) {
+// kind: food, magnet oder ding (Ausrüstung; was: [Art, Seltenheit]; liegt als kleine Truhe da, gezeichnet in fund.js)
+function dropItem(x, z, kind, was) {
+  if (kind === 'ding') {
+    Pickups.items.push({ x, z, px: x, pz: z, kind, was, att: false, sp: 0, d0: 0, seite: 0, t: 0, mesh: null, life: 600, weg: false });
+    ringFx(x, z, 2.2, Rahmen.SELTEN[was[1]], 0.5, 0.2);
+    return;
+  }
   const mesh = kind === 'food' ? Pickups.foodModel.clone() : Pickups.magnetModel.clone();
   W.scene.add(mesh);
   Pickups.items.push({ x, z, px: x, pz: z, kind, att: false, sp: 0, d0: 0, seite: 0, t: 0, mesh, life: 60 });
@@ -2144,9 +2157,10 @@ function updatePickups(dt) {
     const got = move(it, 0.9);
     if (got) {
       if (it.kind === 'food') { healPlayer(G.stats.maxHp * 0.3); Sound.pick(); }
+      else if (it.kind === 'ding') { it.weg = true; Beute.fund(it.was); }
       else { for (const g of gems) g.att = true; for (const c of coins) c.att = true; Sound.pick(); UI.banner('Magnet!', 'Alle Kristalle fliegen zu dir.', 1.2); }
     }
-    if (got || it.life <= 0) { W.scene.remove(it.mesh); items.splice(i, 1); }
+    if (got || it.life <= 0) { if (it.mesh) W.scene.remove(it.mesh); items.splice(i, 1); }
   }
 }
 function gemTier(v) {
@@ -2203,6 +2217,7 @@ function renderPickups(a) {
   }
   ci.end();
   for (const it of Pickups.items) {
+    if (!it.mesh) continue; // Ausrüstung zeichnet fund.js
     let x = ilerp(it.px, it.x, a), z = ilerp(it.pz, it.z, a), y = groundHeight(x, z) + 0.75 + Math.sin(it.t * 3) * 0.15;
     if (it.att && it.d0 > 0) { sogKurve(it, x, y, z, a); x = _sog.x; y = _sog.y; z = _sog.z; it.mesh.scale.setScalar(_sog.k); }
     it.mesh.position.set(x, y, z);

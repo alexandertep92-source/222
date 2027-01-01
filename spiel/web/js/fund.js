@@ -67,6 +67,7 @@ const Fund = {
     this.saeule = this.netz('saeule', zyl, saeulenMaterial(), { max: 128, folge: 4 });
     this.saeule.farbe = sf;
     const hell = GFX.bloom ? 1.25 : 1;
+    this.selten = Rahmen.SELTEN.map((f) => new THREE.Color(f).multiplyScalar(hell)); // Farben der Ausrüstung
     this.gold = new THREE.Color(0xffd75e).multiplyScalar(hell); this.lila = new THREE.Color(0xc58bff).multiplyScalar(hell);
     if (GFX.shadows) {
       if (!Deco.casterMat) Deco.casterMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
@@ -134,6 +135,20 @@ const Fund = {
         a[o] = F.r; a[o + 1] = F.g; a[o + 2] = F.b; a[o + 3] = 0.2 + Math.sin(this.zeit * 3 + c.x) * 0.07;
         this.setze(S, c.x, c.y, c.z, 1, 0, g);
       }
+    }
+    // Erbeutete Ausrüstung: kleine Truhe, die schwebt und sich dreht, mit einer Lichtsäule in der Farbe ihrer Seltenheit
+    for (const it of Pickups.items) {
+      if (it.kind !== 'ding') continue;
+      const a = App.alpha, r = it.was[1], F = this.selten[r], S = this.saeule;
+      let x = ilerp(it.px, it.x, a), z = ilerp(it.pz, it.z, a), y = groundHeight(x, z) + 0.4 + Math.sin(it.t * 2.4) * 0.12, g = 0.6 * Math.min(1, it.t * 5);
+      if (it.att && it.d0 > 0) { sogKurve(it, x, y, z, a); x = _sog.x; y = _sog.y; z = _sog.z; g *= _sog.k; }
+      else if (S.n < S.max) {
+        const f = S.farbe.array, o = S.n * 4;
+        f[o] = F.r; f[o + 1] = F.g; f[o + 2] = F.b; f[o + 3] = 0.3 + r * 0.05 + Math.sin(this.zeit * 4 + it.t) * 0.06;
+        this.setze(S, x, y - 0.5, z, 1, 0, 0.55 + r * 0.09);
+      }
+      FX.glow.add(x, y + 0.3, z, 2.4 + r * 0.3, F.r, F.g, F.b, 0.5);
+      if (this.imBild(x, y, z, 0.8, 2)) this.setze(T[r >= 3 ? 'gratisZu' : 'normalZu'], x, y, z, Math.cos(it.t * 1.6), Math.sin(it.t * 1.6), g);
     }
   },
   schreine(T, vdt) {

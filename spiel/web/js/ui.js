@@ -1,5 +1,5 @@
 'use strict';
-// Arschhero – Menüs, HUD und Dialoge (DOM).
+// Arschhero – HUD, Dialoge und Rundenende (DOM). Das Menü mit seinen Reitern steht in menue.js.
 
 const $ = (sel, root = document) => root.querySelector(sel);
 // Für HTML sicher machen; zwischen Zahl und % bricht die Zeile nie um
@@ -7,7 +7,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 
 // Zusammengesetzte Waffennamen an der richtigen Stelle trennen (Ketten-sichel statt Kettensi-chel)
 const trenn = (s) => esc(s).replace(/(Ketten|Himmels|Drachen|Rauch|Arkan|Lanzen|Schild|Dornen|Pfeil|Wurf|Kanonen|Spitz|Erd|Feuer|Blitz|Lang)(?=[a-zäöüß]{3})/, '$1\u00ad');
-// Balken in der Heldenauswahl, direkt aus den Spieldaten: Leben (samt Rüstung und Ausweichen), Lauftempo,
+// Balken beim Helden, direkt aus den Spieldaten: Leben (samt Rüstung und Ausweichen), Lauftempo,
 // Reichweite und Schaden pro Treffer im Schnitt der fünf Waffen. Der schwächste Held füllt ein Viertel, der stärkste alles.
 const HERO_BARS = (() => {
   const avg = (c, f) => c.weapons.reduce((n, id) => n + f(WEAPONS[id]), 0) / c.weapons.length, out = {};
@@ -40,11 +40,10 @@ const UI = {
     h.timer = $('#timer'); h.timerSub = $('#timer-sub'); h.sturm = $('#ansturm'); h.sturmFill = $('#ansturm-fill');
     h.weapons = $('#weapons');
     h.boss = $('#bossbar'); h.bossName = $('#boss-name'); h.bossFill = $('#boss-fill');
-    h.dash = $('#btn-dash'); h.portrait = $('#hud-portrait'); h.revive = $('#hud-revive');
-    h.revive.innerHTML = Icons.misc('revive');
+    h.dash = $('#btn-dash'); h.portrait = $('#hud-portrait'); h.funde = $('#hud-funde');
+    h.funde.innerHTML = `${Icons.faehig('ruestung')}<span></span>`;
     $('#btn-jump').innerHTML = Icons.misc('jump') + '<span>Sprung</span>';
     $('#btn-dash').innerHTML = Icons.misc('dash') + '<span>Sprint</span>';
-    $('#daily-ico').innerHTML = MetaIcons.get('calendar');
 
     const press = (el, fn, up) => {
       el.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); fn(); });
@@ -57,29 +56,24 @@ const UI = {
     press($('#btn-pause'), () => pauseGame());
 
     const click = (sel, fn) => $(sel).addEventListener('click', (e) => { Sound.init(); fn(e); });
-    click('#btn-play', () => { if (!this.askResume()) this.showScreen('select'); });
     click('#btn-continue', () => {
       const s = RunSave.load();
       this.closeModal('resume');
-      if (!s) { this.showScreen('select'); return; }
+      if (!s) return;
       this.tryFullscreen();
       withMap(s.map, () => BossLager.vor(s).then(() => startRun(s.char, s.daily, s)), s.g.ebene === 2 ? 2 : 1);
     });
     click('#btn-discard', () => {
       this.closeModal('resume');
-      if (this.resumeLater) return; // „Später“: Der Stand bleibt liegen, „Spielen“ fragt noch einmal
-      RunSave.clear(); this.showScreen('select');
+      if (!this.resumeLater) RunSave.clear(); // „Später“: Der Stand bleibt liegen, „Kämpfen“ fragt noch einmal
     });
     click('#btn-restart', () => this.restart());
     click('#btn-settings', () => this.openModal('settings'));
     click('#btn-help', () => this.openModal('help'));
-    click('#btn-shop', () => this.openModal('shop'));
-    click('#btn-ach', () => this.openModal('ach'));
     click('#btn-daily', () => this.openModal('daily'));
     click('#btn-daily-go', () => { this.closeModal('daily'); this.tryFullscreen(); startDaily(); });
     click('#btn-rotate', () => this.cycleRotation());
-    click('#btn-back', () => this.showScreen('title'));
-    click('#btn-start', () => { this.tryFullscreen(); withMap(mapId(), () => startRun(this.selected)); });
+    click('#btn-start', () => { if (this.askResume()) return; this.tryFullscreen(); withMap(mapId(), () => startRun(this.selected)); });
     click('#map-prev', () => this.stepMap(-1));
     click('#map-next', () => this.stepMap(1));
     click('#btn-reroll', () => rerollChoice());
@@ -100,23 +94,24 @@ const UI = {
     click('#btn-again', () => {
       const id = G ? G.char.id : this.selected, d = G && G.daily;
       this.closeModal('over');
-      if (d) startDaily(d.forced ? d.mutators : undefined, d.forced ? id : undefined); // Tagesaufgabe nochmal
+      if (d) startDaily(d.forced ? d.mutators : undefined, d.forced ? id : undefined); // Tagesherausforderung nochmal
       else withMap(mapId(), () => startRun(id));
     });
-    click('#btn-over-shop', () => this.openModal('shop'));
     $('#modal-over').addEventListener('pointerdown', () => this.endCount());
-    click('#btn-heroes', () => { this.closeModal('over'); quitToMenu(); this.showScreen('select'); });
-    click('#btn-menu', () => { this.closeModal('over'); quitToMenu(); });
-    for (const t of ['ach', 'foes']) click(`#tab-${t}`, () => { this.showAch(t); Sound.pick(); });
+    const ins = (ziel) => () => { this.closeModal('over'); quitToMenu(); this.showScreen(ziel); };
+    click('#btn-over-held', ins('select'));
+    click('#btn-over-baum', ins('baum'));
+    click('#btn-menu', ins('title'));
+    click('#btn-aufstehen', () => { this.closeModal('gefallen'); aufstehen(); });
+    click('#btn-liegen', () => { this.closeModal('gefallen'); endRun(false); });
     document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => this.closeModal(b.dataset.close)));
 
-    this.buildHeroList();
+    this.menueBauen();
     this.buildSettings();
-    this.refreshTitle();
     this.measureSafe();
     const panels = [...document.querySelectorAll('.panel')], hints = () => panels.forEach((p) => { if (p.offsetHeight) this.scrollHint(p); });
     panels.forEach((p) => p.addEventListener('scroll', () => this.scrollHint(p), { passive: true }));
-    window.addEventListener('resize', () => { this.measureSafe(); this.updateRotateHint(); requestAnimationFrame(hints); });
+    window.addEventListener('resize', () => { this.measureSafe(); this.updateRotateHint(); requestAnimationFrame(hints); requestAnimationFrame(() => document.querySelectorAll('.fach').forEach((f) => this.rollt(f))); });
     this.updateRotateHint();
     document.addEventListener('contextmenu', (e) => e.preventDefault());
     document.addEventListener('gesturestart', (e) => e.preventDefault());
@@ -133,11 +128,10 @@ const UI = {
   safeLeft() { return this.safe.l; },
   safeRight() { return this.safe.r; },
 
-  // Hochformat-Hinweis bzw. Drehknopf im Titelbild
+  // Hochformat-Hinweis bzw. Drehknopf im Menü
   updateRotateHint() {
     const realPortrait = window.innerHeight > window.innerWidth * 1.05;
     $('#btn-rotate').hidden = !(this.coarse && realPortrait);
-    $('#rotate-hint').hidden = !(this.coarse && realPortrait && View.rot === 0 && App.state === 'title');
   },
   cycleRotation() {
     const order = ['auto', 'ccw', 'off'];
@@ -147,6 +141,7 @@ const UI = {
     applyResolution();
     this.syncSettings();
     this.updateRotateHint();
+    if (View.rot === 0) this.melde('Hochkant', 'Noch einmal drehen: zurück ins Querformat', Icons.misc('drehen'));
   },
 
   tryFullscreen() {
@@ -193,19 +188,6 @@ const UI = {
     if (s && s.neustart) this.askResume(s.neustart);
   },
 
-  showScreen(name) {
-    document.querySelectorAll('.screen').forEach((s) => { s.hidden = s.id !== `scr-${name}`; });
-    this.screen = name;
-    if (name === 'title') { this.refreshTitle(); if (this.entered) setTimeout(() => Portraet.vorbereiten(), 600); }
-    if (name === 'title' || name === 'select') {
-      App.state = name;
-      showPreview();
-      withMap(mapId()); // nach der Tagesaufgabe oder dem Ansehen einer gesperrten Karte zurück zur eigenen
-      if (name === 'select') { this.showMap(mapId()); this.buildHeroList(); this.showHero(this.selected); }
-    }
-    this.updateRotateHint();
-  },
-
   openModal(name) {
     $('#banner').classList.remove('show', 'show2');
     this.bannerT = 0;
@@ -214,10 +196,8 @@ const UI = {
     if (!this.modalStack.includes(name)) this.modalStack.push(name);
     m.style.zIndex = 30 + this.modalStack.indexOf(name); // zuletzt geöffnet liegt oben
     if (name === 'settings') this.syncSettings();
-    if (name === 'shop') this.showShop();
-    if (name === 'ach') this.showAch();
     if (name === 'daily') this.showDaily();
-    if (name === 'pause') Sound.ui('fenster'); // alle anderen öffnet ein Knopf, der schon klingt
+    if (name === 'pause' || name === 'gefallen') Sound.ui('fenster'); // alle anderen öffnet ein Knopf, der schon klingt
     const p = m.querySelector('.panel');
     if (p) { p.scrollTop = 0; this.scrollHint(p); }
   },
@@ -227,12 +207,11 @@ const UI = {
     $(`#modal-${name}`).hidden = true;
     this.modalStack = this.modalStack.filter((n) => n !== name);
     if (name === 'over') { this.countEnd = null; this.endCount(); Confetti.stop(); }
-    if (name === 'shop' && this.modalStack.includes('over')) this.overNext(); // nach dem Einkauf neu rechnen
   },
   back() {
     const top = this.modalStack[this.modalStack.length - 1];
-    if (top && top !== 'choice' && top !== 'over' && top !== 'pause') { this.closeModal(top); return true; }
-    if (this.screen === 'select' && !G) { this.showScreen('title'); return true; }
+    if (top && top !== 'choice' && top !== 'over' && top !== 'pause' && top !== 'gefallen') { this.closeModal(top); return true; }
+    if (this.screen && this.screen !== 'title' && !G) { this.showScreen('title'); return true; }
     return false;
   },
 
@@ -252,212 +231,11 @@ const UI = {
       : neustart ? `Die Grafik steht jetzt auf „${this.qualityName()}“. Deine Runde wartet auf dich.` : 'Deine letzte Runde wurde unterbrochen.';
     $('#btn-discard').textContent = neustart ? 'Später' : 'Neue Runde';
     const c = CHARACTERS.find((x) => x.id === s.char);
-    $('#resume-body').innerHTML = `<div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">${s.daily ? 'Tagesaufgabe' : esc(MAPS[s.map].name)}${s.lvl === 'normal' ? '' : ` · ${esc(DIFFICULTY[s.lvl].name)}`}</span>`
+    $('#resume-body').innerHTML = `<div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">${s.daily ? 'Tagesherausforderung' : esc(MAPS[s.map].name)}${s.lvl === 'normal' ? '' : ` · ${esc(DIFFICULTY[s.lvl].name)}`}</span>`
       + `<b>${esc(c.title)} ${esc(c.name)}</b><small>${fmtTime(s.g.time)} überlebt · Stufe ${s.g.level} · ${fmtNum(s.g.kills)} besiegt</small></div></div>`
       + `<div class="resume-weapons">${s.weapons.map((w) => `<span class="wslot${w.evo ? ' evo' : ''}">${Icons.weapon(w.id)}<b class="wlvl">${w.level}</b></span>`).join('')}</div>`;
     this.openModal('resume');
     return true;
-  },
-
-  // ---------- Landkarte wählen ----------
-  // mapView ist die gerade gezeigte Karte: Gesperrte darf man sich ansehen, gespielt wird auf mapId()
-  mapView: 'hills',
-  showMap(id) {
-    const M = MAPS[id], ok = mapUnlocked(id);
-    this.mapView = id;
-    $('#map-pick').hidden = typeof setMap !== 'function';
-    $('#map-pick').classList.toggle('locked', !ok);
-    $('#map-name').innerHTML = `${ok ? '' : Icons.misc('lock')}<span>${esc(M.name)}</span>${Profile.mapWins && Profile.mapWins[id] ? Icons.misc('check') : ''}${Profile.ebenen && Profile.ebenen[id] && Profile.ebenen[id][1] ? Icons.misc('daemon') : ''}`;
-    $('#map-info').textContent = !ok ? M.needText : M.stars === 1 ? M.info : `${M.info} · Sterne\u00a0×${numDe(M.stars, 1)}`;
-    this.syncStart();
-  },
-  stepMap(d) {
-    const ids = Object.keys(MAPS), id = ids[(ids.indexOf(this.mapView) + d + ids.length) % ids.length];
-    if (mapUnlocked(id)) { Profile.map = id; saveProfile(); }
-    Sound.pick();
-    this.showMap(id);
-    withMap(id);
-  },
-  // Startknopf passend zu Karte und Schwierigkeit
-  syncStart() {
-    const b = $('#btn-start'), ok = mapUnlocked(this.mapView), lvl = difficultyId();
-    b.disabled = !ok;
-    b.textContent = !ok ? 'Noch gesperrt' : lvl === 'normal' ? 'Los geht\'s' : `Los geht's – ${DIFFICULTY[lvl].name}`;
-    b.classList.toggle('nightmare', ok && lvl === 'nightmare');
-  },
-
-  // ---------- Heldenauswahl ----------
-  buildHeroList() {
-    const list = $('#hero-list');
-    list.innerHTML = '';
-    for (const c of CHARACTERS) {
-      const b = document.createElement('button');
-      b.className = 'hero-chip';
-      b.dataset.id = c.id;
-      b.style.setProperty('--hero', c.color);
-      const rank = heroRank(c.id);
-      b.innerHTML = `${this.portraitImg(c.id)}<span class="hero-chip-name">${esc(c.name)}</span><span class="hero-chip-role">${esc(c.title)}</span>`
-        + (rank > 1 ? `<span class="chip-rank" aria-label="Rang ${rank}">${rank}</span>` : '');
-      b.addEventListener('click', () => { Sound.init(); Sound.pick(); this.showHero(c.id); });
-      list.appendChild(b);
-    }
-  },
-  showHero(id) {
-    const c = CHARACTERS.find((x) => x.id === id) || CHARACTERS[0];
-    this.selected = c.id;
-    Settings.char = c.id; saveSettings();
-    document.querySelectorAll('.hero-chip').forEach((b) => b.classList.toggle('active', b.dataset.id === c.id));
-    const rec = Store.get(RECORDS_KEY, {})[c.id];
-    const recText = rec ? (rec.wins ? `${rec.wins}× gewonnen · Bestzeit ${rec.bestWin >= CONFIG.ROUND_SECONDS ? fmtTime(rec.bestWin) : '–'} · Stufe ${rec.level}` : `Längste Runde ${fmtTime(rec.best)} · Stufe ${rec.level}`) : 'Noch nicht gespielt';
-    const weapons = c.weapons.map((wid, i) => {
-      const w = WEAPONS[wid];
-      return `<li><span class="wicon">${Icons.weapon(wid)}</span><span><b>${trenn(w.name)}</b>${i === 0 ? ' <em>Start</em>' : ''}<small>${esc(w.desc)}</small></span></li>`;
-    }).join('');
-    // Die Balken gleiten vom vorigen Helden zum neuen, so sieht man den Unterschied
-    const was = this.barHero || c.id, bars = HERO_BARS[c.id].map((x, i) => `<div class="bar" role="img" aria-label="${x.name}: ${Math.round(x.v * 100)} von 100">${Icons.misc(x.icon)}<span>${x.name}<i style="--v:${HERO_BARS[was][i].v.toFixed(3)}"></i></span></div>`).join('');
-    this.barHero = c.id;
-    const hats = this.hatList(), hat = Profile.hats[c.id] || 'none';
-    const lvl = difficultyId();
-    const levels = Object.keys(DIFFICULTY).map((k) => `<button type="button" role="radio" data-lvl="${k}" aria-checked="${k === lvl}"${k === 'nightmare' && !nightmareUnlocked() ? ' class="lock"' : ''}>${DIFFICULTY[k].name}</button>`).join('');
-    const rk = rankInfo(c.id);
-    const d = $('#hero-detail');
-    d.style.setProperty('--hero', c.color);
-    d.innerHTML = `
-      <div class="hd-head"><h2>${esc(c.title)} ${esc(c.name)}</h2><span class="tag">${esc(c.difficulty)}</span></div>
-      <p class="hd-desc">${esc(c.desc)}</p>
-      <div class="bars">${bars}</div>
-      <p class="hd-passive">${Icons.misc('check')}<span>${esc(c.passive)}</span></p>
-      <div class="hd-rank" style="--v:${rk.progress.toFixed(3)}"><p><b>Rang ${rk.rank}</b> · ${esc(rk.text).replace(' Ruhm', '<span> Ruhm</span>')}</p><i></i></div>
-      <ul class="hd-weapons">${weapons}</ul>
-      <div class="hd-extra"><div class="seg" role="radiogroup" aria-label="Schwierigkeit">${levels}</div><button id="btn-hat" class="btn ghost small${hats.length > 1 ? '' : ' off'}" aria-label="Hut wechseln, jetzt: ${hat === 'none' ? 'ohne' : esc(HATS[hat].name)}">${Icons.misc('hat')}<span>Hut</span></button></div>
-      <p id="lvl-info" class="lvl-info">${esc(DIFFICULTY[lvl].info)}</p>
-      <p class="hd-record">${Icons.misc('trophy')}<span>${esc(recText)}</span></p>`;
-    d.classList.remove('swap'); void d.offsetWidth; d.classList.add('swap');
-    d.querySelectorAll('.bar i').forEach((e, i) => e.style.setProperty('--v', HERO_BARS[c.id][i].v.toFixed(3)));
-    $('#btn-hat').addEventListener('click', () => this.cycleHat(c.id));
-    d.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => this.setDifficulty(b.dataset.lvl)));
-    this.setDifficulty(lvl, true);
-  },
-  // Kurzer Hinweis in der Zeile unter der Schwierigkeit
-  heroNote(text) { const info = $('#lvl-info'); info.textContent = text; this.replay(info, 'nudge'); },
-  // Schwierigkeit wählen (quiet: nur anzeigen, was schon eingestellt ist)
-  setDifficulty(id, quiet) {
-    if (id === 'nightmare' && !nightmareUnlocked()) { this.heroNote('Albtraum gibt es nach deinem ersten Sieg.'); return; }
-    if (!quiet) { Profile.level = id; saveProfile(); Sound.pick(); }
-    document.querySelectorAll('#hero-detail .seg button').forEach((b) => b.setAttribute('aria-checked', b.dataset.lvl === id));
-    const info = $('#lvl-info');
-    info.className = 'lvl-info'; info.textContent = DIFFICULTY[id].info;
-    this.syncStart();
-  },
-  hatList() { return ['none', ...Object.keys(HATS).filter(hatUnlocked)]; },
-  cycleHat(id) {
-    const list = this.hatList();
-    if (list.length < 2) { this.heroNote('Hüte bekommst du über Erfolge.'); return; }
-    const cur = Profile.hats[id] || 'none';
-    const next = list[(list.indexOf(cur) + 1) % list.length];
-    Profile.hats[id] = next; saveProfile();
-    if (Menu.heroes[id]) attachHat(Menu.heroes[id], id, next);
-    Portraet.neu(id);
-    this.buildHeroList();
-    this.showHero(id);
-    this.heroNote(next === 'none' ? 'Ohne Hut' : `Hut: ${HATS[next].name}`);
-    Sound.pick();
-  },
-
-  // ---------- Werkstatt und Erfolge ----------
-  refreshTitle() {
-    $('#title-stars').innerHTML = `${Icons.misc('star')}${Profile.stars}`;
-    $('#title-ach').textContent = `${ACHIEVEMENTS.filter((a) => Profile.ach[a.id]).length}/${ACHIEVEMENTS.length}`;
-    $('#title-daily').hidden = !dailyDone();
-    $('#btn-daily').classList.toggle('done', dailyDone());
-  },
-  showShop() {
-    $('#shop-stars').innerHTML = `${Icons.misc('star')}${Profile.stars}`;
-    const list = $('#shop-list');
-    list.innerHTML = SHOP.map((it) => {
-      const lvl = Profile.shop[it.id] || 0, max = it.cost.length, cost = it.cost[lvl];
-      const pips = Array.from({ length: max }, (_, i) => `<i class="${i < lvl ? 'on' : ''}"></i>`).join('');
-      const btn = lvl >= max ? '<span class="maxed">Max.</span>'
-        : `<button class="btn small buy" data-id="${it.id}"${Profile.stars < cost ? ' disabled' : ''}>${Icons.misc('star')}${cost}</button>`;
-      return `<div class="shop-item${lvl >= max ? ' done' : ''}"><span class="wicon">${Icons[it.icon[0]](it.icon[1])}</span>`
-        + `<div class="si-text"><b>${esc(it.name)}</b><small>${esc(it.desc)}${max > 1 ? ' pro Stufe' : ''}</small><span class="pips">${pips}</span></div>${btn}</div>`;
-    }).join('');
-    list.querySelectorAll('.buy').forEach((b) => b.addEventListener('click', () => this.buy(b.dataset.id)));
-  },
-  buy(id) {
-    const it = SHOP.find((x) => x.id === id), lvl = Profile.shop[id] || 0, cost = it.cost[lvl];
-    if (cost === undefined || Profile.stars < cost) return;
-    Profile.stars -= cost; Profile.shop[id] = lvl + 1;
-    saveProfile();
-    Sound.buy(); vibrate(30);
-    this.showShop(); this.refreshTitle();
-  },
-  // Belohnungen eines Erfolgs: Sterne, Hut, Karte, Albtraum
-  achGifts(a) {
-    const g = [{ icon: 'star', text: `+${a.stars}` }];
-    for (const M of Object.values(MAPS)) if (M.need === a.id) g.push({ icon: 'map', text: M.name, kind: 'Karte', fresh: 'Neue Karte' });
-    if (/Albtraum/.test(a.extra || '')) g.push({ icon: 'nightmare', text: 'Albtraum', kind: 'Stufe', fresh: 'Neue Schwierigkeit' });
-    if (a.extra && g.length === 1) g.push({ icon: 'check', text: a.extra, kind: '', fresh: 'Freigeschaltet' });
-    if (a.hat) g.push({ icon: 'hat', text: HATS[a.hat].name, kind: 'Hut', fresh: 'Neuer Hut' });
-    return g;
-  },
-  showAch(tab = 'ach') {
-    for (const t of ['ach', 'foes']) {
-      $(`#tab-${t}`).setAttribute('aria-selected', t === tab);
-      $(`#pane-${t}`).hidden = t !== tab;
-    }
-    Foes.render();
-    const rec = Store.get(RECORDS_KEY, {});
-    const done = ACHIEVEMENTS.filter((a) => Profile.ach[a.id]).length;
-    $('#ach-count').textContent = `${done} / ${ACHIEVEMENTS.length}`;
-    // Offene zuerst, geschaffte darunter
-    $('#ach-list').innerHTML = [...ACHIEVEMENTS].sort((a, b) => !!Profile.ach[a.id] - !!Profile.ach[b.id]).map((a) => {
-      const ok = !!Profile.ach[a.id], P = ok ? null : this.achProgress(a, rec);
-      const prog = P ? `<span class="prog"><i style="--v:${clamp(P[0] / P[1], 0, 1).toFixed(3)}"></i><em>${P[2] || ''}${Math.floor(Math.min(P[0], P[1]))} / ${P[1]}</em></span>` : '';
-      const gifts = this.achGifts(a).map((g) => `<span class="plak ${g.icon}"${g.kind ? ` aria-label="${esc(`${g.kind}: ${g.text}`)}"` : ''}>${Icons.misc(g.icon)}${esc(g.text)}</span>`).join('');
-      return `<div class="ach${ok ? ' done' : ''}"><span class="ach-icon">${this.achIcon(a)}${ok ? Icons.misc('check') : ''}</span>`
-        + `<div class="ach-text"><b>${esc(a.name)}</b><small>${esc(a.desc)}</small>${prog}<div class="plaks">${gifts}</div></div></div>`;
-    }).join('');
-    const p = $('#modal-ach .panel');
-    p.scrollTop = 0; this.scrollHint(p);
-  },
-  // Fortschritt eines offenen Erfolgs: [Stand, Ziel, Vorwort] – bei Zielen für eine Runde zählt die beste Runde
-  achProgress(a, rec) {
-    if (a.progress) return a.progress(Profile, rec);
-    const key = { kills: 'kills', level: 'level' }[a.id], goal = +(a.desc.match(/\d+/) || [0])[0];
-    return key && goal ? [Math.max(0, ...Object.values(rec).map((r) => r[key] || 0)), goal, 'Beste Runde: '] : null;
-  },
-  // Bild zum Erfolg: Gegner aus dem Bilderbogen oder ein Symbol
-  achIcon(a) {
-    const foe = { bombers: 'sapper', treasure: 'treasure' }[a.id] || a.id;
-    if (FOE_LIST.includes(foe)) return Foes.icon(foe);
-    if (a.id === 'daily' || a.id === 'streak') return MetaIcons.get('calendar');
-    return Icons.misc({ kills: 'power', level: 'level', shrines: 'shrine', allHeroes: 'crown', nightmare: 'nightmare', mapAutumn: 'map', mapMoor: 'map', mapFrost: 'map', rank5: 'medal' }[a.id] || 'trophy');
-  },
-
-  // ---------- Tagesaufgabe ----------
-  showDaily() {
-    const info = dailyInfo(), c = CHARACTERS.find((x) => x.id === info.hero), done = dailyDone(info.key);
-    const streak = dailyStreak(), next = Math.min(DAILY.streakMax, DAILY.streakStars * (done ? streak : streak + 1));
-    $('#daily-date').textContent = fmtDay(info.date);
-    const rules = info.mutators.map((id) => {
-      const M = MUTATORS[id];
-      return `<li><span class="wicon">${mutatorIcon(id)}</span><span><b>${esc(M.name)}</b><small>${esc(M.desc)}</small></span></li>`;
-    }).join('');
-    const status = done
-      ? `<p class="daily-status done">${Icons.misc('check')}<span>Heute schon geschafft! Nochmal spielen geht trotzdem.</span></p>`
-      : `<p class="daily-status">Halte mindestens 5 Minuten durch, dann ist die Tagesaufgabe geschafft.</p>`;
-    $('#daily-body').innerHTML = `
-      <div class="daily-hero" style="--hero:${c.color}">${this.portraitImg(c.id)}<div><span class="label">Heute spielst du</span><b>${esc(c.title)} ${esc(c.name)}</b><small>Karte: ${esc(MAPS[info.map].name)} · immer auf Normal</small></div></div>
-      <h3>Regeln für heute</h3>
-      <ul class="daily-rules">${rules}</ul>
-      <h3>Belohnung</h3>
-      <div class="daily-rewards">
-        <span class="${done ? 'got' : ''}">${Icons.misc('star')}<b>+${DAILY.stars}</b> geschafft</span>
-        <span class="${Profile.daily.won === info.key ? 'got' : ''}">${Icons.misc('star')}<b>+${DAILY.winStars}</b> Sieg</span>
-        <span class="${done ? 'got' : ''}">${Icons.misc('star')}<b>+${next}</b> Serie${streak ? ` (${streak} ${streak === 1 ? 'Tag' : 'Tage'})` : ''}</span>
-      </div>
-      ${status}`;
   },
 
   // ---------- Einstellungen ----------
@@ -562,6 +340,8 @@ const UI = {
     this.cache = {}; this.wlv.length = 0;
     if (on && G) this.hud.portrait.innerHTML = this.portraitImg(G.char.id);
     if (!on) { this.hud.boss.hidden = true; this.hud.root.classList.remove('mit-boss', 'warnung', 'ansturm'); }
+    $('#menue').hidden = true; delete $('#app').dataset.reiter; // showScreen holt es zurück
+    $('#melde').textContent = '';
     this.updateRotateHint();
   },
   set(key, el, value, fn) {
@@ -598,7 +378,7 @@ const UI = {
       this.replay(h.gold.parentElement, 'bump');
     }
     if (c.kills !== G.kills) { c.kills = G.kills; h.kills.textContent = fmtNum(G.kills); }
-    if (c.rev !== G.revives) { c.rev = G.revives; h.revive.hidden = !G.revives; }
+    if (c.funde !== G.beute.length) { c.funde = G.beute.length; h.funde.hidden = !c.funde; h.funde.lastChild.textContent = c.funde; if (c.funde) this.replay(h.funde, 'bump'); }
     if (c.ruhe !== G.ruhe) {
       c.ruhe = G.ruhe;
       const k = $('#btn-schluss'); k.hidden = !G.ruhe; k.dataset.sicher = ''; k.textContent = 'Runde beenden';
@@ -645,7 +425,7 @@ const UI = {
       const v = Math.round((b.hp / b.maxHp) * 1000);
       if (c.bossHp !== v) { c.bossHp = v; h.bossFill.style.transform = `scaleX(${clamp(v / 1000, 0, 1)})`; }
     }
-    const cd = Math.round(clamp(p.dashCd / DASH_CD, 0, 1) * 40);
+    const cd = Math.round(clamp(p.dashCd / dashPause(), 0, 1) * 40);
     if (c.dash !== cd) { c.dash = cd; h.dash.style.setProperty('--cd', cd / 40); h.dash.classList.toggle('cooling', cd > 0); }
     const wl = this.wlv;
     for (const w of G.weapons) {
@@ -864,8 +644,8 @@ const UI = {
     this.quitArmed = false;
     $('#btn-quit').textContent = G.ruhe ? 'Runde beenden' : 'Aufgeben';
     $('#pause-info').textContent = `${G.char.title} ${G.char.name} · ${fmtTime(G.time)} · Stufe ${G.level} · ${fmtNum(G.kills)} besiegt`;
-    // Tagesaufgabe: die Regeländerungen des Tages anzeigen
-    if (G.daily) $('#pause-info').textContent += ` · Tagesaufgabe: ${G.daily.mutators.map((id) => MUTATORS[id].name).join(', ')}`;
+    // Tagesherausforderung: die Regeländerungen des Tages anzeigen
+    if (G.daily) $('#pause-info').textContent += ` · Tagesherausforderung: ${G.daily.mutators.map((id) => MUTATORS[id].name).join(', ')}`;
     $('#pause-weapons').innerHTML = this.weaponRows();
     const tomes = Object.keys(G.tomes).map((id) => `<span class="tome" title="${esc(TOMES[id].name)}">${Icons.tome(id)}<b>${G.tomes[id]}</b></span>`).join('');
     $('#pause-tomes').innerHTML = tomes || '<span class="muted">Noch keine Bücher</span>';
@@ -880,12 +660,21 @@ const UI = {
   },
   hidePause() { this.closeModal('pause'); },
   weaponRows() {
-    const total = G.weapons.reduce((n, w) => n + w.dmg, 0) || 1;
-    return G.weapons.map((w) => {
+    const L = G.ruest.dmg > 0 ? [...G.weapons, G.ruest] : G.weapons, total = L.reduce((n, w) => n + w.dmg, 0) || 1; // Kräfte der Ausrüstung schlagen mit zu
+    return L.map((w) => {
       const share = w.dmg / total;
-      return `<tr${w.evo ? ' class="evo"' : ''}><td class="wicon">${Icons.weapon(w.id)}</td><td>${w.evo ? '★ ' : ''}${esc(w.def.name)}<small>Stufe ${w.level}</small>`
+      return `<tr${w.evo ? ' class="evo"' : ''}><td class="wicon">${w === G.ruest ? Icons.faehig('ruestung') : Icons.weapon(w.id)}</td><td>${w.evo ? '★ ' : ''}${esc(w.def.name)}<small>${w === G.ruest ? 'legendäre Kräfte' : `Stufe ${w.level}`}</small>`
         + `<i class="share" style="--v:${share.toFixed(3)}"></i></td><td class="num">${fmtNum(w.dmg)}<small>${Math.round(share * 100)} %</small></td><td class="num">${fmtNum(w.kills)}</td></tr>`;
     }).join('');
+  },
+
+  // ---------- Gefallen: für Diamanten aufstehen ----------
+  zeigeGefallen() {
+    const last = topEntryKey(G.hurtBy), n = CONFIG.WIEDERBELEBUNG;
+    $('#gefallen-body').innerHTML = `<div class="daily-hero" style="--hero:${G.char.color}">${this.portraitImg(G.char.id)}<div><b>${esc(G.char.title)} ${esc(G.char.name)}</b><small>${fmtTime(G.time)} überlebt · Stufe ${G.level} · ${fmtNum(G.kills)} besiegt${last ? `<br>Am meisten zugesetzt hat dir: ${esc(foeName(last))}` : ''}</small></div></div>`
+      + `<p>Steh wieder auf, mit vollem Leben und einer Druckwelle, die alles um dich herum wegstößt. Das geht einmal je Runde.</p><p class="muted">Du hast ${diamant(Profile.diamanten || 0)}</p>`;
+    $('#btn-aufstehen').innerHTML = `Aufstehen ${diamant(n)}`;
+    this.openModal('gefallen');
   },
 
   // ---------- Rundenende ----------
@@ -901,30 +690,32 @@ const UI = {
       : tief ? `${hero} hat ${bossDef('finalBoss', G.map, 1).wen} bezwungen und danach ${fmtTime(Ebene.zeit())} in der Dämonenwelt überlebt.`
       : win ? `${hero} hat ${bossDef('finalBoss').wen} nach ${fmtTime(G.siegT || G.time)} bezwungen.` : this.overCheer();
     $('#over-best').hidden = !G.newBest;
-    // Sterne: groß die Summe, klein der Faktor von Schwierigkeit und Karte; woher sie kommen, steht bei den Zahlen
-    const from = [['Runde', G.starsEarned], ['Erfolge', total - G.starsEarned - G.dailyStars], ['Tagesaufgabe', G.dailyStars]].filter((x) => x[1] > 0);
+    // Seelen: groß die Summe, klein der Faktor von Schwierigkeit und Karte; woher sie kommen, steht bei den Zahlen
+    const from = [['Runde', G.starsEarned], ['Erfolge', total - G.starsEarned - G.dailyStars], ['Tagesherausforderung', G.dailyStars]].filter((x) => x[1] > 0);
     const factor = G.diff.stars !== 1 ? `<small>${esc(G.diff.label)} ×${numShort(G.diff.stars)}</small>` : '';
-    let rw = `<div class="reward stars">${Icons.misc('star')}<b>+${total}</b><span>${total === 1 ? 'Stern' : 'Sterne'}${factor}</span></div>`;
+    let rw = `<div class="reward stars">${Icons.misc('seele')}<b>+${total}</b><span>${total === 1 ? 'Seele' : 'Seelen'}${factor}</span></div>`;
     if (G.diamanten) rw += `<div class="reward stars dia">${Icons.misc('diamant')}<b>+${G.diamanten}</b><span>Diamanten</span></div>`;
-    // Freischaltungen zuerst, dann die Erfolge selbst und Zusatzbelohnungen (Tagesaufgabe, Heldenrang)
+    // Freischaltungen zuerst, dann die Erfolge selbst und Zusatzbelohnungen (Tagesherausforderung, Heldenlevel)
     const plate = (icon, kind, name, cls = '') => `<div class="reward ${cls}">${icon}<span><small>${esc(kind)}</small><b>${esc(name)}</b></span></div>`;
     for (const a of G.newAch) for (const g of this.achGifts(a).slice(1)) rw += plate(Icons.misc(g.icon), g.fresh, g.text, 'fresh');
     for (const x of G.extraRewards) rw += plate(x.icon === 'calendar' ? MetaIcons.get('calendar') : Icons.misc(x.icon || 'star'), x.title, x.text || '', 'extra');
-    for (const a of G.newAch) rw += plate(Icons.misc('trophy'), `Erfolg · +${a.stars} Sterne`, a.name, 'ach');
+    for (const a of G.newAch) rw += plate(Icons.misc('trophy'), `Erfolg · +${a.stars} Seelen`, a.name, 'ach');
     $('#over-rewards').innerHTML = rw;
     $('#over-weg').hidden = win && tief !== 1;
     $('#over-weg').innerHTML = win && tief !== 1 ? '' : this.overPath();
     this.overNext();
     const danger = topEntryKey(G.hurtBy), most = topEntryKey(G.killsBy);
     const stats = [
-      ['Zeit', fmtTime(G.time)], ['Stufe', G.level], ['Besiegt', fmtNum(G.kills)],
-      ['Schaden', fmtNum(G.totalDamage)], ['Gold', fmtNum(G.goldEarned)], ['Bosse', G.bossesKilled],
-      ['Längste Serie', G.bestCombo ? `×${fmtNum(G.bestCombo)}` : '–'],
+      ['Dauer', fmtTime(G.time)], ['Ausgeteilter Schaden', fmtNum(G.totalDamage)], ['Erhaltener Schaden', fmtNum(Math.round(G.damageTaken))],
+      ['Besiegte Gegner', fmtNum(G.kills)], ['Stufe', G.level], ['Besiegte Bosse', G.bossesKilled],
+      ['Gesammeltes Gold', fmtNum(G.goldEarned)], ['Längste Serie', G.bestCombo ? `×${fmtNum(G.bestCombo)}` : '–'],
       ['Größte Gefahr', danger ? foeName(danger) : 'Niemand', 'txt'],
       ['Meistbesiegt', most ? `${foeName(most)} ×${fmtNum(G.killsBy[most])}` : '–', 'txt wide'],
     ];
-    if (from.length > 1) stats.push(['Woher die Sterne kommen', from.map(([k, v]) => `${k} ${v}`).join(' · '), 'txt full']);
+    if (from.length > 1) stats.push(['Woher die Seelen kommen', from.map(([k, v]) => `${k} ${v}`).join(' · '), 'txt full']);
     $('#over-stats').innerHTML = stats.map(([k, v, c]) => `<div${c ? ` class="${c}"` : ''}><span>${k}</span><b>${esc(v)}</b></div>`).join('');
+    $('#over-held').innerHTML = this.overHeld();
+    $('#over-funde').innerHTML = this.overFunde();
     $('#over-weapons').innerHTML = this.weaponRows();
     this.openModal('over');
     this.countStars($('#over-rewards .stars b'), total);
@@ -946,21 +737,36 @@ const UI = {
       return `<span class="weg-boss${ok ? ' ok' : b ? ' da' : ''}" style="--x:${(t / T).toFixed(3)}" aria-label="${esc(bossDef(id).name)}: ${text}">${Foes.icon(bossDef(id).figur)}${ok ? Icons.misc('check') : ''}<small>${text}</small></span>`;
     }).join('');
   },
+  // Erfahrung des Helden: Balken vom alten zum neuen Stand, Levelaufstieg
+  overHeld() {
+    const id = G.char.id, R = G.ruhm || { vor: 0, plus: 0 }, stand = heroFame(id), rk = rankInfo(id), vor = HERO_RANKS.filter((r) => R.vor >= r.fame).length;
+    const von = HERO_RANKS[rk.rank - 1].fame, bis = rk.ziel || stand, alt = vor < rk.rank ? 0 : (R.vor - von) / Math.max(1, bis - von);
+    return `<div class="held-zeile">${this.portraitImg(id)}<div><b>${esc(G.char.name)}<span>+${R.plus} Erfahrung</span></b><i class="leiste zwei" style="--v:${rk.progress.toFixed(3)};--w:${clamp(alt, 0, 1).toFixed(3)}"></i>`
+      + `<small>${vor < rk.rank ? `<em>Level ${vor} → ${rk.rank}!</em> ` : `Level ${rk.rank} · `}${rk.ziel ? `noch ${rk.ziel - stand} bis Level ${rk.rank + 1}` : 'höchstes Level'}</small></div></div>`;
+  },
+  // Erbeutete Ausrüstung und heute geschaffte Aufgaben
+  overFunde() {
+    const F = G.funde || [], A = G.aufgaben || [], weg = F.reduce((n, f) => n + f.seelen, 0);
+    return `<div class="fund-reihe"><h3>Erbeutete Ausrüstung</h3>${F.length ? `<div class="stuecke">${F.slice().sort((a, b) => b.r - a.r).map((f) => `<span class="stueck" aria-label="${esc(DINGE[f.a].name)}, ${esc(RARITIES[f.r].name)}">${DingBild.html(f.a, f.r)}<small style="--f:${Rahmen.SELTEN[f.r]}">${esc(DINGE[f.a].name)}</small></span>`).join('')}</div>${weg ? `<p class="muted klein">Dein Lager ist voll: ${F.filter((f) => f.seelen).length === 1 ? 'Ein Stück wurde' : 'Einige Stücke wurden'} zu ${weg} Seelen.</p>` : ''}` : '<p class="muted klein">Diesmal nichts. Elite-Gegner, Schatzräuber und Bosse lassen etwas fallen.</p>'}</div>`
+      + `<div class="fund-reihe"><h3>Geschaffte Aufgaben</h3>${A.length ? A.map((a) => `<p class="geschafft">${Icons.misc('check')}<span>${esc(Aufgaben.text(a))}</span>${seele(a.seelen, '+')}</p>`).join('') + '<p class="muted klein">Hol dir die Belohnung unter „Aufgaben“ ab.</p>' : '<p class="muted klein">Diesmal keine.</p>'}</div>`;
+  },
   overNext() {
-    $('#over-shop-stars').innerHTML = `${Icons.misc('star')}${Profile.stars}`;
     const goals = this.nextGoals();
     $('#over-next').innerHTML = goals.length ? '<h3>So geht’s weiter</h3>' + goals.slice(0, 3).map((g) => `<div class="ziel${g.go ? ' jetzt' : ''}"><span class="wicon">${g.icon}</span><p>${g.text}${g.v === undefined ? '' : `<i style="--v:${clamp(g.v, 0, 1).toFixed(3)}"></i>`}</p></div>`).join('') : '';
-    $('#btn-over-shop').classList.toggle('lockt', goals.some((g) => g.go));
+    $('#btn-over-held .punkt').hidden = !PLAETZE.some((p) => Lager.besser(G.char.id, p));
+    $('#btn-over-baum .punkt').hidden = !Baum.etwasKaufbar();
   },
-  // Konkrete nächste Ziele, das wichtigste zuerst: { icon, text (HTML), v: Fortschritt 0–1, go: Werkstatt lohnt sich }
+  // Konkrete nächste Ziele, das wichtigste zuerst: { icon, text (HTML), v: Fortschritt 0–1, go: lohnt sich sofort }
   nextGoals() {
     const out = [], win = G.victory, b = (t) => `<b>${esc(t)}</b>`, num = (n, one, many) => b(`${n}\u00a0${n === 1 ? one : many}`);
-    // Werkstatt: was man sich jetzt leisten kann – sonst, was am nächsten liegt
-    const items = SHOP.map((it) => ({ it, lvl: Profile.shop[it.id] || 0 })).filter((x) => x.lvl < x.it.cost.length).map((x) => ({ ...x, cost: x.it.cost[x.lvl] }));
-    const label = (x) => b(x.it.cost.length > 1 ? `${x.it.name} Stufe ${x.lvl + 1}` : x.it.name);
-    const can = items.filter((x) => x.cost <= Profile.stars).sort((p, q) => p.lvl - q.lvl)[0], near = items.sort((p, q) => p.cost - q.cost)[0];
-    const shop = can ? { icon: Icons[can.it.icon[0]](can.it.icon[1]), text: `Deine Sterne reichen für ${label(can)}: ${esc(can.it.desc)}.`, go: true }
-      : near && { icon: Icons[near.it.icon[0]](near.it.icon[1]), text: `Noch ${num(near.cost - Profile.stars, 'Stern', 'Sterne')} bis ${label(near)}: ${esc(near.it.desc)}.`, v: Profile.stars / near.cost };
+    // Fähigkeiten: was man sich jetzt leisten kann – sonst, was am nächsten liegt
+    const S = BAUM.map((s) => ({ s, l: Baum.stufe(s.id) })).filter((x) => x.l < BAUM_MAX && Baum.offen(x.s)).map((x) => ({ ...x, cost: Baum.preis(x.s, x.l) }));
+    const label = (x) => `${b(`${x.s.name} Stufe ${x.l + 1}`)}: ${esc(wertText(x.s.stat, Baum.wert(x.s, x.l + 1) - Baum.wert(x.s, x.l)))} für alle Helden`, bild = (x) => Icons[x.s.icon[0]](x.s.icon[1]);
+    const can = S.filter((x) => x.cost <= Profile.stars).sort((p, q) => p.l - q.l || q.cost - p.cost)[0], near = S.sort((p, q) => p.cost - q.cost)[0];
+    const baum = can ? { icon: bild(can), text: `Deine Seelen reichen für ${label(can)}.`, go: true }
+      : near && { icon: bild(near), text: `Noch ${num(near.cost - Profile.stars, 'Seele', 'Seelen')} bis ${label(near)}.`, v: Profile.stars / near.cost };
+    const neu = PLAETZE.map((p) => Lager.besser(G.char.id, p)).filter(Boolean).sort((p, q) => q.r - p.r)[0];
+    if (neu) out.push({ icon: DingBild.html(neu.a, neu.r), text: `${esc(G.char.name)} hat Besseres zum Anziehen: ${b(DINGE[neu.a].name)} (${esc(RARITIES[neu.r].name.toLowerCase())}).`, go: true });
     // Nächste gesperrte Karte
     const map = Object.values(MAPS).find((M) => M.need && !Profile.ach[M.need]);
     const open = map && { icon: Icons.misc('map'), text: `${esc(map.needText)} – dann öffnet sich die Karte ${b(map.name)}.` };
@@ -968,18 +774,18 @@ const UI = {
       // Nach dem Sieg: die nächste Herausforderung (Karten, Albtraum, alle Helden)
       const A = ['mapAutumn', 'mapMoor', 'mapFrost', 'nightmare', 'allHeroes'].map((id) => ACHIEVEMENTS.find((a) => a.id === id)).filter((a) => a && !Profile.ach[a.id]);
       const a = A.find((x) => x.id !== 'allHeroes' && (x.id === 'nightmare' || mapUnlocked({ mapAutumn: 'autumn', mapMoor: 'moor', mapFrost: 'frost' }[x.id]))) || A[0];
-      if (a) out.push({ icon: Icons.misc(a.id === 'nightmare' ? 'nightmare' : a.id === 'allHeroes' ? 'crown' : 'map'), text: `Nächste Herausforderung: ${b(a.desc)} Das bringt ${num(a.stars, 'Stern', 'Sterne')}.` });
+      if (a) out.push({ icon: Icons.misc(a.id === 'nightmare' ? 'nightmare' : a.id === 'allHeroes' ? 'crown' : 'map'), text: `Nächste Herausforderung: ${b(a.desc)} Das bringt ${num(a.stars, 'Seele', 'Seelen')}.` });
     } else if (open) out.push(open);
-    if (shop) out[can ? 'unshift' : 'push'](shop);
+    if (baum) out[can ? 'unshift' : 'push'](baum);
     // Knapp am Rekord vorbei
     const best = (Store.get(RECORDS_KEY, {})[G.char.id] || {}).best || 0, gap = Math.round(best - Math.min(G.time, CONFIG.ROUND_SECONDS));
     if (!win && !G.newBest && gap > 0 && gap <= 60) out.push({ icon: Icons.misc('trophy'), text: `Nur ${num(gap, 'Sekunde', 'Sekunden')} haben bis zu deinem Rekord von ${b(fmtTime(best))} gefehlt.` });
-    // Heldenrang
-    const rk = rankInfo(G.char.id), next = HERO_RANKS[rk.rank];
-    if (next) out.push({ icon: Icons.misc('medal'), text: `${esc(G.char.name)} ${next.fame - rk.fame === 1 ? 'fehlt' : 'fehlen'} noch ${b(`${next.fame - rk.fame}\u00a0Ruhm`)} bis Rang\u00a0${rk.rank + 1}: ${esc(next.text)}.`, v: rk.progress });
+    if (!win && !G.auferstanden && (Profile.diamanten || 0) < CONFIG.WIEDERBELEBUNG) out.push({ icon: Icons.misc('diamant'), text: `Mit ${num(CONFIG.WIEDERBELEBUNG, 'Diamant', 'Diamanten')} stehst du einmal je Runde wieder auf. Du hast ${Profile.diamanten || 0}.`, v: (Profile.diamanten || 0) / CONFIG.WIEDERBELEBUNG });
+    const next = HERO_RANKS[heroRank(G.char.id)];
+    if (next) out.push({ icon: Icons.misc('medal'), text: `${esc(G.char.name)} bekommt auf Level\u00a0${heroRank(G.char.id) + 1}: ${b(next.text)}.`, v: rankInfo(G.char.id).progress });
     return out;
   },
-  // Sterne hochzählen (mit Münzklang); ein Tipp zeigt gleich das Ergebnis
+  // Seelen hochzählen (mit Münzklang); ein Tipp zeigt gleich das Ergebnis
   countStars(el, to) {
     this.endCount();
     if (to < 2 || calm()) return;
@@ -1003,7 +809,7 @@ const calm = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-m
 
 // Konfetti beim Sieg: zwei Kanonen aus den unteren Ecken, nach gut fünf Sekunden ist Schluss
 const Confetti = {
-  raf: 0, bits: [], COLORS: ['#ffcf33', '#ff4d5a', '#3ee0ff', '#67c24a', '#c58bff', '#fff6e0'],
+  raf: 0, bits: [], COLORS: ['#ffcf6a', '#d8433c', '#ff8a3a', '#b98a4a', '#efe3cf', '#8ff2c4'],
   start() {
     this.stop();
     if (calm()) return;

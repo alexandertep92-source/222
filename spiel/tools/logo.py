@@ -1,10 +1,12 @@
 """Zeichnet den Schriftzug „ARSCHHERO“ auf dem Schwert als web/logo.svg.
 
-Die Buchstaben sind Umrisse der Schrift Lilita One (OFL), jeder einzeln gedreht und so weit
-zusammengeschoben, bis der Abstand zum Nachbarn stimmt. Maße: Versalhöhe = 100 Einheiten.
-Aufruf (braucht fonttools und brotli): python logo.py ../web/fonts/lilita-one-latin-400-normal.woff2 ../web/logo.svg
+Die Buchstaben sind Umrisse der Schrift Piedra (OFL), jeder einzeln gedreht und so weit zusammengeschoben,
+bis der Abstand zum Nachbarn stimmt: „ARSCH“ aus Stahl, „HERO“ aus Glut, das O mit Hörnern und Augen.
+Maße: Versalhöhe = 100 Einheiten.
+Aufruf (braucht fonttools und brotli): python logo.py ../web/fonts/piedra-latin-400-normal.woff2 ../web/logo.svg
 """
 import math
+import random
 import sys
 
 from fontTools.pens.basePen import BasePen
@@ -15,11 +17,11 @@ from fontTools.ttLib import TTFont
 
 schrift = TTFont(sys.argv[1])
 GS, CM = schrift.getGlyphSet(), schrift.getBestCmap()
-TINTE, TIEFE = '#1b1530', 13  # Umriss, Dicke der Buchstaben nach unten
+TINTE, TIEFE = '#0b080d', 12  # Umriss, Dicke der Buchstaben nach unten
 # Zeichen, Drehung in Grad, Größe, Höhenversatz
-WORT = [('A', -5, 1.04, 2), ('R', 2, 1.0, -3), ('S', -3, 1.0, 1), ('C', 3, 1.0, -3), ('H', -2, 1.02, 0),
-        ('H', 3, 1.14, 3), ('E', -3, 1.12, -4), ('R', 2, 1.12, 2), ('O', 5, 1.16, -2)]
-LUFT, SPALT, LANG = 9.6, 18, 810  # Abstand der Buchstaben, Abstand der beiden Wörter, ungefähre Länge
+WORT = [('A', -4, 1.06, 2), ('R', 2, 1.02, -2), ('S', -3, 1.04, 1), ('C', 3, 1.02, -2), ('H', -2, 1.05, 0),
+        ('H', 2, 1.2, 3), ('E', -3, 1.18, -3), ('R', 2, 1.18, 2), ('O', 2, 1.24, -2)]
+LUFT, SPALT, LANG = 7.5, 16, 700  # Abstand der Buchstaben, Abstand der beiden Wörter, ungefähre Länge
 
 
 def rahmen(zeichen):
@@ -89,7 +91,18 @@ def setzen():
         stift = SVGPathPen(GS, ntos=zahl)
         GS[CM[ord(z)]].draw(TransformPen(stift, abbildung(z, px, grad, gr, hoch)))
         pfade.append(stift.getCommands())
-    return ''.join(pfade[:5]), ''.join(pfade[5:]), max(p[0] for p in nachbar)
+    xs, ys = [p[0] for p in nachbar], [p[1] for p in nachbar]  # das O
+    return ''.join(pfade[:5]), ''.join(pfade[5:]), max(xs), (min(xs), min(ys), max(xs), max(ys))
+
+
+def risse(breite):
+    zufall, d = random.Random(5), ''
+    for _ in range(15):
+        x, y = zufall.uniform(0, breite), zufall.choice((zufall.uniform(0, 40), zufall.uniform(85, 125)))
+        d += f'M{zahl(x)},{zahl(y)}'
+        for _ in range(3):
+            d += f'l{zahl(zufall.uniform(3, 9))},{zahl(zufall.uniform(-8, 8))}'
+    return f'<path d="{d}"/>'
 
 
 def stapel(namen, bis, schritt, farbe, strich, von=0):
@@ -106,31 +119,48 @@ def verlauf(name, y0, y1, *stufen):
     return f'<linearGradient id="{name}" gradientUnits="userSpaceOnUse" x1="0" y1="{y0}" x2="0" y2="{y1}">{s}</linearGradient>'
 
 
-arsch, hero, breite = setzen()
-e = breite + 18  # hier beginnt die Schwertspitze
-klinge = f'M-6,98 L{zahl(e)},98 L{zahl(e + 36)},113 L{zahl(e)},128 L-6,128 Z'
-griff = 'M-46,105.5 H-14 V120.5 H-46 Z'
-schwert = f'<path d="{klinge}"/><path d="{griff}"/><circle cx="-47" cy="113" r="9"/><rect x="-16" y="88" width="12" height="50" rx="6"/>'
+arsch, hero, breite, ecke = setzen()
+e = breite + 20  # hier beginnt die Schwertspitze
+klinge = f'M-6,98 L{zahl(e)},96 L{zahl(e + 52)},113 L{zahl(e)},130 L-6,128 Z'
+griff = 'M-50,106 H-14 V120 H-50 Z'
+parier = 'M-20,113 L-22,80 L-10,86 L-4,100 L-4,126 L-10,140 L-22,146 Z'  # Parierstange mit Zacken
+knauf = 'M-50,113 L-58,101 L-68,113 L-58,125 Z'
+schwert = ''.join(f'<path d="{p}"/>' for p in (klinge, griff, parier, knauf))
+# Hörner und Augen sitzen am O
+ox0, oy0, ox1, oy1 = ecke
+m, b = (ox0 + ox1) / 2, ox1 - ox0
+horn = lambda v: (f'M{zahl(m + v * b * .2)},{zahl(oy0 + 13)} Q{zahl(m + v * b * .5)},{zahl(oy0 + 6)} {zahl(m + v * b * .5)},{zahl(oy0 - 27)} '
+                  f'Q{zahl(m + v * b * .8)},{zahl(oy0 + 4)} {zahl(m + v * b * .47)},{zahl(oy0 + 30)} Z')
+hoerner = horn(-1) + horn(1)
+ay = (oy0 + oy1) / 2
+auge = lambda v: f'M{zahl(m + v * 2.5)},{zahl(ay + 5)} L{zahl(m + v * 14)},{zahl(ay - 7)} Q{zahl(m + v * 14)},{zahl(ay + 6)} {zahl(m + v * 7)},{zahl(ay + 8)} Z'
+augen = auge(-1) + auge(1)
+hoch = 210
 teile = [
-    f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-62 -6 {zahl(breite + 126)} 186.9" width="{zahl(breite + 126)}" height="186.9">',
+    f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-78 -28 {zahl(breite + 160)} {hoch}" width="{zahl(breite + 160)}" height="{hoch}">',
     '<title>Arschhero</title><defs>',
-    verlauf('g', 14, 128, (0, '#fff6bf'), (.42, '#ffd23c'), (1, '#ff9d12')),
-    verlauf('r', 4, 128, (0, '#ffb3a0'), (.42, '#ff5a5f'), (1, '#e5203f')),
-    verlauf('k', 98, 128, (0, '#ffffff'), (.5, '#cfd9e6'), (.5, '#94a3bb'), (1, '#c3cedd')),
-    f'<path id="a" d="{arsch}"/><path id="h" d="{hero}"/><clipPath id="c"><use href="#a"/><use href="#h"/></clipPath></defs>',
+    verlauf('g', 14, 128, (0, '#ffffff'), (.3, '#d5ced9'), (.52, '#9d93a5'), (.54, '#7a7083'), (1, '#4a4251')),
+    verlauf('r', -4, 130, (0, '#fff1b0'), (.3, '#ffb63c'), (.56, '#f2641f'), (1, '#a5181c')),
+    verlauf('k', 96, 130, (0, '#f4eff6'), (.5, '#a79eae'), (.5, '#6d6476'), (1, '#99909f')),
+    verlauf('n', -30, 40, (0, '#fff3d2'), (.5, '#c9a878'), (1, '#5e4028')),
+    verlauf('b', 78, 148, (0, '#f0c987'), (.5, '#b98544'), (1, '#6b4620')),
+    f'<path id="a" d="{arsch}"/><path id="h" d="{hero}"/><path id="o" d="{hoerner}"/><clipPath id="c"><use href="#a"/><use href="#h"/></clipPath></defs>',
     # Schwert unter den Buchstaben
-    f'<g transform="translate(0 27)"><g stroke="{TINTE}" stroke-width="13" stroke-linejoin="round" fill="{TINTE}">{schwert}<g transform="translate(0 6)">{schwert}</g></g>',
-    f'<path d="{klinge}" fill="url(#k)"/><path d="{griff}" fill="#8a4a2a"/><path d="M-40,105.5l6,15M-31,105.5l6,15M-22,105.5l6,15" stroke="#5c2c1c" stroke-width="3"/>',
-    '<circle cx="-47" cy="113" r="9" fill="#ffc52e"/><circle cx="-49" cy="110" r="3" fill="#fff3b0"/>',
-    '<rect x="-16" y="88" width="12" height="50" rx="6" fill="#ffc52e"/><rect x="-14" y="91" width="4" height="40" rx="2" fill="#fff0a0"/></g>',
-    # Buchstaben: dunkler Umriss, Seitenfläche, Vorderseite mit hellem Rand und Glanz
-    stapel('ah', TIEFE + 5, 3, TINTE, 15),
-    stapel('a', TIEFE, 2, '#a8560a', 3, 1),
-    stapel('h', TIEFE, 2, '#8c1236', 3, 1),
-    '<g stroke-width="3" stroke-linejoin="round"><use href="#a" fill="url(#g)" stroke="#fff3b8"/><use href="#h" fill="url(#r)" stroke="#ffc9b8"/></g>',
+    f'<g transform="translate(0 27)"><g stroke="{TINTE}" stroke-width="12" stroke-linejoin="round" fill="{TINTE}">{schwert}<g transform="translate(0 5)">{schwert}</g></g>',
+    f'<path d="{klinge}" fill="url(#k)"/><path d="M0,113 H{zahl(e + 30)}" stroke="#3a333f" stroke-width="3"/><path d="{griff}" fill="#4a2a1c"/><path d="M-44,106l6,14M-35,106l6,14M-26,106l6,14" stroke="#241310" stroke-width="3"/>',
+    f'<path d="{knauf}" fill="#d8333a" stroke="#ff9a7a" stroke-width="1.5"/><path d="{parier}" fill="url(#b)" stroke="#ffe2a8" stroke-width="1.5"/></g>',
+    # Buchstaben: dunkler Umriss, Seitenfläche, Vorderseite mit heller Kante; innen im O glüht ein Blick
+    stapel('aho', TIEFE + 4, 4, TINTE, 14),
+    f'<ellipse cx="{zahl(m)}" cy="{zahl(ay)}" rx="{zahl(b * .3)}" ry="{zahl((oy1 - oy0) * .33)}" fill="#1a0a0c"/>',
+    stapel('a', TIEFE, 3, '#2c2630', 2, 1),
+    stapel('h', TIEFE, 3, '#5a0d14', 2, 1),
+    '<use href="#o" fill="url(#n)" stroke="#fff6dc" stroke-width="1.2"/>',
+    '<g stroke-width="2.4" stroke-linejoin="round"><use href="#a" fill="url(#g)" stroke="#fff"/><use href="#h" fill="url(#r)" stroke="#ffe9b0"/></g>',
     '<use href="#a" fill="url(#g)"/><use href="#h" fill="url(#r)"/>',
-    f'<path clip-path="url(#c)" fill="#fff" fill-opacity=".3" d="M-20,-20 H{zahl(breite + 20)} V62 Q{zahl(breite * .75)},44 {zahl(breite * .5)},60 T-20,66 Z"/></svg>',
+    f'<path d="{augen}" fill="#ffd94a" stroke="#ff5a1f" stroke-width="2.4" stroke-linejoin="round"/>',
+    # Scharten: feine dunkle Risse quer durch die Buchstaben
+    f'<g clip-path="url(#c)" fill="none" stroke="{TINTE}" stroke-opacity=".5" stroke-width="2">{risse(breite)}</g></svg>',
 ]
 with open(sys.argv[2], 'w') as f:
     f.write(''.join(teile))
-print(sys.argv[2], len(''.join(teile)), 'Zeichen')
+print(sys.argv[2], len(''.join(teile)), 'Zeichen', zahl(breite + 160), hoch)

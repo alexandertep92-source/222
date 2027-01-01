@@ -37,7 +37,7 @@ der Bildschirmrand pulsiert.
 
 **Querformat überall:** Auf Handys im Hochformat dreht sich das Spiel selbst ins
 Querformat – auch in Apps, die selbst nur Hochformat können (z. B. die
-Claude-App). Handy einfach quer halten. Über **Drehen** im Titelbild oder
+Claude-App). Handy einfach quer halten. Über **Drehen** im Menü oder
 *Einstellungen → Bildschirm* lässt sich die Richtung umkehren oder Hochkant
 wählen.
 
@@ -216,29 +216,29 @@ Bosse: Frostschlund · Gletscherfürst · Winterhexe Skadra · Frostriese Hrungn
 
 ## Karten
 
-Vier Landschaften, gewählt mit den Pfeilen in der Heldenauswahl. Gesperrte Karten
+Vier Landschaften, gewählt mit den Pfeilen unter *Kampf*. Gesperrte Karten
 darf man sich dort schon ansehen.
 
-| Karte | frei ab | Gegner | wer dort lebt | Sterne |
+| Karte | frei ab | Gegner | wer dort lebt | Seelen |
 |---|---|---|---|---|
 | **Grüne Hügel** | Start | normal | Goblins, Orks und ihre Bestien | × 1 |
 | **Herbstwald** | erster Zwischenboss besiegt | 12 % mehr LP, 5 % mehr Schaden | Bestien und verfluchtes Holz | × 1,2 |
 | **Geistermoor** | zweiter Zwischenboss besiegt | 25 % mehr LP, 10 % mehr Schaden | Untote, Geister und Gift | × 1,4 |
 | **Frostgipfel** | erster Sieg | 40 % mehr LP, 15 % mehr Schaden | der Eisclan und seine Bestien | × 1,6 |
 
-Die Tagesaufgabe wechselt jeden Tag die Karte, auch auf noch gesperrte.
+Die Tagesherausforderung wechselt jeden Tag die Karte, auch auf noch gesperrte.
 
 ## Schwierigkeit
 
-In der Heldenauswahl stehen drei Stufen, die Wahl bleibt gespeichert:
+Unter *Kampf* stehen drei Stufen, die Wahl bleibt gespeichert:
 
-| Stufe | Gegner | Bosse | Sterne |
+| Stufe | Gegner | Bosse | Seelen |
 |---|---|---|---|
 | **Leicht** | 25 % weniger LP, 35 % weniger Schaden, etwas kleinere Horden | 30 % weniger LP, 35 % weniger Schaden | × 0,7 |
 | **Normal** | so ist das Spiel gedacht | | × 1 |
 | **Albtraum** (nach dem ersten Sieg) | doppelte LP, die jede Minute weiter wachsen, 75 % mehr Schaden, 10 % schneller, dichtere Horden, mehr Elite-Gegner | doppelte LP, 35 % mehr Schaden | × 2 |
 
-Die Tagesaufgabe läuft immer auf *Normal*.
+Die Tagesherausforderung läuft immer auf *Normal*.
 
 **Einstieg:** In den ersten Runden erklären kleine Hinweise unter der Uhr die
 Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
@@ -308,24 +308,62 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
   sie wütend und schneller.
 - Erscheint oder fällt ein Boss, läuft die Zeit kurz in Zeitlupe.
 - **Unterbrochen?** Geht die App mitten in einer Runde zu – Anruf, leerer Akku, Handy
-  braucht Speicher –, fragt *Spielen* beim nächsten Start, ob du weiterspielen willst.
+  braucht Speicher –, fragt *Kämpfen* beim nächsten Start, ob du weiterspielen willst.
   Held, Karte, Waffen, Bücher, Gold, Truhen, Schreine und der laufende Boss sind noch
   da, die Horde sammelt sich neu. *Aufgeben* und das Rundenende löschen den Stand.
-- **Rundenende:** Neben Zeit, Stufe, Gold und Bossen zeigt die Übersicht den Anteil
-  jeder Waffe am Schaden, die längste Arschtritt-Serie, die größte Gefahr und den
-  meistbesiegten Gegner.
+- **Gefallen?** Wer mindestens 25 Diamanten hat, kann einmal je Runde mit vollem Leben
+  wieder aufstehen; eine Druckwelle stößt dabei alles ringsum weg.
+- **Rundenende:** Nach Sieg und Niederlage zeigt eine Übersicht Dauer, ausgeteilten und
+  erhaltenen Schaden, besiegte Gegner und Bosse, Gold, die längste Serie, den Anteil
+  jeder Waffe, die Erfahrung fürs Heldenlevel, erbeutete Ausrüstung und abgeschlossene
+  Aufgaben.
 
-## Freischaltbares
+## Menü
 
-- **Sterne:** Am Ende jeder Runde gibt es Sterne – je überlebter Minute, je
-  besiegtem Boss, für viele besiegte Gegner und für den Sieg.
-- **Werkstatt** (Titelbild): Sterne gegen dauerhafte Verbesserungen für alle
-  Helden tauschen – Kraft, Lebenskraft, Flinke Füße, Magnet, Glückspilz,
-  Weisheit, Startkapital, Glückswürfel (mehr Neuwürfeln), **Zweites Leben**
-  (einmal pro Runde mit halben LP wieder aufstehen), **Dicke Haut** (+2 %
-  Rüstung), **Zähigkeit** (+0,2 LP pro Sekunde) und **Feilscher** (Truhen 5 %
-  billiger), jeweils pro Stufe.
-- **Tagesaufgabe** (Titelbild): Jeden Tag ein fester Held und zwei
+Fünf Reiter: **Kampf** (Karte, Schwierigkeit, Start), **Held** (Ausrüstung, Werte,
+Aussehen), **Fähigkeiten**, **Schmiede** und **Aufgaben** (täglich, Erfolge, Gegnerbuch).
+Ein roter Punkt zeigt, wo es etwas abzuholen oder zu kaufen gibt.
+
+### Währungen
+
+- **Seelen** gibt es am Ende jeder Runde: je überlebter Minute, je besiegtem Boss, für
+  viele besiegte Gegner und für den Sieg. Damit kaufst du Fähigkeiten.
+- **Diamanten** gibt es für geschaffte Ebenen, für alle drei täglichen Aufgaben, für die
+  Tagesherausforderung und am siebten Login-Tag.
+
+### Ausrüstung
+
+Jeder Held hat acht Plätze: Kopf, Brust, Umhang, Halskette, zwei Ringe, Schuhe und die
+Waffe. Auf jedem Platz gibt es mehrere Stücke mit eigenen Werten, jedes in fünf Stufen
+von *Gewöhnlich* bis *Legendär*. Ein legendäres Stück hat zusätzlich eine eigene
+**Kraft**, zum Beispiel *Bollwerk* (fängt alle 15 Sekunden einen Treffer ab) oder
+*Gewitter* (alle 3 Sekunden schlägt ein Blitz ein).
+
+- **Woher?** Elite-Gegner und Schatzräuber lassen manchmal etwas fallen, Zwischenbosse
+  immer ein Stück, Endbosse zwei. In der Dämonenwelt und auf *Albtraum* ist die Beute
+  besser. Was du gefunden hast, behältst du auch nach einer Niederlage.
+- **Lager:** 80 Plätze für alle Helden zusammen. Ein Stück trägt immer nur ein Held.
+  Überzähliges zerlegst du in Seelen; ist das Lager voll, geschieht das von selbst.
+- **Schmiede:** Drei Stücke derselben Art (z. B. drei Helme) und derselben Stufe
+  verschmelzen zu einem Stück der nächsten Stufe. Das gewählte Stück bleibt erhalten und
+  wird besser, die anderen beiden verbrauchen sich.
+
+### Fähigkeiten
+
+15 dauerhafte Boni für alle Helden in drei Ästen: **Krieg** (Schaden, Angriffstempo,
+Krit-Chance, Krit-Schaden, Fläche), **Leben** (Max-LP, Rüstung, Regeneration, Ausweichen,
+Heilung) und **Beute** (Lauftempo, Gold, Erfahrung, Glück, Truhenpreis). Jeder hat 15
+Stufen; jede Stufe bringt etwas mehr als die davor und kostet mehr. Die nächste Fähigkeit
+eines Astes öffnet sich, sobald die davor Stufe 3 hat. Alles zusammen kostet rund 14.000
+Seelen, eine Runde bringt etwa 30 bis 140.
+
+### Aufgaben
+
+- **Täglich:** jeden Tag drei Aufgaben (Gegner besiegen, Truhen öffnen, schmieden …) mit
+  Seelen als Lohn, dazu 10 Diamanten, wenn alle drei geschafft sind.
+- **Login-Bonus:** sieben Tage mit Seelen und Ausrüstung, am siebten Tag 50 Diamanten.
+  Wer einen Tag auslässt, macht dort weiter, wo er war.
+- **Tagesherausforderung** (unter *Kampf*): jeden Tag ein fester Held und zwei
   Regeländerungen – für alle Spieler gleich, neu um Mitternacht. Mögliche
   Regeln: *Riesenhorden* (jede Minute eine Horde, 50 % größer), *Glaskanone*
   (+50 % Schaden, −40 % Max-LP), *Goldrausch* (doppeltes Gold, Truhen 50 %
@@ -333,32 +371,28 @@ Steuerung und alles Wichtige – jeder genau einmal und erst dann, wenn er passt
   Tempo, ein Luftsprung mehr), *Bücherwurm* (zwei Bücher zum Start),
   *Schatzkarte* (doppelt so viele Truhen) und *Dauerfeuer* (+30 %
   Angriffstempo, Gegner mit 30 % mehr LP). Wer mindestens 5 Minuten
-  durchhält, hat sie geschafft (✓ im Titelbild): einmal am Tag +20 Sterne,
-  +40 für den Sieg und ein Serienbonus von +5 Sternen pro Tag in Folge
-  (höchstens +25).
-- **Heldenränge:** Jeder Held sammelt **Ruhm** – so viele Punkte, wie er in
-  seinen Runden Sterne verdient. Bei 25, 70, 150 und 300 Ruhm steigt er auf
-  Rang 2 bis 5 und behält dauerhaft einen Bonus: Rang 2 +5 % Schaden, Rang 3
-  ein Neuwürfeln mehr, Rang 4 Startwaffe auf Stufe 3, Rang 5 +10 % Gold und
-  Erfahrung. Rang und nächster Bonus stehen in der Heldenauswahl.
-- **Erfolge** (Titelbild): 17 Aufgaben, z. B. jeden Boss besiegen, 1000 Gegner
-  in einer Runde, Stufe 60 oder mit allen Helden gewinnen. Jeder Erfolg bringt
-  Sterne, die meisten auch einen **Hut** (Krone, Schleimhut, Zylinder,
-  Hexenhut, Partyhut, Propellermütze, Blumenkranz, Pilzkappe, Heiligenschein,
-  Teufelshörner), den du in der Heldenauswahl über **Hut** aufsetzt. Drei Erfolge
-  schalten Karten frei. Nur Sterne gibt es für die Siege auf den neuen Karten,
-  *Schatzjäger* (10 Schatzräuber fangen), *Tagwerk* (eine Tagesaufgabe schaffen),
-  *Dranbleiber* (5 Tage in Folge) und *Meisterheld* (ein Held auf Rang 5).
-- **Gegnerbuch** (Titelbild, *Erfolge*): Bild, Eigenart und Zahl der Besiegten
-  für alle 54 Gegner und 16 Bosse. Wen du noch nicht getroffen hast, siehst du nur
-  als Schatten.
-- **Albtraum:** die dritte Schwierigkeitsstufe, frei nach dem ersten Sieg.
+  durchhält, hat sie geschafft: einmal am Tag +20 Seelen, +40 Seelen und 20 Diamanten
+  für den Sieg und ein Serienbonus von +5 Seelen pro Tag in Folge (höchstens +25).
+- **Erfolge:** 17 Aufgaben, z. B. jeden Boss besiegen, 1000 Gegner in einer Runde, Stufe
+  60 oder mit allen Helden gewinnen. Jeder Erfolg bringt Seelen, die meisten auch eine
+  **Kopfbedeckung** (Eiserne Krone, Schleimschlund, Kolosshaupt, Fluchhut,
+  Schlächterhelm, Leitwolf, Opfergeweih, Rußschnabel, Schein der Fünf,
+  Albtraumhörner), die du unter *Held → Aussehen* aufsetzt. Drei Erfolge schalten Karten
+  frei.
+- **Gegnerbuch:** Bild, Eigenart und Zahl der Besiegten für alle 54 Gegner und 16 Bosse.
+  Wen du noch nicht getroffen hast, siehst du nur als Schatten.
+
+### Heldenlevel
+
+Jeder Held sammelt in seinen Runden Erfahrung – so viel, wie er Seelen verdient – und
+steigt bis Level 20. Jedes Level bringt einen dauerhaften Bonus für diesen Helden: mehr
+Schaden, Max-LP, Rüstung, Neuwürfeln oder eine stärkere Startwaffe.
 
 Fortschritt, Rekorde und Einstellungen werden im Browser bzw. in der App
 gespeichert – in der App doppelt: Der Speicher der WebView kommt erst mit Verzug auf
 die Platte, deshalb legt das Spiel denselben Stand zusätzlich in den App-Daten von
 Android ab (`Store` in `js/core.js`, `Speicher` in `MainActivity.java`). So bleiben
-Runde, Sterne und Diamanten auch dann, wenn Android die App plötzlich beendet.
+Runde, Seelen und Diamanten auch dann, wenn Android die App plötzlich beendet.
 
 ## Technik
 
@@ -376,7 +410,7 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 
 | Pfad | Inhalt |
 |---|---|
-| `web/js/data.js` | Helden, Waffen, Bücher, Gegner, Bosse, Werkstatt, Erfolge, Hüte und Balancing-Werte |
+| `web/js/data.js` | Helden, Waffen, Bücher, Gegner, Bosse, Erfolge, Kopfbedeckungen, Heldenlevel und Balancing-Werte |
 | `web/js/core.js` | Hilfsfunktionen, Gelände, Speicher |
 | `web/js/audio.js` | Geräusche, Musik und Mischpult |
 | `web/js/gfx.js` | Renderer, Materialien, Himmel, Leuchtpunkte, Nachbearbeitung |
@@ -386,7 +420,7 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/effekte.js` | Spuren am Boden (Brandflecken, Risse, Kleckse, Fußspuren) und Bildfolgen für Explosion, Staub und Feuer |
 | `web/js/schaerfe.js`, `web/assets/schaerfe.js` | Hochrechnung (Super Resolution): kleiner zeichnen, mit gelernter Kantentabelle scharf vergrößern |
 | `web/js/aufloesen.js` | Auflösen (Dissolve): besiegte Bosse, Elite-Gegner, Trolle, Mimiks und der Schatzräuber zerfallen mit glühendem Rand |
-| `web/js/schwung.js` | Nachschwingen (Secondary Motion): Umhänge, Hüte, Stirnband, Waffen und lose Teile der Bosse hängen an Federn |
+| `web/js/schwung.js` | Nachschwingen (Secondary Motion): Umhänge, Kopfbedeckungen, Stirnband, Waffen und lose Teile der Bosse hängen an Federn |
 | `web/js/blende.js` | Weiche Übergänge (Animation Blending): Haltung und Schwung der alten Bewegung klingen in der neuen aus |
 | `web/js/wackeln.js` | Wucht: kurzer Stillstand, Kamerastoß und Kamerawackeln (Camera Shake) mit Ort, Art und Gewöhnung |
 | `web/js/farbton.js` | Farbstimmung (Color Grading): Farbtafel je Karte und Stimmungen für Boss, wenig Leben, Sieg und Niederlage |
@@ -411,10 +445,18 @@ gleichmäßig, egal ob das Handy 30, 60 oder 120 Bilder pro Sekunde schafft.
 | `web/js/strom.js` | Nachladen im Hintergrund (Asset Streaming): Bosse und Dämonenteile einer Karte, in kleinen Häppchen je Bild |
 | `web/js/game.js` | Rundenablauf, Eingabe, Kamera, Gegnerwellen, Kartenwahl, Hauptschleife |
 | `web/js/icons.js` | Eigene Symbole (SVG) für Waffen, Bücher und Knöpfe |
-| `web/js/ui.js` | Menüs, HUD und Dialoge |
+| `web/js/ausruestung.js` | Ausrüstung: Plätze, Stücke, Werte, Lager, Schmiede und Beute |
+| `web/js/kraefte.js` | Kräfte der legendären Stücke und ihre Wirkung in der Runde |
+| `web/js/baum.js` | Fähigkeiten: Äste, Preise, Boni; zahlt die frühere Werkstatt zurück |
+| `web/js/aufgaben.js` | Tägliche Aufgaben und Login-Bonus |
+| `web/js/dingbilder.js` | Gezeichnete Bilder aller Ausrüstungsstücke (SVG) |
+| `web/js/rahmen.js` | Geschmiedete Rahmen, Knöpfe und Plätze des Menüs (SVG, als CSS-Variablen) |
+| `web/js/menue.js`, `web/menue.css` | Hauptmenü mit den fünf Reitern |
+| `web/js/ui.js`, `web/style.css` | HUD, Karten, Dialoge, Rundenende |
 | `web/js/guide.js` | Hinweise beim Einstieg, Vorstellung neuer Gegner, Gegnerbuch |
 | `web/js/save.js` | Unterbrochene Runde sichern und fortsetzen |
-| `web/js/meta.js` | Tagesaufgabe (Regeln, Serie, Belohnungen) und Heldenränge |
+| `web/js/meta.js` | Tagesherausforderung (Regeln, Serie, Belohnungen) und Heldenlevel |
+| `web/fonts/` | Schriften Piedra und Barlow Condensed (SIL Open Font License) und `LIZENZ.txt` |
 | `web/assets/` | Figuren, Animationen und Requisiten (Base64 in `.js`, damit sie auch über `file://` laden) und `LIZENZ.txt` |
 | `web/audio/` | Geräusche (`g-*.js`), Musik (`m-*.js`), Verzeichnis (`liste.js`) und `LIZENZ.txt` |
 | `tools/` | Werkzeuge, mit denen Modelle, Bilder und Ton gebaut werden |
@@ -447,7 +489,7 @@ laufen nur Filmkurve, Belichtung, Brandspuren und die neuen Explosionen.
 | Explosion, Staub und Feuer als Bildfolge (Flipbook) | ja | ja, mehr davon | `effekte.js` |
 | Hochrechnung (Super Resolution) auf feine Anzeigen | ja | ja | `schaerfe.js` |
 | Auflösen besiegter Bosse und Elite-Gegner (Dissolve), auch auf Niedrig | ja | ja | `aufloesen.js` |
-| Nachschwingen von Umhang, Hut, Waffe, Krone (Secondary Motion), auch auf Niedrig | ja | ja | `schwung.js` |
+| Nachschwingen von Umhang, Kopfbedeckung, Waffe, Krone (Secondary Motion), auch auf Niedrig | ja | ja | `schwung.js` |
 | Weiche Übergänge zwischen Bewegungen (Animation Blending), auch auf Niedrig: Laufen nach Tempo gemischt, Hiebe auf dem Oberkörper, Wechsel mit Trägheit; Skelette mischen drei Bewegungen auf der Grafikkarte (nur Mittel und Hoch) | ja | ja | `blende.js`, `models.js`, `bosses.js`, `crowd.js` |
 | Skelette auf der Grafikkarte (GPU Skinning), weit weg als fertige Eckpunkt-Bahnen (Vertex Animation Textures), auch auf Niedrig | ja | ja | `crowd.js` |
 | Kamerawackeln (Camera Shake), auch auf Niedrig: Knall, Aufprall und Grollen wackeln verschieden und je nach Entfernung, Bosstritte lassen den Boden zittern, im Dauerfeuer bleibt das Bild ruhig; Stärke einstellbar | ja | ja | `wackeln.js` |

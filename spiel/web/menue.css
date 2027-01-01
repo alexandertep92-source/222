@@ -1,0 +1,417 @@
+/* Arschhero – Menü (js/menue.js): Reiter am Rand, oben Seelen und Diamanten, ein Bildschirm je Reiter.
+   --rail: Breite der Reiterleiste quer · --fuss: ihre Höhe hochkant · --kopf: Höhe der Zeile oben */
+#app { --rail: 78px; --fuss: 0px; --kopf: 46px; --luft: 12px; }
+
+/* Grund: verdunkelt die Szene. Unter „Kampf“ und „Held“ nur am Rand, sonst fast ganz */
+.menue-grund { position: absolute; inset: 0; z-index: 18; pointer-events: none; display: none; }
+#app[data-reiter] .menue-grund { display: block; background: linear-gradient(180deg, rgba(15, 12, 20, 0.6), transparent 22%), linear-gradient(90deg, rgba(15, 12, 20, 0.72) 0, rgba(15, 12, 20, 0.4) 38%, transparent 60%), radial-gradient(ellipse at 60% 45%, transparent 45%, rgba(15, 12, 20, 0.55)); }
+#app[data-reiter='select'] .menue-grund { background: linear-gradient(180deg, rgba(15, 12, 20, 0.6), transparent 24%), radial-gradient(ellipse at 34% 46%, transparent 25%, rgba(15, 12, 20, 0.7) 75%); }
+#app:is([data-reiter='baum'], [data-reiter='schmiede'], [data-reiter='aufgaben']) .menue-grund { background: radial-gradient(ellipse at center, rgba(24, 15, 18, 0.8), rgba(12, 9, 16, 0.94)); }
+
+.menue { position: absolute; inset: 0; z-index: 21; pointer-events: none; }
+.menue > * { pointer-events: auto; }
+/* Reiterleiste: eine Eisenschiene mit fünf Platten */
+.reiter { position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--rail) + var(--sl)); padding: calc(4px + var(--st)) 3px calc(4px + var(--sb)) calc(3px + var(--sl)); display: flex; flex-direction: column; gap: 3px; background: var(--korn), linear-gradient(90deg, #17131b, #221c28 70%, #2f2836); border-right: 2px solid var(--rand); box-shadow: inset -2px 0 0 #6d6476, 3px 0 12px rgba(0, 0, 0, 0.5); }
+.reiter button { position: relative; flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--asche); font-weight: 700; font-size: 14.5px; line-height: 1; border: 2px solid transparent; border-radius: 4px; transition: transform 70ms ease; }
+.reiter .ico { width: min(34px, 8.6cqh); height: min(34px, 8.6cqh); filter: saturate(0.55) brightness(0.78); transition: filter 120ms ease, transform 120ms ease; }
+.reiter button[aria-selected='true'] { color: var(--gold); background: radial-gradient(ellipse at 30% 50%, rgba(255, 122, 40, 0.5), rgba(140, 32, 20, 0.32) 60%, rgba(20, 14, 20, 0.5)); border-color: var(--rand); box-shadow: 0 0 0 1px #b98a4a, inset 0 0 12px rgba(0, 0, 0, 0.6); }
+.reiter button[aria-selected='true'] .ico { filter: none; transform: scale(1.1); }
+.reiter button:active { transform: scale(0.95); }
+.reiter .punkt { position: absolute; right: 9px; top: 5px; }
+/* Kopfzeile */
+.kopf { position: absolute; right: calc(var(--luft) + var(--sr)); top: calc(6px + var(--st)); height: 36px; display: flex; align-items: center; gap: 6px; }
+.stand { display: inline-flex; align-items: center; gap: 5px; height: 34px; padding: 0 13px 1px 7px; border: 0 solid transparent; border-image: var(--r-flach) 16 fill / 12px; }
+.stand .ico { width: 23px; height: 23px; }
+.stand b { font-size: 19px; line-height: 1; color: var(--seele); }
+.stand.dia b { color: var(--dia); }
+.stand:active { filter: brightness(1.3); }
+.kopf-knoepfe { display: flex; gap: 4px; margin-left: 4px; }
+.rund { width: 38px; height: 38px; padding: 6px 7px 9px; border: 0 solid transparent; border-image: var(--k-eisen) 16 fill / 12px; transition: transform 70ms ease; }
+.rund:active { transform: translateY(2px) scale(0.95); }
+
+.screen { position: absolute; z-index: 20; left: calc(var(--rail) + var(--sl)); right: var(--sr); top: var(--st); bottom: calc(var(--fuss) + var(--sb)); pointer-events: none; }
+.screen button, .screen .tafel, .screen .fach, .screen .hero-list { pointer-events: auto; }
+.screen .tafel { min-height: 0; min-width: 0; }
+/* Rollender Inhalt: weiche Kanten, solange es weitergeht (UI.rollt) */
+.fach { min-height: 0; flex: 1 1 auto; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; }
+.fach::-webkit-scrollbar, .rolle::-webkit-scrollbar { display: none; }
+.fach.spalte { display: flex; flex-direction: column; gap: 7px; overflow: hidden; }
+.rolle { min-height: 60px; flex: 1 1 0; overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; }
+:is(.fach, .rolle).mehr-unten { -webkit-mask-image: linear-gradient(0deg, transparent, #000 26px); mask-image: linear-gradient(0deg, transparent, #000 26px); }
+:is(.fach, .rolle).mehr-oben { -webkit-mask-image: linear-gradient(180deg, transparent, #000 20px); mask-image: linear-gradient(180deg, transparent, #000 20px); }
+:is(.fach, .rolle).mehr-oben.mehr-unten { -webkit-mask-image: linear-gradient(180deg, transparent, #000 20px calc(100% - 26px), transparent); mask-image: linear-gradient(180deg, transparent, #000 20px calc(100% - 26px), transparent); }
+
+/* ---------- Kampf ---------- */
+.screen { --links: clamp(236px, 37cqw, 400px); }
+.kampf-links { position: absolute; left: var(--luft); top: 0; bottom: 0; width: var(--links); display: flex; flex-direction: column; justify-content: center; gap: 10px; }
+.logo { margin: 0; line-height: 0; pointer-events: none; }
+.logo img { width: 100%; height: auto; filter: drop-shadow(0 5px 8px rgba(0, 0, 0, 0.55)); }
+.kampf-wahl { display: flex; flex-direction: column; gap: 7px; }
+.map-pick { display: flex; align-items: stretch; border: 2px solid var(--rand); border-radius: 4px; box-shadow: 0 0 0 1px #4b4352; background: #16121a; overflow: hidden; }
+.map-pick > div { flex: 1 1 auto; min-width: 0; min-height: 64px; padding: 3px 4px 5px; display: grid; align-content: center; text-align: center; }
+.map-pick b { display: flex; align-items: center; justify-content: center; gap: 5px; font-family: var(--zier); font-weight: 400; font-size: 21px; line-height: 1.1; white-space: nowrap; color: var(--knochen); text-shadow: 0 1.5px 0 var(--rand); }
+.map-pick b .ico { width: 17px; height: 17px; }
+.map-pick small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 14.5px; line-height: 1.15; color: var(--asche); text-wrap: balance; }
+.map-pick button { flex: 0 0 38px; display: grid; place-items: center; background: linear-gradient(180deg, #4a4251, #2a242f); }
+.map-pick button:active { background: #7d5426; }
+.map-pick button svg { width: 22px; height: 22px; fill: none; stroke: var(--gold); stroke-width: 4; stroke-linejoin: miter; }
+.map-pick.locked b { color: var(--asche); }
+.map-pick.locked small { color: var(--gold); }
+.tafel .lvl-info { margin: 0; min-height: 2.3em; display: grid; align-content: center; font-size: 15px; line-height: 1.15; color: var(--asche); text-align: center; text-wrap: balance; }
+.lvl-info.nudge { color: var(--gold) !important; animation: nudge 0.35s ease-out; }
+.lvl-info.nudge2 { color: var(--gold) !important; animation: nudge2 0.35s ease-out; }
+@keyframes nudge { 25% { transform: translateX(-5px); } 60% { transform: translateX(4px); } }
+@keyframes nudge2 { 25% { transform: translateX(-5px); } 60% { transform: translateX(4px); } }
+#btn-start { width: 100%; }
+.kampf-unten { position: absolute; left: calc(var(--luft) * 2 + var(--links)); right: var(--luft); bottom: var(--luft); display: flex; gap: 8px; justify-content: flex-end; }
+.kachel { --hero: #6d6476; position: relative; flex: 1 1 0; max-width: 210px; min-width: 0; min-height: 62px; display: flex; align-items: center; gap: 8px; padding: 7px 11px 8px 9px; text-align: left; border: 0 solid transparent; border-image: var(--r-flach) 16 fill / 14px; transition: transform 70ms ease; }
+.kachel:active { transform: scale(0.96); filter: brightness(1.2); }
+.kachel .portrait { width: 44px; height: 44px; border: 2px solid var(--rand); border-radius: 4px; background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--hero) 60%, #5b5164), #1c1722); flex: 0 0 auto; }
+.kachel.tages { flex-grow: 1.15; }
+.kachel .bild { width: 38px; height: 38px; flex: 0 0 auto; }
+.kachel > span:not(.punkt) { min-width: 0; }
+.kachel b { display: block; font-size: 17px; line-height: 1.1; overflow-wrap: anywhere; }
+.kachel small { display: block; font-size: 14px; line-height: 1.15; color: var(--asche); white-space: nowrap; }
+.kachel .lv { color: var(--gold); }
+.kachel .gut { color: var(--moos); }
+.kachel > .punkt { position: absolute; right: -3px; top: -4px; }
+
+/* ---------- Held ---------- */
+#scr-select { display: grid; grid-template-columns: minmax(0, 1fr) clamp(296px, 39cqw, 430px); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: 'buehne panel' 'liste panel'; gap: 6px 10px; padding: 7px var(--luft) 8px; }
+.sel-buehne { grid-area: buehne; position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; min-height: 0; padding-top: calc(var(--kopf) - 4px); }
+.held-schild { position: absolute; left: 2px; top: 1px; display: flex; align-items: baseline; gap: 9px; white-space: nowrap; }
+.held-schild b { font-family: var(--zier); font-weight: 400; font-size: 25px; line-height: 1.2; color: var(--gold); -webkit-text-stroke: 3px var(--rand); paint-order: stroke fill; text-shadow: 0 2px 0 var(--rand); }
+.held-schild span { padding: 1px 8px 2px; border-radius: 3px; background: color-mix(in srgb, var(--hero, #b98a4a) 55%, #17131b); border: 1.5px solid var(--rand); font-size: 15px; font-weight: 700; line-height: 1.15; }
+.plaetze { display: flex; flex-direction: column; justify-content: space-around; gap: 4px; }
+.platz { position: relative; display: block; }
+.platz .ding { --g: min(58px, 14.2cqh); width: var(--g); height: var(--g); }
+.platz .ding > i.umriss { background: #57505e; -webkit-mask: center / contain no-repeat; mask: center / contain no-repeat; opacity: 0.55; inset: 11px; }
+.platz:active { transform: scale(0.94); }
+.platz.an::after, .stueck.an::after, .hut.an::after { content: ''; position: absolute; inset: -3px; border: 2.5px solid #fff3c8; border-radius: 7px; box-shadow: 0 0 10px rgba(255, 190, 90, 0.9); pointer-events: none; }
+.besser { position: absolute; right: -4px; top: -4px; width: 18px; height: 18px; border: 2px solid var(--rand); border-radius: 50%; background: radial-gradient(circle at 40% 35%, #b5f0a8, #4f9e4c 60%, #28602f); }
+.besser::after { content: ''; position: absolute; left: 3.5px; top: 5px; width: 5px; height: 5px; border: solid #fff; border-width: 2px 0 0 2px; transform: rotate(45deg); }
+.hero-list { grid-area: liste; display: flex; gap: 6px; justify-content: center; }
+.hero-chip { --hero: var(--gold); position: relative; flex: 1 1 0; max-width: 84px; min-width: 0; display: grid; justify-items: center; padding: 4px 3px 5px; border: 0 solid transparent; border-image: var(--r-flach) 16 fill / 12px; transition: transform 130ms cubic-bezier(.3, 1.6, .5, 1); }
+.hero-chip .portrait { width: min(46px, 11.8cqh); height: min(46px, 11.8cqh); border-radius: 4px; border: 2px solid var(--rand); background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--hero) 55%, #5b5164), #1c1722); filter: brightness(0.75) saturate(0.8); }
+.hero-chip.active { transform: translateY(-3px); filter: drop-shadow(0 0 7px color-mix(in srgb, var(--hero) 75%, transparent)); }
+.hero-chip.active .portrait { filter: none; box-shadow: 0 0 0 1.5px var(--hero); }
+.hero-chip-name { margin-top: 2px; font-weight: 700; font-size: 15px; line-height: 1; color: var(--asche); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hero-chip.active .hero-chip-name { color: var(--knochen); }
+.hero-chip:active { transform: scale(0.95); }
+.chip-rank { position: absolute; right: 2px; top: 1px; min-width: 18px; padding: 0 3px; border-radius: 3px; background: linear-gradient(180deg, #ffe08a, #d9952e); color: #2a1608; border: 2px solid var(--rand); font-size: 13px; font-weight: 800; line-height: 1.1; }
+.hero-chip > .punkt { position: absolute; left: 1px; top: 0; }
+.sel-panel { grid-area: panel; margin-top: calc(var(--kopf) - 5px); display: flex; flex-direction: column; }
+/* Sorten, Liste der Stücke und Karte des gewählten */
+.sorten { display: flex; gap: 4px; flex: 0 0 auto; }
+.sorten button { position: relative; flex: 1 1 0; height: 33px; border: 2px solid var(--rand); border-radius: 4px; background: linear-gradient(180deg, #3a333f, #221c27); font-size: 15px; font-weight: 700; color: var(--asche); }
+.sorten button i { position: absolute; inset: 3px; background: center / contain no-repeat; filter: saturate(0.35) brightness(0.8); }
+.sorten button[aria-pressed='true'] { background: linear-gradient(180deg, #a5622a, #5a2c16); box-shadow: 0 0 0 1px var(--gold); color: var(--knochen); }
+.sorten button[aria-pressed='true'] i { filter: none; }
+.rolle .stuecke { display: grid; grid-template-columns: repeat(auto-fill, minmax(50px, 1fr)); gap: 6px; padding: 4px; }
+.rolle .stueck { aspect-ratio: 1; }
+.rolle .stueck .ding { width: 100%; height: 100%; }
+.stueck:active { transform: scale(0.94); }
+.stueck .punkt { position: absolute; right: -2px; top: -2px; width: 11px; height: 11px; }
+.stueck .traegt { position: absolute; left: -2px; bottom: -2px; width: 21px; height: 21px; border: 1.5px solid var(--rand); border-radius: 4px; background: #5b5164; object-fit: cover; }
+.stueck.matt { opacity: 0.35; }
+.stueck.material::after { border-color: #ff8a3a; }
+.tafel .leer { margin: 12px 8px; color: var(--asche); text-align: center; text-wrap: balance; }
+.lager-fuss { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; flex-wrap: wrap; }
+.lager-fuss .btn { flex: 1 1 auto; }
+.platzzahl { flex: 1 0 100%; text-align: center; font-size: 15px; color: var(--asche); }
+.karte { --f: #b9b2c4; flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 7px 9px 8px; border: 1px solid color-mix(in srgb, var(--f) 65%, black); border-radius: 4px; background: linear-gradient(180deg, color-mix(in srgb, var(--f) 20%, #17131b), #141017 70%); }
+.karte-text { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+.karte-kopf { flex: 0 0 auto; display: grid; grid-template-columns: auto 1fr auto; gap: 9px; align-items: center; }
+.karte-kopf .ding { width: 48px; height: 48px; }
+.karte-kopf b { display: block; font-family: var(--zier); font-weight: 400; font-size: 20px; line-height: 1.05; color: color-mix(in srgb, var(--f) 60%, white); }
+.karte-kopf small { display: block; font-size: 14.5px; line-height: 1.2; color: var(--asche); }
+.zu { position: relative; width: 30px; height: 30px; align-self: start; }
+.zu::before, .zu::after { content: ''; position: absolute; left: 6px; right: 6px; top: 14px; height: 3px; background: var(--asche); transform: rotate(45deg); }
+.zu::after { transform: rotate(-45deg); }
+.werte { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 1px; }
+.werte.zwei { grid-template-columns: 1fr 1fr; gap: 1px 16px; }
+.werte li { display: flex; align-items: baseline; gap: 7px; font-size: 16px; line-height: 1.25; }
+.werte li span { flex: 1 1 auto; color: var(--asche); }
+.werte li b { color: var(--knochen); font-weight: 700; }
+.werte li b.alt { color: var(--asche); }
+.werte li.fehlt b { color: #77707e; }
+.werte em { position: relative; flex: 0 0 auto; min-width: 54px; padding-left: 12px; text-align: right; font-weight: 700; font-size: 15px; }
+.werte em::before { content: ''; position: absolute; left: 2px; top: 6px; border: 4px solid transparent; }
+.auf { color: var(--moos); } .auf::before { border-bottom-color: var(--moos) !important; top: 2px !important; }
+.ab { color: #ff8f7e; } .ab::before { border-top-color: #ff8f7e !important; }
+.tafel .kraft { margin: 6px 0 0; padding: 4px 8px 5px; border-left: 3px solid var(--gold); background: rgba(255, 170, 50, 0.1); font-size: 15px; line-height: 1.2; }
+.kraft b { color: var(--gold); font-weight: 700; }
+.kraft.zu { border-color: #5b5164; background: rgba(255, 255, 255, 0.04); color: var(--asche); width: auto; height: auto; }
+.kraft.zu::before, .kraft.zu::after { display: none; }
+.kraft.zu b { color: var(--asche); }
+.knoepfe { flex: 0 0 auto; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.knoepfe .btn { flex: 1 1 auto; }
+/* Werte */
+.hero-detail p { margin: 0 0 6px; }
+.bars { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 12px; margin: 6px 0; }
+.bar { display: grid; grid-template-columns: 22px minmax(0, 1fr); align-items: center; gap: 6px; }
+.bar .ico { width: 22px; height: 22px; }
+.bar span { font-size: 14.5px; line-height: 1.1; }
+.bar i, .hd-rank i { display: block; height: 8px; margin-top: 2px; background: rgba(0, 0, 0, 0.55); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.1); position: relative; overflow: hidden; }
+.bar i::after, .hd-rank i::after { content: ''; position: absolute; inset: 0; width: calc(var(--v) * 100%); background: linear-gradient(180deg, color-mix(in srgb, var(--hero) 55%, white), var(--hero) 50%, color-mix(in srgb, var(--hero) 55%, black)); transition: width 0.45s cubic-bezier(.2, 1, .3, 1); }
+.hero-detail .hd-passive, .hero-detail .hd-record { display: flex; align-items: flex-start; gap: 6px; line-height: 1.2; }
+.hd-passive .ico, .hd-record .ico { flex: 0 0 auto; width: 18px; height: 18px; margin-top: 1px; }
+.hd-passive { color: #ffe3a8; }
+.hd-rank { padding: 6px 9px 9px; background: rgba(0, 0, 0, 0.3); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 4px; }
+.hero-detail .hd-rank p { display: flex; gap: 8px; margin: 0 0 3px; line-height: 1.2; }
+.hd-rank p b { color: var(--gold); white-space: nowrap; }
+.hd-rank p span { color: var(--asche); }
+.hd-weapons { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 7px; }
+.hd-weapons li { display: grid; grid-template-columns: 36px 1fr; gap: 9px; align-items: center; font-size: 17px; line-height: 1.15; }
+.hd-weapons small { display: block; color: var(--asche); font-size: 14.5px; }
+.hd-weapons em { font-size: 12.5px; font-weight: 800; color: #2a1608; background: linear-gradient(180deg, #ffe08a, #d9952e); border-radius: 3px; padding: 0 5px; text-transform: uppercase; }
+/* Aussehen */
+.huete { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 7px; padding: 4px; }
+.hut { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 5px 4px 7px; border: 0 solid transparent; border-image: var(--r-flach) 16 fill / 12px; text-align: center; }
+.hut-bild { position: relative; width: 100%; aspect-ratio: 1; display: block; border-radius: 3px; background: radial-gradient(circle at 50% 35%, color-mix(in srgb, var(--hero, #6d6476) 45%, #4a4251), #1a151e); overflow: hidden; }
+.hut-bild img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.hut.zu { height: auto; width: auto; align-self: stretch; }
+.hut.zu::before, .hut.zu::after { display: none; }
+.hut.zu .hut-bild img { filter: brightness(0.35) saturate(0.4); }
+.hut-bild > .ico { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px; }
+.hut b { font-size: 15px; line-height: 1.05; }
+.hut small { font-size: 13px; line-height: 1.1; color: var(--asche); }
+
+/* ---------- Fähigkeiten, Schmiede, Aufgaben ---------- */
+.screen.voll { display: grid; gap: 10px; padding: calc(var(--kopf) + 2px) var(--luft) 9px; }
+#scr-baum { grid-template-columns: minmax(0, 1fr) clamp(216px, 32cqw, 350px); }
+#scr-schmiede { grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); }
+.baum-tafel { display: flex; }
+.baum-aeste { flex: 1 1 auto; display: grid; grid-template-rows: repeat(3, minmax(0, 1fr)); gap: 3px; }
+.ast { position: relative; display: flex; flex-direction: column; min-height: 0; padding: 0 2px; }
+.ast + .ast { border-top: 1px solid rgba(255, 255, 255, 0.09); }
+.tafel .ast h3 { margin: 3px 0 0; color: var(--f); font-size: 14px; }
+.knoten-reihe { flex: 1 1 auto; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); align-items: center; }
+.knoten { --g: min(54px, 13.4cqh); position: relative; display: grid; justify-items: center; gap: 0; }
+.knoten-bild { --g: min(54px, 13.4cqh); position: relative; z-index: 1; display: block; width: var(--g); height: var(--g); padding: calc(var(--g) * 0.17); border: 0 solid transparent; border-image: var(--f-leer) 14 fill / 14px; }
+.knoten-bild .ico { filter: grayscale(0.75) brightness(0.75); }
+.gelernt .knoten-bild .ico, .knoten-bild.gross .ico { filter: none; }
+.knoten.gelernt .knoten-bild { border-image: var(--r-flach) 16 fill / 14px; filter: drop-shadow(0 0 5px color-mix(in srgb, var(--f) 80%, transparent)); }
+.knoten.gelernt .knoten-bild::before { content: ''; position: absolute; z-index: -1; left: 5px; right: 5px; bottom: 5px; height: calc((100% - 10px) * var(--v)); background: linear-gradient(0deg, color-mix(in srgb, var(--f) 80%, black), color-mix(in srgb, var(--f) 30%, transparent)); }
+.knoten.voll .knoten-bild { border-image: var(--f-4) 14 fill / 14px; }
+.knoten b { font-size: 16px; line-height: 1.05; color: var(--knochen); text-shadow: 0 1px 0 var(--rand); }
+.knoten b small { font-size: 0.82em; font-weight: 600; color: var(--asche); }
+.knoten.zu b { color: #77707e; }
+.knoten.zu { width: auto; height: auto; align-self: center; }
+.knoten.zu::after { display: none; }
+.knoten.zu .knoten-bild > .ico { opacity: 0.55; }
+.schloss { position: absolute; right: -3px; bottom: -3px; width: 20px; height: 20px; }
+.knoten.zu .schloss .ico { opacity: 1; filter: none; }
+.knoten.an .knoten-bild::after { content: ''; position: absolute; inset: -3px; border: 2.5px solid #fff3c8; border-radius: 7px; box-shadow: 0 0 10px rgba(255, 190, 90, 0.9); }
+.knoten > .punkt { position: absolute; z-index: 2; left: calc(50% + var(--g) / 2 - 9px); top: -3px; }
+/* Linie zum Vorgänger: glüht, sobald der Weg offen ist */
+.knoten:not(:first-child)::before { content: ''; position: absolute; z-index: 0; right: 50%; width: 100%; top: calc(var(--g) / 2 - 3px); height: 6px; left: auto; background: #3a333f; border: solid var(--rand); border-width: 1.5px 0; transform: none; }
+.knoten.weg::before { background: linear-gradient(180deg, color-mix(in srgb, var(--f) 60%, white), var(--f)); }
+.knoten:active { transform: scale(0.95); }
+.knoten.gekauft .knoten-bild { animation: gekauft 0.5s cubic-bezier(.3, 1.8, .5, 1); }
+.knoten.gekauft2 .knoten-bild { animation: gekauft2 0.5s cubic-bezier(.3, 1.8, .5, 1); }
+@keyframes gekauft { 35% { transform: scale(1.35); filter: brightness(1.8); } }
+@keyframes gekauft2 { 35% { transform: scale(1.35); filter: brightness(1.8); } }
+.baum-info { display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: none; }
+.info-kopf { display: flex; align-items: center; gap: 10px; margin-bottom: 7px; }
+.info-kopf small { display: block; font-size: 15px; line-height: 1.15; color: color-mix(in srgb, var(--f) 60%, white); }
+.knoten-bild.gross { --g: 54px; flex: 0 0 auto; }
+.baum-info p { line-height: 1.22; }
+.vergleich { display: flex; align-items: center; justify-content: space-around; gap: 8px; padding: 5px 8px 6px; background: rgba(0, 0, 0, 0.34); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 4px; text-align: center; }
+.vergleich small { display: block; font-size: 14px; line-height: 1.15; color: var(--asche); }
+.vergleich b { display: block; font-size: 23px; line-height: 1.05; }
+.vergleich .neu b { color: var(--moos); }
+.pfeil { flex: 0 0 auto; position: relative; display: inline-block; width: 18px; height: 12px; background: var(--gold); clip-path: polygon(0 33%, 55% 33%, 55% 0, 100% 50%, 55% 100%, 55% 67%, 0 67%); }
+.pfeil.gross { width: 34px; height: 26px; align-self: center; }
+.baum-info > .leiste { margin: 9px 0; flex: 0 0 auto; }
+.baum-info > .leiste::after { background: linear-gradient(180deg, color-mix(in srgb, var(--f) 50%, white), var(--f) 50%, color-mix(in srgb, var(--f) 55%, black)); }
+.baum-info .btn { margin-top: auto; flex: 0 0 auto; }
+.tafel .hinweis { display: flex; align-items: center; gap: 7px; margin: 7px 0 0; font-size: 15px; line-height: 1.2; color: var(--asche); }
+.hinweis .ico { width: 22px; height: 22px; flex: 0 0 auto; }
+.hinweis.gut { color: var(--moos); }
+
+.schmiede-amboss { display: flex; flex-direction: column; }
+.amboss { display: flex; align-items: center; justify-content: center; gap: 14px; padding: 9px 6px; margin: 2px 0 6px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 4px; background: radial-gradient(ellipse at 50% 110%, rgba(255, 106, 42, 0.5), rgba(120, 30, 16, 0.25) 45%, rgba(0, 0, 0, 0.35) 75%); }
+.ofen { display: flex; align-items: center; gap: 9px; }
+.material { display: flex; gap: 6px; }
+.amboss .ding { width: min(50px, 12.4cqh); height: min(50px, 12.4cqh); }
+.amboss .stueck.gross .ding { width: min(68px, 17cqh); height: min(68px, 17cqh); }
+.amboss .ziel { opacity: 0.45; }
+.amboss .ziel.bereit { opacity: 1; filter: drop-shadow(0 0 9px rgba(255, 150, 50, 0.95)); animation: bereit 1.4s ease-in-out infinite; }
+@keyframes bereit { 50% { transform: scale(1.05); } }
+.ding .plus { background: #57505e; inset: 32%; clip-path: polygon(38% 0, 62% 0, 62% 38%, 100% 38%, 100% 62%, 62% 62%, 62% 100%, 38% 100%, 38% 62%, 0 62%, 0 38%, 38% 38%); }
+.amboss.schlag { animation: schlag 0.55s ease-out; }
+.amboss.schlag2 { animation: schlag2 0.55s ease-out; }
+@keyframes schlag { 0%, 100% { transform: none; filter: none; } 10% { transform: translateY(4px); filter: brightness(2.1); } 25% { transform: none; filter: none; } 36% { transform: translateY(5px); filter: brightness(2.5); } 52% { transform: none; filter: none; } 64% { transform: translateY(6px) scale(0.99); filter: brightness(3); } }
+@keyframes schlag2 { 0%, 100% { transform: none; filter: none; } 10% { transform: translateY(4px); filter: brightness(2.1); } 25% { transform: none; filter: none; } 36% { transform: translateY(5px); filter: brightness(2.5); } 52% { transform: none; filter: none; } 64% { transform: translateY(6px) scale(0.99); filter: brightness(3); } }
+.tafel .schmiede-name { margin: 0; font-size: 17px; text-align: center; }
+.schmiede-name b { color: color-mix(in srgb, var(--f) 65%, white); }
+.schmiede-amboss .werte { margin-top: 4px; padding: 0 6px; }
+.schmiede-amboss .pfeil { align-self: center; transform: scale(0.8); }
+.schmiede-amboss .amboss .pfeil { transform: none; }
+.schmiede-amboss .knoepfe { margin-top: auto; padding-top: 8px; }
+.schmiede-lager { display: flex; }
+
+.auf-tafel { display: flex; flex-direction: column; }
+#pane-tag { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 0 18px; align-content: start; }
+#pane-tag h3 { display: flex; justify-content: space-between; margin-top: 2px; }
+#pane-tag h3 span { color: var(--asche); text-transform: none; letter-spacing: 0; }
+.tag-reihe { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.tag-feld { position: relative; display: grid; justify-items: center; align-content: center; gap: 1px; min-height: min(92px, 23cqh); padding: 5px 3px 7px; border: 0 solid transparent; border-image: var(--r-flach) 16 fill / 12px; }
+.tag-feld.gross { grid-column: span 2; }
+.tag-feld small { font-size: 14px; line-height: 1.1; color: var(--asche); }
+.tag-feld > .ico { width: 34px; height: 34px; }
+.tag-feld .ding { width: 36px; height: 36px; }
+.tag-feld.gross > .ico:first-of-type { width: 46px; height: 46px; }
+.tag-feld b { font-size: 17px; line-height: 1.05; }
+.tag-feld .ding + b { font-size: 14px; }
+.tag-feld.da { border-image: var(--k-glut) 16 fill / 12px; animation: bereit 1.4s ease-in-out infinite; }
+.tag-feld.da small { color: #fff3c8; font-weight: 800; }
+.tag-feld.war > :not(small, .ico:last-child) { opacity: 0.35; }
+.tag-feld.war > .ico:last-child { position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -12px 0 0 -17px; }
+.aufgaben { display: grid; gap: 6px; }
+.aufgabe { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 52px; padding: 5px 10px 6px 7px; background: rgba(0, 0, 0, 0.32); border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 4px; }
+.aufgabe .wicon { width: 36px; height: 36px; }
+.aufgabe b { display: block; font-size: 17px; line-height: 1.1; }
+.aufgabe.fertig { border-color: rgba(126, 208, 140, 0.6); background: rgba(70, 140, 80, 0.2); }
+.aufgabe.geholt { opacity: 0.55; }
+.aufgabe.truhe { margin-top: 8px; border-color: rgba(185, 138, 74, 0.65); background: linear-gradient(90deg, rgba(150, 90, 30, 0.28), rgba(0, 0, 0, 0.3)); }
+.erledigt { width: 28px; height: 28px; }
+.lohn { font-size: 17px; }
+.ach-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr)); gap: 7px; }
+.ach { display: grid; grid-template-columns: 50px minmax(0, 1fr); gap: 10px; align-items: center; background: rgba(0, 0, 0, 0.32); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 4px; padding: 7px 10px 8px 7px; }
+.ach.done { background: rgba(70, 140, 80, 0.16); border-color: rgba(126, 208, 140, 0.4); }
+.ach-icon { position: relative; display: grid; place-items: center; width: 50px; height: 50px; border: 0 solid transparent; border-image: var(--f-leer) 14 fill / 14px; }
+.ach.done .ach-icon { border-image-source: var(--f-4); }
+.ach-icon > .ico { width: 30px; height: 30px; }
+.ach-icon .foe-pic { width: 40px; height: 40px; }
+.ach:not(.done) .ach-icon > * { filter: saturate(0.5) brightness(0.85); }
+.ach.done .ach-icon > .ico:nth-child(2) { position: absolute; right: -5px; bottom: -5px; width: 24px; height: 24px; }
+.ach-text b { display: block; font-size: 17.5px; line-height: 1.1; }
+.ach-text small { display: block; font-size: 15px; line-height: 1.2; color: var(--asche); }
+.plaks { display: flex; flex-wrap: wrap; gap: 4px 5px; margin-top: 5px; }
+.plak { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px 1px 4px; border-radius: 3px; background: rgba(255, 255, 255, 0.08); font-size: 14.5px; font-weight: 700; line-height: 1.3; white-space: nowrap; }
+.plak .ico { width: 18px; height: 18px; }
+.plak.seele { color: var(--seele); background: rgba(60, 160, 120, 0.2); }
+.plak.nightmare { background: rgba(170, 34, 44, 0.35); }
+
+/* ---------- Größen ---------- */
+/* Kleine Handys quer (640 × 360) */
+@container app (max-width: 740px) and (orientation: landscape) {
+  .reiter, .screen, .menue { --rail: 66px; }
+  .reiter button { font-size: 13px; }
+  .screen { --luft: 9px; }
+  .kampf-links { gap: 7px; }
+  .kachel { padding-left: 6px; padding-right: 4px; gap: 4px; min-height: 56px; }
+  .kachel b { font-size: 15px; }
+  .kachel small { font-size: 12.5px; }
+  .kachel .portrait { width: 34px; height: 34px; }
+  .kachel .bild { width: 25px; height: 25px; }
+  #btn-start { font-size: 27px; padding-top: 11px; padding-bottom: 17px; }
+  .map-pick b { font-size: 18px; gap: 3px; } .map-pick b .ico { width: 14px; height: 14px; } .map-pick button { flex-basis: 30px; } .map-pick small { font-size: 13.5px; }
+  .seg button { padding-left: 7px; padding-right: 7px; font-size: 15px; }
+  .screen .btn.small { padding-left: 9px; padding-right: 9px; font-size: 15px; } .knoepfe { gap: 4px; }
+  .tabs button { padding-left: 6px; padding-right: 6px; font-size: 17px; }
+  .amboss { gap: 8px; } .ofen { gap: 5px; } .material { gap: 4px; } .amboss .ding { width: 38px; height: 38px; } .amboss .stueck.gross .ding { width: 54px; height: 54px; } .amboss .pfeil.gross { width: 22px; height: 18px; }
+  .schmiede-amboss .knoepfe .btn { font-size: 15px; padding-left: 9px; padding-right: 9px; }
+  .tag-feld small { font-size: 13px; }
+  #scr-select { gap: 5px 8px; }
+  .held-schild b { font-size: 21px; }
+  .hero-list { gap: 4px; }
+  .hero-chip-name { font-size: 13px; }
+  .screen.voll { gap: 7px; }
+  .knoten b { font-size: 15px; }
+  #pane-tag { gap: 0 12px; }
+  .kopf { --luft: 9px; }
+}
+/* Wenig Höhe: Eine offene Karte verdrängt die Sorten, die Schmiede ihren Titel (der Reiter daneben sagt es schon) */
+@container app (max-height: 450px) and (orientation: landscape) {
+  .mit-karte .sorten, .schmiede-amboss h2 { display: none; }
+  .karte { padding: 5px 8px 6px; } .karte-kopf .ding { width: 42px; height: 42px; } .karte .werte { margin-top: 3px; } .karte .kraft { margin-top: 4px; padding: 2px 7px 3px; font-size: 14.5px; line-height: 1.16; } .karte .knoepfe { margin-top: 5px; }
+  .amboss { padding: 7px 6px; margin-top: 0; }
+}
+/* Tablets quer */
+@container app (min-width: 900px) and (min-height: 560px) {
+  #app, .reiter, .screen { --rail: 104px; }
+  .reiter, .screen { --luft: 20px; }
+  .kopf { --luft: 20px; height: 46px; gap: 9px; }
+  .screen { --kopf: 62px; }
+  .reiter button { font-size: 18px; gap: 6px; }
+  .reiter .ico { width: 52px; height: 52px; } .reiter .punkt { right: 20px; top: 14%; width: 16px; height: 16px; }
+  .screen { --links: clamp(300px, 37cqw, 520px); }
+  .reiter { padding-top: 12px; padding-bottom: 12px; gap: 8px; }
+  .stand { height: 42px; padding-right: 17px; } .stand .ico { width: 29px; height: 29px; } .stand b { font-size: 24px; }
+  .rund { width: 46px; height: 46px; padding: 7px 9px 12px; }
+  .screen .tafel { padding: 15px 18px; }
+  .kampf-links { gap: 18px; }
+  .map-pick b { font-size: 27px; } .map-pick small, .tafel .lvl-info { font-size: 17.5px; } .seg button { font-size: 19px; padding-top: 10px; padding-bottom: 10px; }
+  .btn { font-size: 23px; } .btn.small { font-size: 19px; min-height: 42px; padding-left: 17px; padding-right: 17px; } #btn-start { font-size: 42px; }
+  .kachel { min-height: 82px; max-width: 250px; } .kachel b { font-size: 21px; } .kachel small { font-size: 16.5px; } .kachel .portrait { width: 60px; height: 60px; } .kachel .bild { width: 52px; height: 52px; }
+  .held-schild b { font-size: 36px; } .held-schild span { font-size: 19px; }
+  .platz .ding { --g: min(92px, 12cqh); } .hero-chip { max-width: 112px; padding: 7px 6px 8px; } .hero-chip .portrait { width: 76px; height: 76px; } .hero-chip-name { font-size: 19px; } .chip-rank { font-size: 16px; min-width: 24px; }
+  .tabs button { font-size: 23px; padding-top: 9px; padding-bottom: 11px; }
+  .rolle .stuecke { grid-template-columns: repeat(auto-fill, minmax(66px, 1fr)); gap: 9px; } .sorten button { height: 44px; font-size: 18px; }
+  .karte-kopf .ding { width: 66px; height: 66px; } .karte-kopf b { font-size: 25px; } .karte-kopf small, .werte em { font-size: 17px; } .werte li { font-size: 19px; } .tafel .kraft { font-size: 17.5px; }
+  .hero-detail, .baum-info p, .aufgabe b, .tafel p { font-size: 18.5px; } .hd-weapons li { font-size: 20px; } .hd-weapons small, .bar span { font-size: 17px; }
+  .huete { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); } .hut b { font-size: 17px; } .hut small { font-size: 15px; }
+  .knoten, .knoten-bild { --g: min(86px, 12.5cqh); } .knoten b { font-size: 20px; } .knoten-bild.gross { --g: 74px; } .tafel .ast h3, .tafel h3 { font-size: 17px; } .tafel h2 { font-size: 32px; } .info-kopf small { font-size: 18px; }
+  .vergleich b { font-size: 31px; } .vergleich small { font-size: 17px; }
+  .amboss { padding: 26px 8px; gap: 22px; } .amboss .ding { width: 76px; height: 76px; } .amboss .stueck.gross .ding { width: 108px; height: 108px; } .tafel .schmiede-name { font-size: 21px; }
+  .tag-feld { min-height: 132px; } .tag-feld > .ico, .tag-feld .ding { width: 54px; height: 54px; } .tag-feld small { font-size: 17px; } .tag-feld b { font-size: 21px; } .tag-feld .ding + b { font-size: 17px; }
+  .aufgabe { min-height: 72px; grid-template-columns: 50px minmax(0, 1fr) auto; } .aufgabe .wicon { width: 50px; height: 50px; } .aufgabe b { font-size: 21px; } .prog em { font-size: 16px; } .lohn { font-size: 21px; }
+  .ach-text b, .foe-card b { font-size: 20px; } .ach-text small, .foe-card small { font-size: 17px; }
+}
+/* Hochkant: Reiter unten, alles untereinander */
+@container app (orientation: portrait) {
+  .reiter, .screen, .menue { --rail: 0px; --fuss: 66px; }
+  .reiter { top: auto; right: 0; width: auto; height: calc(66px + var(--sb)); flex-direction: row; padding: 5px calc(4px + var(--sr)) calc(4px + var(--sb)) calc(4px + var(--sl)); background: var(--korn), linear-gradient(0deg, #17131b, #221c28 70%, #2f2836); border-right: 0; border-top: 2px solid var(--rand); box-shadow: inset 0 2px 0 #6d6476, 0 -3px 12px rgba(0, 0, 0, 0.5); }
+  .reiter .ico { width: 31px; height: 31px; }
+  .kopf { left: calc(var(--luft) + var(--sl)); }
+  .kopf-knoepfe { margin-left: auto; }
+  #app[data-reiter='title'] .menue-grund { background: linear-gradient(180deg, rgba(15, 12, 20, 0.7), transparent 26%), linear-gradient(0deg, rgba(15, 12, 20, 0.85) 20%, transparent 62%); }
+  .kampf-links { position: static; width: auto; height: 100%; justify-content: flex-end; padding: calc(var(--kopf) + 6px) var(--luft) calc(var(--luft) + 100px); }
+  .logo { margin: 0 auto auto; width: min(84cqw, 560px); }
+  .kampf-wahl, #btn-start { width: 100%; max-width: 560px; margin: 0 auto; }
+  .kampf-unten { left: var(--luft); justify-content: center; }
+  #scr-select { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto minmax(0, 1.2fr); grid-template-areas: 'buehne' 'liste' 'panel'; padding-top: var(--kopf); }
+  .sel-buehne { padding-top: 34px; }
+  .sel-panel { margin-top: 0; }
+  .platz .ding { --g: min(58px, 7.2cqh); }
+  .hero-chip .portrait { width: 44px; height: 44px; }
+  #scr-baum { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.5fr) minmax(200px, 1fr); }
+  #scr-schmiede { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .knoten, .knoten-bild { --g: min(58px, 13cqw); }
+  .knoten-bild.gross { --g: 54px; }
+  .amboss { gap: 10px; } .amboss .ding { width: min(52px, 11.5cqw); height: min(52px, 11.5cqw); } .amboss .stueck.gross .ding { width: min(74px, 16.5cqw); height: min(74px, 16.5cqw); }
+  #pane-tag { grid-template-columns: minmax(0, 1fr); }
+  #pane-tag h3 { margin-top: 8px; }
+  .tag-feld { min-height: 84px; }
+  .auf-tafel .tabs button { padding-left: 4px; padding-right: 4px; }
+  .auf-tafel .tabs .count-badge { display: none; }
+}
+@container app (orientation: portrait) and (min-width: 700px) {
+  .platz .ding { --g: 78px; }
+  .reiter, .screen { --fuss: 84px; } .reiter { height: calc(84px + var(--sb)); } .reiter button { font-size: 18px; } .reiter .ico { width: 42px; height: 42px; }
+}
+@container app (max-width: 470px) and (orientation: portrait) {
+  .kampf-unten { align-items: stretch; }
+  .kachel { padding-left: 6px; padding-right: 6px; gap: 5px; }
+  .kachel b { font-size: 15px; } .kachel small { font-size: 12.5px; }
+  .kachel .portrait { width: 34px; height: 34px; } .kachel .bild { width: 28px; height: 28px; }
+}
+@container app (max-width: 400px) and (orientation: portrait) {
+  .reiter button { font-size: 13px; }
+  .tabs button { font-size: 16px; }
+}
+
+/* ---------- Auftritte ---------- */
+.kampf-links > * { animation: slideInL 0.4s cubic-bezier(.2, 1.2, .4, 1) backwards; }
+.kampf-links > * + * { animation-delay: 0.07s; }
+.kampf-links > * + * + * { animation-delay: 0.14s; }
+.kampf-unten > * { animation: riseIn 0.4s cubic-bezier(.2, 1.3, .4, 1) 0.18s backwards; }
+.plaetze, .hero-list, .held-schild { animation: riseIn 0.3s ease-out backwards; }
+.sel-panel, .screen.voll > .tafel:last-child { animation: slideInR 0.3s cubic-bezier(.2, 1.2, .4, 1) backwards; }
+.screen.voll > .tafel:first-child { animation: riseIn 0.3s cubic-bezier(.2, 1.2, .4, 1) backwards; }
+@media (prefers-reduced-motion: reduce) {
+  .kampf-links > *, .kampf-unten > *, .plaetze, .hero-list, .held-schild, .sel-panel, .screen.voll > .tafel, .tag-feld.da, .amboss .ziel.bereit, .amboss.schlag, .amboss.schlag2, .knoten.gekauft .knoten-bild, .knoten.gekauft2 .knoten-bild { animation: none !important; }
+}

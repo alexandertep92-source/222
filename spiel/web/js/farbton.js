@@ -75,10 +75,10 @@ const Farbton = {
   },
   // Welche Stimmung passt gerade?
   lage() {
-    const Z = this.ziel, spiel = G && (App.state === 'playing' || App.state === 'paused' || App.state === 'choice' || App.state === 'ending' || App.state === 'over');
+    const Z = this.ziel, spiel = G && (App.state === 'playing' || App.state === 'paused' || App.state === 'choice' || App.state === 'ending' || App.state === 'over' || App.state === 'gefallen');
     for (const k in Z) Z[k] = 0;
     if (!spiel) return;
-    if (App.state === 'ending' || App.state === 'over') { Z[G.gefallen ? 'tod' : 'sieg'] = 1; return; }
+    if (App.state === 'ending' || App.state === 'over' || App.state === 'gefallen') { Z[G.gefallen ? 'tod' : 'sieg'] = 1; return; }
     for (const b of G.bosses) if (b.alive) Z[b.def.final ? 'endboss' : 'boss'] = b.enraged || b.def.final ? 1 : 0.75;
     const hp = G.player.hp / Math.max(1, G.stats.maxHp);
     if (hp < 0.35) Z.not = clamp((0.35 - hp) / 0.2, 0, 0.85);

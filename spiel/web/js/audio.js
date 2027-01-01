@@ -421,13 +421,13 @@ const Sound = {
   // Ein Zuhörer am Dokument (ganz unten) gibt jedem Knopf seinen Klang; der erste passende Eintrag gilt. So klingen
   // auch Knöpfe, die später dazukommen. '' = klingt selbst (Karten, Kauf, Schalter, Knöpfe im Spiel).
   BUTTONS: [
-    ['.card, .buy, .toggle, #hud button', ''],
-    ['.seg .lock, #btn-hat.off', 'nein'],
-    ['[data-close], #btn-back, #btn-discard, #btn-menu, #btn-skip', 'zurueck'],
-    ['#btn-play, #btn-continue, #btn-start, #btn-daily-go, #btn-again, #btn-resume', 'weiter'],
-    ['#btn-settings, #btn-help, #btn-shop, #btn-ach, #btn-daily, #btn-pause-settings', 'fenster'],
+    ['.card, .still, .toggle, #hud button, #btn-aufstehen', ''],
+    ['.seg .lock, .hut.zu', 'nein'],
+    ['[data-close], .zu, #btn-discard, #btn-menu, #btn-skip, #btn-liegen', 'zurueck'],
+    ['#btn-continue, #btn-start, #btn-daily-go, #btn-again, #btn-resume', 'weiter'],
+    ['#reiter button, #btn-settings, #btn-help, #btn-daily, #btn-login, #kampf-held, #btn-pause-settings, #btn-over-held, #btn-over-baum', 'fenster'],
     ['#btn-reroll', 'mischen'],
-    ['.seg button, .hero-chip, .tabs button, #map-prev, #map-next, #btn-hat', 'auswahl'],
+    ['.seg button, .hero-chip, .tabs button, .sorten button, .stueck, .platz, .hut, .knoten, #map-prev, #map-next', 'auswahl'],
     ['button', 'knopf'],
   ],
   uiT: -1e9,
@@ -447,7 +447,16 @@ const Sound = {
       }
     }
   },
-  // Kauf in der Werkstatt
+  // Ausrüstung angelegt: Leder und Metall
+  anlegen() { if (this.ok('anlegen', 0.1) && !this.play('karteWahl', -1, 0.9, 0.8)) this.tone('triangle', 300, 180, 0.12, 0.2); },
+  // Drei Schläge auf den Amboss, dann glänzt das neue Stück (r: seine Seltenheit)
+  schmieden(r) {
+    if (!this.ok('schmieden', 0.3)) return;
+    this.duck(4, 0.9, 0.5);
+    for (let i = 0; i < 3; i++) if (!this.play('bonk', -1, 0.8 + i * 0.15, 1.5 + i * 0.08, i * 0.16)) this.tone('square', 900 + i * 120, 500, 0.07, 0.1, i * 0.16);
+    setTimeout(() => this.reveal(r), 480);
+  },
+  // Etwas gekauft oder abgeholt
   buy() {
     if (!this.ok('buy', 0.1)) return;
     this.duck(3, 0.5, 0.4);
@@ -648,7 +657,7 @@ const Music = {
     }
     const s = App.state;
     if (s === 'loading') return '';
-    if (s !== 'playing' && s !== 'choice' && s !== 'paused' && s !== 'ending') return 'titel';
+    if (s !== 'playing' && s !== 'choice' && s !== 'paused' && s !== 'ending' && s !== 'gefallen') return 'titel';
     if (this.fight()) return 'boss';
     if (this.goal === 'boss') this.quietT = now + 3;      // nach dem letzten Boss kurz Stille
     return now < this.quietT ? '' : 'runde';
@@ -787,7 +796,7 @@ const Music = {
   // Pause und Kartenwahl: Musik rückt dumpf und leise in den Hintergrund; Titelmusik auf der Ergebnistafel leiser.
   // In den Einstellungen klingt sie auch während der Pause unverändert, sonst ließe sich der Regler nicht beurteilen.
   mood(now) {
-    const s = App.state, v = UI.modalStack.includes('settings') ? 'front' : s === 'paused' || s === 'choice' ? 'back' : s === 'over' && this.goal === 'titel' ? 'soft' : 'front';
+    const s = App.state, v = UI.modalStack.includes('settings') ? 'front' : s === 'paused' || s === 'choice' || s === 'gefallen' ? 'back' : s === 'over' && this.goal === 'titel' ? 'soft' : 'front';
     if (v === this.view) return;
     this.view = v;
     const back = v === 'back', f = Sound.musicFilter.frequency, g = this.bus.gain;

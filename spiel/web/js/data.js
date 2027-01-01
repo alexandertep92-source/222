@@ -28,6 +28,7 @@ const CONFIG = {
     bossHp: { golemLord: 240000, finalBoss: 450000 } },
   // Diamanten je geschaffter Ebene, dazu beim ersten Mal auf dieser Karte, Faktor im Albtraum
   DIAMANTEN: { ebene: [20, 40], erst: [30, 60], albtraum: 1.5 },
+  WIEDERBELEBUNG: 25, // Diamanten, um einmal je Runde wieder aufzustehen
   HORDE_FIRST: 80,        // kleine Horden: die erste, Abstand, Abstand nach dem Beginn eines Ansturms
   HORDE_EVERY: 100,
   CHESTS: 16,
@@ -520,7 +521,7 @@ function spawnWeights(m, map) {
 }
 
 // ---------- Karten ----------
-// Aussehen und Gelände: MAP_LOOKS (setMap). hier: Regeln. hp/dmg: Stärke aller Gegner und Bosse, stars: Sterne,
+// Aussehen und Gelände: MAP_LOOKS (setMap). hier: Regeln. hp/dmg: Stärke aller Gegner und Bosse, stars: Seelen,
 // need: Erfolg, der die Karte freischaltet. horde: Gegner der Karte [ab wann, Gewicht beim Auftauchen, Gewicht am Ende, Ende
 // (Standard 1110)]. Die Zeiten sind Anteile der Reife: 0 = Start, 1200 = Endboss (siehe spawnWeights).
 const MAPS = {
@@ -629,35 +630,19 @@ for (const k in BOSS_VOLK) for (const r in BOSSES) BOSS_FIGUREN['boss_' + k + '_
 function bossFigur(id) { const f = BOSS_FIGUREN[id]; return f ? bossDef(f[0], f[1]) : null; }
 
 // ---------- Freischaltbares ----------
-// Sterne gibt es am Ende jeder Runde und für Erfolge. In der Werkstatt werden sie gegen
-// dauerhafte Verbesserungen getauscht, die für alle Helden gelten.
-const SHOP = [
-  { id: 'might', name: 'Kraft', desc: '+5 % Schaden', icon: ['tome', 'might'], stat: 'damage', per: 0.05, cost: [10, 20, 35, 55, 80] },
-  { id: 'vitality', name: 'Lebenskraft', desc: '+10 Max-LP', icon: ['tome', 'vitality'], stat: 'maxHp', per: 10, cost: [8, 16, 28, 44, 64] },
-  { id: 'swift', name: 'Flinke Füße', desc: '+3 % Lauftempo', icon: ['tome', 'swift'], stat: 'speed', per: 0.03, cost: [12, 26, 45] },
-  { id: 'magnet', name: 'Magnet', desc: '+12 % Sammelradius', icon: ['tome', 'magnet'], stat: 'pickup', per: 0.12, cost: [8, 18, 32] },
-  { id: 'luck', name: 'Glückspilz', desc: '+4 % Glück', icon: ['tome', 'luck'], stat: 'luck', per: 0.04, cost: [15, 30, 50] },
-  { id: 'wisdom', name: 'Weisheit', desc: '+5 % Erfahrung', icon: ['tome', 'wisdom'], stat: 'xpGain', per: 0.05, cost: [12, 25, 42] },
-  { id: 'gold', name: 'Startkapital', desc: '+15 Gold zu Beginn', icon: ['misc', 'gold'], stat: 'startGold', per: 15, cost: [10, 22, 38] },
-  { id: 'reroll', name: 'Glückswürfel', desc: '+1 Neuwürfeln pro Runde', icon: ['misc', 'dice'], stat: 'rerolls', per: 1, cost: [25, 60] },
-  { id: 'revive', name: 'Zweites Leben', desc: 'Einmal pro Runde mit halben LP wieder aufstehen', icon: ['misc', 'revive'], stat: 'revive', per: 1, cost: [120] },
-  { id: 'armor', name: 'Dicke Haut', desc: '+2 % Rüstung', icon: ['tome', 'armor'], stat: 'armor', per: 0.02, cost: [20, 40, 70] },
-  { id: 'regen', name: 'Zähigkeit', desc: '+0,2 LP pro Sekunde', icon: ['tome', 'regen'], stat: 'regen', per: 0.2, cost: [15, 35, 60] },
-  { id: 'haggle', name: 'Feilscher', desc: 'Truhen 5 % billiger', icon: ['tome', 'greed'], stat: 'chestDiscount', per: 0.05, cost: [20, 45, 80] },
-];
-
-// Kosmetische Hüte, freigeschaltet über Erfolge
+// Seelen (Profile.stars) gibt es am Ende jeder Runde, für Erfolge und Aufgaben. Dafür lernt man Fähigkeiten (baum.js).
+// Kopfbedeckungen zum Schmuck, freigeschaltet über Erfolge (Modelle: assets/formen_kopf.js)
 const HATS = {
-  crown: { name: 'Krone' },
-  slime: { name: 'Schleimhut' },
-  tophat: { name: 'Zylinder' },
-  witch: { name: 'Hexenhut' },
-  party: { name: 'Partyhut' },
-  propeller: { name: 'Propellermütze' },
-  flowers: { name: 'Blumenkranz' },
-  mushroom: { name: 'Pilzkappe' },
-  halo: { name: 'Heiligenschein' },
-  devil: { name: 'Teufelshörner' },
+  crown: { name: 'Eiserne Krone' },
+  slime: { name: 'Schleimschlund' },
+  tophat: { name: 'Kolosshaupt' },
+  witch: { name: 'Fluchhut' },
+  party: { name: 'Schlächterhelm' },
+  propeller: { name: 'Leitwolf' },
+  flowers: { name: 'Opfergeweih' },
+  mushroom: { name: 'Rußschnabel' },
+  halo: { name: 'Schein der Fünf' },
+  devil: { name: 'Albtraumhörner' },
 };
 
 // Besiegte Gegner mit Zündschnur (Sprengkobold, Knallpilz, Eiszünder) über alle Runden
@@ -685,33 +670,33 @@ const ACHIEVEMENTS = [
     check: (run, prof) => (prof.totals.treasure || 0) >= 10, progress: (prof) => [prof.totals.treasure || 0, 10],
   },
   { id: 'nightmare', name: 'Albtraumbezwinger', desc: 'Gewinne im Albtraum-Modus.', stars: 50, hat: 'devil', check: (run) => run.victory && run.nightmare },
-  // ohne Hut: Karten, Tagesaufgabe und Heldenränge (Daten am Ende dieser Datei, Logik in meta.js)
+  // ohne Kopfbedeckung: Karten, Tagesherausforderung und Heldenlevel (Daten am Ende dieser Datei, Logik in meta.js)
   { id: 'mapAutumn', name: 'Laubsammler', desc: 'Gewinne im Herbstwald.', stars: 20, check: (run) => run.victory && run.map === 'autumn' },
   { id: 'mapMoor', name: 'Geisterjäger', desc: 'Gewinne im Geistermoor.', stars: 30, check: (run) => run.victory && run.map === 'moor' },
   { id: 'mapFrost', name: 'Gipfelstürmer', desc: 'Gewinne auf dem Frostgipfel.', stars: 40, check: (run) => run.victory && run.map === 'frost' },
-  { id: 'daily', name: 'Tagwerk', desc: 'Schaffe eine Tagesaufgabe.', stars: 10, check: (run) => run.dailyDone },
+  { id: 'daily', name: 'Tagwerk', desc: 'Schaffe eine Tagesherausforderung.', stars: 10, check: (run) => run.dailyDone },
   {
-    id: 'streak', name: 'Dranbleiber', desc: 'Schaffe die Tagesaufgabe an 5 Tagen in Folge.', stars: 25,
+    id: 'streak', name: 'Dranbleiber', desc: 'Schaffe die Tagesherausforderung an 5 Tagen in Folge.', stars: 25,
     check: (run, prof) => (prof.daily.streak || 0) >= 5, progress: (prof) => [prof.daily.streak || 0, 5],
   },
   {
-    id: 'rank5', name: 'Meisterheld', desc: 'Bringe einen Helden auf Rang 5.', stars: 30,
+    id: 'rank5', name: 'Meisterheld', desc: 'Bringe einen Helden auf Level 5.', stars: 30,
     check: (run, prof) => CHARACTERS.some((c) => (prof.heroXp[c.id] || 0) >= HERO_RANKS[4].fame),
     progress: (prof) => [Math.max(0, ...CHARACTERS.map((c) => prof.heroXp[c.id] || 0)), HERO_RANKS[4].fame],
   },
 ];
 
-// Schwierigkeit: Faktoren auf LP, Schaden, Nachschub, Elite-Takt und Bosse; stars = Sterne am Rundenende.
+// Schwierigkeit: Faktoren auf LP, Schaden, Nachschub, Elite-Takt und Bosse; stars = Seelen am Rundenende.
 // Albtraum gibt es erst nach dem ersten Sieg.
 const DIFFICULTY = {
-  easy: { name: 'Leicht', info: 'Schwächere Gegner, dafür weniger Sterne', hp: 0.75, grow: 0, dmg: 0.65, speed: 1, rate: 0.9, crowd: 1, elite: 1, bossHp: 0.7, bossDmg: 0.65, stars: 0.7 },
+  easy: { name: 'Leicht', info: 'Schwächere Gegner, dafür weniger Seelen', hp: 0.75, grow: 0, dmg: 0.65, speed: 1, rate: 0.9, crowd: 1, elite: 1, bossHp: 0.7, bossDmg: 0.65, stars: 0.7 },
   normal: { name: 'Normal', info: 'So ist das Spiel gedacht', hp: 1, grow: 0, dmg: 1, speed: 1, rate: 1, crowd: 1, elite: 1, bossHp: 1, bossDmg: 1, stars: 1 },
-  nightmare: { name: 'Albtraum', info: 'Viel stärkere Gegner, doppelt so viele Sterne', hp: 2.1, grow: 0.07, dmg: 1.75, speed: 1.1, rate: 1.25, crowd: 1.2, elite: 1.3, bossHp: 2, bossDmg: 1.35, stars: 2 },
+  nightmare: { name: 'Albtraum', info: 'Viel stärkere Gegner, doppelt so viele Seelen', hp: 2.1, grow: 0.07, dmg: 1.75, speed: 1.1, rate: 1.25, crowd: 1.2, elite: 1.3, bossHp: 2, bossDmg: 1.35, stars: 2 },
 };
 
-// ---------- Tagesaufgabe ----------
+// ---------- Tagesherausforderung ----------
 // Jeden Tag ein fester Held und zwei Regeländerungen (Auswahl in meta.js, Wirkung in game.js).
-// icon: [Symbolgruppe, id] wie beim SHOP; 'meta' = eigene Symbole aus meta.js.
+// icon: [Symbolgruppe, id] wie in baum.js; 'meta' = eigene Symbole aus meta.js.
 const MUTATORS = {
   hordes: { name: 'Riesenhorden', desc: 'Jede Minute eine Horde, und sie ist 50 % größer.', icon: ['meta', 'hordes'] },
   glass: { name: 'Glaskanone', desc: '+50 % Schaden, aber 40 % weniger Max-LP.', icon: ['tome', 'might'] },
@@ -722,13 +707,28 @@ const MUTATORS = {
   treasure: { name: 'Schatzkarte', desc: 'Doppelt so viele Truhen in der Welt.', icon: ['meta', 'treasure'] },
   rapid: { name: 'Dauerfeuer', desc: '+30 % Angriffstempo, aber die Gegner haben 30 % mehr LP.', icon: ['tome', 'haste'] },
 };
-const DAILY = { minTime: 5 * 60, stars: 20, winStars: 40, streakStars: 5, streakMax: 25 };
+const DAILY = { minTime: 5 * 60, stars: 20, winStars: 40, streakStars: 5, streakMax: 25, diamanten: 20 };
 
-// Heldenränge: Ruhm = Sterne, die ein Held in seinen Runden verdient. Die Boni zählen zusammen.
+// Heldenlevel: Ruhm = Seelen, die ein Held in seinen Runden verdient. Die Boni zählen zusammen (rankBonus in meta.js).
 const HERO_RANKS = [
   { fame: 0 },
   { fame: 25, text: '+5 % Schaden', damage: 0.05 },
   { fame: 70, text: '+1 Neuwürfeln', rerolls: 1 },
   { fame: 150, text: 'Startwaffe auf Stufe 3', startLevel: 3 },
   { fame: 300, text: '+10 % Gold und Erfahrung', gold: 0.1, xpGain: 0.1 },
+  { fame: 500, text: '+8 Max-LP', maxHp: 8 },
+  { fame: 750, text: '+3 % Schaden', damage: 0.03 },
+  { fame: 1050, text: '+2 % Rüstung', armor: 0.02 },
+  { fame: 1400, text: '+3 % Lauftempo', speed: 0.03 },
+  { fame: 1800, text: 'Startwaffe auf Stufe 5', startLevel: 5 },
+  { fame: 2250, text: '+10 Max-LP', maxHp: 10 },
+  { fame: 2750, text: '+4 % Schaden', damage: 0.04 },
+  { fame: 3300, text: '+3 % Krit-Chance', crit: 0.03 },
+  { fame: 3900, text: '+2 % Rüstung', armor: 0.02 },
+  { fame: 4550, text: '+1 Neuwürfeln', rerolls: 1 },
+  { fame: 5250, text: '+12 Max-LP', maxHp: 12 },
+  { fame: 6000, text: '+5 % Schaden', damage: 0.05 },
+  { fame: 6800, text: '+5 % Angriffstempo', attackSpeed: 0.05 },
+  { fame: 7650, text: '+3 % Rüstung', armor: 0.03 },
+  { fame: 8550, text: '+8 % Schaden', damage: 0.08 },
 ];

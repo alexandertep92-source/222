@@ -10,7 +10,7 @@ const RunSave = {
   neustart: false, // „Jetzt neu starten“ in den Einstellungen: nach dem Laden gleich weiterfragen, auch bei ganz kurzen Runden
   // Diese Felder von G werden unverändert übernommen
   FIELDS: ['time', 'level', 'xp', 'xpNeed', 'pendingLevels', 'rerolls', 'paidRerolls', 'gold', 'goldEarned', 'kills', 'totalDamage', 'damageTaken',
-    'hurtBy', 'seen', 'killsBy', 'bossIds', 'revives', 'chestsOpened', 'bossesKilled', 'bestCombo', 'miniIdx', 'finalSpawned', 'ansturm', 'anstuerme', 'nextHorde',
+    'hurtBy', 'seen', 'killsBy', 'bossIds', 'eliteKills', 'beute', 'funke', 'auferstanden', 'chestsOpened', 'bossesKilled', 'bestCombo', 'miniIdx', 'finalSpawned', 'ansturm', 'anstuerme', 'nextHorde',
     'nextElite', 'nextLoot', 'nextFood', 'tomes', 'mods', 'ebene', 't0', 'gewonnen', 'siegT', 'ruhe', 'portal', 'tief', 'diamanten'],
   save() {
     if (!G || (G.state !== 'playing' && G.state !== 'choice') || G.god) return;
@@ -29,7 +29,7 @@ const RunSave = {
     s.gems = [];
     for (const q of Pickups.gems) s.gems.push(r(q.x), r(q.z), r(q.v));
     s.coins = r(Pickups.coins.reduce((n, q) => n + q.v, 0));
-    s.items = Pickups.items.map((q) => [q.kind, r(q.x), r(q.z), Math.ceil(q.life)]);
+    s.items = Pickups.items.map((q) => [q.kind, r(q.x), r(q.z), Math.ceil(q.life), q.was]);
     s.elites = G.enemies.filter((e) => e.alive && e.elite).map((e) => [e.type, r(e.x), r(e.z), r(e.hp / e.maxHp)]);
     if (this.neustart) s.neustart = this.neustart;
     Store.set(RUN_KEY, s);
@@ -81,7 +81,7 @@ const RunSave = {
     const gems = s.gems || [];
     for (let i = 0; i + 2 < gems.length; i += 3) dropXp(gems[i], gems[i + 1], gems[i + 2]);
     G.gold += s.coins || 0; G.goldEarned += s.coins || 0;
-    for (const [kind, x, z, life] of s.items || []) { dropItem(x, z, kind); Pickups.items[Pickups.items.length - 1].life = life; }
+    for (const [kind, x, z, life, was] of s.items || []) { dropItem(x, z, kind, was); Pickups.items[Pickups.items.length - 1].life = life; }
     for (const [type, x, z, k] of s.elites || []) {
       if (!ENEMIES[type] || !G.mapDef.horde[type]) continue; // älterer Stand: Der Typ kommt hier nicht mehr vor
       const e = Enemies.spawn(type, x, z, { elite: true });

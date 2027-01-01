@@ -12,7 +12,7 @@
 
 const Assets = {
   // Beim Start geladen (Ladebalken auf dem Startbildschirm)
-  PRELOAD: ['anim_held', 'anim_skel', 'props_world'],
+  PRELOAD: ['anim_held', 'anim_skel', 'props_world', 'formen_kopf'],
   gltf: {},        // Name -> { scene, animations }
   clips: {},       // Animationspaket -> { Clipname: AnimationClip }
   failed: {},      // Name -> Fehlertext

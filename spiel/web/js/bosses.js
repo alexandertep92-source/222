@@ -597,6 +597,7 @@ function onBossKilled(b) {
   Wucht.schlag(0.12, 0, b.x - G.player.x, b.z - G.player.z, 1.3); // Todesstoß: Alles hält den Atem an
   vibrate(200);
   bossSplitter(b, b.x, b.y + b.h * 0.5, b.z, 34, 12, 0.62);
+  Beute.faellt(b.def.final ? 'endboss' : 'zwischenboss', b.x, b.z);
   if (b.def.final && G.ebene === 1 && !G.daily) { Ebene.geschafft(b); return; } // das Portal öffnet sich (ebene.js)
   if (b.def.final) {
     if (G.ebene === 2) { G.sieg2 = Ebene.zeit(); G.diamanten += Ebene.diamanten(2); }

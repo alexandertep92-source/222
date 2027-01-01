@@ -138,10 +138,12 @@ const Input = {
 };
 
 // ---------- Runde ----------
-// Dauerhafte Boni aus der Werkstatt
-function metaBonus() {
-  const b = { damage: 0, maxHp: 0, speed: 0, pickup: 0, luck: 0, xpGain: 0, startGold: 0, rerolls: 0, revive: 0, armor: 0, regen: 0, chestDiscount: 0 };
-  for (const it of SHOP) b[it.stat] += it.per * (Profile.shop[it.id] || 0);
+// Dauerhafte Boni: Fähigkeitenbaum (baum.js, für alle Helden) und was dieser Held trägt (ausruestung.js, kraefte.js)
+function metaBonus(held) {
+  const b = { damage: 0, attackSpeed: 0, crit: 0, critDmg: 0, area: 0, boss: 0, amount: 0, maxHp: 0, armor: 0, regen: 0, evasion: 0, heal: 0, dornen: 0,
+    speed: 0, sprint: 0, jumps: 0, pickup: 0, luck: 0, xpGain: 0, gold: 0, seelen: 0, startGold: 0, rerolls: 0, chestDiscount: 0 };
+  Baum.bonus(b); Lager.bonus(held, b);
+  for (const k in Lager.kraefte(held)) { const M = KRAEFTE[k].meta; for (const s in M) b[s] += M[s]; }
   return b;
 }
 function nightmareUnlocked() { return !!Profile.ach.firstWin; }
@@ -177,9 +179,10 @@ function runRules(level, map) {
   });
 }
 
-// daily: { key, mutators, map } bei der Tagesaufgabe (meta.js), sonst leer; saved: gesicherte Runde (save.js)
+// daily: { key, mutators, map } bei der Tagesherausforderung (meta.js), sonst leer; saved: gesicherte Runde (save.js)
 function newRunState(charDef, daily, saved) {
-  const mut = {}, level = saved ? saved.lvl : daily ? 'normal' : difficultyId(); // Tagesaufgabe: für alle gleich schwer
+  const kraft = Lager.kraefte(charDef.id);
+  const mut = {}, level = saved ? saved.lvl : daily ? 'normal' : difficultyId(); // Tagesherausforderung: für alle gleich schwer
   const map = saved ? saved.map : daily ? (MAPS[daily.map] ? daily.map : 'hills') : mapId();
   if (daily) for (const id of daily.mutators) mut[id] = true;
   return {
@@ -187,9 +190,10 @@ function newRunState(charDef, daily, saved) {
     stats: null, mods: { maxHp: 0, regen: 0, armor: 0, evasion: 0, speed: 0, damage: 0, attackSpeed: 0, area: 0, amount: 0, crit: 0, luck: 0, xpGain: 0, pickup: 0, gold: 0, jumps: 0 },
     player: null, weapons: [], tomes: {}, enemies: [], bosses: [], chests: [], shrines: [],
     level: 1, xp: 0, xpNeed: xpForLevel(1), pendingLevels: 0, rerolls: CONFIG.REROLLS,
-    gold: 0, goldEarned: 0, kills: 0, totalDamage: 0, damageTaken: 0, hurtBy: {}, seen: {}, killsBy: {}, bossIds: [], revives: 0,
-    map, mapDef: MAPS[map], lvlId: level, owed: null, meta: metaBonus(), diff: daily ? runRules('normal', 'hills') : runRules(level, map), nightmare: level === 'nightmare', starsEarned: 0, newAch: [], chestsOpened: 0, bossesKilled: 0,
+    gold: 0, goldEarned: 0, kills: 0, totalDamage: 0, damageTaken: 0, hurtBy: {}, seen: {}, killsBy: {}, bossIds: [], eliteKills: 0,
+    map, mapDef: MAPS[map], lvlId: level, owed: null, meta: metaBonus(charDef.id), diff: daily ? runRules('normal', 'hills') : runRules(level, map), nightmare: level === 'nightmare', starsEarned: 0, newAch: [], chestsOpened: 0, bossesKilled: 0,
     ebene: 1, t0: 0, gewonnen: 0, siegT: 0, sieg2: 0, ruhe: false, portal: null, tief: [], diamanten: 0, gefallen: false, // zwei Ebenen (ebene.js)
+    kraft, kraftN: Object.keys(kraft).length, kr: Kraft.uhren(), ruest: Kraft.quelle(), funke: false, auferstanden: false, fallT: 0, beute: [], funde: [], // Ausrüstung und Wiederbelebung
     daily: daily || null, mut, rank: heroRank(charDef.id), rankBonus: rankBonus(charDef.id), extraRewards: [], dailyStars: 0,
     reife: 0, spawnAcc: 0, nextHorde: mut.hordes ? 60 : CONFIG.HORDE_FIRST, miniIdx: 0, ansturm: null, anstuerme: 0, finalSpawned: false, relocateT: 0, alive: 0, nextElite: CONFIG.ELITE_FROM, nextLoot: CONFIG.LOOT_FIRST + rand(-15, 15), loot: null, nextFood: 0, shotTok: 0,
     camYaw: 0, camYawT: 0, camPitch: 0.54, camPitchT: 0.54, camT: new THREE.Vector3(), camTouched: 0, camKick: 0, camFov: 60,
@@ -200,25 +204,25 @@ function newRunState(charDef, daily, saved) {
 
 function recalcStats() {
   const c = G.char.stats, m = G.mods, mb = G.meta, before = G.stats ? G.stats.maxHp : null;
-  const mu = G.mut, rb = G.rankBonus; // Regeländerungen der Tagesaufgabe, Boni des Heldenrangs
+  const mu = G.mut, rb = G.rankBonus; // Regeländerungen der Tagesherausforderung, Boni des Heldenlevels
   G.stats = {
-    maxHp: (c.maxHp + m.maxHp + mb.maxHp) * (mu.glass ? 0.6 : 1),
+    maxHp: (c.maxHp + m.maxHp + mb.maxHp + rb.maxHp) * (mu.glass ? 0.6 : 1),
     regen: CONFIG.BASE_REGEN + (c.regen || 0) + m.regen + mb.regen,
-    armor: Math.min(0.7, (c.armor || 0) + m.armor + mb.armor),
-    evasion: Math.min(0.6, (c.evasion || 0) + m.evasion),
-    speed: c.speed * (1 + m.speed + mb.speed) * (mu.tailwind ? 1.25 : 1),
+    armor: Math.min(0.7, (c.armor || 0) + m.armor + mb.armor + rb.armor),
+    evasion: Math.min(0.6, (c.evasion || 0) + m.evasion + mb.evasion),
+    speed: c.speed * (1 + m.speed + mb.speed + rb.speed) * (mu.tailwind ? 1.25 : 1),
     damage: (1 + m.damage + mb.damage + rb.damage) * (mu.glass ? 1.5 : 1),
-    attackSpeed: (1 + m.attackSpeed) * (mu.rapid ? 1.3 : 1),
-    area: 1 + (c.area || 0) + m.area,
-    amount: m.amount,
-    crit: 0.05 + (c.crit || 0) + m.crit,
-    critDmg: 2,
+    attackSpeed: (1 + m.attackSpeed + mb.attackSpeed + rb.attackSpeed + (G.kr.rausch > 0 ? 0.3 : 0)) * (mu.rapid ? 1.3 : 1),
+    area: 1 + (c.area || 0) + m.area + mb.area,
+    amount: m.amount + mb.amount,
+    crit: 0.05 + (c.crit || 0) + m.crit + mb.crit + rb.crit,
+    critDmg: 2 + mb.critDmg,
     luck: m.luck + mb.luck,
     xpGain: 1 + (c.xpGain || 0) + m.xpGain + mb.xpGain + rb.xpGain,
     pickup: 3.2 * (1 + m.pickup + mb.pickup),
-    gold: (1 + m.gold + rb.gold) * (mu.goldRush ? 2 : 1),
+    gold: (1 + m.gold + mb.gold + rb.gold) * (mu.goldRush ? 2 : 1),
     projSpeed: 1 + (c.projSpeed || 0),
-    jumps: 1 + (c.jumps || 0) + m.jumps + (mu.tailwind ? 1 : 0),
+    jumps: 1 + (c.jumps || 0) + m.jumps + mb.jumps + (mu.tailwind ? 1 : 0),
   };
   if (before !== null && G.stats.maxHp > before) G.player.hp += G.stats.maxHp - before;
   if (G.player) G.player.hp = Math.min(G.player.hp, G.stats.maxHp);
@@ -237,11 +241,12 @@ function cleanupRun() {
 }
 // Alles, was auf dem Feld steht, fliegt und liegt, verschwindet: am Rundenende und beim Gang durchs Portal
 function raeumeFeld() {
+  Beute.aufheben(); // was an Ausrüstung noch herumliegt, geht nicht verloren
   for (const b of G.bosses) { W.scene.remove(b.mesh); bossKoerperWeg(b.mesh); }
   G.bosses.length = 0; G.bossBar = null;
   BossPrep.leeren();
   Projectiles.list.length = 0; Projectiles.zones.length = 0;
-  for (const it of Pickups.items) W.scene.remove(it.mesh);
+  for (const it of Pickups.items) if (it.mesh) W.scene.remove(it.mesh);
   for (const w of EnemyShots.waves) W.scene.remove(w.mesh);
   Pickups.gems.length = 0; Pickups.coins.length = 0; Pickups.items.length = 0;
   EnemyShots.list.length = 0; EnemyShots.waves.length = 0; EnemyShots.rocks.length = 0;
@@ -252,7 +257,7 @@ function raeumeFeld() {
   G.enemies.length = 0;
 }
 
-// daily: siehe newRunState; die Tagesaufgabe ändert den gewählten Helden in der Auswahl nicht
+// daily: siehe newRunState; die Tagesherausforderung ändert den gewählten Helden in der Auswahl nicht
 // saved: gesicherte Runde fortsetzen (save.js)
 function startRun(charId, daily, saved) {
   cleanupRun();
@@ -267,12 +272,13 @@ function startRun(charId, daily, saved) {
   recalcStats();
   G.player.hp = G.stats.maxHp;
   G.player.jumpsLeft = G.stats.jumps - 1;
-  G.gold = G.meta.startGold; G.rerolls += G.meta.rerolls + G.rankBonus.rerolls; G.revives = G.meta.revive;
+  G.gold = G.meta.startGold; G.rerolls += G.meta.rerolls + G.rankBonus.rerolls;
   addWeapon(charDef.weapons[0]);
-  // Heldenrang 4: Startwaffe beginnt auf Stufe 3 (zwei gewöhnliche Verbesserungen)
+  if (G.kraft.vorwissen && !saved) { G.pendingLevels += 2; G.level += 2; G.xpNeed = xpForLevel(G.level); } // Kette Eulenauge
+  // Heldenlevel 4 und 10: Die Startwaffe beginnt auf einer höheren Stufe (gewöhnliche Verbesserungen)
   const w0 = G.weapons[0];
   for (let l = 1; l < G.rankBonus.startLevel; l++) {
-    const key = w0.def.upgrades.filter((k) => !WEAPON_UPGRADES[k].int)[l - 1] || 'damage';
+    const U = w0.def.upgrades.filter((k) => !WEAPON_UPGRADES[k].int), key = U[(l - 1) % U.length] || 'damage';
     w0.mods[key] += WEAPON_UPGRADES[key].base; w0.level++; w0.dirty = true;
   }
   // Bücherwurm: zwei zufällige Bücher (ungewöhnlich) zum Start
@@ -299,7 +305,7 @@ function startRun(charId, daily, saved) {
   Guide.start();
   UI.rebuildWeapons();
   if (saved) UI.banner('Weiter geht\'s!', `${charDef.name} · ${fmtTime(G.time)} · Stufe ${G.level}`, 2.6);
-  else if (daily) UI.banner('Tagesaufgabe', daily.mutators.map((id) => MUTATORS[id].name).join(' · '), 3);
+  else if (daily) UI.banner('Tagesherausforderung', daily.mutators.map((id) => MUTATORS[id].name).join(' · '), 3);
   else UI.banner(G.map === 'hills' ? `${charDef.title} ${charDef.name}` : G.mapDef.name, G.nightmare ? 'Albtraum: Die Gegner sind viel stärker!' : `Überlebe ${CONFIG.ROUND_SECONDS / 60} Minuten und besiege den Endboss!`, 2.6);
   requestWakeLock();
 }
@@ -373,7 +379,7 @@ function respawnChest() {
   }
 }
 function chestPrice() {
-  const k = (1 - G.meta.chestDiscount) * (G.mut.goldRush ? 1.5 : 1); // Feilscher, Goldrausch
+  const k = (1 - Math.min(0.6, G.meta.chestDiscount)) * (G.mut.goldRush ? 1.5 : 1); // Feilscher, Goldrausch
   const n = G.chestsOpened, base = CONFIG.CHEST_BASE_PRICE + CONFIG.CHEST_PRICE_STEP * n + CONFIG.CHEST_PRICE_CURVE * n ** 3;
   return Math.round(base * (1 + 0.05 * G.reife) * k);
 }
@@ -537,6 +543,7 @@ function gainXp(v) {
     G.level++;
     G.xpNeed = xpForLevel(G.level);
     G.pendingLevels++;
+    Kraft.stufe();
   }
 }
 
@@ -727,15 +734,35 @@ function resumeGame() {
   UI.hidePause();
   App.lastT = performance.now();
 }
+// Tödlich getroffen. Wer noch nicht aufgestanden ist und genug Diamanten hat, wird gefragt: Der Held fällt in Zeitlupe (G.fallT),
+// dann steht die Welt still, bis entschieden ist. Sonst ist die Runde vorbei.
+function kannAufstehen() { return !!G && !G.auferstanden && (Profile.diamanten || 0) >= CONFIG.WIEDERBELEBUNG; }
+function heldFaellt() {
+  if (!kannAufstehen()) { endRun(false); return; }
+  G.state = App.state = 'gefallen'; G.gefallen = true; G.fallT = 1.5;
+  Input.reset(); Sound.lose();
+}
+function aufstehen() {
+  if (App.state !== 'gefallen' || !kannAufstehen()) return;
+  Profile.diamanten -= CONFIG.WIEDERBELEBUNG; saveProfile();
+  G.auferstanden = true; G.gefallen = false;
+  G.state = App.state = 'playing';
+  App.lastT = performance.now(); App.acc = 0;
+  revivePlayer();
+  RunSave.save();
+}
 function endRun(victory) {
   if (!G || G.state === 'ending' || G.state === 'over') return;
+  const lag = G.state === 'gefallen'; // liegt schon am Boden
   RunSave.clear();
   // Wer die erste Ebene geschafft hat, hat gewonnen, auch wenn er in der zweiten fällt
   const T1 = CONFIG.ROUND_SECONDS;
   G.state = 'ending'; G.victory = victory || !!G.gewonnen; G.gefallen = !victory; G.endT = victory ? 3.4 : 1.4; // Sieg: Zeit, den Endboss zerfallen zu sehen
   App.state = 'ending';
   Input.reset();
-  if (victory && !(G.ruhe && G.gewonnen)) Sound.win(); else if (!victory) Sound.lose(); // nach dem Sieg über den Endboss klang es schon
+  if (victory && !(G.ruhe && G.gewonnen)) Sound.win(); else if (!victory && !lag) Sound.lose(); // nach dem Sieg über den Endboss klang es schon
+  if (lag) G.endT = 0.2;
+  Beute.aufheben();
   const rec = Store.get(RECORDS_KEY, {});
   const r = rec[G.char.id] || { best: 0, level: 0, kills: 0, wins: 0 };
   const survived = Math.min(G.time, T1), siegT = G.siegT || G.time;
@@ -751,11 +778,11 @@ function endRun(victory) {
   grantRewards(rec);
 }
 
-// Sterne für die Runde: pro Minute, pro Boss, für viele Besiegte und den Sieg
+// Seelen für die Runde: pro Minute, pro Boss, für viele Besiegte und den Sieg
 function starsForRun() {
   const minutes = Math.floor(Math.min(G.siegT || G.time, CONFIG.ROUND_SECONDS) / 60) + (G.ebene === 2 ? Math.floor(Math.min(Ebene.zeit(), Ebene.dauer()) / 60) * 2 : 0); // in der zweiten Ebene zählt jede Minute doppelt
-  const s = minutes + G.bossIds.length * 4 + Math.floor(G.kills / 400) + (G.victory ? 15 : 0) + (G.sieg2 ? 25 : 0);
-  return Math.round(s * G.diff.stars);
+  const s = minutes + G.bossIds.length * (4 + (G.kraft.seelenhandel ? 5 : 0)) + Math.floor(G.kills / 400) + (G.victory ? 15 : 0) + (G.sieg2 ? 25 : 0);
+  return Math.round(s * G.diff.stars * (1 + G.meta.seelen));
 }
 function grantRewards(rec) {
   const T = Profile.totals;
@@ -766,14 +793,19 @@ function grantRewards(rec) {
   Foes.add(G.killsBy, G.bossIds);
   if (G.victory) { const M = Profile.mapWins || (Profile.mapWins = {}); M[G.map] = (M[G.map] || 0) + 1; }
   G.starsEarned = starsForRun();
-  // Tagesaufgabe und Heldenruhm (meta.js): füllen G.extraRewards für den Endbildschirm
+  // Tagesherausforderung und Heldenlevel (meta.js): füllen G.extraRewards für den Endbildschirm
   const daily = dailyRewards();
   G.dailyStars = daily.stars;
-  addFame(G.char.id, G.starsEarned + daily.stars);
+  G.ruhm = { vor: heroFame(G.char.id), plus: G.starsEarned + daily.stars };
+  addFame(G.char.id, G.ruhm.plus);
+  G.funde = Beute.einlagern(); // Gefundenes ins Lager (ausruestung.js)
   const run = {
     victory: G.victory, nightmare: G.nightmare, map: G.map, level: G.level, kills: G.kills, bosses: G.bossIds,
     shrines: G.shrines.filter((s) => s.used).length, char: G.char.id, daily: !!G.daily, dailyDone: daily.done,
+    elite: G.eliteKills, truhen: G.chestsOpened, minuten: G.time / 60, gold: G.goldEarned, anstuerme: G.anstuerme, raeuber: G.killsBy.treasure || 0,
+    serie: G.bestCombo || 0, meister: G.weapons.filter((w) => w.evo).length, beute: G.funde.length,
   };
+  G.aufgaben = Aufgaben.runde(run); // heute fertig geworden
   G.newAch = [];
   for (const a of ACHIEVEMENTS) {
     if (Profile.ach[a.id] || !a.check(run, Profile, rec)) continue;
@@ -881,7 +913,7 @@ function buildMenuScene() {
     h.userData.phase = i * 1.3;
     Menu.heroes[c.id] = h;
   });
-  // Shader, die im Menü nicht vorkommen (Hüte), mit vorab übersetzen – falls es das Vorwärmen gibt
+  // Shader, die im Menü nicht vorkommen (Kopfbedeckungen), mit vorab übersetzen – falls es das Vorwärmen gibt
   if (typeof Warmup !== 'undefined') Warmup.add(() => { const g = new THREE.Group(); for (const id of ['crown', 'halo']) { const h = hatModel(id); addOutline(h, 0.035); g.add(h); } return g; });
 }
 function showPreview() {
@@ -940,8 +972,8 @@ const MenuFoes = {
     } finally { G = run; }
   },
 };
-// Freie Fläche im Menü [links, oben, rechts, unten] als Anteil der Spielfläche: neben bzw. über Logo und
-// Knöpfen, in der Auswahl die Bühne neben der Karte. Gemessen wird nur bei einem Wechsel von Bildschirm
+// Freie Fläche im Menü [links, oben, rechts, unten] als Anteil der Spielfläche: unter „Kampf“ neben Auswahl und
+// Kacheln, unter „Held“ die Bühne zwischen den Ausrüstungsplätzen, sonst die ganze Fläche. Gemessen wird nur bei einem Wechsel von Bildschirm
 // oder Größe und kurz danach noch einmal (wenn Schrift und Umbruch fertig sind).
 const MenuView = { key: '', t: 0, cur: [0, 0, 1, 1], goal: [0, 0, 1, 1] };
 function measureMenu(select) {
@@ -954,15 +986,12 @@ function measureMenu(select) {
   let r = null;
   if (select) {
     const st = document.querySelector('.sel-stage'), b = st && rect(st);
-    if (b) r = [b[0], b[1], b[2], b[3] + 8];
+    if (b) r = [b[0] - 20, b[1], b[2] + 20, b[3]];
   } else {
-    let right = 0, top = H2, bar = 0;
-    for (const el of document.querySelectorAll('#scr-title .logo, #scr-title .tagline, #scr-title .title-buttons .btn')) {
-      const b = rect(el), schraeg = el.classList.contains('logo') ? el.offsetWidth * 0.07 : 0; // Der Schriftzug steigt nach rechts an
-      if (b) { right = Math.max(right, b[2]); top = Math.min(top, b[1] - schraeg); }
-    }
-    for (const el of document.querySelectorAll('#scr-title .title-top .btn')) { const b = rect(el); if (b) bar = Math.max(bar, b[3]); }
-    if (right) r = View.portrait ? [0, bar, W2, top] : [Math.min(right, W2 * 0.62), bar, W2, H2 * 0.92];
+    // „Kampf“: rechts neben der Auswahl und über den Kacheln, hochkant zwischen Schriftzug und Auswahl
+    const q = (s) => { const el = document.querySelector(s); return el && rect(el); };
+    const links = q('#scr-title .kampf-wahl'), unten = q('#scr-title .kampf-unten'), kopf = q('.kopf'), logo = q('#scr-title .logo');
+    if (links && unten && kopf && logo) r = View.portrait ? [0, logo[3], W2, links[1]] : [links[2], kopf[3], W2, unten[1] + 4];
   }
   if (!r || r[2] - r[0] < 60 || r[3] - r[1] < 60) r = [0, 0, W2, H2];
   MenuView.goal = [r[0] / W2, r[1] / H2, r[2] / W2, r[3] / H2];
@@ -977,7 +1006,7 @@ const MENU_STAGE = [[0, 0]];
 // spots) in die freie Fläche passen, und zwar über den ganzen Schwenk (±sway): Der Abstand bleibt dabei
 // gleich. Die Mitte wandert per Bildausschnitt (setViewOffset) in die freie Fläche, so verzerrt nichts.
 function menuCamera(dt, select, y, spots, r, lo, hi, yaw, sway) {
-  const cam = W.camera, M = MenuView, key = `${App.state}|${View.w}x${View.h}`;
+  const cam = W.camera, M = MenuView, key = `${UI.screen}|${View.w}x${View.h}`;
   if (key !== M.key) { M.key = key; M.t = 0.4; measureMenu(select); M.cur = M.goal.slice(); }
   else if (M.t > 0 && (M.t -= dt) <= 0) measureMenu(select);
   const k = 1 - Math.exp(-dt * 8);
@@ -1048,7 +1077,6 @@ function updateMenuScene(dt) {
       const blink = ((t + u.phase) % 3.7) < 0.12;
       for (const e of u.eyes) e.scale.y = blink ? 0.12 : 1;
     }
-    if (u.hat && u.hat.userData.spin) u.hat.userData.spin.rotation.y += dt * 7;
   });
   // Im allerersten Bild (noch hinter dem Ladebildschirm) mitzeichnen: So ist auch der Schatten-Shader für
   // einfache Teile fertig, bevor im Spiel die erste Truhe oder der erste Boss auftaucht.
@@ -1096,7 +1124,7 @@ function step(h) {
 
 // Pause, Kartenwahl und Rundenende: Die Welt steht still, also nur ~10 Bilder/s zeichnen (spart Akku).
 // Beim Zustandswechsel und nach einer Größenänderung (App.redraw) wird sofort gezeichnet.
-const SLOW_STATES = { paused: true, choice: true, over: true };
+const SLOW_STATES = { paused: true, choice: true, over: true, liegt: true };
 const SLOW_DT = 0.095; // knapp unter 0,1 s, damit es bei 60 Hz genau jedes 6. Bild ist
 function loop(now) {
   requestAnimationFrame(loop);
@@ -1104,12 +1132,13 @@ function loop(now) {
   let dt = (now - App.lastT) / 1000;
   App.lastT = now;
   if (!(dt > 0)) dt = 0;
-  if (G && SLOW_STATES[App.state]) {
+  const zustand = App.state === 'gefallen' && G && G.fallT <= 0 ? 'liegt' : App.state;
+  if (G && SLOW_STATES[zustand]) {
     App.slowAcc += dt;
-    if (App.slowAcc < SLOW_DT && App.slowState === App.state && !App.redraw) return;
+    if (App.slowAcc < SLOW_DT && App.slowState === zustand && !App.redraw) return;
     dt = App.slowAcc;
   }
-  App.slowAcc = 0; App.slowState = App.state; App.redraw = false;
+  App.slowAcc = 0; App.slowState = zustand; App.redraw = false;
   dt = Math.min(dt, 0.1);
   trackFps(dt);
   GFX.time += dt;
@@ -1117,17 +1146,18 @@ function loop(now) {
   Dunst.jeBild(GFX.time);
   FX.glow.begin(); FX.soft.begin();
   let alpha = 1, vdt = dt;
-  if (G && (App.state === 'playing' || App.state === 'ending')) {
+  const faellt = zustand === 'gefallen';
+  if (G && (App.state === 'playing' || App.state === 'ending' || faellt)) {
     Input.update(dt);
     // Bosswucht: kurze Zeitlupe, wenn ein Boss erscheint oder fällt (G.slowMo in echten Sekunden)
     if (G.slowMo > 0) G.slowMo -= dt;
-    const scale = App.state === 'ending' ? (G.gefallen ? 0.3 : G.endT > 2.4 ? 0.45 : 0.85) : G.timeScale * (G.slowMo > 0 ? 0.35 : 1);
+    const scale = faellt ? 0.3 : App.state === 'ending' ? (G.gefallen ? 0.3 : G.endT > 2.4 ? 0.45 : 0.85) : G.timeScale * (G.slowMo > 0 ? 0.35 : 1);
     Wucht.tempo = 0.35 + 0.65 * Math.min(1, scale); // in der Zeitlupe wackelt auch das Bild langsamer
     vdt = Wucht.zeit(dt) * scale; // schwerer Treffer: ein paar Hundertstel Stillstand (Hit Stop)
     App.acc += vdt;
     const maxSteps = Math.ceil(6 * Math.max(1, scale));
     let n = 0;
-    while (App.acc >= SIM_DT && n < maxSteps && G && (G.state === 'playing' || G.state === 'ending')) {
+    while (App.acc >= SIM_DT && n < maxSteps && G && (G.state === 'playing' || G.state === 'ending' || G.state === 'gefallen')) {
       savePrev();
       step(SIM_DT);
       App.acc -= SIM_DT; n++;
@@ -1141,6 +1171,7 @@ function loop(now) {
       G.endT -= dt;
       if (G.endT <= 0) { G.state = 'over'; App.state = 'over'; Music.stop(); UI.showGameOver(); }
     }
+    if (G && faellt && App.state === 'gefallen' && (G.fallT -= dt) <= 0) UI.zeigeGefallen();
   } else if (G) { vdt = 0; alpha = App.alpha; } // Pause/Kartenwahl: Bild bleibt genau stehen, kein Sprung
   FX.dt = SIM_DT;
   Schwung.jeBild(G ? vdt : dt);
@@ -1310,7 +1341,7 @@ const Overlay = {
   grad(key, make) { return this.grads[key] || (this.grads[key] = make(this.ctx)); },
   label(ctx, txt, x, y, size, fill) {
     // Schrift nur bei geänderter Größe setzen: das Zerlegen des Schrift-Texts ist teuer
-    if (size !== this.fontSize) { this.fontSize = size; ctx.font = `900 ${size}px Nunito, system-ui, sans-serif`; }
+    if (size !== this.fontSize) { this.fontSize = size; ctx.font = `800 ${Math.round(size * 1.14)}px 'Barlow Condensed', system-ui, sans-serif`; }
     ctx.lineWidth = Math.max(3, size * 0.28); ctx.strokeStyle = 'rgba(20,14,40,0.9)';
     ctx.strokeText(txt, x, y);
     ctx.fillStyle = fill;
@@ -1419,7 +1450,7 @@ const Overlay = {
     ctx.save(); ctx.translate(ox, oy);
     ctx.fillStyle = this.grad('base' + a, (c) => {
       const g = c.createRadialGradient(0, 0, 10, 0, 0, 60);
-      g.addColorStop(0, `rgba(27,21,48,${0.05 * alpha})`); g.addColorStop(1, `rgba(27,21,48,${0.35 * alpha})`);
+      g.addColorStop(0, `rgba(15,12,20,${0.05 * alpha})`); g.addColorStop(1, `rgba(15,12,20,${0.35 * alpha})`);
       return g;
     });
     ctx.beginPath(); ctx.arc(0, 0, 58, 0, TAU); ctx.fill();
@@ -1432,7 +1463,7 @@ const Overlay = {
       return g;
     });
     ctx.beginPath(); ctx.arc(0, 0, 27, 0, TAU); ctx.fill();
-    ctx.lineWidth = 3; ctx.strokeStyle = alpha === 1 ? 'rgba(27,21,48,0.8)' : 'rgba(27,21,48,0.32)'; ctx.stroke();
+    ctx.lineWidth = 3; ctx.strokeStyle = alpha === 1 ? 'rgba(15,12,20,0.8)' : 'rgba(15,12,20,0.32)'; ctx.stroke();
     ctx.restore();
   },
   // Pfeil am Bildschirmrand zu einem Punkt außerhalb des Bildes; false, wenn er im Bild liegt
@@ -1502,11 +1533,11 @@ const Overlay = {
     ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU);
     ctx.fillStyle = this.grad(`map${cx},${cy},${R}`, (c) => {
       const bg = c.createRadialGradient(cx, cy, 4, cx, cy, R);
-      bg.addColorStop(0, 'rgba(70,110,70,0.75)'); bg.addColorStop(1, 'rgba(27,21,48,0.8)');
+      bg.addColorStop(0, 'rgba(70,110,70,0.75)'); bg.addColorStop(1, 'rgba(15,12,20,0.8)');
       return bg;
     });
     ctx.fill();
-    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(27,21,48,0.95)'; ctx.stroke();
+    ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(15,12,20,0.95)'; ctx.stroke();
     ctx.clip();
     const H = CONFIG.MAP_HALF;
     ctx.strokeStyle = 'rgba(255,140,100,0.7)'; ctx.lineWidth = 2;
@@ -1717,10 +1748,10 @@ Warmup.add(() => new THREE.Mesh(GEO.box, new THREE.MeshBasicMaterial({ color: 0x
 window.rummsBack = function () {
   // Zuerst ein offenes Fenster schließen (z. B. Einstellungen über der Pause)
   const top = UI.modalStack[UI.modalStack.length - 1];
-  if (top && top !== 'choice' && top !== 'over' && top !== 'pause') { UI.closeModal(top); return true; }
+  if (top && top !== 'choice' && top !== 'over' && top !== 'pause' && top !== 'gefallen') { UI.closeModal(top); return true; }
   if (App.state === 'playing') { pauseGame(); return true; }
   if (App.state === 'paused') { resumeGame(); return true; }
-  if (App.state === 'choice' || App.state === 'ending') return true; // Karte muss gewählt werden
+  if (App.state === 'choice' || App.state === 'ending' || App.state === 'gefallen') return true; // Karte muss gewählt werden
   if (App.state === 'over') { UI.closeModal('over'); quitToMenu(); return true; }
   return UI.back();
 };

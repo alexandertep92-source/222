@@ -231,8 +231,8 @@ Schwung.held = function (k, modell, dt, stuerzt = false) {
     }
   }
   const hut = modell.userData.hat;
-  if (hut) {
-    if (!hut.userData.schwung) hut.userData.schwung = this.teil(hut, { k: 230, luft: 0.9, reib: 8, fall: 0, max: [0.26], heben: 0.16 }, [0, 0.8, 0]);
+  if (hut && hut.userData.feder) { // nur was locker sitzt (KOPF_FEDER in models.js)
+    if (!hut.userData.schwung) hut.userData.schwung = this.teil(hut, hut.userData.feder, [0, 0.8, 0]);
     hut.quaternion.identity();
     this.teilSchwingen(hut.userData.schwung, dt);
   }

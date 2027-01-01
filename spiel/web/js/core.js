@@ -164,7 +164,7 @@ function roundedBox(w, h, d, r, seg) {
 // ---------- Speicher ----------
 // In der App liegt alles doppelt: im Speicher der Seite (localStorage) und über die Brücke `ArschheroSpeicher`
 // (MainActivity.java) in den App-Daten von Android. Der Seitenspeicher kommt erst mit Verzug auf die Platte; beendet
-// Android die App vorher, fehlten sonst der letzte Spielstand, Sterne und Diamanten. Im Browser gibt es keine Brücke.
+// Android die App vorher, fehlten sonst der letzte Spielstand, Seelen und Diamanten. Im Browser gibt es keine Brücke.
 const Store = {
   app: window.ArschheroSpeicher || null,
   roh(key) {
@@ -194,10 +194,14 @@ const Settings = Store.get(SETTINGS_KEY, {
   sensitivity: 1, autoCam: false, char: 'knight', landscape: 'auto', pixel: false,
 });
 function saveSettings() { Store.set(SETTINGS_KEY, Settings); }
-// Fortschritt über Runden hinweg: Sterne, Werkstatt, Erfolge, Hüte
+// Fortschritt über Runden hinweg: Seelen (stars), Erfolge, Kopfbedeckungen; weitere Felder legen meta.js, ausruestung.js, baum.js und aufgaben.js an
 const PROFILE_KEY = 'rumms.profile.v1';
-const Profile = Store.get(PROFILE_KEY, { stars: 0, starsTotal: 0, shop: {}, ach: {}, hats: {}, totals: {}, nightmare: false });
+const Profile = Store.get(PROFILE_KEY, { stars: 0, starsTotal: 0, ach: {}, hats: {}, totals: {}, nightmare: false });
 function saveProfile() { Store.set(PROFILE_KEY, Profile); }
+// Beschädigte Stände abfangen: Zahlen müssen Zahlen sein, Listen Listen (fehlende Felder legen die Module an)
+for (const k of ['stars', 'starsTotal', 'diamanten']) if (Profile[k] !== undefined && !(Profile[k] >= 0 && isFinite(Profile[k]) && typeof Profile[k] === 'number')) Profile[k] = 0;
+for (const k of ['ach', 'hats', 'totals']) if (!Profile[k] || typeof Profile[k] !== 'object') Profile[k] = {};
+for (const k of ['ebenen', 'mapWins', 'shop', 'tag', 'login', 'daily']) if (Profile[k] !== undefined && (!Profile[k] || typeof Profile[k] !== 'object')) delete Profile[k];
 // minPR: so weit darf die automatische Auflösung höchstens sinken (darunter wird es nur noch matschig)
 const QUALITY = {
   low: { pixelRatio: 0.85, minPR: 0.6, particles: 160, numbers: 24, grass: 0, glow: 500 },

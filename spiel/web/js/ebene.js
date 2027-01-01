@@ -74,7 +74,7 @@ const Ebene = {
     const p = G.player;
     if (G.ruhe && !this.welle && G.alive) this.welle = { x: p.x, z: p.z, r: 0 }; // Nachzügler, auch nach dem Fortsetzen
     if (this.welle) this.faellt(dt);
-    if (G.ebene === 2 && p.wet && !G.god) hurtPlayer(G.stats.maxHp * CONFIG.EBENE2.lava, 'lava'); // Lava
+    if (G.ebene === 2 && p.wet && !G.god) hurtPlayer(G.stats.maxHp * CONFIG.EBENE2.lava, 'lava', undefined, undefined, true); // Lava
     const P = G.portal;
     if (!P || this.wechselt || G.time < P.auf) return;
     if (!Portal.fest) Portal.pfeiler(P); // auch nach dem Fortsetzen einer gesicherten Runde
