@@ -3,7 +3,7 @@
 // echte Truhe, bis sie zubeißt.
 import { K, Figur, stufe, lin } from './knete.mjs';
 import { mische, wie, beide, flecken, linie, alle, totenkopf } from './mensch.mjs';
-import { Traeger, quader, striche, plus, norm, kreuz, zufall, KOHLE, KNOCHEN } from './beiwerk.mjs';
+import { Traeger, quader, striche, rohr, reif, plus, norm, kreuz, zufall, KOHLE, KNOCHEN, BRAND } from './beiwerk.mjs';
 
 const EICHE = 0x6a4527, EICHE2 = 0x20130a, BAND = 0x4a4643, MESSING = 0xc8923a, INNEN = 0x140b07;
 export const ANGEL = [0, 0.6, -0.42]; // Scharnier des Deckels: hinten auf Höhe der Fuge (auch in js/fund.js)
@@ -47,7 +47,7 @@ function schatz(F) {
 const HORNFARBE = [[0, 0x2a1f1a], [0.3, 0x15100e], [0.7, 0x4a3a2e], [1, 0xc8b492]];
 const TOR = { a: 1.68, b: 2.24, y: 2.45 }; // Öffnung: halbe Breite, halbe Höhe, Mitte
 // Zeichen aus Strichzügen, −0,5…0,5 breit, −0,7…0,7 hoch: Auge, Dreizack, Klauen, Sanduhr … frei erfunden, keine echten Runen
-const ZEICHEN = [
+export const ZEICHEN = [
   [[[-0.42, 0.5], [0.42, 0.5], [0, -0.65], [-0.42, 0.5]], [[0, 0.32], [0, -0.12]]],
   [[[-0.45, -0.1], [0, 0.25], [0.45, -0.1], [0, -0.45], [-0.45, -0.1]], [[0, 0.05], [0, -0.25]], [[0, 0.4], [0, 0.7]], [[-0.3, 0.28], [-0.45, 0.55]], [[0.3, 0.28], [0.45, 0.55]]],
   [[[-0.36, 0.68], [-0.26, 0], [-0.38, -0.6]], [[0, 0.7], [0.08, 0], [-0.02, -0.7]], [[0.36, 0.68], [0.42, 0], [0.32, -0.6]]],
@@ -70,25 +70,33 @@ function daemonenschaedel(T, p, v, s, an, o = {}) {
   const Z = T.stueck({ art: 'knochen', k: 0.004 * s, farbe: 0xd8c8a0, wichtig: 1.1, grat: 0, nah: true, ...w, ...o, malen: wie(0xf0e4c4, 0, 1, 0.3) }); for (const [x, l, d] of [[0.045, 0.14, 0.032], [0.115, 0.3, 0.046], [0.18, 0.13, 0.03]]) for (const e of [1, -1]) Z.dazu(K.kap(q(x * e, -0.44, 0.44 - x * 0.6), q(x * 1.08 * e, -0.5 - l, 0.46 - x * 0.6), d * s, 0.004 * s));
   return q;
 }
+// Steinmetz: behauene Steine für den Träger T. z: Zufall · ton(Helligkeit, Glut) → (Ort, Normale) → Farbe; die Kanten sind abgestoßen
+function steinmetz(T, an, z, ton) {
+  const kante = (hell, heiss) => { const t = ton(hell, heiss); return (p, n) => mische(t(p, n).map((v) => v * 1.5), lin(0x7c6e66), 0.3); };
+  const stein = (E, o = {}) => { const hell = 0.8 + z() * 0.45, f = Array.from({ length: 8 }, () => (o.f || 0.055) * (z() < 0.22 ? 2.6 : 0.8 + z() * 0.5)); T.dran(an, 'fels', (fern) => (fern && o.nah ? null : quader(E, { f: (i) => f[i], farbe: ton(hell, o.heiss), kante: kante(hell, o.heiss), fern, unten: !!o.unten }))); return E; };
+  // Brocken: Mitte p, Maße m, gedreht um w [y, z]
+  const brocken = (p, m, [wy, wz], o = {}) => stein(Array.from({ length: 8 }, (_, i) => { const q = m.map((v, k) => v * 0.5 * (((i >> k) & 1) * 2 - 1) * (1 - z() * 0.28)), a = [q[0] * Math.cos(wz) - q[1] * Math.sin(wz), q[0] * Math.sin(wz) + q[1] * Math.cos(wz), q[2]]; return [p[0] + a[0] * Math.cos(wy) + a[2] * Math.sin(wy), p[1] + a[1], p[2] - a[0] * Math.sin(wy) + a[2] * Math.cos(wy)]; }), { f: 0.05, unten: true, ...o });
+  return { stein, brocken };
+}
+// Zeichen i (siehe ZEICHEN) um den Punkt m auf einer Fläche mit der Normalen n: dunkle Kerbe auf T, darin die Glut auf R. s: Maß · hoch: wo oben ist · leg: legt
+// einen Punkt auf die Fläche, wenn sie krumm ist
+function meisseln(T, R, an, art, m, n, i, s, hoch = [0, 1, 0], leg = (p) => p) {
+  const r = norm(kreuz(hoch, n)), u = kreuz(n, r), L = ZEICHEN[i].flatMap((P) => P.slice(1).map((q, k) => [P[k], q].map(([x, y]) => leg(plus(plus(m, r, x * s), u, y * s)))));
+  T.dran(an, art, (fern) => (fern ? null : striche(L, n, 0.14 * s + 0.05 * Math.min(1, s * 5), 0.008, lin(0x080404)))); R.dran(an, 'glut', () => striche(L, n, 0.14 * s, 0.016, lin(0xff5a14), lin(0xd02a08)));
+}
 // Bogen und Runen in einem: [portal, portalRunen]
 function torbau() {
   const T = new Traeger('portal', { stufen: [{ dreiecke: 3500 }, { dreiecke: 700, klein: 0.9 }], gitter: 0.026 }), R = new Traeger('portalRunen', { stufen: [{ dreiecke: 420 }] }), an = { g: null, w: 0 }, z = zufall(41), j = (a) => (z() - 0.5) * 2 * a;
   const { a: A, b: B, y: M } = TOR, innen = (w) => [A * Math.sin(w), M + B * Math.cos(w)], aussen = (w, t) => { const n = norm([Math.sin(w) / A, Math.cos(w) / B, 0]), p = innen(w); return [p[0] + n[0] * t, p[1] + n[1] * t]; }, rand = (y) => A * Math.sqrt(Math.max(0, 1 - ((y - M) / B) ** 2));
   // Farben: Kohle, oben Asche, zur Öffnung hin durchgeglüht, an den Kanten abgestoßen
   const ton = (hell, heiss = 0) => ([x, y], n) => { const e = Math.hypot(x / A, (y - M) / B), g = Math.max(heiss, stufe(1.34, 1.02, e) * (y > 0.3 ? 0.8 : 0.3)), c = mische(lin(0x221b1e), lin(0x564d4a), 0.12 + 0.75 * stufe(0.25, 0.95, n[1])).map((v) => v * hell * (0.7 + 0.3 * stufe(-0.9, 0.2, n[1]))); return mische(c, lin(0x6a1608), g * (n[1] > 0.5 ? 0.45 : 0.9)); };
-  const kante = (hell, heiss = 0) => { const t = ton(hell, heiss); return (p, n) => mische(t(p, n).map((v) => v * 1.5), lin(0x7c6e66), 0.3); };
-  const stein = (E, o = {}) => { const hell = 0.8 + z() * 0.45, f = Array.from({ length: 8 }, () => (o.f || 0.055) * (z() < 0.22 ? 2.6 : 0.8 + z() * 0.5)); T.dran(an, 'fels', (fern) => (fern && o.nah ? null : quader(E, { f: (i) => f[i], farbe: ton(hell, o.heiss), kante: kante(hell, o.heiss), fern, unten: !!o.unten }))); return E; };
+  const { stein, brocken } = steinmetz(T, an, z, ton);
   // Ein Block. Q: Viereck [innen unten, außen unten, außen oben, innen oben] von vorn gesehen, [hinten, vorn] · o.kipp: Vorderseite geneigt · o.dreh: danach verschoben
   const block = (Q, [z0, z1], o = {}) => { const cx = Q.reduce((s, q) => s + q[0], 0) / 4, cy = Q.reduce((s, q) => s + q[1], 0) / 4, k = o.kipp || [j(0.05), j(0.05)], F = [0, 1, 3, 2].map((i) => Q[i]), E = F.map((q) => [...q, z0]).concat(F.map(([x, y]) => [x, y, z1 + (x - cx) * k[0] + (y - cy) * k[1]])); return stein(o.dreh ? E.map(o.dreh) : E, o); };
-  // Brocken: Mitte p, Maße m, gedreht um w [y, z]
-  const brocken = (p, m, [wy, wz], o = {}) => stein(Array.from({ length: 8 }, (_, i) => { const q = m.map((v, k) => v * 0.5 * (((i >> k) & 1) * 2 - 1) * (1 - z() * 0.28)), a = [q[0] * Math.cos(wz) - q[1] * Math.sin(wz), q[0] * Math.sin(wz) + q[1] * Math.cos(wz), q[2]]; return [p[0] + a[0] * Math.cos(wy) + a[2] * Math.sin(wy), p[1] + a[1], p[2] - a[0] * Math.sin(wy) + a[2] * Math.cos(wy)]; }), { f: 0.05, unten: true, ...o });
   // Auf der Vorderseite eines Blocks: Ort (u nach außen, v nach oben, 0…1) und Normale
   const auf = (X, u, v) => [0, 1, 2].map((k) => (1 - v) * ((1 - u) * X[4][k] + u * X[5][k]) + v * ((1 - u) * X[6][k] + u * X[7][k])), lot = (X) => { const n = norm(kreuz(plus(X[7], X[4], -1), plus(X[6], X[5], -1))); return n[2] < 0 ? n.map((v) => -v) : n; };
-  // Zeichen i mitten auf den Block X: dunkle Kerbe im Stein, darin die Glut. hoch: wo bei dem Zeichen oben ist
-  const zeichen = (X, i, s, hoch = [0, 1, 0]) => {
-    const m = auf(X, 0.5, 0.5), n = lot(X), r = norm(kreuz(hoch, n)), u = kreuz(n, r), L = ZEICHEN[i].flatMap((P) => P.slice(1).map((q, k) => [P[k], q].map(([x, y]) => plus(plus(m, r, x * s), u, y * s))));
-    T.dran(an, 'fels', (fern) => (fern ? null : striche(L, n, 0.14 * s + 0.05, 0.008, lin(0x080404)))); R.dran(an, 'glut', () => striche(L, n, 0.14 * s, 0.016, lin(0xff5a14), lin(0xd02a08)));
-  };
+  // Zeichen i mitten auf den Block X. hoch: wo bei dem Zeichen oben ist
+  const zeichen = (X, i, s, hoch) => meisseln(T, R, an, 'fels', auf(X, 0.5, 0.5), lot(X), i, s, hoch);
   const riss = (X, P, b = 0.04) => R.dran(an, 'glut', () => striche(P.slice(1).map((q, i) => [auf(X, ...P[i]), auf(X, ...q)]), lot(X), b, 0.012, lin(0xff4a10), lin(0xa01c04))); // gezackt über die Vorderseite
 
   // Zwei Stufen; sie reichen unter den Boden, damit am Hang nichts schwebt
@@ -127,6 +135,51 @@ function torbau() {
   for (const [p, r, v] of SCH) { const n = norm(v), e = norm(kreuz([0, 1, 0], n)); for (const x of [1, -1]) auge(plus(plus(p, e, 0.4 * x * r), n, 0.66 * r), n, 0.22 * r); }
   return [T, R];
 }
+// ---------- Totem ----------
+// Verkohlter Pfahl mit zwei Fratzen übereinander, unten der Fresser, oben der Gehörnte. Schläft es, sind Augen und Mäuler dunkel, geweckt
+// glühen sie: Auch sie sind ein eigenes Ding, totemGlut liegt genau auf totem. Hinten sitzt je ein Zeichen, damit man es auch von dort sieht.
+function totembau() {
+  const T = new Traeger('totem', { stufen: [{ dreiecke: 1400 }, { dreiecke: 300, klein: 0.9 }], gitter: 0.015 }), R = new Traeger('totemGlut', { stufen: [{ dreiecke: 200 }, { dreiecke: 200 }] }), an = { g: null, w: 0 }, z = zufall(23), dunkel = 0x0c0604;
+  const { brocken } = steinmetz(T, an, z, (hell) => (p, n) => mische(lin(0x2a2524), lin(0x6c625c), 0.12 + 0.75 * stufe(0.2, 0.95, n[1])).map((v) => v * hell * (0.55 + 0.45 * stufe(-0.1, 0.25, p[1]))));
+  // Steinfuß: eine Platte, darauf Brocken, die den Pfahl halten
+  brocken([0, -0.05, 0], [0.86, 0.34, 0.8], [0.2, 0.02], { unten: false });
+  for (const [w, d, m, nah] of [[0.5, 0.29, [0.34, 0.3, 0.28]], [1.75, 0.31, [0.3, 0.36, 0.3], 1], [2.75, 0.3, [0.36, 0.26, 0.28], 1], [3.9, 0.31, [0.3, 0.34, 0.3]], [5.45, 0.3, [0.32, 0.28, 0.26]]]) brocken([Math.sin(w) * d, 0.17, Math.cos(w) * d], m, [w + 0.3 * (z() - 0.5), (z() - 0.5) * 0.5], { f: 0.035, unten: false, nah: !!nah });
+  // Der Pfahl und die beiden Köpfe, aus einem Stamm geschnitzt
+  const rot = [[[0.03, 0.8, 0.24], [0.24, 0.91, 0.13]], [[0.02, 1.43, 0.2], [0.2, 1.55, 0.09]]], naehe = (a, b) => (x, y, q) => { const d = plus(b, a, -1), v = plus([x, y, q], a, -1), t = Math.max(0, Math.min(1, (v[0] * d[0] + v[1] * d[1] + v[2] * d[2]) / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]))); return Math.hypot(...plus(v, d, -t)); }, N = rot.map(([a, b]) => naehe(a, b));
+  const S = T.stueck({ art: 'brett', k: 0.03, farbe: 0x3c2619, wichtig: 1.4, ao: 1, fein: 0.012, malen: beide(wie(0x94684a, 0.1, 0.9, 0.4), flecken(0x160d09, 0.35, 0.55, 2.4), ([x, y, q], n, c) => mische(c, lin(0x140b08), 0.85 * stufe(0.5, 0.16, y)), ([x, y, q], n, c) => mische(c, lin(0x8a1a0e), 0.8 * stufe(0.075, 0.045, Math.min(...N.map((f) => f(Math.abs(x), y, q)))))) });
+  S.dazu(K.kap([0, 0.05, -0.02], [0, 1.5, -0.03], 0.19, 0.15));
+  // unten: breiter Schädel, platte Nase, aufgerissenes Maul
+  S.dazu(K.kasten([0, 0.69, 0.02], [0.235, 0.27, 0.19], 0.08)).paar(K.kap([0.03, 0.8, 0.225], [0.235, 0.91, 0.12], 0.052, 0.048)).paar(K.ei([0.195, 0.66, 0.15], [0.07, 0.07, 0.07])).dazu(K.ei([0, 0.69, 0.245], [0.078, 0.055, 0.07])).dazu(K.kap([-0.13, 0.435, 0.17], [0.13, 0.435, 0.17], 0.055, 0.055));
+  S.wegPaar(K.ei([0.118, 0.765, 0.225], [0.07, 0.04, 0.08]), 0.012, dunkel).weg(K.kasten([0, 0.545, 0.25], [0.155, 0.068, 0.14], 0.03), 0.014, dunkel).wegPaar(K.ei([0.036, 0.668, 0.305], [0.02, 0.018, 0.03]), 0.006, dunkel);
+  // oben: schmal, Hakennase, breites Grinsen, spitzes Kinn
+  S.dazu(K.kasten([0, 1.37, 0], [0.185, 0.25, 0.16], 0.05)).paar(K.kap([0.018, 1.425, 0.2], [0.21, 1.57, 0.08], 0.05, 0.046)).dazu(K.kap([0, 1.44, 0.17], [0, 1.3, 0.275], 0.034, 0.048)).paar(K.kap([0.17, 1.34, 0.1], [0.07, 1.275, 0.185], 0.042, 0.036)).dazu(K.kap([0, 1.14, 0.1], [0, 1.04, 0.25], 0.085, 0.03));
+  S.wegPaar(K.ei([0.1, 1.405, 0.19], [0.062, 0.034, 0.075]), 0.01, dunkel).wegPaar(K.kap([0.155, 1.245, 0.13], [0, 1.185, 0.215], 0.03, 0.046), 0.01, dunkel);
+  // Zähne
+  const zahn = (x, y, q, l, r, d = [0, -1, 0.15]) => T.dran(an, 'knochen', (fern) => (fern ? null : rohr([{ p: [x, y, q], r: [r, r * 0.8], c: lin(0x9c8660) }, { p: plus([x, y, q], norm(d), l), r: [0, 0], c: lin(0xe8dcbc) }], 3, { hart: true, seed: 3 })));
+  for (const [x, l, r] of [[-0.13, 0.075, 0.021], [-0.083, 0.055, 0.018], [-0.03, 0.085, 0.022], [0.022, 0.05, 0.018], [0.072, 0.09, 0.023], [0.125, 0.06, 0.02]]) zahn(x, 0.622, 0.185, l, r);
+  for (const x of [-0.07, -0.012, 0.05]) zahn(x, 0.475, 0.185, 0.05, 0.018, [0, 1, 0.1]);
+  for (const [x, l, r] of [[-0.15, 0.05, 0.015], [-0.105, 0.075, 0.018], [-0.05, 0.095, 0.021], [0.05, 0.095, 0.021], [0.105, 0.065, 0.018], [0.15, 0.05, 0.015]]) zahn(x, 1.238 + 0.06 * Math.abs(x / 0.15), 0.222 - 0.5 * Math.abs(x), l, r, [0, -1, 0.1]);
+  for (const x of [-0.085, 0, 0.08]) zahn(x, 1.14 + 0.35 * Math.abs(x), 0.228 - 0.5 * Math.abs(x), 0.05, 0.017, [0, 1, 0]);
+  T.horn({ p: [0.115, 0.47, 0.19], an }, { paar: true, tief: 0.3, d: [[0.5, 0.6, 1], [0.3, 1, 0.3], [-0.1, 1, -0.2]], L: 0.3, r: 0.036, ringe: 4, n: 5, farben: KNOCHEN, fern: 1 });
+  // Hörner, Splitter der Krone
+  T.horn({ p: [0.14, 1.56, -0.01], an }, { paar: true, tief: 0.5, d: [[1, 0.1, -0.15], [0.9, 0.7, 0], [0.1, 1, 0.2], [-0.4, 1, 0.3]], L: 0.74, r: 0.066, ringe: 8, n: 6, rillen: 0.08, voll: 1.7, farben: HORNFARBE, fern: 3 });
+  for (const [x, q, d, l, w] of [[0.03, 0.05, [0.1, 1, 0.12], 0.3, 1.1], [-0.09, 0.02, [-0.25, 1, 0.05], 0.22, 1], [0.12, -0.04, [0.35, 1, -0.1], 0.19, 0.9], [-0.03, -0.1, [-0.1, 1, -0.3], 0.38, 1.2], [0.09, -0.11, [0.25, 1, -0.4], 0.16, 0.9]]) T.horn({ p: [x, 1.6, q], an }, { art: 'brett', tief: 0.9, d: [d], L: l, r: [0.06 * w, 0.034 * w], ringe: 2, n: 4, hart: true, voll: 1.5, farben: BRAND, seed: Math.round(l * 100), fern: l > 0.25 ? 1 : null });
+  // Gekreuzte Knochen hinter dem Hals, mit Riemen festgezurrt; die Enden hängen herab, daran Fänge
+  for (const s of [1, -1]) for (const e of [1, -1]) { const m = [0, 1.05, -0.18 - 0.035 * s], d = norm([0.8 * s * e, 0.62 * e, 0.06]), r = 0.03, ort = (t) => plus(m, d, t * 0.53); T.dran(an, 'knochen', (fern) => rohr([[0.05, 0.9, 0.9], [0.68, 0.85, 0.85], [0.84, 1.15, 1.05], [0.93, 2.3, 1.35], [1, 1.9, 1.1]].filter((_, i) => !fern || i === 0 || i > 3).map(([t, a, b]) => ({ p: ort(t), r: [r * a, r * b], c: lin(t > 0.9 ? 0xd8c8a0 : t > 0.5 ? 0xb8a47c : 0x8a7452) })), fern ? 3 : 5, { quer: [-d[1], d[0], 0], bruch: fern ? undefined : 0xa89068, seed: 2 + s + e })); }
+  for (const s of [1, -1]) T.dran(an, 'leder', (fern) => (fern && s < 0 ? null : reif([0, 1.01, -0.035], [0.3 * s, 1, 0.05], 0.2, [0.018, 0.034], fern ? 6 : 10, 3, s > 0 ? 0x6a4028 : 0x54301e)));
+  for (const [x, l, d] of [[0.19, 0.3, 0.05]]) { const a = [x, 1.0, 0.05 + d], b = [x + 0.045, 1.0 - l, 0.1 + d]; T.dran(an, 'leder', (fern) => (fern ? null : rohr([{ p: a, r: [0.02, 0.006], c: lin(0x54301e) }, { p: plus(a, [0.04, -l * 0.5, 0.03]), r: [0.018, 0.006], c: lin(0x6a4028) }, { p: b, r: [0.012, 0.006], c: lin(0x3a2014) }], 4, { quer: [0, 0, 1], hart: true }))); T.horn({ p: b, an }, { tief: 0.1, d: [[0, -1, 0.1], [-0.2, -1, 0.2]], L: 0.12, r: 0.02, ringe: 2, n: 4, farben: KNOCHEN, fern: null }); }
+  // Kriegsbemalung: drei Striche auf jeder Wange
+  const ort = (x, y) => T.sitz([[x, y, 1], [0, 0, -1]], [S]).p; for (const s of [1, -1]) for (const [x, y] of [[0.135, 0.7], [0.17, 0.705], [0.205, 0.71]]) { const p = ort(x * s, y), q = ort((x + 0.012) * s, y - 0.085); T.dran(an, 'brett', (fern) => (fern ? null : striche([[p, q]], [0.35 * s, 0.05, 1], 0.02, 0.007, lin(0xcbb890)))); }
+  // Glut: Augen schräg im Zorn, die Mäuler, hinten zwei Zeichen. In der Ferne sind die Höhlen flach, darum sitzt sie dort weiter vorn
+  const a = lin(0xffa030), b = lin(0xd02806), flaeche = (m, L, n) => { n = norm(n); R.dran(an, 'glut', (fern) => ({ P: Float32Array.from([m, ...L].flatMap((p) => plus(p, n, fern ? 0.055 : 0))), N: Float32Array.from(Array(L.length + 1).fill(n).flat()), C: Float32Array.from([a, ...Array(L.length).fill(b)].flat()), I: Uint32Array.from(L.flatMap((_, i) => [0, i + 1, ((i + 1) % L.length) + 1])) })); };
+  const auge = (m, n, l, h, w) => { n = norm(n); const e = norm(kreuz([0, 1, 0], n)), u = kreuz(n, e); flaeche(m, [0, 1, 2, 3, 4, 5].map((i) => { const c = Math.cos(i * 1.0472) * l, s = Math.sin(i * 1.0472) * h; return plus(plus(m, e, c * Math.cos(w) - s * Math.sin(w)), u, c * Math.sin(w) + s * Math.cos(w)); }), n); };
+  for (const s of [1, -1]) { auge([0.118 * s, 0.765, 0.2], [0.15 * s, 0.12, 1], 0.058, 0.034, 0.3 * s); auge([0.1 * s, 1.405, 0.165], [0.2 * s, 0.12, 1], 0.052, 0.029, 0.42 * s); }
+  const maul = (x0, n, y, h, q) => { const P = [], C = [], I = []; for (let i = 0; i <= n; i++) { const x = -x0 + (i / n) * 2 * x0, t = Math.abs(x / x0); P.push(x, y(t) - h(t), q(t), x, y(t) + h(t), q(t)); C.push(...b, ...a); if (i < n) I.push(i * 2, i * 2 + 2, i * 2 + 3, i * 2, i * 2 + 3, i * 2 + 1); } R.dran(an, 'glut', (fern) => ({ P: Float32Array.from(P.map((v, i) => v + (fern && i % 3 === 2 ? 0.04 : 0))), N: Float32Array.from(P.map((_, i) => (i % 3 === 2 ? 1 : 0))), C: Float32Array.from(C), I: Uint32Array.from(I) })); };
+  maul(0.15, 4, () => 0.545, () => 0.066, (t) => 0.15 - 0.02 * t); maul(0.17, 6, (t) => 1.185 + 0.062 * t, (t) => 0.042 - 0.02 * t * t, (t) => 0.2 - 0.085 * t);
+  const hinten = ([x, y]) => T.sitz([[x, y, -1], [0, 0, 1]], [S]).p; meisseln(T, R, an, 'brett', [0, 0.69, 0], [0, 0, -1], 2, 0.24, undefined, hinten); meisseln(T, R, an, 'brett', [0, 1.37, 0], [0, 0, -1], 7, 0.17, undefined, hinten);
+  return [T, R];
+}
+
 // Stufen: nah, fern (nur die geschlossene Truhe steht auch in der Ferne)
 export const DINGE = {
   truhe() { const F = new Figur('truhe', { stufen: [{ dreiecke: 1700 }, { dreiecke: 300, klein: 0.95 }] }); truhenkasten(F); truhendeckel(F); return F; },
@@ -134,4 +187,5 @@ export const DINGE = {
   // Das Scharnier liegt im Ursprung
   truheDeckel() { const F = new Figur('truheDeckel', { stufen: [{ dreiecke: 1000 }] }); F.in(ANGEL.map((v) => -v), 1, () => truhendeckel(F)); return F; },
   portal: () => torbau()[0], portalRunen: () => torbau()[1],
+  totem: () => totembau()[0], totemGlut: () => totembau()[1],
 };
