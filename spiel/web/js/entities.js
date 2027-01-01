@@ -822,12 +822,12 @@ const Enemies = {
       return;
     }
     // Skelett: die Bewegungen sind für alle mit diesem Körperbau schon gebacken (Crowd.build)
-    const C = T.clips, one = [], run = C[L.lauf] || C.Idle, cm = this.inst[id] = new CrowdMesh(T.geo, Crowd.skinMaterial(T), cap, {
+    const C = T.clips, one = [], run = C[L.lauf] || C[L.steh], cm = this.inst[id] = new CrowdMesh(T.geo, Crowd.skinMaterial(T), cap, {
       skin: true, shadow: schatten, depth: schatten ? Crowd.depthMaterial(T) : null, outline: GFX.outline ? Crowd.outlineMaterial(0.02, T) : null,
     });
-    one[EA_SPAWN] = C.Spawn_Ground_Skeletons; one[EA_HIT] = C.Hit_A; one[EA_ATK] = C[L.hieb]; one[EA_CAST] = C[L.zauber]; one[EA_BLOCK] = C[L.block];
+    one[EA_SPAWN] = C.Spawn_Ground_Skeletons; one[EA_HIT] = C[L.treff]; one[EA_ATK] = C[L.hieb]; one[EA_CAST] = C[L.zauber]; one[EA_BLOCK] = C[L.block];
     one[EA_DEATH] = C[L.tod || 'Death_A']; one[EA_CHEER] = C.Cheer;
-    this.skins[id] = { T, run, idle: C.Idle, one, scale: L.mass, speed: Math.max(0.05, run.stride / run.dur), tip: T.tip };
+    this.skins[id] = { T, run, idle: C[L.steh], one, scale: L.mass, speed: Math.max(0.05, run.stride / run.dur), tip: T.tip };
     // Ferne Fassung als Vertex-Animation: wird nebenbei berechnet, bis dahin zeigen alle das volle Modell
     this.far[id] = null;
     Crowd.later(Crowd.vat(T, T.fern, new Set(gegnerClips(L))), (F) => {

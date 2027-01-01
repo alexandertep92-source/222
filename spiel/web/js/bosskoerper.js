@@ -10,11 +10,12 @@
 // Ein Ablauf besteht aus Abschnitten [Beginn, Clip, Stützstellen, Wünsche]. Die Uhr läuft mit dem Angriff: 0 = er beginnt, davor
 // holt der Boss aus (BOSS_WIND), danach schwingt er aus. Stützstelle [Uhr, Zeit im Clip]: So trifft die Waffe genau in dem
 // Augenblick, in dem das Spiel den Schaden macht. Wünsche: rund – der Clip läuft im Kreis · weich – Halbwertszeit des Übergangs.
-// was: Umrechnung einzelner Clips (Formen.bewegungenNach)
+// was: Umrechnung einzelner Clips (Formen.bewegungenNach) · gang: Haltung beim Gehen (GEGNERSTIL in laufstil.js) · ruhig: auch
+// beim Stehen
 const BOSS_STIL = {
   // Große Waffe in zwei Händen: Kriegsherr, Erntefürst, Moorkönig, Frostriese
   waffe: {
-    steh: '2H_Melee_Idle', geh: 'Walking_C', lauf: 'Running_A',
+    steh: '2H_Melee_Idle', geh: 'Walking_C', lauf: 'Running_A', gang: 'traeger',
     was: {
       '2H_Melee_Idle': { griff: 0.8 }, '2H_Melee_Attack_Chop': { griff: 0.8 }, '2H_Melee_Attack_Slice': { griff: 0.8 }, '2H_Melee_Attack_Spin': { griff: 0.8 }, '2H_Melee_Attack_Spinning': { griff: 0.5 },
       '1H_Melee_Attack_Jump_Chop': { boden: true, vor: 0.25 },
@@ -32,7 +33,7 @@ const BOSS_STIL = {
   },
   // Fäuste und Masse: Golemfürst, Wurzelvater, Knochenkoloss, Gletscherfürst
   faust: {
-    steh: 'Idle_B', geh: 'Walking_C', lauf: 'Running_B',
+    steh: 'Idle_B', geh: 'Walking_C', lauf: 'Running_B', gang: 'koloss', ruhig: true,
     was: { '1H_Melee_Attack_Jump_Chop': { boden: true, vor: 0.25 }, '2H_Melee_Attack_Chop': { faeuste: 0.5 }, Taunt: { boden: true } },
     akt: {
       auftritt: [[-1, 'Taunt', [[-1, 0.12], [0, 0.26]]]], // steigt aus dem Boden und richtet sich auf
@@ -47,8 +48,8 @@ const BOSS_STIL = {
   },
   // Zauberstab: Schamane, Hexe, Banshee, Winterhexe
   stab: {
-    steh: 'Idle_B', geh: 'Walking_A', lauf: 'Running_B', schweb: 'Jump_Idle',
-    was: { Idle_B: { stange: [0.02, 1, 0.12] }, Walking_A: { stange: [0.02, 1, 0.16] } },
+    steh: 'Idle_B', geh: 'Walking_A', lauf: 'Running_B', schweb: 'Jump_Idle', gang: 'zauberin', ruhig: true,
+    was: {},
     akt: {
       auftritt: [[-0.6, 'Spellcast_Raise', [[-0.6, 0], [0, 0.35], [0.9, 1.2], [1.6, 2.1]]]],
       bruell: [[0, 'Spellcast_Raise', [[0, 0], [0.3, 0.35], [1.1, 1.2], [1.7, 2.1]]]],
@@ -82,6 +83,17 @@ function bossClipNamen(stil) {
   for (const k in S.akt) for (const a of S.akt[k]) L.add(a[1]);
   return [...L];
 }
+// Die Bewegungen eines Bosses: aus dem Paket, auf seinen Körper umgerechnet; Gehen (und Stehen) mit seiner eigenen Haltung
+const BOSS_BEWEGT = {};
+function bossBewegungen(d, bau) {
+  const S = BOSS_STIL[d.stil], key = bau + ':' + d.stil;
+  if (!BOSS_BEWEGT[key]) {
+    const C = Object.assign({ key }, Formen.bewegungen('anim_boss', bau, bossClipNamen(d.stil), bossWas(d.stil)));
+    for (const n of S.ruhig ? [S.geh, S.steh] : [S.geh]) C[n] = Laufstil.gegner(S.gang, C[n], bau);
+    BOSS_BEWEGT[key] = C;
+  }
+  return BOSS_BEWEGT[key];
+}
 const bossWas = (stil) => BOSS_STIL[stil].was.stil ? BOSS_STIL[stil].was : Object.assign(BOSS_STIL[stil].was, { stil });
 
 // ---------- Laden ----------
@@ -99,6 +111,7 @@ function * bossStrom(karte) {
     yield * Formen.geoNach(d.figur);
     if (d.stil === 'schleim') continue;
     yield * Formen.bewegungenNach('anim_boss', Formen.bau(d.figur), bossClipNamen(d.stil), bossWas(d.stil));
+    bossBewegungen(d, Formen.bau(d.figur));
     yield;
   }
 }
@@ -263,9 +276,9 @@ function bossProbe() {
 const _bq = new THREE.Quaternion(), _bx = new THREE.Vector3(1, 0, 0), _by = new THREE.Vector3(0, 1, 0);
 class BossAnim {
   constructor(f, d) {
-    const S = this.S = BOSS_STIL[d.stil], namen = bossClipNamen(d.stil), was = bossWas(d.stil);
+    const S = this.S = BOSS_STIL[d.stil], namen = bossClipNamen(d.stil), { key, ...clips } = bossBewegungen(d, f.bau);
     this.d = d; this.bones = f.bones; this.mixer = new THREE.AnimationMixer(f.root);
-    this.C = kayClips('anim_boss:' + f.bau + ':' + d.stil, Formen.bewegungen('anim_boss', f.bau, namen, was), f.bones);
+    this.C = kayClips('anim_boss:' + key, clips, f.bones);
     this.A = {}; this.L = [];
     const gel = new Map();
     for (const n of namen) {

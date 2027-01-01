@@ -6,10 +6,10 @@
 const ADV = 'KayKit-Character-Pack-Adventures-1.0/addons/kaykit_character_pack_adventures/Characters/gltf/';
 const SKEL = 'KayKit-Character-Pack-Skeletons-1.0/addons/kaykit_character_pack_skeletons/Characters/gltf/';
 
-// Helden: Bewegung, Sprung, Sprint, Treffer, Tod, Jubel und die Angriffe der fünf Helden
-// (Stich für die Lanze, Hieb in den Boden für das Erdbeben, erhobene Hände für Meteor & Co.)
+// Helden: Bewegung, Sprung, Sprint, Tod, Jubel und die Angriffe der fünf Helden (Stich für die Lanze, Hieb in den Boden für
+// das Erdbeben, erhobene Hände für Meteor & Co.). Oberkörper beim Laufen, Springen und Jubeln: js/laufstil.js
 const HERO_CLIPS = [
-  'Idle', 'Walking_A', 'Running_A', 'Jump_Start', 'Jump_Idle', 'Jump_Land', 'Dodge_Forward', 'Hit_A', 'Death_A',
+  'Idle', 'Walking_A', 'Running_A', 'Jump_Start', 'Jump_Idle', 'Jump_Land', 'Dodge_Forward', 'Death_A',
   'Cheer', 'Spellcast_Shoot', '1H_Melee_Attack_Slice_Horizontal', '2H_Melee_Attack_Spin', '2H_Ranged_Shoot', 'Throw',
   '1H_Melee_Attack_Stab', '2H_Melee_Attack_Chop', 'Spellcast_Raise',
 ];
@@ -19,12 +19,12 @@ const HERO_CLIPS = [
 const SKEL_CLIPS = [
   'Idle', 'Walking_D_Skeletons', 'Walking_A', 'Running_A', 'Running_C', 'Hit_A', 'Death_A', 'Death_C_Skeletons', 'Spawn_Ground_Skeletons',
   '1H_Melee_Attack_Chop', '1H_Melee_Attack_Slice_Diagonal', 'Dualwield_Melee_Attack_Slice', '2H_Melee_Attack_Chop', 'Unarmed_Melee_Attack_Punch_A',
-  'Throw', 'Blocking', 'Block_Hit', 'Spellcast_Shoot', 'Spellcast_Raise', 'Cheer',
+  'Throw', 'Block_Hit', 'Spellcast_Shoot', 'Spellcast_Raise', 'Cheer',
 ];
 // Bosse: schwere Hiebe mit der Zweihandwaffe, Fäuste, große Zauber (js/bosskoerper.js)
 const BOSS_CLIPS = [
-  'Idle_B', 'Idle_Combat', '2H_Melee_Idle', 'Unarmed_Idle', 'Walking_A', 'Walking_C', 'Running_A', 'Running_B', '2H_Melee_Attack_Spin', '2H_Melee_Attack_Spinning', '2H_Melee_Attack_Slice', '2H_Melee_Attack_Chop', '2H_Melee_Attack_Stab', '1H_Melee_Attack_Jump_Chop',
-  'Unarmed_Melee_Attack_Punch_B', 'Unarmed_Melee_Attack_Kick', 'Jump_Start', 'Jump_Idle', 'Jump_Land', 'Throw', 'Taunt', 'Taunt_Longer', 'Spellcast_Long', 'Spellcast_Summon', 'Spellcast_Raise', 'Spellcast_Shoot', 'Spellcasting', 'Cheer', 'Hit_A', 'Hit_B', 'Death_A', 'Death_B',
+  '2H_Melee_Idle', 'Idle_B', 'Walking_A', 'Walking_C', 'Running_A', 'Running_B', 'Jump_Idle', '2H_Melee_Attack_Chop', '2H_Melee_Attack_Slice', '2H_Melee_Attack_Spin',
+  '2H_Melee_Attack_Spinning', '1H_Melee_Attack_Jump_Chop', 'Unarmed_Melee_Attack_Punch_B', 'Throw', 'Taunt', 'Cheer', 'Spellcast_Raise', 'Spellcast_Shoot', 'Death_B',
 ];
 // Welt-Requisiten (statisch, ohne Animation) – alle in einem Paket, Palettenfarben als Vertex-Farben
 const HEX = 'KayKit-Medieval-Hexagon-Pack-1.0/addons/kaykit_medieval_hexagon_pack/Assets/gltf/decoration/nature/';
