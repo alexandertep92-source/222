@@ -3,16 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#1b1530">
+<meta name="theme-color" content="#0f0c14">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Rumms!</title>
+<title>Arschhero</title>
 <link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="apple-touch-icon" href="icon.png">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="menue.css">
 </head>
 <body>
-<div id="app">
+<div id="app" class="booting">
   <canvas id="gl" aria-label="Spielwelt"></canvas>
   <canvas id="overlay"></canvas>
   <div id="touch"></div>
@@ -30,66 +33,112 @@
           <div class="counters">
             <span class="counter"><i class="coin"></i><span id="gold">0</span></span>
             <span class="counter"><i class="skull"></i><span id="kills">0</span></span>
-            <span id="hud-revive" class="counter revive" hidden aria-label="Zweites Leben bereit"></span>
+            <span id="hud-funde" class="counter funde" hidden aria-label="Gefundene Ausrüstung"></span>
           </div>
         </div>
       </div>
       <div id="weapons" class="weapons"></div>
     </div>
     <div class="hud-center">
-      <div id="timer" class="timer">15:00</div>
+      <div id="timer" class="timer">10:00</div>
       <div id="timer-sub" class="timer-sub">bis zum Endboss</div>
+      <div id="ansturm" class="ansturm-leiste" aria-hidden="true" hidden><div id="ansturm-fill"></div></div>
       <div id="bossbar" class="bossbar" hidden>
         <div id="boss-name" class="boss-name"></div>
         <div class="boss-hp"><div id="boss-fill"></div></div>
       </div>
+      <div id="toast" class="toast" role="status" aria-live="polite"></div>
     </div>
-    <div id="combo" class="combo" hidden><b id="combo-num">×10</b><span>Rumms-Serie</span><i><i id="combo-bar"></i></i></div>
+    <button id="btn-schluss" class="btn small" hidden>Runde beenden</button>
+    <div id="combo" class="combo" hidden><b id="combo-num">×10</b><span id="combo-text">Arschtritt-Serie</span><i><i id="combo-bar"></i></i></div>
     <button id="btn-pause" class="hud-btn" aria-label="Pause"><span></span><span></span></button>
     <button id="btn-dash" class="act dash" aria-label="Sprint">Sprint</button>
     <button id="btn-jump" class="act jump" aria-label="Springen">Sprung</button>
+    <div id="ghost-touch" aria-hidden="true"><i></i></div>
   </div>
 
   <div id="banner" role="status" aria-live="polite"></div>
+  <div id="melde" class="melde" role="status" aria-live="polite"></div>
   <div id="wipe" aria-hidden="true"></div>
 
-  <!-- Titelbild -->
-  <section id="scr-title" class="screen" hidden>
-    <div class="title-top">
-      <button id="btn-rotate" class="btn ghost small" hidden aria-label="Bildschirm drehen">Drehen</button>
-      <button id="btn-help" class="btn ghost small">So geht's</button>
-      <button id="btn-settings" class="btn ghost small">Einstellungen</button>
-    </div>
-    <div class="title-wrap">
-      <h1 class="logo"><span>RUMMS</span><em>!</em></h1>
-      <p class="tagline">15 Minuten. Fünf Helden. Endlose Horden.<br>Und am Ende wartet der Große Rummser.</p>
-      <div class="title-buttons">
-        <div class="row play-row">
-          <button id="btn-play" class="btn big">Spielen</button>
-          <button id="btn-daily" class="btn daily"><span id="daily-ico" class="daily-ico"></span>Tagesaufgabe<span id="title-daily" class="daily-check" hidden aria-label="heute geschafft">✓</span></button>
-        </div>
-        <div class="row">
-          <button id="btn-shop" class="btn ghost">Werkstatt <span id="title-stars" class="star-badge"></span></button>
-          <button id="btn-ach" class="btn ghost">Erfolge <span id="title-ach" class="count-badge"></span></button>
-        </div>
+  <!-- Menü: Reiter am Rand, oben Seelen, Diamanten und kleine Knöpfe. Ein Bildschirm je Reiter (menue.js) -->
+  <i id="menue-grund" class="menue-grund" aria-hidden="true"></i>
+  <div id="menue" class="menue" hidden>
+    <nav id="reiter" class="reiter" role="tablist" aria-label="Menü"></nav>
+    <div class="kopf">
+      <button id="stand-seelen" class="stand seelen" aria-label="Seelen"></button>
+      <button id="stand-dia" class="stand dia" aria-label="Diamanten"></button>
+      <div class="kopf-knoepfe">
+        <button id="btn-rotate" class="rund" hidden aria-label="Bildschirm drehen"></button>
+        <button id="btn-help" class="rund" aria-label="So geht's"></button>
+        <button id="btn-settings" class="rund" aria-label="Einstellungen"></button>
       </div>
+    </div>
+  </div>
+
+  <!-- Kampf -->
+  <section id="scr-title" class="screen" hidden>
+    <div class="kampf-links">
+      <h1 class="logo"><img src="logo.svg" alt="Arschhero" width="909" height="210"></h1>
+      <div class="tafel kampf-wahl">
+        <div id="map-pick" class="map-pick" role="group" aria-label="Karte">
+          <button id="map-prev" type="button" aria-label="Vorherige Karte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5L8 12L15 19"/></svg></button>
+          <div aria-live="polite"><b id="map-name"></b><small id="map-info"></small></div>
+          <button id="map-next" type="button" aria-label="Nächste Karte"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5L16 12L9 19"/></svg></button>
+        </div>
+        <div id="schwer" class="seg" role="radiogroup" aria-label="Schwierigkeit"></div>
+        <p id="lvl-info" class="lvl-info"></p>
+      </div>
+      <button id="btn-start" class="btn glut big">Kämpfen</button>
+    </div>
+    <div class="kampf-unten">
+      <button id="kampf-held" class="kachel held"></button>
+      <button id="btn-daily" class="kachel tages"></button>
+      <button id="btn-login" class="kachel login"></button>
     </div>
   </section>
 
-  <!-- Heldenauswahl -->
+  <!-- Held: Figur mit acht Plätzen, daneben Lager, Werte und Aussehen -->
   <section id="scr-select" class="screen" hidden>
-    <header class="sel-head">
-      <button id="btn-back" class="btn ghost small">Zurück</button>
-      <h2>Wähle deinen Helden</h2>
-    </header>
-    <div class="sel-body">
+    <div class="sel-buehne">
+      <div id="held-schild" class="held-schild"></div>
+      <div id="plaetze-l" class="plaetze"></div>
       <div class="sel-stage"></div>
-      <aside class="sel-panel">
-        <div id="hero-detail" class="hero-detail"></div>
-        <button id="btn-start" class="btn big">Los geht's</button>
-      </aside>
+      <div id="plaetze-r" class="plaetze"></div>
     </div>
     <nav id="hero-list" class="hero-list" aria-label="Helden"></nav>
+    <aside class="tafel sel-panel">
+      <div id="held-tabs" class="tabs" role="tablist"></div>
+      <div id="held-lager" class="fach spalte" role="tabpanel"></div>
+      <div id="hero-detail" class="fach hero-detail" role="tabpanel"></div>
+      <div id="held-aussehen" class="fach" role="tabpanel"></div>
+    </aside>
+  </section>
+
+  <!-- Fähigkeiten -->
+  <section id="scr-baum" class="screen voll" hidden>
+    <div class="tafel baum-tafel"><div id="baum-aeste" class="baum-aeste"></div></div>
+    <aside id="baum-info" class="tafel baum-info" aria-live="polite"></aside>
+  </section>
+
+  <!-- Schmiede -->
+  <section id="scr-schmiede" class="screen voll" hidden>
+    <div id="schmiede-amboss" class="tafel schmiede-amboss"></div>
+    <aside class="tafel schmiede-lager"><div id="schmiede-lager" class="fach spalte"></div></aside>
+  </section>
+
+  <!-- Aufgaben: täglich, Erfolge, Gegnerbuch -->
+  <section id="scr-aufgaben" class="screen voll" hidden>
+    <div class="tafel auf-tafel">
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="tab-tag" aria-controls="pane-tag">Täglich</button>
+        <button type="button" role="tab" id="tab-ach" aria-controls="pane-ach">Erfolge <span id="ach-count" class="count-badge"></span></button>
+        <button type="button" role="tab" id="tab-foes" aria-controls="pane-foes">Gegnerbuch <span id="foe-count" class="count-badge"></span></button>
+      </div>
+      <div id="pane-tag" class="fach" role="tabpanel" aria-labelledby="tab-tag"></div>
+      <div id="pane-ach" class="fach" role="tabpanel" aria-labelledby="tab-ach" hidden><div id="ach-list" class="ach-list"></div></div>
+      <div id="pane-foes" class="fach" role="tabpanel" aria-labelledby="tab-foes" hidden><div id="foe-list" class="foe-list"></div></div>
+    </div>
   </section>
 
   <!-- Level-up / Truhe / Schrein -->
@@ -99,8 +148,8 @@
       <p id="choice-sub" class="muted">Wähle eine Verbesserung</p>
       <div id="choice-cards" class="cards"></div>
       <div class="choice-foot">
-        <button id="btn-reroll" class="btn ghost small">Neu würfeln</button>
-        <button id="btn-skip" class="btn ghost small">Überspringen</button>
+        <button id="btn-reroll" class="btn small">Neu würfeln</button>
+        <button id="btn-skip" class="btn small">Überspringen</button>
       </div>
     </div>
   </div>
@@ -123,9 +172,34 @@
         </div>
       </div>
       <div class="panel-foot">
-        <button id="btn-resume" class="btn">Weiter</button>
-        <button id="btn-pause-settings" class="btn ghost">Einstellungen</button>
-        <button id="btn-quit" class="btn ghost danger">Aufgeben</button>
+        <button id="btn-resume" class="btn glut">Weiter</button>
+        <button id="btn-pause-settings" class="btn">Einstellungen</button>
+        <button id="btn-quit" class="btn blut">Aufgeben</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Gefallen: einmal je Runde für Diamanten aufstehen -->
+  <div id="modal-gefallen" class="modal" hidden>
+    <div class="panel blut gefallen">
+      <h2>Gefallen!</h2>
+      <div id="gefallen-body"></div>
+      <div class="panel-foot">
+        <button id="btn-aufstehen" class="btn gold"></button>
+        <button id="btn-liegen" class="btn">Runde beenden</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Unterbrochene Runde -->
+  <div id="modal-resume" class="modal" hidden>
+    <div class="panel">
+      <h2>Weiterspielen?</h2>
+      <p id="resume-text" class="muted">Deine letzte Runde wurde unterbrochen.</p>
+      <div id="resume-body"></div>
+      <div class="panel-foot">
+        <button id="btn-continue" class="btn glut">Weiterspielen</button>
+        <button id="btn-discard" class="btn">Neue Runde</button>
       </div>
     </div>
   </div>
@@ -141,50 +215,43 @@
         </div>
       </div>
       <div class="setting">
-        <span>Grafik</span>
+        <span>Grafik <small id="q-auto" class="muted small" hidden>· passend zum Gerät</small></span>
         <div id="set-quality" class="seg">
           <button data-q="low">Niedrig</button><button data-q="mid">Mittel</button><button data-q="high">Hoch</button>
         </div>
       </div>
+      <div id="q-restart" class="q-restart" role="status" hidden>
+        <p id="q-restart-text"></p>
+        <button id="btn-restart" class="btn small">Jetzt neu starten</button>
+      </div>
+      <div class="setting">
+        <span>Effekte <small class="muted small">· weniger = übersichtlicher</small></span>
+        <div id="set-fx" class="seg">
+          <button data-fx="wenig">Wenig</button><button data-fx="normal">Normal</button><button data-fx="viel">Viel</button>
+        </div>
+      </div>
       <label class="setting"><span>Retro-Pixel-Look</span><input id="set-retro" type="checkbox" class="toggle"></label>
-      <label class="setting"><span>Musik</span><input id="set-music" type="checkbox" class="toggle"></label>
-      <label class="setting"><span>Soundeffekte</span><input id="set-sfx" type="checkbox" class="toggle"></label>
+      <div class="setting vol"><label for="set-music">Musik</label><input id="vol-music" type="range" min="0" max="100" step="5" aria-label="Lautstärke der Musik"><b id="vol-music-val">80&nbsp;%</b><input id="set-music" type="checkbox" class="toggle"></div>
+      <div class="setting vol"><label for="set-sfx">Geräusche</label><input id="vol-sfx" type="range" min="0" max="100" step="5" aria-label="Lautstärke der Geräusche"><b id="vol-sfx-val">80&nbsp;%</b><input id="set-sfx" type="checkbox" class="toggle"></div>
+      <div class="setting vol"><label for="set-shake">Bild wackelt</label><input id="vol-shake" type="range" min="0" max="100" step="5" aria-label="Wie stark das Bild bei Treffern wackelt"><b id="vol-shake-val">100&nbsp;%</b><input id="set-shake" type="checkbox" class="toggle"></div>
       <label class="setting"><span>Vibration</span><input id="set-vibrate" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Schadenszahlen</span><input id="set-numbers" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Wegweiser zu Truhen und Schreinen</span><input id="set-pointers" type="checkbox" class="toggle"></label>
+      <label class="setting"><span>Linkshänder <small class="muted small">· laufen rechts, Knöpfe links</small></span><input id="set-lefty" type="checkbox" class="toggle"></label>
       <label class="setting"><span>Kamera folgt automatisch</span><input id="set-autoCam" type="checkbox" class="toggle"></label>
-      <label class="setting"><span>Kamera-Empfindlichkeit <b id="sens-val">100 %</b></span><input id="set-sens" type="range" min="0.4" max="2.2" step="0.1"></label>
-      <p class="muted small">Schatten, Gras und Leuchteffekte ändern sich erst nach einem Neustart des Spiels.</p>
+      <label class="setting"><span>Kamera-Empfindlichkeit <b id="sens-val">100&nbsp;%</b></span><input id="set-sens" type="range" min="0.4" max="2.2" step="0.1"></label>
       <div class="panel-foot"><button class="btn" data-close="settings">Fertig</button></div>
     </div>
   </div>
 
-  <!-- Werkstatt -->
-  <div id="modal-shop" class="modal" hidden>
-    <div class="panel wide">
-      <div class="panel-head"><h2>Werkstatt</h2><span id="shop-stars" class="star-badge big"></span></div>
-      <p class="muted">Dauerhafte Verbesserungen für alle Helden. Sterne gibt es am Ende jeder Runde und für Erfolge.</p>
-      <div id="shop-list" class="shop-grid"></div>
-      <div class="panel-foot"><button class="btn" data-close="shop">Fertig</button></div>
-    </div>
-  </div>
-  <!-- Erfolge -->
-  <div id="modal-ach" class="modal" hidden>
-    <div class="panel wide">
-      <div class="panel-head"><h2>Erfolge</h2><span id="ach-count" class="count-badge big"></span></div>
-      <p class="muted">Jeder Erfolg bringt Sterne, die meisten auch einen Hut, den du in der Heldenauswahl aufsetzen kannst.</p>
-      <div id="ach-list" class="ach-list"></div>
-      <div class="panel-foot"><button class="btn" data-close="ach">Fertig</button></div>
-    </div>
-  </div>
-  <!-- Tagesaufgabe -->
+  <!-- Tagesherausforderung -->
   <div id="modal-daily" class="modal" hidden>
     <div class="panel daily-panel">
-      <div class="panel-head"><h2>Tagesaufgabe</h2><span id="daily-date" class="count-badge big"></span></div>
+      <div class="panel-head"><h2>Tagesherausforderung</h2><span id="daily-date" class="count-badge big"></span></div>
       <div id="daily-body"></div>
       <div class="panel-foot">
-        <button id="btn-daily-go" class="btn">Los geht's</button>
-        <button class="btn ghost" data-close="daily">Zurück</button>
+        <button id="btn-daily-go" class="btn glut">Los geht's</button>
+        <button class="btn" data-close="daily">Zurück</button>
       </div>
     </div>
   </div>
@@ -208,67 +275,205 @@
             <li>Bei jedem Stufenaufstieg wählst du neue Waffen, Waffen-Verbesserungen oder Bücher.</li>
             <li>Gold öffnet Truhen. Lila Truhen von Elite-Gegnern und Bossen sind gratis.</li>
             <li>Bleib in einem Schrein-Kreis stehen, um einen Segen zu bekommen.</li>
-            <li>Zwischenbosse kommen nach 5, 10 und 12:30 Minuten, der Endboss nach 15 Minuten.</li>
+            <li><b>Ansturm:</b> Nach 3, 6 und 9 Minuten rollt eine Horde mit einem Zwischenboss an. Halte 40 Sekunden durch, dann gibt es Gold, Essen und alle Kristalle. Besiegst du den Boss in dieser Zeit, lässt er eine zweite Truhe fallen.</li>
+            <li>Nach 10 Minuten kommt der Endboss. Besiege ihn, und die Runde ist gewonnen.</li>
             <li>Eine Waffe auf Höchststufe wird mit ihrem passenden Buch zur <b>Meisterwaffe</b> – die Karte dafür kommt meist aus einer Truhe.</li>
-            <li>Am Ende jeder Runde gibt es Sterne. Tausche sie in der Werkstatt gegen dauerhafte Verbesserungen.</li>
-            <li><b>Tagesaufgabe:</b> jeden Tag ein fester Held mit zwei Sonderregeln. Wer 5 Minuten durchhält, bekommt Bonussterne.</li>
+            <li>Elite-Gegner, Schatzräuber und Bosse lassen <b>Ausrüstung</b> fallen. Sie gehört dir, auch wenn du fällst. Lege sie unter „Held“ an und verschmelze in der Schmiede drei gleiche Stücke zu einem besseren.</li>
+            <li>Am Ende jeder Runde gibt es <b>Seelen</b>. Damit lernst du Fähigkeiten, die für alle Helden gelten.</li>
+            <li><b>Diamanten</b> gibt es für geschaffte Ebenen, die Tagesherausforderung, alle drei täglichen Aufgaben und am siebten Login-Tag. Mit ihnen stehst du einmal je Runde wieder auf.</li>
+            <li><b>Tagesherausforderung:</b> jeden Tag ein fester Held mit zwei Sonderregeln. Wer 3 Minuten durchhält, bekommt Seelen, wer gewinnt, auch Diamanten.</li>
           </ul>
         </div>
       </div>
+      <p class="muted small credits"><b>Ton:</b> Musik eigens für Arschhero komponiert. Geräusche mit bearbeiteten Teilen aus „Oculus Audio Pack 01“ by Oculus VR, LLC (https://developers.meta.com/vr/downloads/package/oculus-audio-pack-1/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/), und von Kenney (kenney.nl, CC0). <b>3D-Figuren:</b> Kay Lousberg (CC0).</p>
       <div class="panel-foot"><button class="btn" data-close="help">Verstanden</button></div>
     </div>
   </div>
 
-  <!-- Rundenende -->
+  <!-- Rundenende: Der Sieg ist ein Fest (Klasse „win“: Band, goldene Tafel, Strahlen, Konfetti), die Niederlage
+       zeigt den Weg durch die Runde und die nächsten Ziele -->
   <div id="modal-over" class="modal" hidden>
-    <div class="panel wide">
-      <div class="over-head"><div id="over-hero"></div><h2 id="over-title" class="over-title">Besiegt!</h2><p id="over-best" class="best" hidden>Neuer Rekord!</p></div>
-      <p id="over-sub" class="muted"></p>
-      <div id="over-rewards" class="rewards"></div>
-      <div id="over-stats" class="statgrid six"></div>
-      <table class="wtable"><thead><tr><th></th><th>Waffe</th><th class="num">Schaden</th><th class="num">Besiegt</th></tr></thead><tbody id="over-weapons"></tbody></table>
-      <div class="panel-foot">
-        <button id="btn-again" class="btn">Nochmal</button>
-        <button id="btn-heroes" class="btn ghost">Heldenauswahl</button>
-        <button id="btn-menu" class="btn ghost">Hauptmenü</button>
+    <div class="over-rays" aria-hidden="true"></div>
+    <div class="over-box">
+      <div class="over-band" aria-hidden="true">
+        <svg viewBox="0 0 400 92"><g stroke="#0b080d" stroke-width="4" stroke-linejoin="round">
+          <path fill="#8c1a22" d="M6 30L78 24V80L6 86L26 58Z"/><path fill="#8c1a22" d="M394 30L322 24V80L394 86L374 58Z"/>
+          <path fill="#3f0a12" d="M46 68L78 80V64Z"/><path fill="#3f0a12" d="M354 68L322 80V64Z"/>
+          <path fill="#c42a2e" d="M46 14Q200 -6 354 14V68Q200 48 46 68Z"/></g>
+          <path fill="none" stroke="#ffcf6a" stroke-width="3" d="M54 23Q200 4 346 23M54 58Q200 39 346 58"/>
+          <g fill="#ffcf6a" stroke="#0b080d" stroke-width="3" stroke-linejoin="round"><path id="band-stern" d="M96 25L100 34L110 35L102 41L105 51L96 46L87 51L90 41L82 35L92 34Z"/><use href="#band-stern" x="208"/></g>
+        </svg><b>SIEG!</b>
+      </div>
+      <div class="panel wide">
+        <div class="over-head">
+          <div class="over-figur"><span id="over-crown"></span><div id="over-hero"></div></div>
+          <div class="over-main">
+            <div class="over-line"><h2 id="over-title" class="over-title">Besiegt!</h2><p id="over-best" class="best" hidden>Neuer Rekord!</p></div>
+            <p id="over-sub"></p>
+            <div id="over-rewards" class="rewards"></div>
+          </div>
+        </div>
+        <div id="over-weg" class="weg"></div>
+        <div id="over-stats" class="statgrid six"></div>
+        <div id="over-held"></div>
+        <div id="over-funde" class="over-funde"></div>
+        <div id="over-next" class="ziele"></div>
+        <table class="wtable"><thead><tr><th></th><th>Waffe</th><th class="num">Schaden</th><th class="num">Besiegt</th></tr></thead><tbody id="over-weapons"></tbody></table>
+        <div class="panel-foot">
+          <button id="btn-again" class="btn glut">Nochmal</button>
+          <button id="btn-over-held" class="btn">Ausrüstung<span class="punkt" hidden></span></button>
+          <button id="btn-over-baum" class="btn">Fähigkeiten<span class="punkt" hidden></span></button>
+          <button id="btn-menu" class="btn">Menü</button>
+        </div>
       </div>
     </div>
+    <canvas id="confetti" aria-hidden="true" hidden></canvas>
   </div>
 
-  <div id="rotate-hint" class="rotate-hint" hidden>Hochkant-Modus aktiv. Über „Drehen“ kommst du zurück ins Querformat.</div>
-  <div id="loading" class="loading">Lade Welt …</div>
+  <!-- Ladebildschirm: Fortschritt aus dem Laden der Figuren, dem Aufbau der Welt und dem Vorab-Übersetzen der Shader -->
+  <div id="loading" class="loading" role="status" aria-live="polite">
+    <div class="ld-box">
+      <img class="ld-logo" src="logo.svg" alt="" width="909" height="210">
+      <div class="ld-bar" aria-hidden="true"><i id="ld-fill"></i></div>
+      <p id="ld-text" class="ld-text">Lade …</p>
+      <button id="ld-retry" class="btn" onclick="location.reload()" hidden>Noch einmal</button>
+    </div>
+    <p id="ld-tip" class="ld-tip"></p>
+  </div>
 </div>
 
+<script src="js/rahmen.js"></script>
 <script src="js/three.min.js"></script>
+<script src="js/vendor/three-addons.js"></script>
+<script src="assets/effekte.js"></script>
+<script src="assets/schaerfe.js"></script>
+<script src="assets/formen.js"></script>
+<script src="js/assets.js"></script>
 <script src="js/data.js"></script>
+<script src="js/gegner.js"></script>
 <script src="js/core.js"></script>
 <script src="js/gfx.js"></script>
+<script src="js/schaerfe.js"></script>
+<script src="js/farbton.js"></script>
+<script src="js/aufloesen.js"></script>
+<script src="js/rampe.js"></script>
+<script src="js/surface.js"></script>
+<script src="js/light.js"></script>
+<script src="js/lichtnetz.js"></script>
+<script src="js/wind.js"></script>
+<script src="js/pflanzen.js"></script>
+<script src="js/atmos.js"></script>
+<script src="js/maps.js"></script>
 <script src="js/world.js"></script>
+<script src="js/fund.js"></script>
+<script src="js/klarheit.js"></script>
+<script src="js/effekte.js"></script>
+<script src="js/schwung.js"></script>
+<script src="js/blende.js"></script>
+<script src="js/strom.js"></script>
+<script src="js/wackeln.js"></script>
+<script src="js/formen.js"></script>
+<script src="js/laufstil.js"></script>
 <script src="js/models.js"></script>
 <script src="js/entities.js"></script>
 <script src="js/weapons.js"></script>
+<script src="js/bosskoerper.js"></script>
 <script src="js/bosses.js"></script>
+<script src="js/ansturm.js"></script>
+<script src="js/ebene.js"></script>
 <script src="js/game.js"></script>
 <script src="js/icons.js"></script>
+<script src="js/ausruestung.js"></script>
+<script src="js/kraefte.js"></script>
+<script src="js/baum.js"></script>
+<script src="js/aufgaben.js"></script>
+<script src="js/dingbilder.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/menue.js"></script>
+<script src="js/guide.js"></script>
+<script src="js/save.js"></script>
 <script src="js/meta.js"></script>
+<script src="js/crowd.js"></script>
+<script src="audio/liste.js"></script>
+<script src="js/audio.js"></script>
 <script>
-  // Erst starten, wenn die Schriften da sind (oder nach kurzer Wartezeit).
+  // Ablauf beim Start: Schriften (höchstens 1,5 s) und 3D-Figuren (höchstens 15 s) laden, dann die Welt
+  // bauen (boot) und die Shader vorab übersetzen. Erst wenn das erste Bild fertig ist, blendet der
+  // Ladebildschirm weich aus – so gibt es keinen Hänger direkt nach dem Laden.
+  // Fehlen Figuren, startet das Spiel trotzdem und nutzt die eingebauten Formen-Modelle.
   (function () {
-    var started = false;
+    var el = document.getElementById('loading'), fill = document.getElementById('ld-fill'), txt = document.getElementById('ld-text');
+    var tips = [
+      'Halte \u201eSprung\u201c gedrückt für einen hohen Sprung – so kommst du über Boss-Schockwellen.',
+      'Der Sprint ist ein kurzer, unverwundbarer Spurt.',
+      'Lila Truhen von Elite-Gegnern und Bossen sind gratis.',
+      'Bleib in einem Schrein-Kreis stehen, um einen Segen zu bekommen.',
+      'Eine Waffe auf Höchststufe wird mit ihrem passenden Buch zur Meisterwaffe.',
+      'Rechts wischen dreht die Kamera.',
+      'Mit Seelen lernst du Fähigkeiten, die für alle Helden gelten.',
+      'Drei Stücke derselben Sorte und Seltenheit werden in der Schmiede zu einem besseren.',
+      'Legendäre Ausrüstung hat eine besondere Kraft.',
+      'Alles, was du in einer Runde findest, gehört dir – auch wenn du fällst.',
+      'Nach 3, 6 und 9 Minuten rollt ein Ansturm an: 40 Sekunden durchhalten!',
+      'Besiegst du den Zwischenboss noch im Ansturm, lässt er eine zweite Truhe fallen.',
+      'Drei tägliche Aufgaben geschafft? Dann warten Diamanten auf dich.'
+    ];
+    document.getElementById('ld-tip').textContent = 'Tipp: ' + tips[Math.floor(Math.random() * tips.length)];
+    try { if (typeof View !== 'undefined') View.update(); } catch (_) { /* Drehen klappt dann erst in boot() */ }
+    var shown = 0, started = false, failed = false;
+    function bar(v, label) {
+      shown = Math.max(shown, Math.min(1, v));
+      fill.style.transform = 'scaleX(' + shown.toFixed(3) + ')';
+      if (label) txt.textContent = label;
+    }
+    function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+    function frames(n) { return new Promise(function (r) { (function f() { if (n-- <= 0) r(); else requestAnimationFrame(f); })(); }); }
+    bar(0.04, 'Lade Figuren …');
+    // Achtung: const-Namen (Assets, UI, View …) hängen nicht an window – deshalb typeof statt window.X
+    var assets = typeof Assets !== 'undefined' ? Assets.load(Assets.PRELOAD.concat(typeof mapId === 'function' ? 'formen_' + mapId() : []), function (d, n) {
+      if (!started) bar(0.04 + 0.76 * (d / n));
+    }) : Promise.resolve();
+    var fonts = document.fonts && document.fonts.load
+      ? Promise.race([Promise.all([document.fonts.load('40px Piedra'), document.fonts.load('700 16px "Barlow Condensed"'), document.fonts.load('600 16px "Barlow Condensed"')]), wait(1500)])
+      : Promise.resolve();
+    function fail(e) {
+      failed = true;
+      el.classList.add('error');
+      var m = String(e && e.message ? e.message : e);
+      // boot fehlt: Die Skripte sind für diese Browser-Technik zu neu
+      txt.textContent = typeof boot === 'undefined'
+        ? 'Dein Handy zeigt das Spiel mit veralteter Technik. Bitte aktualisiere im Play Store \u201eAndroid System WebView\u201c und \u201eChrome\u201c und versuche es dann noch einmal.'
+        : /webgl|context/i.test(m)
+          ? 'Die 3D-Grafik lässt sich gerade nicht starten. Schließe andere Apps oder starte dein Handy neu und versuche es dann noch einmal.'
+          : 'Das Spiel konnte nicht starten (' + m + ').';
+      document.getElementById('ld-tip').hidden = true;
+      document.getElementById('ld-retry').hidden = false;
+    }
+    function hide() {
+      if (failed) return;
+      bar(1, 'Los geht\u2019s!');
+      el.classList.add('done');
+      if (typeof UI !== 'undefined' && UI.enter) UI.enter();
+      setTimeout(function () { el.hidden = true; }, 650);
+    }
+    function build() {
+      var ready;
+      try { ready = boot(); } catch (e) { fail(e); throw e; }
+      bar(0.9, 'Bereite die Grafik vor …');
+      Promise.resolve(ready).then(function () { return frames(2); }).then(hide, hide);
+    }
     function go() {
       if (started) return;
       started = true;
-      try { boot(); } catch (e) {
-        document.getElementById('loading').textContent = 'Das Spiel konnte nicht starten: ' + (e && e.message ? e.message : e);
-        throw e;
-      }
-      document.getElementById('loading').hidden = true;
+      bar(0.82, 'Baue die Welt …');
+      // Erst den neuen Stand zeigen lassen, dann rechnen (der Aufbau hält den Browser kurz an)
+      var once = false, run = function () { if (!once) { once = true; build(); } };
+      var t = setTimeout(run, 150);
+      requestAnimationFrame(function () { setTimeout(function () { clearTimeout(t); run(); }, 0); });
     }
-    if (document.fonts && document.fonts.load) {
-      Promise.all([document.fonts.load('40px "Lilita One"'), document.fonts.load('900 16px Nunito')]).then(go, go);
-      setTimeout(go, 1500);
-    } else go();
+    var bilder = typeof Bilder !== 'undefined' ? Bilder.laden() : Promise.resolve(); // Explosionen und Bodenspuren (effekte.js)
+    var ready = Promise.all([fonts.catch(function () {}), assets.catch(function () {}), bilder]);
+    Promise.race([ready, wait(15000)]).then(go, go);
   })();
 </script>
 </body>

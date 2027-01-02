@@ -1,6 +1,6 @@
 {
-  "name": "Rumms!",
-  "short_name": "Rumms",
+  "name": "Arschhero",
+  "short_name": "Arschhero",
   "description": "Überlebe 15 Minuten gegen endlose Horden und besiege den Großen Rummser.",
   "lang": "de",
   "start_url": ".",
@@ -8,5 +8,5 @@
   "orientation": "landscape",
   "background_color": "#1b1530",
   "theme_color": "#1b1530",
-  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+  "icons": [{ "src": "icon.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }]
 }

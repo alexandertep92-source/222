@@ -54,3 +54,4 @@ android/key.properties
 
 # Arbeitskopien von Claude-Code-Agenten
 .claude/worktrees/
+spiel/tools/node_modules/

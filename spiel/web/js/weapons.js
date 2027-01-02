@@ -1,5 +1,5 @@
 'use strict';
-// Rumms! – Waffenverhalten und Geschosse der Spielfigur.
+// Arschhero – Waffenverhalten und Geschosse der Spielfigur.
 
 const Projectiles = { list: [], inst: {}, zones: [] };
 
@@ -99,8 +99,8 @@ function initWeaponVisuals() {
     // Magier: Schwarzes Loch und Arkanstrahl
     vortex: I([
       { geo: GEO.ball2, color: 0x12051f, scale: [1, 0.55, 1] },
-      { geo: GEO.torus, color: 0xb07aff, scale: [2.0, 2.0, 1.2], rot: [R, 0, 0] },
-      { geo: GEO.torus, color: 0xe8c8ff, scale: [1.3, 1.3, 0.8], rot: [R, 0, 0.3] },
+      { geo: GEO.reif, color: 0x7a4ad0, scale: [2.3, 2.3, 1.5], rot: [R, 0, 0] },
+      { geo: GEO.reif, color: 0xb58af0, scale: [1.5, 1.5, 1.2], rot: [R, 0, 0.3] },
     ], glow, 6),
     beam: new Instancer(GEO.box, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }), 24, true),
     // Ninja: Kettensichel
@@ -128,7 +128,9 @@ function initWeaponVisuals() {
       { geo: GEO.rbox, color: 0xd9a04a, pos: [0, 0.48, 0], scale: [0.22, 0.24, 0.24] },
     ], std, 50),
   };
-  EnemyShots.inst = new Instancer(GEO.ball1, new THREE.MeshBasicMaterial({ color: 0xffffff }), 400, true);
+  // Klingen und Kugeln aus Stahl, Beschläge aus Gold, Schäfte aus Holz (nach der Farbe, siehe surface.js)
+  for (const k in Projectiles.inst) Surf.tag(Projectiles.inst[k].mesh.geometry, SURF_KEYS[k] ? k : 'waffe');
+  EnemyShots.inst = new Instancer(kugelGeo(), kugelMaterial(), 400, true);
 }
 
 function newWeapon(id, slot) {
@@ -162,26 +164,32 @@ function handPos() {
 }
 
 function explode(x, z, r, dmg, w, knock, color, quiet) {
-  Grid.query(x, z, r, (e) => {
-    const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz) || 1;
-    damageEnemy(e, dmg, w, dx / d, dz / d, knock);
-  });
+  const vorher = G.kills;
+  KNALL = true;
+  try {
+    Grid.query(x, z, r, (e) => {
+      const dx = e.x - x, dz = e.z - z, d = Math.hypot(dx, dz) || 1;
+      damageEnemy(e, dmg, w, dx / d, dz / d, knock);
+    });
+  } finally { KNALL = false; }
   const gy = groundHeight(x, z);
   if (quiet) {
     ringFx(x, z, r, color, 0.25);
     sparkBurst(x, gy + 0.5, z, 6, color, 5, 0.35);
-    smokeBurst(x, gy + 0.5, z, 2, 0x9a8f86, r * 0.8, 2);
+    if (!knallBild(x, gy, z, r, true)) smokeBurst(x, gy + 0.5, z, 2, 0x9a8f86, r * 0.8, 2);
     Sound.hit();
     return;
   }
   ringFx(x, z, r, color, 0.35);
   Effects.add('disc', x, z, { color, dur: 0.22, r0: r * 0.5, r1: r, op: 0.45, ease: true });
-  spawnSpark(x, gy + 0.8, z, 0, 0, 0, 0.18, r * 2.4, 0xfff0c0, 0);
+  spawnSpark(x, gy + 0.8, z, 0, 0, 0, 0.18, r * (Film.an ? 1.6 : 2.4), 0xfff0c0, 0);
   sparkBurst(x, gy + 0.5, z, 14, color, 7, 0.45);
-  smokeBurst(x, gy + 0.6, z, 6, 0x9a8f86, r * 0.9, 2.5);
+  if (!knallBild(x, gy, z, r, false, color === 0xc58bff ? 1 : 0)) smokeBurst(x, gy + 0.6, z, 6, 0x9a8f86, r * 0.9, 2.5);
   spawnBurst(x, gy + 0.5, z, 6, 0x6a5a4a, 6, 0.35);
   Sound.boom();
-  G.shake = Math.min(1, G.shake + 0.12);
+  Wucht.knall(x, z, Math.min(0.8, 0.3 + 0.1 * r));
+  // Volltreffer in die Menge: kurzer Stillstand, die Druckwelle schiebt die Kamera weg
+  if (G.kills - vorher >= 5) Wucht.schlag(0.05, 2.5, G.player.x - x, G.player.z - z, 0.5);
 }
 
 // Gegner, die eine Linie (Lanze, Strahl) berühren. t = Abstand entlang der Linie.
@@ -216,27 +224,32 @@ const WeaponTypes = {
     const p = G.player;
     const tgt = nearestEnemy(p.x, p.z, st.area * 1.7);
     const base = tgt ? Math.atan2(tgt.x - p.x, tgt.z - p.z) : p.facing;
-    const offs = [0, Math.PI, Math.PI / 2, -Math.PI / 2, Math.PI / 4, -Math.PI / 4];
+    const offs = [0, Math.PI, Math.PI / 2, -Math.PI / 2, Math.PI / 4, -Math.PI / 4, Math.PI * 0.75];
     const n = Math.min(st.amount, offs.length), half = w.def.arc / 2 + 0.15;
+    let tr = 0, gross = false;
     for (let k = 0; k < n; k++) {
       const a = base + offs[k];
       Grid.query(p.x, p.z, st.area, (e) => {
         const ea = Math.atan2(e.x - p.x, e.z - p.z);
         const close = (e.x - p.x) ** 2 + (e.z - p.z) ** 2 < (e.r + 0.8) ** 2;
-        if (close || Math.abs(angleDiff(a, ea)) <= half) damageEnemy(e, st.damage, w, Math.sin(ea), Math.cos(ea), st.knockback);
+        if (!close && Math.abs(angleDiff(a, ea)) > half) return;
+        tr++; gross = gross || e.elite || e.boss;
+        damageEnemy(e, st.damage, w, Math.sin(ea), Math.cos(ea), st.knockback);
       });
       slashFx(p.x, p.z, a, st.area, k === 0 ? 0xffffff : 0xcfe3ff);
     }
     p.swingT = 0.2;
     if (tgt) p.facing = base;
+    heroAttack(w, base); // Held-Animation
+    Wucht.hieb(w, tr, gross, Math.sin(base), Math.cos(base));
     Sound.swoosh();
   },
 
   aura(w, st, dt) {
     const p = G.player;
     if (!w.state.mesh) {
-      const disc = new THREE.Mesh(Effects.geos.disc, new THREE.MeshBasicMaterial({ color: 0xffd65a, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending }));
-      const ring = new THREE.Mesh(Effects.geos.ring, new THREE.MeshBasicMaterial({ color: 0xfff2b0, transparent: true, opacity: 0.6, depthWrite: false, blending: THREE.AdditiveBlending }));
+      const [af, ar] = Klar.w.aura, disc = new THREE.Mesh(Effects.geos.disc, Effects.flaeche({ color: 0xffd23a, opacity: af }));
+      const ring = new THREE.Mesh(Klar.w.reif ? Effects.geos.reif : Effects.geos.ring, Effects.flaeche({ color: 0xffd84f, opacity: ar }));
       disc.renderOrder = ring.renderOrder = 1;
       W.scene.add(disc, ring);
       w.state.mesh = disc; w.state.ring = ring;
@@ -259,8 +272,9 @@ const WeaponTypes = {
     w.timer = st.cooldown;
     const base = tgt ? Math.atan2(tgt.x - p.x, tgt.z - p.z) : p.facing;
     const n = st.amount, kind = w.id === 'shieldThrow' ? 'shield' : 'dragon';
+    const s = w.state.seite = -(w.state.seite || -1); // die erste Klinge fliegt genau aufs Ziel, die übrigen fächern abwechselnd auf
     for (let k = 0; k < n; k++) {
-      const a = base + (n > 1 ? (k - (n - 1) / 2) * (TAU / Math.max(n, 5)) : 0);
+      const a = base + Math.ceil(k / 2) * (k % 2 ? s : -s) * (TAU / Math.max(n, 5));
       const h = handPos();
       Projectiles.list.push({
         mode: 'boomerang', kind, x: h.x, y: h.y, z: h.z, vx: Math.sin(a) * st.speed, vz: Math.cos(a) * st.speed,
@@ -268,6 +282,7 @@ const WeaponTypes = {
         knock: st.knockback, spin: 0, size: st.area, yaw: a,
       });
     }
+    heroAttack(w, base); // Held-Animation
     Sound.swoosh();
   },
 
@@ -294,6 +309,7 @@ const WeaponTypes = {
         pierce: st.pierce, hit: [], explode: st.explode, knock: st.knockback, spin: 0,
       });
     }
+    heroAttack(w, base); // Held-Animation
     Sound.shoot();
   },
 
@@ -305,12 +321,13 @@ const WeaponTypes = {
     if (!ts.length) { w.timer = 0.2; return; }
     w.timer = st.cooldown;
     for (const c of ts) {
-      const ticks = Math.round(4 * st.duration);
+      const ticks = Math.floor(4 * st.duration + Math.random()); // im Mittel genau, sonst wären manche „Dauer“-Karten wirkungslos
       Projectiles.zones.push({
         kind: 'rain', x: c.x, z: c.z, r: st.area, ticks, t: 0.35, interval: 0.25, w, dmg: st.damage,
         fx: Effects.add('ring', c.x, c.z, { color: 0x9df59d, dur: 0.35 + ticks * 0.25, r0: st.area, r1: st.area, op: 0.6 }),
       });
     }
+    heroAttack(w, ts[0]); // Held-Animation
   },
 
   chain(w, st, dt) {
@@ -331,10 +348,12 @@ const WeaponTypes = {
         pts.push({ x: cur.x, y: cur.y + cur.h * 0.6, z: cur.z });
         const dx = cur.x - pts[pts.length - 2].x, dz = cur.z - pts[pts.length - 2].z, d = Math.hypot(dx, dz) || 1;
         damageEnemy(cur, st.damage, w, dx / d, dz / d, 1.5);
+        Spuren.setzen('brand', cur.x, cur.z, 0.75, BLITZ_SPUR);
         cur = nearestEnemy(cur.x, cur.z, 7.5, hit);
       }
       beamFx(pts, 0x7fe9ff);
     }
+    heroAttack(w, first); // Held-Animation
     Sound.zap();
   },
 
@@ -349,8 +368,9 @@ const WeaponTypes = {
       if (!e) break;
       const T = 0.6 + k * 0.08;
       Projectiles.list.push({ mode: 'meteor', kind: 'meteor', tx: e.x, tz: e.z, t: 0, T, x: e.x, y: 30, z: e.z, w, dmg: st.damage, r: st.area, knock: st.knockback, spin: 0 });
-      warnFx(e.x, e.z, st.area, T);
+      warnFx(e.x, e.z, st.area, T, 0xffb21f, 0.6);
     }
+    heroAttack(w); // Held-Animation
   },
 
   orbit(w, st, dt) {
@@ -358,13 +378,15 @@ const WeaponTypes = {
     w.state.prevAngle = w.state.angle || 0;
     w.state.angle = w.state.prevAngle + st.speed * G.stats.attackSpeed * dt;
     const n = st.amount, R = st.area, size = 0.7 + 0.25 * (st.area / 3);
+    // Trefferpause höchstens drei Viertel der Zeit bis zur nächsten Klinge: So zählt jede weitere Klinge
+    const pause = Math.min(st.cooldown, 0.75 * TAU / (n * st.speed * G.stats.attackSpeed));
     w.state.n = n; w.state.R = R; w.state.size = size;
     for (let k = 0; k < n; k++) {
       const a = w.state.angle + (k / n) * TAU;
       const bx = p.x + Math.sin(a) * R, bz = p.z + Math.cos(a) * R;
       Grid.query(bx, bz, 0.55 * size, (e) => {
         if (e.hitT[w.slot] > G.time) return;
-        e.hitT[w.slot] = G.time + st.cooldown;
+        e.hitT[w.slot] = G.time + pause;
         const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz) || 1;
         damageEnemy(e, st.damage, w, dx / d, dz / d, st.knockback);
         Sound.hit();
@@ -386,6 +408,7 @@ const WeaponTypes = {
       }
       Projectiles.list.push({ mode: 'lob', kind: 'bomb', sx: p.x, sz: p.z, tx, tz, t: -k * 0.12, T: 0.65, x: p.x, y: p.y + 1, z: p.z, w, dmg: st.damage, r: st.area, knock: st.knockback, spin: 0 });
     }
+    heroAttack(w); // Held-Animation
     Sound.swoosh();
   },
 
@@ -395,15 +418,19 @@ const WeaponTypes = {
     const p = G.player;
     if (!nearestEnemy(p.x, p.z, st.area + 1)) { w.timer = 0.15; return; }
     w.timer = st.cooldown;
+    let tr = 0, gross = false;
     Grid.query(p.x, p.z, st.area, (e) => {
       const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz) || 1;
+      tr++; gross = gross || e.elite || e.boss;
       damageEnemy(e, st.damage, w, dx / d, dz / d, st.knockback);
     });
     ringFx(p.x, p.z, st.area, 0xffa94d, 0.4, 0.15);
     Effects.add('disc', p.x, p.z, { color: 0xd9a066, dur: 0.3, r0: st.area * 0.3, r1: st.area, op: 0.4, ease: true });
+    Spuren.setzen('riss', p.x, p.z, st.area * 0.8, BEBEN_SPUR); Film.staub(p.x, p.z, st.area * 1.3, 7, staubFarbe(), 0.7, 0.42, 0.5);
     spawnBurst(p.x, p.y + 0.2, p.z, 16, 0xb08a5a, 9, 0.5);
+    heroAttack(w); // Held-Animation
     Sound.stomp();
-    G.shake = Math.max(G.shake, 0.18);
+    Wucht.stampf(p.x, p.z, 0.6); Wucht.hieb(w, tr, gross, 0, 0);
   },
 
   mine(w, st, dt) {
@@ -416,6 +443,7 @@ const WeaponTypes = {
       const x = p.x + Math.sin(a) * d, z = p.z + Math.cos(a) * d;
       Projectiles.list.push({ mode: 'mine', kind: 'mine', x, z, y: 0, arm: 0.6, life: 10 * st.duration, w, dmg: st.damage, r: st.area, knock: st.knockback, spin: 0 });
     }
+    Sound.attack(w);
     const mines = Projectiles.list.filter((pr) => pr.mode === 'mine' && !pr.done);
     const max = 10 + st.amount * 3;
     for (let i = 0; i < mines.length - max; i++) mines[i].life = 0;
@@ -430,10 +458,12 @@ const WeaponTypes = {
     if (!tgt) { w.timer = 0.1; return; }
     w.timer = st.cooldown;
     const base = Math.atan2(tgt.x - p.x, tgt.z - p.z);
-    const offs = [0, 0.5, -0.5, 1.0, -1.0];
+    const offs = [0, 0.5, -0.5, 1.0, -1.0, 1.5, -1.5];
+    let tr = 0, gross = false;
     for (let k = 0; k < Math.min(st.amount, offs.length); k++) {
       const a = base + offs[k], dx = Math.sin(a), dz = Math.cos(a);
       lineQuery(p.x, p.z, dx, dz, len, wd, (e) => {
+        tr++; gross = gross || e.elite || e.boss;
         damageEnemy(e, st.damage, w, dx, dz, st.knockback);
         sparkBurst(e.x, e.y + e.h * 0.6, e.z, 3, 0xfff2c0, 4, 0.3);
       });
@@ -441,6 +471,8 @@ const WeaponTypes = {
       Effects.beamList.push({ x: p.x + dx * len / 2, y: p.y + 1.0, z: p.z + dz * len / 2, yaw: a, pitch: 0, len, w: 0.22 * st.area, life: 0.16, max: 0.16, r: 1.8, g: 1.7, b: 1.3 });
     }
     p.swingT = 0.2; p.facing = base;
+    heroAttack(w, base); // Held-Animation
+    Wucht.hieb(w, tr, gross, Math.sin(base), Math.cos(base));
     Sound.swoosh();
   },
 
@@ -455,9 +487,10 @@ const WeaponTypes = {
       const a = a0 + (k / n) * TAU;
       Projectiles.list.push({
         mode: 'spiral', kind: 'hammer', a, av: st.speed, t: 0, T, R1: w.def.range * (0.75 + 0.25 * st.area),
-        x: p.x + Math.sin(a), y: p.y + 1, z: p.z + Math.cos(a), w, dmg: st.damage, r: 0.85 * st.area, size: st.area, knock: st.knockback, spin: 0,
+        x: p.x + Math.sin(a), y: p.y + 1, z: p.z + Math.cos(a), w, dmg: st.damage, r: 0.85 * st.area, size: st.area, knock: st.knockback, spin: 0, hit: new Set(),
       });
     }
+    heroAttack(w); // Held-Animation
     Sound.swoosh();
   },
 
@@ -481,7 +514,7 @@ const WeaponTypes = {
     if (!ts.length) { w.timer = 0.2; return; }
     w.timer = st.cooldown;
     for (const c of ts) {
-      const ticks = Math.round(5 * st.duration), interval = 0.4, r = st.area;
+      const ticks = Math.floor(5 * st.duration + Math.random()), interval = 0.4, r = st.area;
       const spikes = [];
       const n = Math.round(6 + r * 1.6);
       for (let i = 0; i < n; i++) {
@@ -492,6 +525,7 @@ const WeaponTypes = {
       Effects.add('ring', c.x, c.z, { color: 0x7cd36a, dur: 0.3 + ticks * interval, r0: r, r1: r, op: 0.55 });
       spawnBurst(c.x, groundHeight(c.x, c.z) + 0.3, c.z, 10, 0x6a8a3a, 5, 0.35);
     }
+    heroAttack(w, ts[0]); // Held-Animation
     Sound.stomp();
   },
 
@@ -508,6 +542,7 @@ const WeaponTypes = {
       Effects.add('disc', c.x, c.z, { color: 0x1a0630, dur: life, r0: st.area * 0.6, r1: st.area * 1.1, op: 0.5 });
       Effects.add('ring', c.x, c.z, { color: 0xc58bff, dur: life, r0: st.area * 1.35, r1: st.area * 0.4, op: 0.6 });
     }
+    heroAttack(w, ts[0]); // Held-Animation
     Sound.whoom();
   },
 
@@ -536,6 +571,7 @@ const WeaponTypes = {
     s.T = s.active = 1.5 * st.duration;
     s.a = s.prevA = Math.atan2(tgt.x - p.x, tgt.z - p.z) - 0.35;
     s.av = TAU / 1.5; s.n = st.amount; s.len = len; s.wd = 0.45 * st.area;
+    heroAttack(w, tgt); // Held-Animation
     Sound.hum();
   },
 
@@ -553,6 +589,7 @@ const WeaponTypes = {
       smokeBurst(x, gh + 0.5, z, 12, 0x8a86a0, st.area * 0.7, 4);
       Effects.add('ring', x, z, { color: 0xb6b0d0, dur: 0.5, r0: st.area * 0.4, r1: st.area, op: 0.6, ease: true });
     }
+    heroAttack(w); // Held-Animation
     Sound.puff();
   },
 
@@ -568,6 +605,7 @@ const WeaponTypes = {
       Projectiles.list.push({ mode: 'whirl', kind: 'sickle', a0, ang: a0, pang: a0, t: 0, T: 0.55, R: st.area, curR: 0, pR: 0, x: p.x, y: p.y + 1, z: p.z, w, dmg: st.damage, knock: st.knockback, hit: new Set(), spin: 0 });
     }
     Effects.add('ring', p.x, p.z, { color: 0xdfe9ff, dur: 0.55, r0: st.area, r1: st.area, op: 0.3, follow: p });
+    heroAttack(w); // Held-Animation
     Sound.swoosh();
   },
 
@@ -588,7 +626,8 @@ const WeaponTypes = {
       smokeBurst(x, groundHeight(x, z) + 0.3, z, 6, 0xd8c9a8, 1.1, 2.5);
     }
     const ts = Projectiles.list.filter((pr) => pr.mode === 'turret' && pr.w === w && !pr.done);
-    for (let i = 0; i < ts.length - (st.amount + 1); i++) ts[i].life = 0;
+    for (let i = 0; i < ts.length - (st.amount + 2); i++) ts[i].life = 0;
+    Sound.attack(w);
     Sound.stomp();
   },
 
@@ -612,6 +651,7 @@ const WeaponTypes = {
         w, dmg: st.damage, r: 0.8 * st.area, size: 0.9 + 0.3 * st.area, pierce: st.pierce, hit: [], knock: st.knockback, spin: k * 0.3, yaw: Math.atan2(dx, dz),
       });
     }
+    heroAttack(w); // Held-Animation
     Sound.swoosh();
   },
 };
@@ -637,9 +677,10 @@ function canEvolve(w) {
   return !!ev && !w.evo && w.level >= CONFIG.WEAPON_MAX_LEVEL && (G.tomes[ev.tome] || 0) > 0;
 }
 
-function evolveWeapon(w) {
+// Werte der Meisterwaffe eintragen (ohne Feuerwerk, auch beim Fortsetzen einer Runde)
+function masterWeapon(w) {
   const ev = EVOLUTIONS[w.id];
-  if (!ev || w.evo) return false;
+  if (!ev || w.evo) return null;
   const old = w.def, d = Object.assign({}, old, { name: ev.name }), S = EVO_STATS;
   d.damage = old.damage * S.damage;
   d.cooldown = old.cooldown * S.cooldown;
@@ -650,6 +691,12 @@ function evolveWeapon(w) {
   w.def = d;
   w.evo = { name: ev.name, fx: ev.fx };
   w.dirty = true;
+  return { old, ev };
+}
+function evolveWeapon(w) {
+  const done = masterWeapon(w);
+  if (!done) return false;
+  const { old, ev } = done;
   // goldener Ring, Funkenregen, Fanfare
   const p = G.player, gy = groundHeight(p.x, p.z);
   ringFx(p.x, p.z, 6, 0xffd23f, 0.7, 0.1);
@@ -688,6 +735,7 @@ function evoOnHit(e, w, amount, dirX, dirZ) {
     if (evoMine(c, e)) { c.t = F.time; return; }
     c = { e, sig: e.phase, t: F.time, on: true };
     e.evoChill = c; Evo.chills.push(c);
+    Spuren.setzen('reif', e.x, e.z, e.r * 1.7);
     sparkBurst(e.x, e.y + e.h * 0.6, e.z, 3, 0xbff4ff, 3, 0.3);
   } else if (fx === 'funken') {
     if (Evo.n >= EVO_MAX_PER_STEP || Math.random() >= EVO_FX.funken.chance) return;
@@ -713,7 +761,7 @@ function evoOnKill(e, w) {
   if (Evo.n <= 2) ringFx(x, z, F.r, 0xffc93c, 0.25);
   spawnSpark(x, gy + 0.8, z, 0, 0, 0, 0.14, F.r * 1.8, 0xfff0c0, 0);
   sparkBurst(x, gy + 0.6, z, 6, 0xffb13a, 6, 0.38);
-  smokeBurst(x, gy + 0.5, z, 1, 0x9a8f86, 1.4, 2);
+  if (!knallBild(x, gy, z, F.r * 0.8, true)) smokeBurst(x, gy + 0.5, z, 1, 0x9a8f86, 1.4, 2);
   Sound.hit();
 }
 
@@ -775,7 +823,7 @@ function updateEvo(dt) {
 // Brennende und vereiste Gegner leuchten (beim Zeichnen, mit Zwischenwerten)
 function renderEvo(a) {
   if (Evo.run !== G) return; // Einträge der vorigen Runde
-  const glow = FX.glow, max = QUALITY[Settings.quality].glow / 10; // höchstens 10 % der Leuchtpunkte je Effekt
+  const glow = EigenSchein, max = QUALITY[Settings.quality].glow / 10; // höchstens 10 % der Leuchtpunkte je Effekt
   // Bosse haben kein py
   const gx = (e) => ilerp(e.px, e.x, a), gy = (e) => (e.boss ? e.y : ilerp(e.py, e.y, a)) + e.h * 0.55, gz = (e) => ilerp(e.pz, e.z, a);
   let n = 0;
@@ -785,6 +833,7 @@ function renderEvo(a) {
     if (++n > max) break;
     const fl = 0.8 + Math.random() * 0.4;
     glow.add(gx(e), gy(e), gz(e), e.r * 3 * fl, 1, 0.45, 0.12, 0.5);
+    if (n <= Klar.w.flammen) Film.flamme(gx(e), gy(e) + e.h * 0.25, gz(e), e.h * 1.1 + 0.5, e.phase, Math.min(1, b.t * 2));
   }
   n = 0;
   for (const c of Evo.chills) {
@@ -811,8 +860,8 @@ function hitStraight(e) {
 }
 function hitSpiral(e) {
   const pr = _hp, p = G.player;
-  if (e.hitT[pr.w.slot] > G.time) return;
-  e.hitT[pr.w.slot] = G.time + 0.35;
+  if (pr.hit.has(e)) return; // jeder Hammer trifft jeden Gegner einmal
+  pr.hit.add(e);
   const dx = e.x - p.x, dz = e.z - p.z, d = Math.hypot(dx, dz) || 1;
   damageEnemy(e, pr.dmg, pr.w, dx / d, dz / d, pr.knock);
   sparkBurst(e.x, e.y + e.h * 0.6, e.z, 3, 0xffe27a, 4, 0.3);
@@ -972,7 +1021,7 @@ function updateProjectiles(dt) {
         pr.x = pr.tx + (1 - k) * 8; pr.z = pr.tz - (1 - k) * 5; pr.y = gh + (1 - k) * 24;
         if (Math.random() < 0.8) spawnSpark(pr.x + rand(-0.4, 0.4), pr.y + rand(0, 0.8), pr.z + rand(-0.4, 0.4), rand(-1, 1), 2, rand(-1, 1), 0.45, 0.9, 0xff8a2a, 0);
         if (Math.random() < 0.3) smokeBurst(pr.x, pr.y + 0.5, pr.z, 1, 0x5a4a44, 1.2, 0.3);
-        if (k >= 1) { explode(pr.tx, pr.tz, pr.r, pr.dmg, pr.w, pr.knock, 0xff5a1f); G.shake = Math.max(G.shake, 0.22); pr.done = true; }
+        if (k >= 1) { explode(pr.tx, pr.tz, pr.r, pr.dmg, pr.w, pr.knock, 0xff5a1f); Wucht.stampf(pr.tx, pr.tz, 0.6, 10); pr.done = true; }
         break;
       }
       case 'fall': {
@@ -1111,7 +1160,7 @@ function updatePet(pr, dt) {
 }
 
 function renderProjectiles(a) {
-  const inst = Projectiles.inst, glow = FX.glow;
+  const inst = Projectiles.inst, glow = EigenSchein;
   for (const k in inst) inst[k].begin();
   const p = G.player, ppx = ilerp(p.px, p.x, a), ppy = ilerp(p.py, p.y, a), ppz = ilerp(p.pz, p.z, a);
   for (const pr of Projectiles.list) {
@@ -1206,7 +1255,7 @@ function renderProjectiles(a) {
       }
     } else if (zn.kind === 'vortex') {
       const k = zn.age / zn.life, grow = Math.min(1, zn.age * 5) * (1 - smoothstep(0.85, 1, k) * 0.6);
-      const gy = groundHeight(zn.x, zn.z), s = zn.r * 0.42 * grow;
+      const gy = groundHeight(zn.x, zn.z), s = zn.r * (Klar.w.reif ? 0.32 : 0.42) * grow;
       inst.vortex.add(zn.x, gy + 0.7, zn.z, 0, zn.age * 7, 0, s, s, s);
       glow.add(zn.x, gy + 0.7, zn.z, zn.r * 1.6 * grow, 0.55, 0.25, 0.9, 0.5);
       for (let i = 0; i < 10; i++) {
@@ -1220,7 +1269,7 @@ function renderProjectiles(a) {
         const h = (zn.seed + i * 0.6180339) % 1, an = zn.seed + i * 2.4 + zn.age * (0.25 + h * 0.3) * (i % 2 ? 1 : -1);
         const rr = zn.r * (0.15 + 0.75 * h);
         const sz = zn.r * (0.85 + 0.3 * Math.sin(zn.age * 1.5 + i)) * fade;
-        FX.soft.add(zn.x + Math.sin(an) * rr, gy + 0.5 + h * 0.9, zn.z + Math.cos(an) * rr, sz, 0.56, 0.54, 0.66, 0.55 * fade);
+        FX.soft.add(zn.x + Math.sin(an) * rr, gy + 0.5 + h * 0.9, zn.z + Math.cos(an) * rr, sz, 0.56, 0.54, 0.66, Klar.w.qualm * fade);
       }
     }
   }
@@ -1255,8 +1304,8 @@ function renderProjectiles(a) {
       }
     } else if (w.def.type === 'aura' && w.state.mesh && w.st) {
       // Sonnenkranz (Meisterwaffe): kräftiger, orangegolden
-      if (w.evo && !w.state.gold) { w.state.gold = true; w.state.mesh.material.color.set(0xff9a2a); w.state.mesh.material.opacity = 0.22; w.state.ring.material.color.set(0xffd23f); }
-      const gh = groundHeight(ppx, ppz), pulse = 1 + Math.sin(G.time * 4) * 0.03, r = w.st.area * pulse;
+      if (w.evo && !w.state.gold) { w.state.gold = true; w.state.mesh.material.color.set(0xff9a2a); w.state.mesh.material.opacity *= 1.45; w.state.ring.material.color.set(0xffd23f); }
+      const gh = bodenHoehe(ppx, ppz), pulse = 1 + Math.sin(G.time * 4) * 0.03, r = w.st.area * pulse;
       w.state.mesh.position.set(ppx, gh + 0.08, ppz);
       w.state.ring.position.set(ppx, gh + 0.1, ppz);
       w.state.mesh.scale.set(r, 1, r);

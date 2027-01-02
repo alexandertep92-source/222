@@ -1,11 +1,11 @@
 'use strict';
-// Rumms! – Tagesaufgabe und Heldenränge.
+// Arschhero – Tagesherausforderung und Heldenlevel.
 // Jeden Tag gibt es einen festen Helden mit zwei Regeländerungen (MUTATORS in data.js, Wirkung in
 // game.js: recalcStats, startRun, updateSpawner …). Helden sammeln Ruhm (= in ihren Runden
-// verdiente Sterne) und steigen damit in Rängen mit kleinen dauerhaften Boni auf (HERO_RANKS).
+// verdiente Seelen) und steigen damit im Level auf, jedes mit einem kleinen dauerhaften Bonus (HERO_RANKS).
 
 // ---------- Datum ----------
-// Lokales Datum als Schlüssel „2026-12-17“: Die Tagesaufgabe wechselt um Mitternacht Ortszeit.
+// Lokales Datum als Schlüssel „2026-12-17“: Der neue Tag beginnt um Mitternacht Ortszeit.
 function dayKey(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
@@ -18,7 +18,7 @@ const DAY_NAMES = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'F
 const MONTH_NAMES = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 function fmtDay(d) { return `${DAY_NAMES[d.getDay()]}, ${d.getDate()}. ${MONTH_NAMES[d.getMonth()]}`; }
 
-// ---------- Tagesaufgabe ----------
+// ---------- Tagesherausforderung ----------
 // Gleicher Tag = gleicher Held und gleiche Regeln, auf jedem Gerät (Zufall mit dem Datum als Startwert).
 function dailyInfo(date = new Date()) {
   const rnd = mulberry32(date.getFullYear() * 10000 + (date.getMonth() + 1) * 100 + date.getDate());
@@ -27,24 +27,25 @@ function dailyInfo(date = new Date()) {
   const a = Math.floor(rnd() * ids.length);
   let b = Math.floor(rnd() * (ids.length - 1));
   if (b >= a) b++;
-  return { key: dayKey(date), date, hero, mutators: [ids[a], ids[b]] };
+  const maps = Object.keys(MAPS), map = maps[Math.floor(rnd() * maps.length)]; // auch noch gesperrte Karten: ein Vorgeschmack
+  return { key: dayKey(date), date, hero, mutators: [ids[a], ids[b]], map: typeof setMap === 'function' ? map : 'hills' };
 }
-// forced: feste Regeländerungen (Testhilfe); die Tagesaufgabe läuft nie im Albtraum-Modus.
+// forced: feste Regeländerungen (Testhilfe); die Tagesherausforderung läuft nie im Albtraum-Modus.
 function startDaily(forced, heroId) {
   const info = dailyInfo();
-  const daily = { key: info.key, mutators: info.mutators };
+  const daily = { key: info.key, mutators: info.mutators, map: info.map };
   if (Array.isArray(forced)) { daily.mutators = forced.filter((id) => MUTATORS[id]); daily.forced = true; }
-  startRun(heroId || info.hero, daily);
+  withMap(daily.map, () => startRun(heroId || info.hero, daily));
 }
 function dailyDone(key = todayKey()) { return Profile.daily.last === key; }
-// Aktuelle Serie: verfällt, sobald ein Tag ohne geschaffte Tagesaufgabe vergangen ist
+// Aktuelle Serie: verfällt, sobald ein Tag ohne geschaffte Herausforderung vergangen ist
 function dailyStreak() {
   const P = Profile.daily, t = todayKey();
   return P.last === t || P.last === prevDayKey(t) ? P.streak : 0;
 }
 
 // Belohnungen am Rundenende (aus grantRewards, vor den Erfolgen). Gibt { stars, done } zurück.
-// Geschafft ist die Tagesaufgabe nach 5 Minuten Überleben; Sterne gibt es dafür einmal pro Tag.
+// Geschafft ist die Tagesherausforderung nach 3 Minuten Überleben; Seelen gibt es dafür einmal pro Tag, Diamanten für den Sieg.
 function dailyRewards() {
   const out = { stars: 0, done: false }, d = G.daily;
   if (!d) return out;
@@ -55,58 +56,58 @@ function dailyRewards() {
     P.last = d.key; P.count++; P.best = Math.max(P.best, P.streak);
     const bonus = Math.min(DAILY.streakMax, DAILY.streakStars * P.streak);
     out.stars += DAILY.stars + bonus;
-    R.push({ title: 'Tagesaufgabe geschafft!', text: `+${DAILY.stars} Sterne · ${P.streak} ${P.streak === 1 ? 'Tag' : 'Tage'} in Folge: +${bonus} Sterne` });
+    R.push({ icon: 'calendar', title: 'Tagesherausforderung geschafft!', text: `+${DAILY.stars} Seelen · ${P.streak} ${P.streak === 1 ? 'Tag' : 'Tage'} in Folge: +${bonus} Seelen` });
   }
   if (G.victory && P.won !== d.key) {
     P.won = d.key; out.stars += DAILY.winStars;
-    R.push({ title: 'Tagesaufgabe gewonnen!', text: `+${DAILY.winStars} Sterne` });
+    Profile.diamanten = (Profile.diamanten || 0) + DAILY.diamanten; G.diamanten += DAILY.diamanten;
+    R.push({ icon: 'calendar', title: 'Tagesherausforderung gewonnen!', text: `+${DAILY.winStars} Seelen · +${DAILY.diamanten} Diamanten` });
   }
   if (!out.stars) {
-    R.push({ title: 'Tagesaufgabe', text: already ? 'Heute schon geschafft – morgen wartet eine neue.' : 'Halte mindestens 5 Minuten durch, dann ist sie geschafft.' });
+    R.push({ icon: 'calendar', title: 'Tagesherausforderung', text: already ? 'Heute schon geschafft – morgen wartet eine neue.' : 'Halte mindestens 3 Minuten durch, dann ist sie geschafft.' });
   }
   return out;
 }
 
-// ---------- Heldenränge ----------
+// ---------- Heldenlevel ----------
 function heroFame(id) { return Profile.heroXp[id] || 0; }
 function heroRank(id) {
   const f = heroFame(id);
   let r = 0;
   while (r < HERO_RANKS.length && f >= HERO_RANKS[r].fame) r++;
-  return r; // 1 … 5
+  return r; // 1 … 20
 }
-// Alle Boni bis zum aktuellen Rang zusammengezählt
+// Alle Boni bis zum aktuellen Level zusammengezählt
 function rankBonus(id) {
-  const b = { damage: 0, rerolls: 0, startLevel: 1, gold: 0, xpGain: 0 }, r = heroRank(id);
-  for (let i = 0; i < r; i++) {
-    const R = HERO_RANKS[i];
-    b.damage += R.damage || 0; b.rerolls += R.rerolls || 0; b.gold += R.gold || 0; b.xpGain += R.xpGain || 0;
-    if (R.startLevel) b.startLevel = Math.max(b.startLevel, R.startLevel);
+  const b = { damage: 0, attackSpeed: 0, crit: 0, maxHp: 0, armor: 0, speed: 0, rerolls: 0, gold: 0, xpGain: 0, startLevel: 1 }, r = heroRank(id);
+  for (let i = 0; i < r; i++) for (const k in b) {
+    const v = HERO_RANKS[i][k] || 0;
+    b[k] = k === 'startLevel' ? Math.max(b[k], v) : b[k] + v;
   }
   return b;
 }
-// Text für die Heldenauswahl: „Rang 3 · 120/150 Ruhm · Nächster Bonus: …“
+// Für die Heldenauswahl: Level, Ruhm, Fortschritt und was das nächste Level bringt
 function rankInfo(id) {
   const r = heroRank(id), f = heroFame(id), next = HERO_RANKS[r];
-  if (!next) return { rank: r, fame: f, progress: 1, text: `${f} Ruhm · Alle Boni freigeschaltet` };
+  if (!next) return { rank: r, fame: f, progress: 1, text: 'Höchstes Level erreicht' };
   const from = HERO_RANKS[r - 1].fame;
-  return { rank: r, fame: f, progress: (f - from) / (next.fame - from), text: `${f}/${next.fame} Ruhm · Nächster Bonus: ${next.text}` };
+  return { rank: r, fame: f, progress: (f - from) / (next.fame - from), ziel: next.fame, text: `Level ${r + 1}: ${next.text}` };
 }
-// Ruhm gutschreiben; Rangaufstiege erscheinen auf dem Endbildschirm
+// Ruhm gutschreiben; Levelaufstiege erscheinen auf dem Endbildschirm
 function addFame(id, n) {
   if (!(n > 0)) return;
   const before = heroRank(id), c = CHARACTERS.find((x) => x.id === id);
   Profile.heroXp[id] = heroFame(id) + n;
   const after = heroRank(id);
   for (let r = before + 1; r <= after; r++) {
-    if (G) G.extraRewards.push({ title: `${c.name} erreicht Rang ${r}!`, text: `Neuer Bonus: ${HERO_RANKS[r - 1].text}` });
+    if (G) G.extraRewards.push({ icon: 'medal', title: `${c.name} erreicht Level ${r}!`, text: `Neuer Bonus: ${HERO_RANKS[r - 1].text}` });
   }
 }
 
 // ---------- Symbole ----------
 // Eigene SVG-Symbole im Stil von icons.js (dunkle Kontur, kräftige Farben)
 const MetaIcons = (() => {
-  const O = '#1b1530';
+  const O = '#0b080d';
   const svg = (body) => `<svg class="ico" viewBox="0 0 48 48" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${body}</svg>`;
   const pa = (d, c) => `<path d="${d}" fill="${c}" stroke="${O}" stroke-width="3" stroke-linejoin="round"/>`;
   const dot = (x, y, r) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${O}"/>`;
@@ -144,7 +145,7 @@ function mutatorIcon(id) {
   if (dailyStreak() === 0) Profile.daily.streak = 0; // Serie gerissen
 })();
 
-// Testhilfen: daily(['glass', 'rapid']) startet die Tagesaufgabe mit festen Regeländerungen,
+// Testhilfen: daily(['glass', 'rapid']) startet die Tagesherausforderung mit festen Regeländerungen,
 // fame('knight', 149) setzt den Ruhm eines Helden.
 Object.assign(window.__rumms, {
   daily: (ids, hero) => startDaily(ids, hero),

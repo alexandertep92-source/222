@@ -1,7 +1,9 @@
 package com.quickweb.rumms;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -13,6 +15,7 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -51,6 +54,16 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(true);
         s.setSupportZoom(false);
         s.setBuiltInZoomControls(false);
+        // Systemweite Schriftgröße nicht auf die Spieloberfläche anwenden: Sonst laufen bei großer
+        // Schrift Knöpfe und Dialoge über den Rand (die Oberfläche skaliert selbst mit der Fläche).
+        s.setTextZoom(100);
+        // Kein Leuchten/Nachfedern am Rand und keine Bildlaufleisten über dem Spiel
+        web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        web.setVerticalScrollBarEnabled(false);
+        web.setHorizontalScrollBarEnabled(false);
+        // Wichtig: Die Seite bleibt bei file:///android_asset/ – dort liegen die Spielstände (localStorage).
+        // Dazu eine zweite Ablage in den App-Daten (js/core.js, Store): Sie ist sofort sicher, localStorage erst nach einer Weile.
+        web.addJavascriptInterface(new Speicher(getApplicationContext()), "ArschheroSpeicher");
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -74,7 +87,7 @@ public class MainActivity extends Activity {
             /**
              * Android hat den Renderer der WebView beendet (z. B. Speichermangel im Hintergrund).
              * Ohne diese Behandlung stürzt die ganze App ab: WebView entfernen, zerstören und die
-             * Activity neu aufbauen (die Runde ist dann verloren, Rekorde bleiben gespeichert).
+             * Activity neu aufbauen (die Runde lässt sich dann vom letzten Sichern an weiterspielen).
              */
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
@@ -111,6 +124,25 @@ public class MainActivity extends Activity {
         if (savedInstanceState == null || web.restoreState(savedInstanceState) == null) {
             web.loadUrl("file:///android_asset/index.html");
         }
+    }
+
+    /**
+     * Zweite Ablage für Spielstände, Sterne und Diamanten. Android schreibt sie spätestens beim Verlassen der App
+     * auf die Platte; der Speicher der WebView folgt erst mit Verzug und ginge verloren, wenn die App vorher endet.
+     */
+    public static final class Speicher {
+        private final SharedPreferences ablage;
+
+        Speicher(Context c) { ablage = c.getSharedPreferences("spielstand", Context.MODE_PRIVATE); }
+
+        @JavascriptInterface
+        public String lies(String schluessel) { return ablage.getString(schluessel, null); }
+
+        @JavascriptInterface
+        public void sichere(String schluessel, String wert) { ablage.edit().putString(schluessel, wert).apply(); }
+
+        @JavascriptInterface
+        public void loesche(String schluessel) { ablage.edit().remove(schluessel).apply(); }
     }
 
     /** Gibt die Aussparung für die Kamera an das Spiel weiter, damit nichts darunter liegt. */
